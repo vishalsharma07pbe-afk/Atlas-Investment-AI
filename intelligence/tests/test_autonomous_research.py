@@ -166,8 +166,9 @@ class AutonomousResearchTests(unittest.TestCase):
             for job in ("COMPANY_EVIDENCE","COMPANY_NEWS","STRATEGY_REPLAY","WATCH_OUTCOMES"):
                 self.assertEqual(research._execute_job(job),"PASS_COMPLETED")
             self.assertEqual(market.call_count,4)
-            for consumer in (company,news,replay,outcomes):
+            for consumer in (company,news,outcomes):
                 consumer.assert_called_once_with(snapshot,research._connect)
+            replay.assert_called_once_with(snapshot,research._connect,local_passes=3)
 
     def test_replay_job_waits_when_neither_replay_path_produces_evidence(self):
         from app import long_history_validation
@@ -185,7 +186,7 @@ class AutonomousResearchTests(unittest.TestCase):
              patch.object(long_history_validation,"refresh",return_value=False), \
              patch.object(research.automatic_strategy_validation,"refresh",return_value=False) as replay:
             self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
-            replay.assert_called_once_with(snapshot,research._connect)
+            replay.assert_called_once_with(snapshot,research._connect,local_passes=3)
             self.assertEqual(rescan.call_args.args[1],["NSE"])
 
     def test_invalid_interval_disables_scheduler(self):

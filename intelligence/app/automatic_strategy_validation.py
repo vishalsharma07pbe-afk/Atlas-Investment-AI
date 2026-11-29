@@ -110,18 +110,47 @@ def _payload(row):
         return {}
 
 
-def refresh(snapshot,connect,loader=backend_json,instant=None):
+def refresh(snapshot,connect,loader=backend_json,instant=None,*,local_passes=1):
+    """One ordinary rotation plus bounded additional adjusted-history audits.
+    All extra requests are to the local backend, never an external provider.
+    """
+    from time import monotonic
     if not snapshot["enabled"]:
         return False
-    observed=False
+    if type(local_passes) is not int or not 1<=local_passes<=4:
+        raise ValueError("INVALID_LOCAL_REPLAY_BATCH")
     instant=instant or datetime.now(timezone.utc)
     today=instant.astimezone(IST).date()
     # At most one permission-gated official CSV request per day; cached failure cooldown survives restarts.
     if any(s.get("section")=="NSE" and replay_section_usable(s) for s in snapshot["sections"]):
         nse_listing_dates.refresh(connect,instant)
     listing_capture=nse_listing_dates.read(connect,instant)
+    # Reuse the same completed-session calendar and benchmark within this job.
+    # Do not cache failures or individual mutable candle/registry payloads.
+    cached={}
+    def local_load(path):
+        if path.startswith("/api/v1/market-data/strategy-calendar?") or path=="/api/v1/market-data/strategy-benchmark":
+            if path not in cached:
+                value=loader(path)
+                if isinstance(value,dict):cached[path]=value
+                return value
+            return cached[path]
+        return loader(path)
+    start=monotonic();observed=False
+    for index in range(local_passes):
+        if index and monotonic()-start>=75:break
+        found,attempted=_refresh_pass(snapshot,connect,local_load,instant,today,listing_capture,ready_only=index>0)
+        observed=observed or found
+        if not attempted:break
+    return observed
+
+
+def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_only=False):
+    observed=False;attempted=False
     for exchange in ("NSE","BSE"):
         if not any(s["section"]==exchange and replay_section_usable(s) for s in snapshot["sections"]):
+            continue
+        if ready_only and not _ready_hints(snapshot,exchange,today):
             continue
         try:
             instruments=loader(f"/api/v1/market-data/discovery-universe?exchange={exchange}")
@@ -169,6 +198,7 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                 continue
             eligible=[r for r in due if r["id"] in ready]
             general=[r for r in due if r["id"] not in ready]
+            if ready_only and not eligible:continue
             rotation=db.execute("SELECT selection_basis FROM strategy_replay_rotation WHERE exchange=?",(exchange,)).fetchone()
             last_basis=rotation["selection_basis"] if rotation else None
             # Alternate when both queues are due; never eliminate registry rotation.
@@ -176,7 +206,7 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
             # independently rechecked hints over raw general samples. Resume
             # ordinary alternating rotation as soon as the section recovers.
             action_stale=any(s.get("section")==exchange and s.get("status")=="STALE" for s in snapshot["sections"])
-            prefer_ready=bool(eligible) and (action_stale or not general or last_basis!="VALIDATED_RECENT_HISTORY_HINT")
+            prefer_ready=bool(eligible) and (ready_only or action_stale or not general or last_basis!="VALIDATED_RECENT_HISTORY_HINT")
             pool=eligible if prefer_ready else general
             basis="VALIDATED_RECENT_HISTORY_HINT" if prefer_ready else "GENERAL_REGISTRY_ROTATION"
             selected=min(pool,key=lambda r:(existing[r["id"]]["attempted_at"] if r["id"] in existing else "",r["id"]))
@@ -188,6 +218,7 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                 attempted_at=excluded.attempted_at,status='RUNNING',payload=NULL""",(exchange,i,selected["symbol"],CACHE_VERSION,stamp))
             db.execute("""INSERT INTO strategy_replay_rotation(exchange,selection_basis) VALUES(?,?)
                 ON CONFLICT(exchange) DO UPDATE SET selection_basis=excluded.selection_basis""",(exchange,basis))
+        attempted=True
         manifest=None
         try:
             payload=loader(f"/api/v1/market-data/instruments/{i}/candles?limit=500")
@@ -287,7 +318,7 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                 AND attempted_at=?""",(result["status"],json.dumps(result,allow_nan=False),exchange,i,stamp))
             db.execute("DELETE FROM strategy_validation WHERE attempted_at<?",((instant-timedelta(days=7)).isoformat(),))
             observed=observed or (result["status"]=="HISTORICAL_REPLAY_ONLY" and bool(result.get("horizons")))
-    return observed
+    return observed,attempted
 
 def read(connect,instant=None,*,snapshot=None):
     instant=instant or datetime.now(timezone.utc)

@@ -19,7 +19,7 @@ import re
 import httpx
 from .replay_evidence import exact_isin
 from .company_venues import collect
-from .automatic_company_evidence import identify_priority
+from .automatic_company_evidence import identify_priority, identify_sample
 
 IST=ZoneInfo("Asia/Kolkata")
 INDEX="https://www.nseindia.com/api/corporate-share-holdings-master"
@@ -190,7 +190,7 @@ def fetch(client,url,params=None):
 
 def load(symbol,isin,today):
     # No cookies, access-control bypass, redirects or arbitrary host requests.
-    with httpx.Client(timeout=20,follow_redirects=False) as client:
+    with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
         latest,url=choose_index(json.loads(fetch(client,INDEX,{"index":"equities","symbol":symbol})),symbol,today)
         raw=fetch(client,url)
     return {**parse(raw,isin,latest,today),"source_url":url,"source_sha256":sha256(raw).hexdigest()}
@@ -198,38 +198,81 @@ def load(symbol,isin,today):
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filings(
       isin TEXT PRIMARY KEY,attempted_at TEXT NOT NULL,next_due TEXT NOT NULL,status TEXT NOT NULL,payload TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filing_rotation(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filing_cooldown(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
+
+
+def targets_for(snapshot,instant):
+    if snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return {},set()
+    observations=collect(snapshot,instant)
+    targets={};priority=set()
+    def add(isin,as_of):
+        venues=[r for r in observations.get(isin,[]) if r["exchange"]=="NSE"]
+        if len(venues)!=1 or venues[0].get("as_of")!=as_of or as_of is None:return
+        symbol=venues[0].get("symbol")
+        if isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):targets[isin]=symbol
+    for item,isin in identify_priority(snapshot):
+        if not any(r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange") and r.get("as_of")==item.get("as_of") for r in observations.get(isin,[])):continue
+        add(isin,item.get("as_of"))
+        if isin in targets:priority.add(isin)
+    for venue,isin in identify_sample(snapshot,instant):
+        if venue!="NSE" or isin in targets:continue
+        rows=[r for r in observations.get(isin,[]) if r.get("exchange")=="NSE"]
+        if len(rows)==1:add(isin,rows[0].get("as_of"))
+    return targets,priority
+
 
 def refresh(snapshot,connect,instant,loader=load):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
-    observations=collect(snapshot,instant)
-    targets={}
-    for item,isin in identify_priority(snapshot):
-        venues=[r for r in observations.get(isin,[]) if r["exchange"]=="NSE" and r.get("as_of")==item.get("as_of")]
-        if len(venues)==1 and re.fullmatch(r"[A-Z0-9._&-]{1,40}",venues[0]["symbol"]):
-            targets[isin]=venues[0]["symbol"]
+    targets,priority=targets_for(snapshot,instant)
     stamp=instant.isoformat()
     with closing(connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
         old={r["isin"]:r for r in db.execute("SELECT * FROM nse_pledge_filings")}
+        blocked=db.execute("SELECT blocked_until FROM nse_pledge_filing_cooldown WHERE singleton=1").fetchone()
+        if blocked and blocked[0]>stamp:return False
         # Global persisted cooldown after any failed request; no retry storm.
         if any(r["status"] in ("RUNNING","UNAVAILABLE") and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in old.values()):return False
         due=sorted((i for i in targets if i not in old or old[i]["next_due"]<=stamp),key=lambda i:(old[i]["attempted_at"] if i in old else "",i))
-        if not due:return bool(targets)
-        isin=due[0]
+        if not due:
+            return any(i in old and old[i]["status"]=="AVAILABLE" and old[i]["attempted_at"]>=(instant-timedelta(hours=24)).isoformat() for i in targets)
+        rotation=db.execute("SELECT priority_streak FROM nse_pledge_filing_rotation WHERE singleton=1").fetchone()
+        streak=rotation[0] if rotation else 0
+        preferred=[i for i in due if i in priority];broad=[i for i in due if i not in priority]
+        pool=preferred if preferred and (not broad or streak<2) else broad
+        isin=pool[0]
+        db.execute("INSERT OR REPLACE INTO nse_pledge_filing_rotation VALUES(1,?)",(min(2,streak+1) if isin in priority else 0,))
         db.execute("""INSERT INTO nse_pledge_filings VALUES(?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None
+    result=None;publisher_block=None
     try:
         result=loader(targets[isin],isin,today)
-        if result.get("isin")!=isin or not archive_url(result.get("source_url")):result=None
-    except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,httpx.HTTPError,OSError):pass
+        if (result.get("isin")!=isin or not archive_url(result.get("source_url"))
+            or not re.fullmatch(r"[a-f0-9]{64}",result.get("source_sha256","")) or not 0<=(today-date.fromisoformat(result["period"])).days<=150):
+            raise ValueError("FILING_RESULT")
+    except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,httpx.HTTPError,OSError) as error:
+        result=None
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            from email.utils import parsedate_to_datetime
+            deadline=instant+timedelta(hours=6)
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                retry=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if retry.tzinfo is not None:deadline=max(deadline,retry)
+            except (ValueError,TypeError,OverflowError):pass
+            publisher_block=deadline.isoformat()
     with closing(connect()) as db,db:
         _table(db)
         db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
             (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp))
+        if publisher_block:
+            db.execute("""INSERT INTO nse_pledge_filing_cooldown VALUES(1,?)
+                ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
     return result is not None
 
 def attach(snapshot,connect,instant):

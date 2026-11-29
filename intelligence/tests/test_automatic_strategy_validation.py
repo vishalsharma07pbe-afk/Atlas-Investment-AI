@@ -33,6 +33,27 @@ class AutomaticValidationTests(unittest.TestCase):
             self.assertEqual(read(connect,now+timedelta(hours=49))["sample_count"],0)
             self.assertEqual(result["methodology"],VERSION)
 
+    def test_batched_replay_keeps_general_rotation_and_extra_adjusted_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/batch.sqlite");db.row_factory=sqlite3.Row;return db
+            now=datetime(2026,11,24,10,tzinfo=timezone.utc)
+            registry=[{"id":i,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE","series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A010{i:02d}"} for i in range(1,7)]
+            hints=[{"id":r["id"],"isin":r["isin"],"exchange":"NSE","as_of":"2026-11-23"} for r in registry[:4]]
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{"eligible_count":6,"replay_research_universe":hints}}]}
+            calls=[]
+            def loader(path):
+                if path.startswith("/api/v1/market-data/discovery-universe?"):return registry
+                i=int(path.split("/")[5]);calls.append(i)
+                return {"instrument":registry[i-1],"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"EVIDENCE_GAP","horizons":{}}),patch("app.automatic_strategy_validation.nse_listing_dates.refresh") as official:
+                refresh(snapshot,connect,loader,now,local_passes=3)
+                self.assertEqual(calls,[1,2,3])
+                official.assert_called_once()
+                refresh(snapshot,connect,loader,now,local_passes=3)
+                self.assertEqual(calls,[1,2,3,5,4])
+                with self.assertRaises(ValueError):refresh(snapshot,connect,loader,now,local_passes=50)
+
     def test_replay_attaches_only_exact_current_stock_and_observation(self):
         import json
         from app.automatic_strategy_validation import _table

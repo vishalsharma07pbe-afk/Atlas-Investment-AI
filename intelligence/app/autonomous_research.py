@@ -959,7 +959,7 @@ def _execute_job(job):
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):offline_ready=False
         if not any(s["section"] in ("NSE","BSE") and automatic_strategy_validation.replay_section_usable(s) for s in snapshot["sections"]):
             return "PASS_COMPLETED" if offline_ready else "WAITING_EVIDENCE"
-        replay_ready=automatic_strategy_validation.refresh(snapshot,_connect)
+        replay_ready=automatic_strategy_validation.refresh(snapshot,_connect,local_passes=3)
         return "PASS_COMPLETED" if offline_ready or replay_ready else "WAITING_EVIDENCE"
     if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
         return "WAITING_EVIDENCE"
