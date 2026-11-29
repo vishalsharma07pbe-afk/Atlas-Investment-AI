@@ -59,7 +59,7 @@ def decision_states(report,today):
             from .fund_local_evidence import SEGMENTS
             b=q.obj(q.obj(item.get("fund_evidence")).get("benchmark_context"))
             # A fixed category proxy, not an assumed historical fund mandate.
-            benchmark=b.get("benchmark") if b.get("benchmark")==SEGMENTS.get(group["category"]) and b.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV") else None
+            benchmark=b.get("benchmark") if b.get("benchmark")==SEGMENTS.get(group["category"]) and b.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV","MATCHED_AUTHORIZED_WEBSITE_TRI") else None
             policy=q.obj(report.get("decision_quality"))
             action=item.get("action")
             positive=action=="COMPARE_FOR_SIP" and state=="PRIORITY_RESEARCH" and not policy.get("forecast_allocation_hold") and group["category"] not in q.rows(policy.get("fund_allocation_holds")) and policy.get("status")!="UNAVAILABLE"
@@ -136,7 +136,7 @@ def paired_tri(row,outcome,series,source_basis):
     from .fund_local_evidence import SEGMENTS
     try:
         e=json.loads(row["evidence"]);name=e.get("category_tri_proxy")
-        if not name or name!=SEGMENTS.get(row["category"]) or source_basis not in ("AUTHORIZED_DIRECT_CSV","AUTHORIZED_LOCAL_EXPORT"):return None
+        if not name or name!=SEGMENTS.get(row["category"]) or source_basis not in ("AUTHORIZED_DIRECT_CSV","AUTHORIZED_LOCAL_EXPORT","AUTHORIZED_WEBSITE_JSON"):return None
         start,end=date.fromisoformat(outcome["start_date"]),date.fromisoformat(outcome["end_date"])
         values=series.get(name,{})
         a,b=nav(values[start]),nav(values[end])
@@ -173,7 +173,8 @@ def refresh(snapshot,instant,connect=None,loader=backend_json,*,final_report=Non
                 try:series=official_tri.combine(local.load(today),official_tri.read(instant),official_tri.local_csv_exports(today))
                 except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):series={}
             name=json.loads(row["evidence"]).get("category_tri_proxy")
-            basis="AUTHORIZED_DIRECT_CSV" if name in series.get("downloaded_tri_provenance",{}) else "AUTHORIZED_LOCAL_EXPORT"
+            provenance=series.get("downloaded_tri_provenance",{}).get(name)
+            basis="AUTHORIZED_WEBSITE_JSON" if provenance and provenance.get("status")=="AUTHORIZED_WEBSITE_JSON" else "AUTHORIZED_DIRECT_CSV" if provenance else "AUTHORIZED_LOCAL_EXPORT"
             pair=paired_tri(row,result,series.get("indices",{}),basis)
             if pair:result["category_tri_comparison"]=pair
         with nav_catalog._LOCK,closing(connect()) as db,db:
@@ -219,7 +220,7 @@ def summary(category,today,connect=None):
                     d["observed"].append(outcome["nav_change_percent"])
                     from . import fund_local_evidence as local,official_tri
                     pair=outcome.get("category_tri_comparison") or {}
-                    if ((pair.get("source_basis")=="AUTHORIZED_LOCAL_EXPORT" and local.permitted()) or (pair.get("source_basis")=="AUTHORIZED_DIRECT_CSV" and official_tri.permitted())) and pair.get("methodology")=="FROZEN-CATEGORY-TRI-1" and pair.get("benchmark")==e.get("category_tri_proxy")==local.SEGMENTS.get(category) and pair.get("start_date")==outcome.get("start_date") and pair.get("end_date")==outcome.get("end_date"):
+                    if ((pair.get("source_basis")=="AUTHORIZED_LOCAL_EXPORT" and local.permitted()) or (pair.get("source_basis")=="AUTHORIZED_DIRECT_CSV" and official_tri.permitted()) or (pair.get("source_basis")=="AUTHORIZED_WEBSITE_JSON" and official_tri.website_permitted())) and pair.get("methodology")=="FROZEN-CATEGORY-TRI-1" and pair.get("benchmark")==e.get("category_tri_proxy")==local.SEGMENTS.get(category) and pair.get("start_date")==outcome.get("start_date") and pair.get("end_date")==outcome.get("end_date"):
                         try:
                             change=float(100*(nav(pair["end_tri"])/nav(pair["start_tri"])-1))
                             if isfinite(change) and abs(change-pair["tri_change_percent"])<=.000001:
