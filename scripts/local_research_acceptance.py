@@ -569,6 +569,23 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
             elif row.get("calendar_status")!="UNVERIFIED" or row.get("target_session") is not None or any(row.get(k) is not None for k in RECOVERY_FIELDS):
                 history_ok=False;break
             market[venue]={"target_session":target.isoformat() if known else None,**{k:row.get(k) for k in RECOVERY_COUNTS+RECOVERY_FIELDS}}
+            # Optional additive diagnostics for compatibility with older backends.
+            # Never echo provider messages, credentials or unknown reason strings.
+            adjusted=row.get("adjusted_acquisition_enabled")
+            market[venue]["adjusted_acquisition_enabled"]=adjusted if type(adjusted) is bool else None
+            for k in ("managed_adjusted_listings","independently_protected_adjusted_listings"):
+                value=row.get(k)
+                market[venue][k]=value if _count(value) and value<=mapped else None
+            reasons={"INVALID_PRICE_WINDOW","INVALID_PRICE_BAR","INVALID_PRICE_DATE","INVALID_PRICE_OHLC",
+                "INVALID_PRICE_OHLCV","DUPLICATE_PRICE_DATE","MISSING_TARGET_SESSION","ADJUSTED_WINDOW_NOT_AUTHORIZED",
+                "ADJUSTED_WINDOW_CLAIM_LOST","ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE","ADJUSTED_WINDOW_WRITE_CONFLICT",
+                "ADJUSTED_DATABASE_FAILURE","ADJUSTED_WINDOW_FAILED","NO_VALID_ADJUSTED_ROWS","PROVIDER_COOLDOWN","INTERRUPTED",
+                "PROVIDER_HTTP_FAILED","UPSTOX_REAUTHORIZATION_REQUIRED","UPSTOX_ACCESS_OR_ENTITLEMENT_REJECTED",
+                "PROVIDER_RATE_LIMITED","PROVIDER_TEMPORARY_FAILURE","PROVIDER_TRANSPORT_FAILURE"}
+            failures=row.get("adjusted_failure_counts")
+            market[venue]["adjusted_failure_counts"]=None if not isinstance(failures,list) else {
+                f["reason"]:f["listings"] for f in failures if isinstance(f,dict) and isinstance(f.get("reason"),str)
+                and f["reason"] in reasons and _count(f.get("listings")) and f["listings"]<=mapped}
         if history_ok:
             counts=[v["mapped_companies"] for v in market.values()]
             history_ok=max(counts)<=history["distinct_mapped_companies"]<=sum(counts)

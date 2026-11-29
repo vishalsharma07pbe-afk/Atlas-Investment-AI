@@ -207,8 +207,12 @@ def _generate(provider, prompt, schema=VERDICT_SCHEMA, schema_name="atlas_verdic
         answer="".join(p.get("text","") for p in candidates[0].get("content",{}).get("parts",[])) if candidates else None
     elif provider=="GROQ":
         url,key_var,_=CHAT_ENDPOINTS[provider]
+        # JSON object mode guarantees syntax, not the required outer keys.
+        # Send the explicit schema without changing the model, budget,
+        # endpoint or citation validation.
+        contract="Return exactly one JSON object matching this JSON Schema, no markdown or extra keys: "+json.dumps(schema,separators=(",",":"),ensure_ascii=True)
         body=_post(url,{"Authorization":"Bearer "+os.environ[key_var]},{
-            "model":model,"messages":[{"role":"user","content":prompt}],
+            "model":model,"messages":[{"role":"system","content":contract},{"role":"user","content":prompt}],
             "max_completion_tokens":1200,"response_format":{"type":"json_object"}})
         choices=body.get("choices") or []
         answer=choices[0].get("message",{}).get("content") if choices else None

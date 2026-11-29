@@ -63,6 +63,23 @@ class AIFailoverTests(unittest.TestCase):
         with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value=response) as post:
             self.assertEqual(ai._generate("GROQ","prompt"),"{}")
         self.assertEqual(post.call_args.args[2]["response_format"],{"type":"json_object"})
+    def test_groq_grounded_research_receives_exact_schema(self):
+        import json
+        answer={"answer":"Review","findings":[{"statement":"Evidence","evidence_ids":["S1"]}],
+                "uncertainties":[],"follow_up_questions":[]}
+        env={"GROQ_API_KEY":"test","ATLAS_GROQ_ENABLED":"true","ATLAS_AI_PROVIDER_ORDER":"GROQ",
+             "ATLAS_EXTERNAL_AI_ALLOWED":"true","ATLAS_AI_INCLUDED_ONLY":"false"}
+        response={"choices":[{"message":{"content":json.dumps(answer)}}]}
+        with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value=response) as post,patch.object(ai.ai_budgets,"reserve",return_value=True):
+            result=ai.grounded_research("Review supplied evidence",["S1"],providers=["GROQ"])
+        self.assertEqual(result["status"],"MODEL_GROUNDED")
+        messages=post.call_args.args[2]["messages"]
+        self.assertEqual(json.loads(messages[0]["content"].split("extra keys: ",1)[1]),ai.RESEARCH_SCHEMA)
+        self.assertEqual(messages[1]["content"],"Review supplied evidence")
+        answer["findings"][0]["evidence_ids"]=["S2"]
+        with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value={"choices":[{"message":{"content":json.dumps(answer)}}]}),patch.object(ai.ai_budgets,"reserve",return_value=True):
+            self.assertEqual(ai.grounded_research("Review supplied evidence",["S1"],providers=["GROQ"])["attempts"][0]["reason"],"UNSUPPORTED_CITATION")
+
     def test_health_distinguishes_configuration_from_verified_connection(self):
         env={"ATLAS_GEMINI_ENABLED":"true","ATLAS_EXTERNAL_AI_ALLOWED":"true",
              "GEMINI_API_KEY":"test","ATLAS_GEMINI_RPM":"2","ATLAS_GEMINI_RPD":"30"}

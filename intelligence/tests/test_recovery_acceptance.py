@@ -32,6 +32,21 @@ class RecoveryAcceptanceTests(unittest.TestCase):
         self.assertIsNone(result["observed_evidence"]["history"]["exchanges"]["BSE"]["current_listings"])
         self.assertEqual(result["product_acceptance"],"NOT_CERTIFIED")
         self.assertNotIn("PRIVATE_MARKER",json.dumps(result))
+    def test_adjusted_recovery_diagnostics_are_redacted_and_backward_compatible(self):
+        args=self.fixture()
+        args[0]["exchanges"][0].update(adjusted_acquisition_enabled=True,managed_adjusted_listings=2,
+            independently_protected_adjusted_listings=0,adjusted_failure_counts=[
+                {"reason":"MISSING_TARGET_SESSION","listings":3},
+                {"reason":"PRIVATE_MARKER","listings":1},
+                {"reason":"INVALID_PRICE_DATE","listings":999}])
+        result=a.recovery_audit(*args,instant=NOW)
+        history=result["observed_evidence"]["history"]["exchanges"]
+        self.assertTrue(history["NSE"]["adjusted_acquisition_enabled"])
+        self.assertEqual(history["NSE"]["managed_adjusted_listings"],2)
+        self.assertEqual(history["NSE"]["adjusted_failure_counts"],{"MISSING_TARGET_SESSION":3})
+        self.assertIsNone(history["BSE"]["adjusted_acquisition_enabled"])
+        self.assertNotIn("PRIVATE_MARKER",json.dumps(result))
+
     def test_unknown_calendar_cannot_report_zero_and_due_cannot_exceed_backlog(self):
         args=self.fixture();args[0]["exchanges"][1]["current_listings"]=0
         self.assertEqual(a.recovery_audit(*args,instant=NOW)["checks"]["history_recovery_contract"],"BLOCKED")
