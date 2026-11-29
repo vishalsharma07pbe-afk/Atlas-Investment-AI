@@ -544,6 +544,8 @@ def read_snapshot(include_ai=True):
             snapshot["independent_pledge_filings"]={"status":"UNAVAILABLE","notice":nse_pledge_filings.NOTICE}
         try:
             nse_financial_filings.attach(snapshot,_connect,current)
+            from . import company_venues
+            company_venues.attach_final_close(snapshot,_connect,current)
             # Only positive event evidence. The valuation review must still
             # establish completeness and exact basis independently.
             from . import company_reports
@@ -719,7 +721,7 @@ def job_status():
         ter=official_amfi_ter.read(current.astimezone(ZoneInfo("Asia/Kolkata")).date())
         tri=official_tri.read(current)
         result["official_fund_acquisition"]={
-            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts")} | {"current_scheme_count":len(ter["items"])},
+            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","directory_lead_count") if k in ter} | {"current_scheme_count":len(ter["items"])},
             "tri":{k:tri[k] for k in ("status","configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count") if k in tri}
                 | {"current_index_count":len(tri["indices"]),"publisher_cooldown_active":bool(tri.get("publisher_blocked_until"))}}
     except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
@@ -908,9 +910,12 @@ def _execute_job(job):
         decision_outcomes.publish(report,_connect,instant)
         return "PASS_COMPLETED"
     if job=="INVESTMENT_ANALYST_SOURCES":
-        from . import investment_analyst,analyst_source_discovery
-        if not analyst_source_discovery.enabled():return "DISABLED_OR_NOT_AUTHORIZED"
+        from . import investment_analyst,analyst_source_discovery,company_venues
         instant=now()
+        if company_venues.final_close_permitted():
+            attempted,available=company_venues.refresh_final_close(read_market_snapshot(),_connect,instant)
+            if attempted:return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
+        if not analyst_source_discovery.enabled():return "DISABLED_OR_NOT_AUTHORIZED"
         report=investment_analyst.analyze(read_snapshot(),instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
         return "PASS_COMPLETED" if analyst_source_discovery.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
     if job=="INVESTMENT_ANALYST_AI":
@@ -918,7 +923,7 @@ def _execute_job(job):
         if not automatic_ai_review.providers():return "DISABLED_OR_NOT_AUTHORIZED"
         instant=now()
         report=investment_analyst.analyze(read_snapshot(),instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
-        return "PASS_COMPLETED" if analyst_committee.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
+        return "PASS_COMPLETED" if analyst_committee.refresh(report,_connect,instant,parallel=True) else "WAITING_EVIDENCE"
     if job=="AI_REVIEW" and (not automatic_ai_review.enabled() or not automatic_ai_review.providers()):
         return "DISABLED_OR_NOT_AUTHORIZED"
     # AI review intentionally uses the complete enriched snapshot. All other

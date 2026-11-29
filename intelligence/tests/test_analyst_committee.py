@@ -134,3 +134,23 @@ class CommitteeTest(unittest.TestCase):
         item=c.pack(report)["SMALL_CAP1"]
         self.assertEqual(item["facts"]["matched_tri_difference_pp"],-3)
         self.assertIn("BENCHMARK_LAG",item["allowed_reasons"])
+
+    def test_parallel_committee_one_request_per_distinct_provider(self):
+        import tempfile,sqlite3,json
+        from datetime import datetime,timezone
+        from pathlib import Path
+        from unittest.mock import patch
+        from threading import Barrier
+        instant=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+            "stocks":[{"isin":"INE002A01018","tier":"ADJUSTED_JOINT","qualified":False,"as_of":"2026-11-27","score":80}],"funds":[]}
+        providers=["CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"]
+        barrier=Barrier(4);calls=[]
+        def runner(prompt,ids,providers):
+            p=providers[0];calls.append(p);barrier.wait(timeout=5)
+            return {"status":"MODEL_GROUNDED","provider":p,"response":{"findings":[{"statement":json.dumps({"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}),"evidence_ids":["S1"]}]}}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=providers):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertTrue(c.refresh(report,connect,instant,runner,parallel=True))
+            self.assertCountEqual(calls,providers)
+            self.assertEqual(c.attach(report,connect,instant)["committee"]["reviewed_providers"],4)

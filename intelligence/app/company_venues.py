@@ -68,12 +68,18 @@ def valuation_price(snapshot,row,instant):
     exact=[r for r in observations if r.get("id")==row.get("id") and r.get("exchange")==row.get("exchange") and r.get("as_of")==row.get("as_of")]
     if len(exact)!=1 or exact[0].get("security_state") in SPECIAL:return None
     p=exact[0].get("valuation_reference_price")
-    if not isinstance(p,dict) or p.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or p.get("qualified") is not False:return None
-    if (p.get("source")!="UPSTOX" or any(p.get(k)!=row.get(k) for k in ("id","exchange","isin"))
-        or p.get("price_date")!=row.get("as_of") or type(p.get("revision")) is not int or p["revision"]<1
+    if not isinstance(p,dict) or p.get("qualified") is not False:return None
+    if (any(p.get(k)!=row.get(k) for k in ("id","exchange","isin"))
+        or p.get("price_date")!=row.get("as_of")
         or not isinstance(p.get("price_inr"),(int,float)) or isinstance(p["price_inr"],bool)
         or number(p["price_inr"]) is None or p["price_inr"]<=0):return None
-    return {k:p[k] for k in ("status","price_inr","price_date","exchange","id","isin","source","revision","qualified")}
+    keys=("status","price_inr","price_date","exchange","id","isin","source","qualified")
+    if p.get("status")=="OFFICIAL_NSE_FINAL_CLOSE":
+        import re
+        if not final_close_permitted() or p.get("exchange")!="NSE" or p.get("source")!="NSE_UDIFF_FINAL" or not re.fullmatch(r"[a-f0-9]{64}",p.get("source_sha256","")):return None
+        return {k:p[k] for k in (*keys,"source_sha256")}
+    if p.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or p.get("source")!="UPSTOX" or type(p.get("revision")) is not int or p["revision"]<1:return None
+    return {k:p[k] for k in (*keys,"revision")}
 
 
 def collect(snapshot,instant):
@@ -164,3 +170,146 @@ def consolidate(candidates,observations,instant,rank):
             "review_findings":findings,"execution_verified":False,"notice":NOTICE}
         output.append({**chosen,"company_venue_context":context})
     return output
+
+
+# Exact NSE final cash-market closing-price evidence. Never alter stored OHLCV.
+def final_close_permitted():
+    from . import independent_valuation, nse_financial_filings
+    return independent_valuation.permitted() and nse_financial_filings.permitted()
+
+
+def final_close_url(day):
+    return "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_"+day.strftime("%Y%m%d")+"_F_0000.csv.zip"
+
+
+def parse_final_close(raw,day):
+    import csv,io,re,zipfile
+    from decimal import Decimal,InvalidOperation
+    if not isinstance(raw,bytes) or not 0<len(raw)<=4_000_000:raise ValueError("FINAL_CLOSE_SIZE")
+    expected=final_close_url(day).rsplit("/",1)[1][:-4]
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        files=z.infolist()
+        if len(files)!=1 or files[0].filename!=expected or not 0<files[0].file_size<=16_000_000 or files[0].flag_bits&1:raise ValueError("FINAL_CLOSE_ARCHIVE")
+        with z.open(files[0]) as stream:payload=stream.read(16_000_001)
+        if len(payload)!=files[0].file_size:raise ValueError("FINAL_CLOSE_BYTES")
+    reader=csv.DictReader(io.StringIO(payload.decode("utf-8-sig"),newline=""))
+    fields={"TradDt","BizDt","Sgmt","Src","FinInstrmTp","ISIN","TckrSymb","SctySrs","ClsPric","TtlTradgVol"}
+    header=reader.fieldnames or []
+    if len(header)!=len(set(header)) or not fields.issubset(header):raise ValueError("FINAL_CLOSE_SCHEMA")
+    out={};seen=set();conflict=set()
+    for i,row in enumerate(reader,1):
+        if i>30000 or None in row or any(v is None for v in row.values()):raise ValueError("FINAL_CLOSE_ROWS")
+        if row["TradDt"]!=day.isoformat() or row["BizDt"]!=day.isoformat() or row["Sgmt"]!="CM" or row["Src"]!="NSE":raise ValueError("FINAL_CLOSE_SCOPE")
+        if row["SctySrs"]!="EQ" or row["FinInstrmTp"]!="STK":continue
+        isin,symbol=row["ISIN"],row["TckrSymb"]
+        if not exact_isin(isin) or not re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):continue
+        try:
+            price=Decimal(row["ClsPric"]);volume=int(row["TtlTradgVol"])
+            if not price.is_finite() or not Decimal(".01")<=price<=Decimal("100000000") or volume<=0:continue
+        except (ValueError,InvalidOperation):continue
+        key=(isin,symbol)
+        if key in seen:conflict.add(key)
+        seen.add(key);out[key]=float(price)
+    for key in conflict:out.pop(key,None)
+    if not out:raise ValueError("FINAL_CLOSE_EMPTY")
+    return out
+
+
+def _close_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_final_close(
+      session_date TEXT PRIMARY KEY,attempted_at TEXT NOT NULL,next_due TEXT NOT NULL,
+      status TEXT NOT NULL,source_hash TEXT,payload TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_final_close_cooldown(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
+
+
+def fetch_final_close(day):
+    import httpx,time
+    deadline=time.monotonic()+30;raw=bytearray()
+    with httpx.Client(timeout=15,follow_redirects=False,trust_env=False) as client:
+        with client.stream("GET",final_close_url(day),headers={"User-Agent":"ATLAS-Research/1.0","Accept":"application/zip,application/octet-stream"}) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                if time.monotonic()>deadline or len(raw)+len(chunk)>4_000_000:raise ValueError("FINAL_CLOSE_DOWNLOAD_LIMIT")
+                raw.extend(chunk)
+    return bytes(raw)
+
+
+def _close_day(snapshot,instant):
+    if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return None
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    try:
+        section=next(s for s in snapshot["sections"] if s["section"]=="NSE" and s["status"]=="READY")
+        coverage=section["result"]["discovery_coverage"]
+        day=date.fromisoformat(coverage["expected_session"])
+        if coverage["calendar_status"]=="PUBLISHED_SESSION" and coverage["calendar_checked_on"]==today.isoformat() and 1<=(today-day).days<=4:return day
+    except (StopIteration,KeyError,ValueError,TypeError):pass
+    return None
+
+
+def refresh_final_close(snapshot,connect,instant,loader=fetch_final_close):
+    """Return (attempted, available), one fixed final exchange file per session."""
+    from contextlib import closing
+    import json,httpx,zipfile
+    if not final_close_permitted():return False,False
+    day=_close_day(snapshot,instant)
+    if day is None:return False,False
+    key=day.isoformat();stamp=instant.isoformat()
+    with closing(connect()) as db,db:
+        _close_table(db);db.execute("BEGIN IMMEDIATE")
+        old=db.execute("SELECT * FROM nse_final_close WHERE session_date=?",(key,)).fetchone()
+        block=db.execute("SELECT blocked_until FROM nse_final_close_cooldown WHERE singleton=1").fetchone()
+        if block and block[0]>stamp:return False,False
+        if old and old["next_due"]>stamp:return False,old["status"]=="AVAILABLE"
+        db.execute("INSERT OR REPLACE INTO nse_final_close VALUES(?,?,?,'RUNNING',NULL,NULL)",(key,stamp,(instant+timedelta(hours=1)).isoformat()))
+    items=None;digest=None;block=None
+    try:
+        raw=loader(day);items=parse_final_close(raw,day);digest=sha256(raw).hexdigest()
+    except (ValueError,TypeError,KeyError,OSError,zipfile.BadZipFile,httpx.HTTPError,UnicodeError) as error:
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            from email.utils import parsedate_to_datetime
+            import re
+            deadline=instant+timedelta(hours=6);hint=error.response.headers.get("Retry-After","")
+            try:
+                retry=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if retry.tzinfo is not None:deadline=max(deadline,retry)
+            except (ValueError,TypeError,OverflowError):pass
+            block=deadline.isoformat()
+    with closing(connect()) as db,db:
+        db.execute("UPDATE nse_final_close SET status=?,source_hash=?,payload=?,next_due=? WHERE session_date=? AND attempted_at=? AND status='RUNNING'",
+            ("AVAILABLE" if items else "UNAVAILABLE",digest,json.dumps([[i,s,p] for (i,s),p in items.items()],allow_nan=False) if items else None,
+            (instant+timedelta(hours=24 if items else 6)).isoformat(),key,stamp))
+        if block:db.execute("INSERT INTO nse_final_close_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)",(block,))
+        db.execute("DELETE FROM nse_final_close WHERE session_date<?",((day-timedelta(days=14)).isoformat(),))
+    return True,bool(items)
+
+
+def attach_final_close(snapshot,connect,instant):
+    from contextlib import closing
+    import json,re,sqlite3
+    if not final_close_permitted():return
+    day=_close_day(snapshot,instant)
+    if day is None:return
+    try:
+        with closing(connect()) as db:
+            _close_table(db)
+            saved=db.execute("SELECT * FROM nse_final_close WHERE session_date=? AND status='AVAILABLE'",(day.isoformat(),)).fetchone()
+        if not saved or not re.fullmatch(r"[a-f0-9]{64}",saved["source_hash"] or ""):return
+        t=stamp(saved["attempted_at"])
+        if t is None or not instant-timedelta(hours=48)<=t<=instant:return
+        rows=json.loads(saved["payload"])
+        if not isinstance(rows,list) or len(rows)>30000:return
+        values={}
+        for i,s,p in rows:
+            if not exact_isin(i) or not isinstance(s,str) or not re.fullmatch(r"[A-Z0-9._&-]{1,40}",s) or type(p) not in (int,float) or number(p) is None or p<=0 or (i,s) in values:return
+            values[i,s]=p
+        for section in snapshot.get("sections",[]):
+            if section.get("section")!="NSE" or section.get("status")!="READY":continue
+            for row in (section.get("result") or {}).get("venue_observations",[]):
+                if row.get("exchange")!="NSE" or row.get("as_of")!=day.isoformat() or row.get("security_state") in SPECIAL:continue
+                p=values.get((row.get("isin"),row.get("symbol")))
+                if p is None:continue
+                row["valuation_reference_price"]={"status":"OFFICIAL_NSE_FINAL_CLOSE","source":"NSE_UDIFF_FINAL",
+                    "source_sha256":saved["source_hash"],"price_inr":p,"price_date":day.isoformat(),
+                    "id":row["id"],"exchange":"NSE","isin":row["isin"],"qualified":False}
+    except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error):return

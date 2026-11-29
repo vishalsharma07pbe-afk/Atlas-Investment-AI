@@ -116,9 +116,16 @@ def refresh(instant=None,loader=_download,path=PATH):
     try: mapping,digest=crosswalk(today,path)
     except FileNotFoundError:
         try:
-            sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
-            if ssd.refresh_one(sources,instant):return 0
-            mapping,digest=ssd.mapping(sources,instant)
+            try:sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
+            except FileNotFoundError:
+                if not ssd.automatic_permitted():return 0
+                if ssd.refresh_directory(instant):return 0
+                sources,expected=ssd.automatic_sources(instant)
+                if ssd.refresh_one(sources,instant,expected=expected):return 0
+                mapping,digest=ssd.mapping(sources,instant,expected=expected)
+            else:
+                if ssd.refresh_one(sources,instant):return 0
+                mapping,digest=ssd.mapping(sources,instant)
         except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):return 0
         if not mapping:return 0
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return 0
@@ -197,7 +204,11 @@ def read(today,path=PATH):
             sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
             mapping,digest=ssd.mapping(sources,datetime.combine(today,datetime.max.time(),IST))
         except FileNotFoundError:
-            out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
+            if not ssd.automatic_permitted():
+                out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
+            sources,expected=ssd.automatic_sources(datetime.now(timezone.utc))
+            mapping,digest=ssd.mapping(sources,datetime.now(timezone.utc),expected=expected)
+            out["directory_lead_count"]=len(sources)
         except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
             out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
         out.update(crosswalk_status="AUTHORIZED_DOCUMENT_CROSSWALK_LOADED" if mapping else "AWAITING_AUTHORIZED_SCHEME_DOCUMENTS",mapped_scheme_count=len(mapping))

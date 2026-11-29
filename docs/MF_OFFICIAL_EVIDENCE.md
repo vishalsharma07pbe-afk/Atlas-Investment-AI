@@ -50,3 +50,6 @@ not silently bypassed.
   requires an authorized link list, not a manually transcribed scheme crosswalk.
   Do not claim automatic all-fund discovery or successful live TER coverage
   until the recovery audit reports actual matched evidence.
+
+### Automatic directory leads when no explicit manifest is supplied
+When both the official TER collector and existing secondary disclosure collector are authorized, use the public AMC_ID/MF_ID directory at https://github.com/captn3m0/india-mutual-funds-info/blob/main/amfi_funds.csv solely as a bounded secondary discovery index. The documented secondary disclosure fund-document ID is joined exactly, not by name, to that directory and the current AMFI NAV code and ISIN. The published AMFI SSD archive filename convention locates a candidate PDF; the parser must independently confirm its exact Direct Growth code, ISIN and SEBI scheme code before any official TER row can match. Directory and document requests share the existing 15-minute budget; no guessed IDs, provider bypass, or secondary expense figures are treated as official. Manual authorized crosswalks and document manifests retain precedence. Core categories are interleaved. The live availability of the secondary directory and official PDF layout is unverified until local acquisition succeeds.

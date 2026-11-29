@@ -635,7 +635,7 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
         attempt_allow={"RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"}
         evidence["official_fund_acquisition"]={
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
-                "crosswalk_status":ter.get("crosswalk_status") if ter.get("crosswalk_status") in crosswalk_allow else None,
+                "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
                 **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count") if _count(ter.get(k))},
                 "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
             "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,

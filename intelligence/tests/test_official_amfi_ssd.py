@@ -58,3 +58,14 @@ class SSDTests(unittest.TestCase):
                 self.assertEqual(data["items"]["146549"]["isin_growth"],"INF174V01721")
                 p.with_name("amfi-ssd-sources.json").unlink()
                 self.assertEqual(t.read(NOW.date(),p)["items"],{})
+
+    def test_directory_leads_are_exact_and_cannot_admit_a_different_document(self):
+        raw=b"AMC_ID,MF_ID,MF_NAME\n9,11826,Untrusted name\n10,14008,Another\n11,14008,Ambiguous\n"
+        self.assertEqual(s.directory_rows(raw),{"11826":9})
+        with self.assertRaises(ValueError):s.directory_rows(b"MF_ID,MF_NAME\n11826,Wrong\n")
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                self.assertTrue(s.refresh_one({URL:9},NOW,lambda u:b"%PDF-test",lambda _:s.parse_text(TEXT),expected={URL:{(123456,"INF174V01721")}}))
+                self.assertEqual(s.mapping({URL:9},NOW+timedelta(minutes=1),expected={URL:{(146549,"INF174V01721")}}),({},{}))

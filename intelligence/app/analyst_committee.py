@@ -137,7 +137,7 @@ def _failure(result,provider):
             if isinstance(code,str) and code in FAILURE_CODES:return code
     return "NO_VALID_GROUNDED_RESPONSE"
 
-def refresh(report,connect,instant,runner=ai_failover.grounded_research):
+def refresh(report,connect,instant,runner=ai_failover.grounded_research,*,parallel=False):
     providers=providers_for_analyst();evidence=pack(report)
     if not providers or not evidence:return False
     digest=key(evidence,providers,report["research_date"])
@@ -148,8 +148,7 @@ def refresh(report,connect,instant,runner=ai_failover.grounded_research):
     # reviewer per 15-minute snapshot caused the digest to drift before completion.
     # At most one call per missing provider in this claim; the shared router still
     # reserves the existing per-minute/day budgets and enforces consent per call.
-    for p in providers:
-        if p in reviews:continue
+    def review_one(p):
         try:
             role={"CHATGPT_PLAN":"Lead research reviewer: compare business growth, valuation and risks.",
                   "GEMINI":"Independent financial reviewer: challenge business and valuation assumptions.",
@@ -157,24 +156,33 @@ def refresh(report,connect,instant,runner=ai_failover.grounded_research):
                   "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
             prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
                 "Select the strongest research priority or caution; do not give buy/sell, allocations or forecasts. "
-                "Return one to eight findings, each statement a JSON string with exactly candidate, decision, reason. "
+                "Return one to four findings, each statement a JSON string with exactly candidate, decision, reason. "
                 'Example statement: {"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}. '
                 "Use only actual candidate IDs and allowed_reasons; cite exactly the candidate ID. Prefer covering distinct groups where possible. "
                 "Use a brief answer and empty uncertainties and follow_up_questions arrays; no free prose is retained. "
                 "A score is not return probability. Earnings scenarios and valuation assumptions are conditional; historical TRI lag is not predictive. Evidence: "+
                 json.dumps(evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
             if len(prompt)>12000:
-                diagnostics[p]="PROMPT_LIMIT_EXCEEDED"
-                continue
+                return p,None,"PROMPT_LIMIT_EXCEEDED"
             result=runner(prompt,list(evidence),providers=[p])
             if result.get("status")=="MODEL_GROUNDED" and result.get("provider")==p:
                 valid=validate(result.get("response"),evidence)
-                if valid:
-                    reviews[p]=valid;diagnostics[p]="REVIEW_VALIDATED"
-                else:diagnostics[p]="NO_VALID_DECISIONS"
-            else:diagnostics[p]=_failure(result,p)
+                if valid:return p,valid,"REVIEW_VALIDATED"
+                return p,None,"NO_VALID_DECISIONS"
+            return p,None,_failure(result,p)
         except Exception:
-            diagnostics[p]="REVIEW_FAILED"
+            return p,None,"REVIEW_FAILED"
+    missing=[p for p in providers if p not in reviews]
+    # Distinct providers only; atomic existing per-provider reservations still
+    # run in each router call. No same-provider fan-out or additional calls.
+    if parallel and len(missing)>1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(4,len(missing))) as pool:
+            results=list(pool.map(review_one,missing))
+    else:results=[review_one(p) for p in missing]
+    for p,valid,code in results:
+        diagnostics[p]=code
+        if valid:reviews[p]=valid
     status="COMPLETE" if set(reviews)==set(providers) else "PARTIAL" if reviews else "UNAVAILABLE"
     ai._finish(connect,digest,instant,status,{"decisions":reviews,"attempted":providers,"provider_diagnostics":diagnostics})
     return bool(reviews)

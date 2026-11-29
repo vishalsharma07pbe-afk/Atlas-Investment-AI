@@ -109,7 +109,8 @@ def calculate(review,annual,share,price,events,today):
         if not filings.annual_document_valid(annual,isin,period,annual["source_url"],today) or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
         if annual.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"):return blocked("ANNUAL_FILING_REQUIRED")
         if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
-        if not 0<=(today-ref).days<=5 or price.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
+        if not 0<=(today-ref).days<=5 or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE") or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
+        if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" and (price.get("source")!="NSE_UDIFF_FINAL" or price.get("exchange")!="NSE" or not digest(price.get("source_sha256"))):return blocked("CURRENT_RAW_PRICE_REQUIRED")
         hashes=[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]]
         if not all(digest(h) for h in hashes) or len(set(hashes))!=3:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
         shares=share_basis(review,share,price,events)
@@ -164,7 +165,6 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
     for row in stocks:
         isin=row["isin"]
         review=saved.get(isin)
-        if not review:row["automated_valuation"]=blocked("REVIEWED_SOURCE_BASIS_REQUIRED");continue
         price=company_venues.valuation_price(snapshot,row,instant)
         candidates=[r for _,r in evidence if r.get("isin")==isin and r.get("as_of")==row["as_of"]]
         def unique(key):
@@ -173,6 +173,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         annual=unique("independent_annual_financial_evidence");share=unique("independent_pledge_evidence")
         if not filings.index_permitted() or not annual:row["automated_valuation"]=blocked("ANNUAL_FILING_REQUIRED");continue
         if not pledge.permitted() or not share:row["automated_valuation"]=blocked("EXACT_SHARE_FILING_REQUIRED");continue
+        if not price:row["automated_valuation"]=blocked("CURRENT_RAW_PRICE_REQUIRED");continue
+        if not review:row["automated_valuation"]=blocked("REVIEWED_SOURCE_BASIS_REQUIRED");continue
         try:
             for source,age in ((annual,30),(share,7)):
                 stamp=datetime.fromisoformat(source["retrieved_at"])

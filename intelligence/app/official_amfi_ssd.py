@@ -9,11 +9,13 @@ from datetime import datetime,timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
-import io,json,os,re,sqlite3,stat,subprocess,sys,time
+import csv,io,json,os,re,sqlite3,stat,subprocess,sys,time
 import httpx
 from . import nav_catalog, fund_local_evidence as local
 
 MAX_BYTES=2_000_000
+DIRECTORY_URL="https://raw.githubusercontent.com/captn3m0/india-mutual-funds-info/main/amfi_funds.csv"
+CORE_CATEGORIES=("Large Cap Fund","Mid Cap Fund","Small Cap Fund")
 VERSION="AMFI-SSD-SOURCES-1"
 DIRECT=r"Direct\s*(?:Plan\s*)?[-–:]\s*Growth(?:\s*Option)?\s*[-–:]\s*"
 def valid_url(url):
@@ -107,7 +109,122 @@ def _table(db):
 def permitted():
     return os.getenv("ATLAS_MF_AMFI_TER_AUTO_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
-def mapping(sources,instant):
+def automatic_permitted():
+    from . import fund_disclosures
+    return permitted() and fund_disclosures.permitted()
+
+
+def directory_rows(raw):
+    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES:raise ValueError("SSD_DIRECTORY_SIZE")
+    reader=csv.DictReader(io.StringIO(raw.decode("utf-8-sig"),newline=""))
+    if reader.fieldnames!=["AMC_ID","MF_ID","MF_NAME"]:raise ValueError("SSD_DIRECTORY_SCHEMA")
+    found={};conflict=set()
+    for index,row in enumerate(reader,1):
+        if index>30000 or None in row or any(v is None for v in row.values()):raise ValueError("SSD_DIRECTORY_ROWS")
+        a,f=row["AMC_ID"],row["MF_ID"]
+        if not re.fullmatch(r"[1-9][0-9]{0,3}",a) or not re.fullmatch(r"[1-9][0-9]{0,9}",f):raise ValueError("SSD_DIRECTORY_ID")
+        if f in found and found[f]!=int(a):conflict.add(f)
+        found[f]=int(a)
+    if not found:raise ValueError("SSD_DIRECTORY_EMPTY")
+    return {f:a for f,a in found.items() if f not in conflict}
+
+
+def _directory_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ssd_directory(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),attempted_at REAL NOT NULL,
+        status TEXT NOT NULL,source_hash TEXT,payload TEXT)""")
+
+
+def fetch_directory():
+    raw=bytearray();deadline=time.monotonic()+25
+    with httpx.Client(timeout=12,follow_redirects=False,trust_env=False) as client:
+        with client.stream("GET",DIRECTORY_URL,headers={"Accept":"text/csv,text/plain","User-Agent":"ATLAS-Research/1.0"}) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                if time.monotonic()>deadline or len(raw)+len(chunk)>MAX_BYTES:raise ValueError("SSD_DIRECTORY_LIMIT")
+                raw.extend(chunk)
+    return bytes(raw)
+
+
+def refresh_directory(instant,loader=fetch_directory):
+    if not automatic_permitted():return False
+    ts=instant.timestamp()
+    with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+        _table(db);_directory_table(db);db.execute("BEGIN IMMEDIATE")
+        previous=db.execute("SELECT * FROM official_amfi_ssd_directory WHERE singleton=1").fetchone()
+        if previous and previous["attempted_at"]>ts-(7*86400 if previous["status"]=="AVAILABLE" else 86400):return False
+        # Share the existing official-document/TER interval even though this is
+        # a secondary public lead. Do not amplify provider traffic.
+        block=db.execute("SELECT until FROM official_amfi_ter_cooldown WHERE singleton=1").fetchone()
+        if block and block[0]>ts:return False
+        db.execute("INSERT OR REPLACE INTO official_amfi_ssd_directory VALUES(1,?,'RUNNING',NULL,NULL)",(ts,))
+        db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
+    found=None;digest=None;block=0
+    try:
+        raw=loader();found=directory_rows(raw);digest=sha256(raw).hexdigest()
+    except (OSError,httpx.HTTPError,ValueError,TypeError,UnicodeError,csv.Error) as error:
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            from email.utils import parsedate_to_datetime
+            block=ts+21600
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                retry=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if retry.tzinfo is not None:block=max(block,retry.timestamp())
+            except (TypeError,ValueError,OverflowError):pass
+    with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+        db.execute("UPDATE official_amfi_ssd_directory SET status=?,source_hash=?,payload=? WHERE singleton=1 AND attempted_at=? AND status='RUNNING'",
+            ("AVAILABLE" if found else "UNAVAILABLE",digest,json.dumps(found) if found else None,ts))
+        if block:db.execute("UPDATE official_amfi_ter_cooldown SET until=MAX(until,?) WHERE singleton=1",(block,))
+    return True
+
+
+def automatic_sources(instant):
+    """Only exact secondary document IDs joined to a current official NAV
+    code/ISIN. Directory IDs locate documents; official PDF + TER decides identity.
+    No names, inferred AMC codes, fabricated documents, or arbitrary requests.
+    """
+    if not automatic_permitted():return {},{}
+    from . import fund_disclosures
+    from zoneinfo import ZoneInfo
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    ts=instant.timestamp()
+    grouped={k:{} for k in CORE_CATEGORIES}
+    try:
+        with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+            _directory_table(db)
+            d=db.execute("SELECT * FROM official_amfi_ssd_directory WHERE singleton=1 AND status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",(ts-14*86400,ts)).fetchone()
+            if not d or not re.fullmatch(r"[a-f0-9]{64}",d["source_hash"] or ""):return {},{}
+            directory=json.loads(d["payload"])
+            if not isinstance(directory,dict) or len(directory)>30000:return {},{}
+            for row in db.execute("""SELECT f.scheme_code,f.payload,f.collected_at,n.isin_growth,n.nav_date,n.source
+              FROM fund_disclosure_snapshot f JOIN nav_schemes n ON n.scheme_code=CAST(f.scheme_code AS INTEGER)"""):
+                try:
+                    p=json.loads(row["payload"]);fund=p.get("fund_id");a=directory.get(fund)
+                    if (p.get("source")!=fund_disclosures.SOURCE or p.get("scheme_code")!=row["scheme_code"]
+                        or p.get("plan")!="DIRECT" or p.get("category") not in grouped
+                        or not isinstance(fund,str) or not re.fullmatch(r"[1-9][0-9]{0,9}",fund)
+                        or type(a) is not int or not 1<=a<=10000 or p.get("isin")!=row["isin_growth"]
+                        or not re.fullmatch(r"INF[A-Z0-9]{9}",row["isin_growth"] or "")
+                        or not isinstance(row["source"],str) or not row["source"].startswith("AMFI")
+                        or fund_disclosures._day(row["collected_at"],today,2) is None
+                        or fund_disclosures._day(row["nav_date"],today,7) is None):continue
+                    url="https://portal.amfiindia.com/spages/SSD_"+fund+".pdf"
+                    grouped[p["category"]].setdefault((url,a),set()).add((int(row["scheme_code"]),row["isin_growth"]))
+                except (ValueError,TypeError,KeyError,AttributeError):continue
+        # Interleave categories; do not exhaust one category before starting another.
+        queues=[sorted(g.items())[:60] for g in grouped.values()]
+        sources={};expected={};ambiguous=set()
+        for i in range(max(map(len,queues),default=0)):
+            for q in queues:
+                if i>=len(q):continue
+                (url,a),identities=q[i]
+                if url in sources and (sources[url]!=a or expected[url]!=identities):ambiguous.add(url);continue
+                sources[url]=a;expected[url]=identities
+        return ({u:a for u,a in sources.items() if u not in ambiguous},{u:v for u,v in expected.items() if u not in ambiguous})
+    except (ValueError,TypeError,KeyError,AttributeError,sqlite3.Error,OSError):return {},{}
+
+
+def mapping(sources,instant,*,expected=None):
     if not permitted():return {},{}
     ts=instant.timestamp()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
@@ -120,6 +237,7 @@ def mapping(sources,instant):
             p=json.loads(row["payload"]);key=(row["amc_id"],p["nsdl_scheme_code"])
             if not re.fullmatch(r"[A-Z0-9]+(?:/[A-Z0-9]+){5,9}",key[1]) or type(p["scheme_code"]) is not int or not 100000<=p["scheme_code"]<=999999999 or not re.fullmatch(r"INF[A-Z0-9]{9}",p["isin_growth"]) or p["plan"]!="DIRECT" or p["option"]!="GROWTH":continue
             identity={k:p[k] for k in ("scheme_code","isin_growth","plan","option")}
+            if expected is not None and (p["scheme_code"],p["isin_growth"]) not in expected.get(row["url"],set()):continue
             candidates.append((key,identity,row["url"]))
         except (KeyError,ValueError,TypeError,AttributeError):continue
     # Duplicate document identities are ambiguous, not a name-based tie-break.
@@ -130,7 +248,7 @@ def mapping(sources,instant):
     digest={a:sha256(json.dumps(sorted((k[1],p,u) for k,p,u in valid if k[0]==a),sort_keys=True,separators=(",",":")).encode()).hexdigest() for a in {k[0] for k in result}}
     return result,digest
 
-def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf):
+def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None):
     if not permitted():return False
     ts=instant.timestamp()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
@@ -149,7 +267,8 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf):
         if usable and last_doc>last_ter and due_ter:return False
         due=[u for u,a in sources.items() if u not in rows or rows[u]["amc_id"]!=a or rows[u]["attempted_at"]<=ts-(7*86400 if rows[u]["status"]=="AVAILABLE" else 86400)]
         if not due:return False
-        url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,u));amc=sources[url]
+        rank={u:i for i,u in enumerate(sources)}
+        url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,rank[u] if expected is not None else u));amc=sources[url]
         db.execute("INSERT OR REPLACE INTO official_amfi_ssd VALUES(?,?,?,'RUNNING',NULL,NULL)",(url,amc,ts))
         db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
     result=None;digest=None;cooldown=0
@@ -170,8 +289,11 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf):
         # A valid PDF with an unsupported layout is not a publisher outage.
         # Retry that document tomorrow, leaving other authorized documents
         # eligible at the normal shared 15-minute interval.
-        try:result=extractor(raw);digest=sha256(raw).hexdigest()
-        except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError):pass
+        try:
+            result=extractor(raw)
+            if expected is not None and (result["scheme_code"],result["isin_growth"]) not in expected.get(url,set()):raise ValueError("SSD_OFFICIAL_IDENTITY_MISMATCH")
+            digest=sha256(raw).hexdigest()
+        except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError):result=None
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         db.execute("UPDATE official_amfi_ssd SET status=?,source_hash=?,payload=? WHERE url=? AND attempted_at=? AND status='RUNNING'",
           ("AVAILABLE" if result else "UNAVAILABLE",digest,json.dumps(result) if result else None,url,ts))

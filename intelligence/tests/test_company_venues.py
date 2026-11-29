@@ -77,3 +77,20 @@ class CompanyVenueTests(unittest.TestCase):
         selection=stock_selection.summarize(observations,{"NSE","BSE"},{ISIN:rows},NOW)
         self.assertEqual(selection["watch_refs"],[{"exchange":"NSE","id":1,"isin":ISIN}])
         self.assertIn("REPORTED_SUSPENDED_REPORTED_AT_BSE",matches[0]["selection_company_context"]["review_findings"])
+
+
+class OfficialCloseTests(__import__("unittest").TestCase):
+    def test_final_close_exact_date_and_series(self):
+        import io,zipfile
+        from datetime import date
+        from app import company_venues as cv
+        day=date(2026,11,27)
+        def archive(row):
+            raw=io.BytesIO()
+            with zipfile.ZipFile(raw,"w") as z:
+                z.writestr(cv.final_close_url(day).rsplit("/",1)[1][:-4],"TradDt,BizDt,Sgmt,Src,FinInstrmTp,ISIN,TckrSymb,SctySrs,ClsPric,TtlTradgVol\n"+row)
+            return raw.getvalue()
+        line="2026-11-27,2026-11-27,CM,NSE,STK,INE002A01018,RELIANCE,EQ,120.15,500\n"
+        self.assertEqual(cv.parse_final_close(archive(line),day),{("INE002A01018","RELIANCE"):120.15})
+        for bad in (line.replace("2026-11-27","2026-11-26"),line.replace(",EQ,",",BE,"),line+line,line.replace(",120.15,",",NaN,")):
+            with self.assertRaises(ValueError):cv.parse_final_close(archive(bad),day)
