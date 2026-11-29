@@ -85,6 +85,36 @@ class FinancialFilingTests(unittest.TestCase):
                     f.attach(snapshot,connect,instant,path=manifest)
                     self.assertNotIn("independent_financial_evidence",item)
 
+    def test_broad_public_acquisition_without_shortlist_and_publisher_cooldown(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3,httpx
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        ids=[ISIN,"INE009A01021"]
+        items=[{"isin":isin,"exchange":"NSE","id":i+1,"symbol":"TEST"+str(i),"as_of":"2026-11-26"} for i,isin in enumerate(ids)]
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),"expected_session":"2026-11-26"},
+            "venue_observations":items,"company_research_universe":items,"eligible_count":2,"horizons":{}}}]}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"research.db");db.row_factory=sqlite3.Row;return db
+            manifest=Path(d)/"missing.json";calls=[]
+            def denied(symbol,isin,today):
+                calls.append((symbol,isin))
+                httpx.Response(429,request=httpx.Request("GET",f.INDEX),headers={"Retry-After":"86400"}).raise_for_status()
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertFalse(f.refresh(snapshot,connect,instant,path=manifest,index_loader=denied))
+                self.assertEqual(calls,[("TEST0",ISIN)])
+                self.assertFalse(f.refresh(snapshot,connect,instant+timedelta(hours=7),path=manifest,index_loader=lambda *a:self.fail("publisher cooldown")))
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT blocked_until FROM nse_financial_filing_cooldown").fetchone()[0],(instant+timedelta(days=1)).isoformat())
+                snapshot["scope"]="PRIVATE"
+                self.assertEqual(f._targets(snapshot,instant,{})[0],{})
+                snapshot["scope"]="PUBLIC_MARKET_RESEARCH_ONLY"
+                snapshot["sections"][0]["status"]="STALE"
+                self.assertEqual(f._targets(snapshot,instant,{})[0],{})
+
     def test_profit_reconciliation_keeps_total_and_parent_bases_distinct(self):
         e=f.parse(html(),ISIN,PERIOD,TODAY)
         company={"isin":ISIN,"quarterly_financials":{"latest_period":PERIOD.isoformat(),

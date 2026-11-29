@@ -19,7 +19,7 @@ import stat
 import httpx
 from .nse_pledge_filings import Tables, fetch
 from .replay_evidence import exact_isin
-from .automatic_company_evidence import identify_priority
+from .automatic_company_evidence import identify_priority, identify_sample
 from .company_venues import collect
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -218,26 +218,53 @@ def discover(symbol,isin,today,document_loader=load):
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filings(
       isin TEXT PRIMARY KEY,period TEXT NOT NULL,source_url TEXT NOT NULL,attempted_at TEXT NOT NULL,next_due TEXT NOT NULL,status TEXT NOT NULL,payload TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filing_rotation(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filing_cooldown(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
+
+
+def _targets(snapshot,instant,links):
+    """Public exact-ISIN acquisition; broad sample is not a recommendation."""
+    observations=collect(snapshot,instant)
+    targets={};priority=set()
+    def symbol_for(isin,as_of):
+        rows=[r for r in observations.get(isin,[]) if r.get("exchange")=="NSE"]
+        if len(rows)!=1:return None
+        row=rows[0];symbol=row.get("symbol")
+        if row.get("as_of")!=as_of or not isinstance(symbol,str) or not re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):return None
+        return symbol
+    automatic=index_permitted() and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY"
+    for item,isin in identify_priority(snapshot):
+        observed=observations.get(isin,[])
+        if not any(r.get("as_of")==item.get("as_of") and r.get("id")==item.get("id") and r["exchange"]==item["exchange"] for r in observed):continue
+        if isin in links:targets[isin]=None
+        elif automatic:
+            symbol=symbol_for(isin,item.get("as_of"))
+            if symbol:targets[isin]=symbol
+        if isin in targets:priority.add(isin)
+    if automatic:
+        sample={isin for venue,isin in identify_sample(snapshot,instant) if venue=="NSE"}
+        for isin in sorted(sample):
+            if isin in targets:continue
+            rows=[r for r in observations.get(isin,[]) if r.get("exchange")=="NSE"]
+            if len(rows)!=1 or rows[0].get("as_of") is None:continue
+            symbol=symbol_for(isin,rows[0]["as_of"])
+            if symbol:targets[isin]=None if isin in links else symbol
+    return targets,priority
+
 
 def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
     links=read_manifest(today,path)
-    observations=collect(snapshot,instant)
-    targets={}
-    for item,isin in identify_priority(snapshot):
-        observed=observations.get(isin,[])
-        if not any(r.get("as_of")==item.get("as_of") and r.get("id")==item.get("id") and r["exchange"]==item["exchange"] for r in observed):continue
-        if isin in links:targets[isin]=None;continue
-        if not index_permitted() or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":continue
-        symbols={r.get("symbol") for r in observed if r.get("exchange")=="NSE" and r.get("as_of")==item.get("as_of")}
-        if len(symbols)==1:
-            symbol=next(iter(symbols))
-            if isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):targets[isin]=symbol
+    targets,priority=_targets(snapshot,instant,links)
     stamp=instant.isoformat()
     with closing(connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
         old={r["isin"]:r for r in db.execute("SELECT * FROM nse_financial_filings")}
+        blocked=db.execute("SELECT blocked_until FROM nse_financial_filing_cooldown WHERE singleton=1").fetchone()
+        if blocked and blocked[0]>stamp:return False
         if any(r["status"] in ("RUNNING","UNAVAILABLE") and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in old.values()):return False
         def changed(i):
             if i not in old:return True
@@ -248,13 +275,24 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             except (ValueError,TypeError):return True
         due=sorted((i for i in targets if i not in old or old[i]["next_due"]<=stamp or changed(i)),
                    key=lambda i:(old[i]["attempted_at"] if i in old else "",i))
-        if not due:return bool(targets)
-        isin=due[0];manual=isin in links
+        if not due:
+            # A target list alone is not evidence of a successful acquisition.
+            return any(i in old and old[i]["status"]=="AVAILABLE"
+                and old[i]["attempted_at"]>=(instant-timedelta(hours=24)).isoformat()
+                and not changed(i) for i in targets)
+        rotation=db.execute("SELECT priority_streak FROM nse_financial_filing_rotation WHERE singleton=1").fetchone()
+        streak=rotation[0] if rotation else 0
+        preferred=[i for i in due if i in priority]
+        broad=[i for i in due if i not in priority]
+        pool=preferred if preferred and (not broad or streak<2) else broad
+        isin=pool[0];manual=isin in links
+        db.execute("INSERT OR REPLACE INTO nse_financial_filing_rotation VALUES(1,?)",
+            (min(2,streak+1) if isin in priority else 0,))
         period,url=links[isin] if manual else (None,INDEX)
         db.execute("""INSERT INTO nse_financial_filings VALUES(?,?,?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET period=excluded.period,source_url=excluded.source_url,attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,period.isoformat() if period else "",url,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None
+    result=None;publisher_block=None
     try:
         result=loader(isin,period,url,today) if manual else index_loader(targets[isin],isin,today)
         if not isinstance(result,dict) or result.get("isin")!=isin:raise ValueError("RESULT_IDENTITY")
@@ -265,12 +303,25 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             if not fresh_period(p,today) or not valid_url(link) or result.get("scope")!="CONSOLIDATED" or not re.fullmatch(r"[a-f0-9]{64}",result.get("source_sha256","")) or result.get("acquisition_method")!=INDEX_METHOD or result.get("index_source")!=INDEX or not re.fullmatch(r"[a-f0-9]{64}",result.get("index_sha256","")):
                 raise ValueError("RESULT_INDEX")
             period,url=p,link
-    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,httpx.HTTPError,OSError):result=None
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,httpx.HTTPError,OSError) as error:
+        result=None
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            from email.utils import parsedate_to_datetime
+            deadline=instant+timedelta(hours=6)
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                requested=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if requested.tzinfo is not None:deadline=max(deadline,requested)
+            except (ValueError,TypeError,OverflowError):pass
+            publisher_block=deadline.isoformat()
     with closing(connect()) as db,db:
         _table(db)
         db.execute("UPDATE nse_financial_filings SET status=?,payload=?,next_due=?,period=?,source_url=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
             (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),period.isoformat() if period else "",url,isin,stamp))
+        if publisher_block:
+            db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)
+                ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
     return result is not None
 
 def compare(report,company):
