@@ -104,6 +104,7 @@ class OfficialTRITest(unittest.TestCase):
                 self.assertEqual(after["archived_chunk_count"],5)
                 self.assertEqual(after["available_chunk_count"],4)
                 self.assertEqual(after["failed_chunk_count"],1)
+                self.assertEqual(after["failure_counts"],{"ACCESS_DENIED":1})
                 self.assertEqual(after["indices"],{})
                 self.assertTrue(after["publisher_blocked_until"])
                 self.assertFalse(t.refresh_website(later+timedelta(minutes=15),connect=connect,loader=lambda *a:self.fail("cooldown")))

@@ -370,3 +370,16 @@ class AutomaticValidationTests(unittest.TestCase):
                 self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(minutes=30)))
                 self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(hours=2)))
             self.assertEqual(len(calls),2)
+
+    def test_fixed_recent_window_never_deletes_interior_observations(self):
+        from datetime import date
+        from app.automatic_strategy_validation import recent_calendar_window
+        start=date(2024,1,1);today=start+timedelta(days=400)
+        rows=[{"trade_date":(start+timedelta(days=i)).isoformat(),"adjustment_status":"ADJUSTED","quality_status":"PROVIDER_VALIDATED","source_code":"UPSTOX","revision":1,"open":100,"high":101,"low":99,"close":100,"volume":1000} for i in range(400)]
+        calendar={"exchange":"BSE","through":(today-timedelta(days=1)).isoformat(),"days":[{"trade_date":r["trade_date"],"state":"UNKNOWN" if i<84 else "REGULAR"} for i,r in enumerate(rows)]}
+        result=recent_calendar_window({"candles":rows},calendar,"BSE",today)
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result[0]["candles"]),316)
+        self.assertEqual(result[0]["candles"],rows[-316:])
+        calendar["days"][-30]["state"]="CLOSED"
+        self.assertIsNone(recent_calendar_window({"candles":rows},calendar,"BSE",today))

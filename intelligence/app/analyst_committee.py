@@ -12,7 +12,7 @@ from . import automatic_ai_review as ai, ai_failover
 from .investment_analyst import obj, rows, num
 
 VERSION="ANALYST-COMMITTEE-1"
-EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V4"
+EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V5_CANONICAL_IDENTITIES"
 NOTICE="Model judgments are conditional research priorities, not independently verified facts, return probabilities or order instructions. Disagreement is caution, not a vote to trade."
 TIERS={"ADJUSTED_JOINT","REPORTED_JOINT","BUSINESS_SCREEN","TECHNICAL_LEAD","MULTI_STRATEGY_RESEARCH","DRIVER_SUPPORTED","HISTORICAL_ONLY","DRIVER_REVIEW"}
 REASONS={
@@ -86,13 +86,17 @@ def pack(report):
         out[key]={"identity":identity,"group":group,"tier":tier,"date":row.get("as_of",row.get("nav_date")),
             "score":score if num(score,0,100) else None,"risk":risk,"earnings_scenario":scenario,"facts":facts,"strategy_families":[v for v in rows(row.get("strategy_families")) if v in ("QUALITY","VALUE","GROWTH","MOMENTUM","DEFENSIVE","SECTOR","REVERSAL")],
             "allowed_reasons":allowed}
-    for i,r in enumerate(rows(report.get("stocks"))[:6]):
-        if isinstance(r,dict) and re.fullmatch(r"INE[A-Z0-9]{9}",str(r.get("isin",""))):add("S"+str(i+1),r,"EQUITY",r["isin"])
+    # Selection stays rank-bounded; stable aliases prevent display-order
+    # changes from invalidating a review of the same exact selected evidence.
+    stocks=[r for r in rows(report.get("stocks"))[:6] if isinstance(r,dict) and re.fullmatch(r"INE[A-Z0-9]{9}",str(r.get("isin","")))]
+    for i,r in enumerate(sorted(stocks,key=lambda r:r["isin"])):
+        if sum(x["isin"]==r["isin"] for x in stocks)==1:add("S"+str(i+1),r,"EQUITY",r["isin"])
     for group in rows(report.get("funds"))[:3]:
         category=group.get("category")
         if category not in ("LARGE_CAP","MID_CAP","SMALL_CAP"):continue
-        for i,r in enumerate(rows(group.get("items"))[:3]):
-            if isinstance(r,dict) and re.fullmatch(r"[1-9][0-9]{5,8}",str(r.get("identifier",""))):add(category+str(i+1),r,category,r["identifier"])
+        funds=[r for r in rows(group.get("items"))[:3] if isinstance(r,dict) and re.fullmatch(r"[1-9][0-9]{5,8}",str(r.get("identifier","")))]
+        for i,r in enumerate(sorted(funds,key=lambda r:str(r["identifier"]))):
+            if sum(str(x["identifier"])==str(r["identifier"]) for x in funds)==1:add(category+str(i+1),r,category,r["identifier"])
     return out
 
 def key(evidence,providers,today):
@@ -218,7 +222,8 @@ def attach(report,connect,instant):
         state="DISAGREEMENT" if len(decisions)>1 else next(iter(decisions))
         row["ai_review"]={"adversarial_status":"DEFERRED_BY_LOCAL_RISK_REVIEWER" if adversarial and adversarial["decision"]=="DEFER_REVIEW" else "LOCAL_RISK_REVIEW_RECEIVED" if adversarial else "LOCAL_RISK_REVIEW_PENDING","state":state,"agreement":"DISAGREEMENT" if len(decisions)>1 else "MULTI_PROVIDER_AGREEMENT" if len(votes)>=2 else "SINGLE_PROVIDER_ONLY","providers":[p for p,_ in votes],"reasons":[REASONS[c] for c in sorted({v["reason"] for _,v in votes})]}
         if state in ("DISAGREEMENT","DEFER_REVIEW"):row["action"]="WATCH_FOR_CONFIRMATION" if row.get("action")!="REVIEW_BEFORE_NEW_SIP" else row["action"]
-    for i,r in enumerate(report["stocks"]):annotate(r,"S"+str(i+1))
+    aliases={(v["group"],str(v["identity"])):k for k,v in evidence.items()}
+    for r in report["stocks"]:annotate(r,aliases.get(("EQUITY",str(r.get("isin")))))
     for g in report["funds"]:
-        for i,r in enumerate(g["items"]):annotate(r,g["category"]+str(i+1))
+        for r in g["items"]:annotate(r,aliases.get((g["category"],str(r.get("identifier")))))
     return report

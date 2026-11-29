@@ -641,6 +641,7 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
                 "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
             "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
                 **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},
+                "failure_counts":{k:v for k,v in _obj(tri.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID") and _count(v)},
                 "publisher_cooldown_active":tri.get("publisher_cooldown_active") if type(tri.get("publisher_cooldown_active")) is bool else None}}
 
     global_state=_obj(jobs.get("global_source_recovery"));global_rows=global_state.get("providers")

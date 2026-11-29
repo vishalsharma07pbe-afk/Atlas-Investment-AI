@@ -154,3 +154,11 @@ class CommitteeTest(unittest.TestCase):
             self.assertTrue(c.refresh(report,connect,instant,runner,parallel=True))
             self.assertCountEqual(calls,providers)
             self.assertEqual(c.attach(report,connect,instant)["committee"]["reviewed_providers"],4)
+
+    def test_same_exact_selected_identities_are_order_independent(self):
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28","stocks":[{"isin":"INE002A01018","tier":"ADJUSTED_JOINT","qualified":False,"score":80},{"isin":"INE009A01021","tier":"ADJUSTED_JOINT","qualified":False,"score":70}],"funds":[]}
+        first=c.pack(report)
+        report["stocks"].reverse()
+        self.assertEqual(first,c.pack(report))
+        report["stocks"][0]["score"]=71
+        self.assertNotEqual(first,c.pack(report))

@@ -14,6 +14,23 @@ from .replay_evidence import (VERSION as EVIDENCE_VERSION, exact_isin, fingerpri
 CACHE_VERSION = VERSION + ':' + EVIDENCE_VERSION + ':market-price-index-v1:signal-regime-v1:chronological-folds-v1:execution-proxy-v1:full-provenance-v1:session-continuity-v1:listing-evidence-v1:scoped-action-v1:provider-action-and-rotation-v1:multi-strategy-v4-shared-capital'
 
 IST=ZoneInfo("Asia/Kolkata")
+DESCRIPTIVE_WINDOW=316
+
+def recent_calendar_window(payload,calendar,exchange,today):
+    """Predeclared latest 316 observations, not a search for a winning window.
+    The full audit stays blocked; this separate descriptive lane never supplies
+    matched candidate qualification, bracket or strict FIP replay.
+    """
+    rows=payload.get("candles")
+    if not isinstance(rows,list) or len(rows)<=DESCRIPTIVE_WINDOW:return None
+    recent=[r for r in rows if isinstance(r,dict) and isinstance(r.get("trade_date"),str) and r["trade_date"]<today.isoformat()]
+    if len(recent)<=DESCRIPTIVE_WINDOW:return None
+    subset={**payload,"candles":recent[-DESCRIPTIVE_WINDOW:]}
+    manifest=full_manifest(subset["candles"],today)
+    if manifest is None:return None
+    continuity=session_audit(manifest,calendar,exchange,today,official_special=True)
+    if continuity["status"] not in ("STORED_SESSIONS_MATCHED",DAILY_SPECIAL_MATCH):return None
+    return subset,manifest,continuity
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS strategy_validation(
         exchange TEXT NOT NULL, instrument_id INTEGER NOT NULL, symbol TEXT NOT NULL,
@@ -181,7 +198,8 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                     return False
                 # Calendar recovery can resolve an existing candidate without
                 # a new trading day. Re-audit locally at most every two hours.
-                if previous["status"] in ("HISTORICAL_SESSION_MISMATCH","HISTORICAL_CALENDAR_INCOMPLETE","HISTORICAL_CALENDAR_UNAVAILABLE") and previous["attempted_at"]<=(instant-timedelta(hours=2)).isoformat():
+                if (previous["status"] in ("HISTORICAL_SESSION_MISMATCH","HISTORICAL_CALENDAR_INCOMPLETE","HISTORICAL_CALENDAR_UNAVAILABLE")
+                    or payload.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE") and previous["attempted_at"]<=(instant-timedelta(hours=2)).isoformat():
                     return True
                 # A general rotation may have run before adjusted history
                 # became eligible. Promote it once when the exact current
@@ -266,16 +284,32 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                         except Exception:
                             calendar=None
                         continuity=session_audit(manifest,calendar,exchange,today,official_special=True)
+                        full_continuity=continuity
                         regular_only=continuity["status"]=="STORED_SESSIONS_MATCHED"
+                        bounded=False
                         if not regular_only and continuity["status"]!=DAILY_SPECIAL_MATCH:
-                            result={"status":continuity["status"],"horizons":{},"calendar_continuity":continuity}
+                            # Only calendar-blocked full inputs may enter the separately
+                            # declared shorter experiment. Full action/listing checks
+                            # above still apply; never remove interior observations.
+                            recent=recent_calendar_window(payload,calendar,exchange,today)
+                            if recent is not None and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"] in ("RECORDED_LISTING_DATES_CONSISTENT","OFFICIAL_NSE_LISTING_DATE_CONSISTENT"):
+                                payload,_,continuity=recent
+                                positions={}
+                                result=replay(payload,today,positions=positions)
+                                bounded=result["status"]=="HISTORICAL_REPLAY_ONLY"
+                        if not regular_only and not bounded and continuity["status"]!=DAILY_SPECIAL_MATCH:
+                            result={"status":full_continuity["status"],"horizons":{},"calendar_continuity":full_continuity}
                         else:
                             try:
                                 benchmark=loader("/api/v1/market-data/strategy-benchmark")
                             except Exception:
                                 benchmark=None
                             attach_market_benchmark(result,payload,benchmark,today,positions=positions)
-                            if not regular_only:
+                            if bounded:
+                                result["calendar_basis"]="FIXED_RECENT_316_DESCRIPTIVE"
+                                result["full_calendar_continuity"]=full_continuity
+                                result["notice"]="Fixed latest 316-session descriptive experiment; full-history calendar remains blocked. No strict matched replay or investment qualification."
+                            elif not regular_only:
                                 result["calendar_basis"]="DAILY_OFFICIAL_SPECIAL_SESSIONS"
                                 result["notice"]="Descriptive daily replay includes separately verified live special sessions; duration, volume and execution proxies may differ. Not eligible for strict regular-session matched replay."
                             if regular_only and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
@@ -295,13 +329,19 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                                 from . import multi_strategy_replay
                                 result["multi_strategy_replay"]=multi_strategy_replay.replay(payload,benchmark,today)
                                 if result["multi_strategy_replay"].get("status")=="DESCRIPTIVE_REPLAY_ONLY":
-                                    if not regular_only:
+                                    if bounded:
+                                        result["multi_strategy_replay"]["calendar_basis"]="FIXED_RECENT_316_DESCRIPTIVE"
+                                        result["multi_strategy_replay"]["notice"]+=" Full-history calendar remains blocked; fixed recent-window experiment only."
+                                    elif not regular_only:
                                         result["multi_strategy_replay"]["calendar_basis"]="DAILY_OFFICIAL_SPECIAL_SESSIONS"
                                         result["multi_strategy_replay"]["notice"]+=" Includes verified live special days; execution and volume are not comparable to normal sessions."
                                     from . import portfolio_channel_replay, strategy_validation
                                     result["_portfolio_channel_history"]=portfolio_channel_replay.pack(strategy_validation._history(payload,today))
                             for horizon in result["horizons"].values():
-                                horizon["history_provenance"]={**audit,"calendar_continuity":continuity}
+                                horizon["history_provenance"]={**audit,"calendar_continuity":full_continuity if bounded else continuity}
+                                if bounded:
+                                    horizon["descriptive_window_continuity"]=continuity
+                                    horizon["calendar_basis"]="FIXED_RECENT_316_DESCRIPTIVE"
             result["isin"]=identity["isin"]
             result["replay_evidence_hash"]=fingerprint(payload["candles"],today)
         except Exception:
@@ -365,6 +405,7 @@ def read(connect,instant=None,*,snapshot=None):
                             and item.get("replay_evidence_hash") is not None
                             and item["replay_evidence_hash"]==payload.get("replay_evidence_hash")
                             and item.get("adjustment_status")=="ADJUSTED"
+                            and payload.get("calendar_basis")!="FIXED_RECENT_316_DESCRIPTIVE"
                             and payload.get("as_of")==item.get("as_of") and replay_result.get("status")=="REPLAY_OBSERVED"
                             and replay_result.get("history_provenance",{}).get("status") in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE")
                             and replay_result.get("history_provenance",{}).get("corporate_action_status")=="NO_RECORDED_CROSSING_ACTION"
@@ -410,10 +451,12 @@ def read(connect,instant=None,*,snapshot=None):
             counts[status]=counts.get(status,0)+1
             if payload.get("listing_evidence") and len(listing_withheld)<10:
                 listing_withheld.append({"exchange":row["exchange"],"symbol":row["symbol"],**payload["listing_evidence"]})
-            if payload.get("calendar_continuity") and len(calendar_withheld)<10:
-                calendar_withheld.append({"exchange":row["exchange"],"symbol":row["symbol"],**payload["calendar_continuity"]})
+            withheld_calendar=payload.get("full_calendar_continuity") or payload.get("calendar_continuity")
+            if withheld_calendar and len(calendar_withheld)<10:
+                calendar_withheld.append({"exchange":row["exchange"],"symbol":row["symbol"],**withheld_calendar})
             if result and status=="REPLAY_OBSERVED":
-                items.append({"exchange":row["exchange"],"symbol":row["symbol"],"as_of":payload["as_of"],**result})
+                items.append({"exchange":row["exchange"],"symbol":row["symbol"],"as_of":payload["as_of"],**result,
+                    **({"calendar_basis":payload["calendar_basis"]} if payload.get("calendar_basis") else {})})
         horizons[horizon]={"counts":counts,"observed_instruments":len(items),"items":items[:10],"calendar_withheld":calendar_withheld,"listing_withheld":listing_withheld}
     from . import multi_strategy_replay
     # Do not publish recovered official listing replays after source consent is revoked
@@ -434,7 +477,12 @@ def read(connect,instant=None,*,snapshot=None):
     eligible=[p for p in replay_payloads if isinstance(p.get("_portfolio_channel_history"),list)]
     multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(eligible[:48],today)
     special_count=sum(p.get("calendar_basis")=="DAILY_OFFICIAL_SPECIAL_SESSIONS" for p in eligible[:48])
-    if special_count:
+    bounded_count=sum(p.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE" for p in eligible[:48])
+    if bounded_count and isinstance(multi["shared_cash_channel_replay"],dict):
+        multi["shared_cash_channel_replay"]["fixed_recent_window_input_count"]=bounded_count
+        multi["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_FIXED_RECENT_WINDOW"
+        multi["shared_cash_channel_replay"]["notice"]="Includes fixed recent-window descriptive inputs; full-history qualification is not established."
+    if special_count and isinstance(multi["shared_cash_channel_replay"],dict):
         multi["shared_cash_channel_replay"]["special_session_input_count"]=special_count
         multi["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_DAILY_WITH_OFFICIAL_SPECIAL_SESSIONS"
         multi["shared_cash_channel_replay"]["notice"]="Daily execution proxies include verified live special sessions of differing duration; no execution or investment qualification."

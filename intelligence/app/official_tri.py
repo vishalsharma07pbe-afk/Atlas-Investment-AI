@@ -308,8 +308,19 @@ def fetch_website(name,start,end):
                 if len(raw)>MAX_BYTES:raise ValueError("TRI_WEBSITE_SIZE")
     return bytes(raw)
 
+def website_failure(error):
+    if isinstance(error,httpx.HTTPStatusError):
+        return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(error.response.status_code,"HTTP_REJECTED")
+    if isinstance(error,httpx.TimeoutException):return "TRANSPORT_TIMEOUT"
+    if isinstance(error,(OSError,httpx.HTTPError)):return "TRANSPORT_UNAVAILABLE"
+    return "RESPONSE_SCHEMA_OR_SCOPE_INVALID"
+
+
 def website_table(db):
     _table(db)
+    db.execute("""CREATE TABLE IF NOT EXISTS official_tri_website_diagnostics(
+        benchmark TEXT NOT NULL,start_date TEXT NOT NULL,attempted_at TEXT NOT NULL,reason TEXT NOT NULL,
+        PRIMARY KEY(benchmark,start_date))""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_tri_website_chunks(
         benchmark TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL,
         attempted_at TEXT NOT NULL,status TEXT NOT NULL,source_hash TEXT,observations TEXT,
@@ -348,18 +359,21 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
                 ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,attempted_at=excluded.attempted_at,status='RUNNING'
                 """, (name,start.isoformat(),end.isoformat(),stamp))
     if not due:return bool(read_website(instant,connect=connect)["indices"])
-    points=None;digest=None;blocked=None
+    points=None;digest=None;blocked=None;reason=None
     try:
         raw=loader(name,start,end);points=parse_website(raw,name,start,end);digest=sha256(raw).hexdigest()
     except (OSError,ValueError,TypeError,KeyError,UnicodeError,httpx.HTTPError,OverflowError) as error:
         # A denied website or unrecognized schema is not permission to try a
         # different transport. Back off the whole publisher route.
         blocked=_retry_until(error,instant) or (instant+timedelta(hours=6)).isoformat()
+        reason=website_failure(error)
     with nav_catalog._LOCK,closing(connect()) as db,db:
         website_table(db)
         updated=db.execute("""UPDATE official_tri_website_chunks SET status=?,source_hash=?,observations=?
             WHERE benchmark=? AND start_date=? AND attempted_at=? AND status='RUNNING'""",
             ("AVAILABLE" if points else "UNAVAILABLE",digest,json.dumps(points,allow_nan=False) if points else None,name,start.isoformat(),stamp)).rowcount
+        if updated:
+            db.execute("INSERT OR REPLACE INTO official_tri_website_diagnostics VALUES(?,?,?,?)",(name,start.isoformat(),stamp,reason or "AVAILABLE"))
         if updated and points:
             db.execute("""INSERT INTO official_tri_website_last_good VALUES(?,?,?,?,?,?)
                 ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,
@@ -368,6 +382,7 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
                 (name,start.isoformat(),end.isoformat(),stamp,digest,json.dumps(points,allow_nan=False)))
         db.execute("DELETE FROM official_tri_website_chunks WHERE start_date<?",(windows[0][0].isoformat(),))
         db.execute("DELETE FROM official_tri_website_last_good WHERE start_date<?",(windows[0][0].isoformat(),))
+        db.execute("DELETE FROM official_tri_website_diagnostics WHERE start_date<?",(windows[0][0].isoformat(),))
         if blocked:db.execute("""INSERT INTO official_tri_cooldown VALUES(1,?)
             ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(blocked,))
     return bool(read_website(instant,connect=connect)["indices"])
@@ -375,7 +390,7 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
 def read_website(instant,*,connect=None):
     out={"status":"DISABLED_OR_NOT_AUTHORIZED","indices":{},"provenance":{},"configured_count":0,
          "last_good_count":0,"failed_count":0,"publisher_blocked_until":None,"notice":WEBSITE_NOTICE,
-         "expected_chunk_count":0,"available_chunk_count":0,"archived_chunk_count":0,"failed_chunk_count":0}
+         "expected_chunk_count":0,"available_chunk_count":0,"archived_chunk_count":0,"failed_chunk_count":0,"failure_counts":{}}
     if not website_permitted():return out
     out.update(status="AWAITING_CURRENT_TRI",configured_count=len(WEBSITE_NAMES))
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date();windows=website_windows(today)
@@ -391,6 +406,11 @@ def read_website(instant,*,connect=None):
             out["archived_chunk_count"]=len(expected&archived)
             out["available_chunk_count"]=sum(k in rows and rows[k]["status"]=="AVAILABLE" for k in expected)
             out["failed_chunk_count"]=sum(k in rows and rows[k]["status"]=="UNAVAILABLE" for k in expected)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='official_tri_website_diagnostics'").fetchone():
+                for d in db.execute("SELECT * FROM official_tri_website_diagnostics"):
+                    k=(d["benchmark"],d["start_date"]);reason=d["reason"]
+                    if k in expected and k in rows and rows[k]["status"]=="UNAVAILABLE" and d["attempted_at"]==rows[k]["attempted_at"] and reason in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID"):
+                        out["failure_counts"][reason]=out["failure_counts"].get(reason,0)+1
             cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
         if cooldown and datetime.fromisoformat(cooldown[0])>instant:out["publisher_blocked_until"]=cooldown[0]
         out["failed_count"]=sum(any(rows.get((name,start.isoformat())) and rows[(name,start.isoformat())]["status"]=="UNAVAILABLE" for start,_ in windows) for name in WEBSITE_NAMES)

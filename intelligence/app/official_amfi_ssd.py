@@ -200,7 +200,7 @@ def refresh_identities(instant,loader=None):
         old={r["category"]:r for r in db.execute("SELECT category,attempted_at,status FROM official_amfi_ssd_identities")}
     for category in categories:
         prior=old.get(category)
-        if prior and prior["attempted_at"]>ts-(21600 if prior["status"]=="AVAILABLE" else 900):continue
+        if prior and prior["attempted_at"]>ts-(18000 if prior["status"]=="AVAILABLE" else 900):continue
         values=[]
         try:
             data=loader("/api/v1/mutual-funds/historical-watch?category="+category)
