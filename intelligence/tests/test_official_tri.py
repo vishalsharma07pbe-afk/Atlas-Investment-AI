@@ -81,3 +81,24 @@ class OfficialTRITest(unittest.TestCase):
                 self.assertEqual(conflict["tri_conflicts"],[NAME])
                 file.write_bytes(csv_bytes().replace(b"Total Returns Index",b"Close"))
                 self.assertEqual(t.local_csv_exports(NOW.date(),folder)["invalid_count"],1)
+
+    def test_website_chunks_require_complete_exact_gross_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            db=Path(d)/"cache.sqlite"
+            def connect():
+                c=sqlite3.connect(db);c.row_factory=sqlite3.Row;return c
+            def loader(name,start,end):
+                days=[start+timedelta(days=i) for i in range((end-start).days+1)]
+                return json.dumps({"d":json.dumps([{"Index Name":name.removesuffix(" TRI"),"Date":day.strftime("%d %b %Y"),"TotalReturnsIndex":str(100+day.toordinal()/100)} for day in days if day.weekday()<5])}).encode()
+            with patch.object(t,"website_permitted",return_value=False):
+                self.assertFalse(t.refresh_website(NOW,connect=connect,loader=lambda *a:self.fail("not authorized")))
+            with patch.object(t,"website_permitted",return_value=True):
+                for i in range(5):
+                    t.refresh_website(NOW+timedelta(minutes=15*i),connect=connect,loader=loader)
+                result=t.read_website(NOW+timedelta(hours=1),connect=connect)
+                self.assertTrue(result["indices"])
+                self.assertEqual(next(iter(result["provenance"].values()))["status"],"AUTHORIZED_WEBSITE_JSON")
+                self.assertGreater(len(next(iter(result["indices"].values()))),750)
+                start,end=t.website_windows(NOW.date())[0]
+                with self.assertRaises(ValueError):
+                    t.parse_website(loader(NAME,start,end).replace(b"NIFTY 100",b"NIFTY 50"),NAME,start,end)
