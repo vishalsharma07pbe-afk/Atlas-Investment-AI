@@ -715,6 +715,7 @@ def job_status():
     result["calendar"]=research_calendar.read(_connect,current) if calendar_job["status"]=="PASS_COMPLETED" else {"status":"CALENDAR_UNAVAILABLE_OR_PENDING","sessions":[]}
     result["company_acquisition"]=automatic_company_evidence.acquisition_status(read_market_snapshot(),_connect,current)
     result["fund_disclosure_acquisition"]=fund_disclosures.ingestion_coverage(current)
+    result["official_company_acquisition"]=nse_pledge_filings.acquisition_diagnostics(_connect,current)
     # Project aggregate source readiness only. Never expose manifests, scheme
     # identities, URLs or raw publisher payloads through the job endpoint.
     try:

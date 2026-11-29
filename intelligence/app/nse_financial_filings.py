@@ -17,7 +17,7 @@ import os
 import re
 import stat
 import httpx
-from .nse_pledge_filings import Tables, fetch, complementary_available
+from .nse_pledge_filings import Tables, fetch, complementary_available, filing_failure, record_filing_attempt
 from .replay_evidence import exact_isin
 from .automatic_company_evidence import identify_priority, identify_sample
 from .company_venues import collect
@@ -358,7 +358,8 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         blocked=db.execute("SELECT blocked_until FROM nse_financial_filing_cooldown WHERE singleton=1").fetchone()
         if blocked and blocked[0]>stamp:return False
         annual_old={r["isin"]:r for r in db.execute("SELECT * FROM nse_annual_financial_filings")}
-        if any(r["status"] in ("RUNNING","UNAVAILABLE") and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in [*old.values(),*annual_old.values()]):return False
+        if any(r["attempted_at"]>(instant-timedelta(seconds=INTERVAL)).isoformat() or
+               r["status"]=="RUNNING" and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in [*old.values(),*annual_old.values()]):return False
         def changed(i):
             if i not in old:return True
             row=old[i]
@@ -408,7 +409,7 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         db.execute(f"""INSERT INTO {table} VALUES(?,?,?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET period=excluded.period,source_url=excluded.source_url,attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,period.isoformat() if period else "",url,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None;publisher_block=None
+    result=None;publisher_block=None;reason=None
     try:
         if annual:
             result=(annual_loader or (lambda i,p,u,t:load(i,p,u,t,annual=True)))(isin,period,url,today)
@@ -426,7 +427,7 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 raise ValueError("RESULT_INDEX")
             period,url=p,link
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,httpx.HTTPError,OSError) as error:
-        result=None
+        result=None;reason=filing_failure(error)
         if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
             from email.utils import parsedate_to_datetime
             deadline=instant+timedelta(hours=6)
@@ -438,9 +439,10 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             publisher_block=deadline.isoformat()
     with closing(connect()) as db,db:
         _table(db)
-        db.execute(f"UPDATE {table} SET status=?,payload=?,next_due=?,period=?,source_url=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
+        updated=db.execute(f"UPDATE {table} SET status=?,payload=?,next_due=?,period=?,source_url=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
-            (instant+timedelta(days=7 if annual else 1) if result else instant+timedelta(hours=6)).isoformat(),period.isoformat() if period else "",url,isin,stamp))
+            (instant+timedelta(days=7 if annual else 1) if result else instant+timedelta(hours=6)).isoformat(),period.isoformat() if period else "",url,isin,stamp)).rowcount
+        if updated:record_filing_attempt(db,table,isin,stamp,reason)
         if publisher_block:
             db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))

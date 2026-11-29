@@ -233,6 +233,57 @@ def complementary_available(db,table,instant,max_age):
         ((instant-max_age).isoformat(),instant.isoformat())) if exact_isin(r["isin"])}
 
 
+FILING_TABLES=("nse_pledge_filings","nse_financial_filings","nse_annual_financial_filings")
+FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID")
+
+
+def filing_failure(error):
+    if isinstance(error,httpx.HTTPStatusError):
+        return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(error.response.status_code,"HTTP_REJECTED")
+    if isinstance(error,httpx.TimeoutException):return "TRANSPORT_TIMEOUT"
+    if isinstance(error,(OSError,httpx.HTTPError)):return "TRANSPORT_UNAVAILABLE"
+    if isinstance(error,ValueError) and str(error) in ("INDEX_SCHEMA","INDEX_INCOMPLETE","INDEX_IDENTITY_OR_SCOPE","INDEX_PERIOD","INDEX_STALE","INDEX_ARCHIVE","INDEX_AMBIGUOUS_REVISION","FILING_INDEX_SCHEMA","FILING_INDEX_SYMBOL","FILING_INDEX_DATE","FILING_REVISION_AMBIGUOUS","UNSUPPORTED_FILING_FORMAT"):
+        return "INDEX_INVALID_OR_INCOMPLETE"
+    return "DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID"
+
+
+def record_filing_attempt(db,table,isin,stamp,reason):
+    if table not in FILING_TABLES:raise ValueError("UNSUPPORTED_FILING_CACHE")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_filing_diagnostics(
+        lane TEXT NOT NULL,isin TEXT NOT NULL,attempted_at TEXT NOT NULL,reason TEXT NOT NULL,
+        PRIMARY KEY(lane,isin))""")
+    db.execute("INSERT OR REPLACE INTO nse_filing_diagnostics VALUES(?,?,?,?)",(table,isin,stamp,reason if reason in FILING_FAILURES else "AVAILABLE"))
+
+
+def acquisition_diagnostics(connect,instant):
+    """Aggregate cached receipts only, not eligibility or independent audit."""
+    import sqlite3
+    from . import nse_financial_filings
+    from . import independent_valuation
+    out={"valuation_enabled":independent_valuation.permitted(),"lanes":{}}
+    try:
+        with closing(connect()) as db:
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for lane,label,allowed,age in ((FILING_TABLES[0],"shareholding",permitted(),7),
+                    (FILING_TABLES[1],"quarterly",nse_financial_filings.permitted(),1),
+                    (FILING_TABLES[2],"annual",nse_financial_filings.index_permitted(),30)):
+                d={"enabled":allowed,"fresh_receipts":0,"attempt_counts":{},"failure_counts":{}}
+                out["lanes"][label]=d
+                if not allowed or lane not in tables:continue
+                for r in db.execute(f"SELECT status,attempted_at FROM {lane}"):
+                    if r["status"] in ("RUNNING","UNAVAILABLE","AVAILABLE"):
+                        d["attempt_counts"][r["status"]]=d["attempt_counts"].get(r["status"],0)+1
+                    if r["status"]=="AVAILABLE" and (instant-timedelta(days=age)).isoformat()<=r["attempted_at"]<=instant.isoformat():
+                        d["fresh_receipts"]+=1
+                if "nse_filing_diagnostics" in tables:
+                    for r in db.execute(f"""SELECT d.reason FROM nse_filing_diagnostics d JOIN {lane} f
+                        ON f.isin=d.isin AND f.attempted_at=d.attempted_at WHERE d.lane=? AND f.status='UNAVAILABLE'""",(lane,)):
+                        if r[0] in FILING_FAILURES:d["failure_counts"][r[0]]=d["failure_counts"].get(r[0],0)+1
+            return out
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
+        return {"status":"UNAVAILABLE","lanes":{}}
+
+
 def refresh(snapshot,connect,instant,loader=load):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
@@ -243,8 +294,11 @@ def refresh(snapshot,connect,instant,loader=load):
         old={r["isin"]:r for r in db.execute("SELECT * FROM nse_pledge_filings")}
         blocked=db.execute("SELECT blocked_until FROM nse_pledge_filing_cooldown WHERE singleton=1").fetchone()
         if blocked and blocked[0]>stamp:return False
-        # Global persisted cooldown after any failed request; no retry storm.
-        if any(r["status"] in ("RUNNING","UNAVAILABLE") and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in old.values()):return False
+        # Publisher denials use the persisted global cooldown above. Individual
+        # invalid documents keep their six-hour per-identity retry; do not stall
+        # unrelated issuers. Preserve the normal 15-minute lane-wide cadence.
+        if any(r["attempted_at"]>(instant-timedelta(seconds=INTERVAL)).isoformat() or
+               r["status"]=="RUNNING" and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in old.values()):return False
         due=sorted((i for i in targets if i not in old or old[i]["next_due"]<=stamp),key=lambda i:(old[i]["attempted_at"] if i in old else "",i))
         if not due:
             return any(i in old and old[i]["status"]=="AVAILABLE" and old[i]["attempted_at"]>=(instant-timedelta(hours=24)).isoformat() for i in targets)
@@ -261,14 +315,14 @@ def refresh(snapshot,connect,instant,loader=load):
         db.execute("""INSERT INTO nse_pledge_filings VALUES(?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None;publisher_block=None
+    result=None;publisher_block=None;reason=None
     try:
         result=loader(targets[isin],isin,today)
         if (result.get("isin")!=isin or not archive_url(result.get("source_url"))
             or not re.fullmatch(r"[a-f0-9]{64}",result.get("source_sha256","")) or not 0<=(today-date.fromisoformat(result["period"])).days<=150):
             raise ValueError("FILING_RESULT")
     except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,httpx.HTTPError,OSError) as error:
-        result=None
+        result=None;reason=filing_failure(error)
         if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
             from email.utils import parsedate_to_datetime
             deadline=instant+timedelta(hours=6)
@@ -280,9 +334,10 @@ def refresh(snapshot,connect,instant,loader=load):
             publisher_block=deadline.isoformat()
     with closing(connect()) as db,db:
         _table(db)
-        db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
+        updated=db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
-            (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp))
+            (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp)).rowcount
+        if updated:record_filing_attempt(db,"nse_pledge_filings",isin,stamp,reason)
         if publisher_block:
             db.execute("""INSERT INTO nse_pledge_filing_cooldown VALUES(1,?)
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))

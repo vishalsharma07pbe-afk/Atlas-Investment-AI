@@ -175,10 +175,16 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             values=[r[key] for r in candidates if isinstance(r.get(key),dict)]
             return values[0] if values and all(v==values[0] for v in values) else {}
         annual=unique("independent_annual_financial_evidence");share=unique("independent_pledge_evidence")
-        if not filings.index_permitted() or not annual:row["automated_valuation"]=blocked("ANNUAL_FILING_REQUIRED");continue
-        if not pledge.permitted() or not share:row["automated_valuation"]=blocked("EXACT_SHARE_FILING_REQUIRED");continue
-        if not price:row["automated_valuation"]=blocked("CURRENT_RAW_PRICE_REQUIRED");continue
-        if not review:row["automated_valuation"]=blocked("REVIEWED_SOURCE_BASIS_REQUIRED");continue
+        # Report all missing dependencies together instead of requiring a
+        # new diagnostic/deployment each time the first missing gate clears.
+        gaps=[]
+        if not filings.index_permitted() or not annual:gaps.append("ANNUAL_FILING_REQUIRED")
+        if not pledge.permitted() or not share or not obj(share.get("share_capital")):gaps.append("EXACT_SHARE_FILING_REQUIRED")
+        if not price:gaps.append("CURRENT_RAW_PRICE_REQUIRED")
+        if not review:gaps.append("REVIEWED_SOURCE_BASIS_REQUIRED")
+        if gaps:
+            row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps}
+            continue
         try:
             for source,age in ((annual,30),(share,7)):
                 stamp=datetime.fromisoformat(source["retrieved_at"])

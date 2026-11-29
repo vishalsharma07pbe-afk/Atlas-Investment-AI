@@ -195,3 +195,22 @@ class FinancialFilingTests(unittest.TestCase):
             "status":"REPORTED_CONSOLIDATED_FILING","comparison":comparison}}
         self.assertIn("INDEPENDENT_PROFIT_DIFFERENCE_REVIEW",governance_review.assess(row,company,TODAY)["findings"])
         self.assertFalse(governance_review.assess(row,company,TODAY)["clearance_verified"])
+
+    def test_invalid_index_rotation_preserves_per_issuer_cooldown(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        other="INE009A01021";calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"research.db");db.row_factory=sqlite3.Row;return db
+            def fail(symbol,isin,today):
+                calls.append(isin);raise ValueError("INDEX_INCOMPLETE")
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True),patch.object(f,"_targets",return_value=({ISIN:"TEST",other:"OTHER"},set())):
+                snap={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"};path=Path(d)/"missing.json"
+                self.assertFalse(f.refresh(snap,connect,instant,path=path,index_loader=fail))
+                self.assertFalse(f.refresh(snap,connect,instant+timedelta(minutes=1),path=path,index_loader=fail))
+                self.assertFalse(f.refresh(snap,connect,instant+timedelta(minutes=15),path=path,index_loader=fail))
+                self.assertEqual(calls,[ISIN,other])

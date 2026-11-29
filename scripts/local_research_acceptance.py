@@ -644,6 +644,16 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
                 "failure_counts":{k:v for k,v in _obj(tri.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID") and _count(v)},
                 "publisher_cooldown_active":tri.get("publisher_cooldown_active") if type(tri.get("publisher_cooldown_active")) is bool else None}}
 
+    company_sources=_obj(jobs.get("official_company_acquisition"))
+    if company_sources:
+        lanes={}
+        for name,lane in _obj(company_sources.get("lanes")).items():
+            if name not in ("shareholding","quarterly","annual") or not isinstance(lane,dict):continue
+            lanes[name]={"enabled":lane.get("enabled") if type(lane.get("enabled")) is bool else None,
+                "fresh_receipts":lane.get("fresh_receipts") if _count(lane.get("fresh_receipts")) else None,
+                "attempt_counts":{k:v for k,v in _obj(lane.get("attempt_counts")).items() if k in ("RUNNING","AVAILABLE","UNAVAILABLE") and _count(v)},
+                "failure_counts":{k:v for k,v in _obj(lane.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID") and _count(v)}}
+        evidence["official_company_acquisition"]={"lanes":lanes,"valuation_enabled":company_sources.get("valuation_enabled") if type(company_sources.get("valuation_enabled")) is bool else None}
     global_state=_obj(jobs.get("global_source_recovery"));global_rows=global_state.get("providers")
     global_ok=global_state.get("status")=="PERSISTED_GLOBAL_RECOVERY" and isinstance(global_rows,list) and len(global_rows)==len(GLOBAL_PUBLISHERS)
     states={}

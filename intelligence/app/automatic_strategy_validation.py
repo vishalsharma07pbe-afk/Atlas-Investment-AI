@@ -293,10 +293,12 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                             # above still apply; never remove interior observations.
                             recent=recent_calendar_window(payload,calendar,exchange,today)
                             if recent is not None and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"] in ("RECORDED_LISTING_DATES_CONSISTENT","OFFICIAL_NSE_LISTING_DATE_CONSISTENT"):
-                                payload,_,continuity=recent
-                                positions={}
-                                result=replay(payload,today,positions=positions)
-                                bounded=result["status"]=="HISTORICAL_REPLAY_ONLY"
+                                recent_payload,_,recent_continuity=recent
+                                recent_positions={}
+                                recent_result=replay(recent_payload,today,positions=recent_positions)
+                                bounded=recent_result["status"]=="HISTORICAL_REPLAY_ONLY"
+                                if bounded:
+                                    payload,continuity,positions,result=recent_payload,recent_continuity,recent_positions,recent_result
                         if not regular_only and not bounded and continuity["status"]!=DAILY_SPECIAL_MATCH:
                             result={"status":full_continuity["status"],"horizons":{},"calendar_continuity":full_continuity}
                         else:
