@@ -112,7 +112,7 @@ def _retry_until(error,instant):
     # Shared publisher cooldown: rotating to another index must not evade 429.
     # Honor a valid numeric or HTTP-date Retry-After; retain a six-hour floor.
     deadline=instant+timedelta(seconds=INTERVAL)
-    if not isinstance(error,httpx.HTTPStatusError) or error.response.status_code not in (429,503):
+    if not isinstance(error,httpx.HTTPStatusError) or error.response.status_code not in (401,403,429,503):
         return None
     value=error.response.headers.get("Retry-After","").strip()
     try:
@@ -314,6 +314,15 @@ def website_table(db):
         benchmark TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL,
         attempted_at TEXT NOT NULL,status TEXT NOT NULL,source_hash TEXT,observations TEXT,
         PRIMARY KEY(benchmark,start_date))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_tri_website_last_good(
+        benchmark TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL,
+        retrieved_at TEXT NOT NULL,source_hash TEXT NOT NULL,observations TEXT NOT NULL,
+        PRIMARY KEY(benchmark,start_date))""")
+    db.execute("""INSERT OR IGNORE INTO official_tri_website_last_good
+        SELECT benchmark,start_date,end_date,attempted_at,source_hash,observations
+        FROM official_tri_website_chunks WHERE status='AVAILABLE'
+        AND source_hash IS NOT NULL AND observations IS NOT NULL""")
+
 
 def refresh_website(instant,*,connect=None,loader=fetch_website):
     if not website_permitted():return False
@@ -348,24 +357,40 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
         blocked=_retry_until(error,instant) or (instant+timedelta(hours=6)).isoformat()
     with nav_catalog._LOCK,closing(connect()) as db,db:
         website_table(db)
-        db.execute("""UPDATE official_tri_website_chunks SET status=?,source_hash=?,observations=?
+        updated=db.execute("""UPDATE official_tri_website_chunks SET status=?,source_hash=?,observations=?
             WHERE benchmark=? AND start_date=? AND attempted_at=? AND status='RUNNING'""",
-            ("AVAILABLE" if points else "UNAVAILABLE",digest,json.dumps(points,allow_nan=False) if points else None,name,start.isoformat(),stamp))
+            ("AVAILABLE" if points else "UNAVAILABLE",digest,json.dumps(points,allow_nan=False) if points else None,name,start.isoformat(),stamp)).rowcount
+        if updated and points:
+            db.execute("""INSERT INTO official_tri_website_last_good VALUES(?,?,?,?,?,?)
+                ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,
+                retrieved_at=excluded.retrieved_at,source_hash=excluded.source_hash,observations=excluded.observations
+                WHERE excluded.retrieved_at>=official_tri_website_last_good.retrieved_at""",
+                (name,start.isoformat(),end.isoformat(),stamp,digest,json.dumps(points,allow_nan=False)))
         db.execute("DELETE FROM official_tri_website_chunks WHERE start_date<?",(windows[0][0].isoformat(),))
+        db.execute("DELETE FROM official_tri_website_last_good WHERE start_date<?",(windows[0][0].isoformat(),))
         if blocked:db.execute("""INSERT INTO official_tri_cooldown VALUES(1,?)
             ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(blocked,))
     return bool(read_website(instant,connect=connect)["indices"])
 
 def read_website(instant,*,connect=None):
     out={"status":"DISABLED_OR_NOT_AUTHORIZED","indices":{},"provenance":{},"configured_count":0,
-         "last_good_count":0,"failed_count":0,"publisher_blocked_until":None,"notice":WEBSITE_NOTICE}
+         "last_good_count":0,"failed_count":0,"publisher_blocked_until":None,"notice":WEBSITE_NOTICE,
+         "expected_chunk_count":0,"available_chunk_count":0,"archived_chunk_count":0,"failed_chunk_count":0}
     if not website_permitted():return out
     out.update(status="AWAITING_CURRENT_TRI",configured_count=len(WEBSITE_NAMES))
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date();windows=website_windows(today)
+    expected={(name,start.isoformat()) for name in WEBSITE_NAMES for start,_ in windows}
+    out["expected_chunk_count"]=len(expected)
     try:
         with nav_catalog._LOCK,closing(connect()) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='official_tri_website_chunks'").fetchone():return out
             rows={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
+            archived=set()
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='official_tri_website_last_good'").fetchone():
+                archived={(r["benchmark"],r["start_date"]) for r in db.execute("SELECT benchmark,start_date FROM official_tri_website_last_good")}
+            out["archived_chunk_count"]=len(expected&archived)
+            out["available_chunk_count"]=sum(k in rows and rows[k]["status"]=="AVAILABLE" for k in expected)
+            out["failed_chunk_count"]=sum(k in rows and rows[k]["status"]=="UNAVAILABLE" for k in expected)
             cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
         if cooldown and datetime.fromisoformat(cooldown[0])>instant:out["publisher_blocked_until"]=cooldown[0]
         out["failed_count"]=sum(any(rows.get((name,start.isoformat())) and rows[(name,start.isoformat())]["status"]=="UNAVAILABLE" for start,_ in windows) for name in WEBSITE_NAMES)
@@ -387,7 +412,7 @@ def read_website(instant,*,connect=None):
                         raise ValueError("TRI_WEBSITE_CACHE")
                     parsed[d]=v
                 points.update(parsed);hashes.append(r["source_hash"]);stamps.append(captured)
-            if len(hashes)!=len(windows) or len(points)<157 or today-max(points)>timedelta(days=7):continue
+            if len(hashes)!=len(windows) or len(points)<157 or max(points)-min(points)<timedelta(days=1092) or today-max(points)>timedelta(days=7):continue
             out["indices"][name]=points
             out["provenance"][name]={"status":"AUTHORIZED_WEBSITE_JSON","source_url":WEBSITE,
                 "source_sha256":sha256("|".join(hashes).encode()).hexdigest(),"retrieved_at":max(stamps).isoformat(),

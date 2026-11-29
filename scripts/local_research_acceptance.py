@@ -625,6 +625,23 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
     check("fund_disclosure_recovery_contract",fund_ok)
     evidence["fund_disclosures"]=fund_evidence
 
+    # Optional additive diagnostics. Project only fixed status enums/counts.
+    sources=_obj(jobs.get("official_fund_acquisition"))
+    if sources:
+        ter=_obj(sources.get("ter"));tri=_obj(sources.get("tri"))
+        status_allow={"DISABLED_OR_NOT_AUTHORIZED","AWAITING_CURRENT_MAPPED_RESPONSE","CURRENT_MAPPED_RESPONSES",
+            "AWAITING_AUTHORIZED_SOURCE","AWAITING_CURRENT_TRI","CURRENT_TRI_AVAILABLE","UNAVAILABLE"}
+        crosswalk_allow={"NOT_ENABLED","MISSING_AUTHORIZED_CROSSWALK","INVALID_OR_STALE_CROSSWALK","AUTHORIZED_OPERATOR_CROSSWALK_LOADED"}
+        attempt_allow={"RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"}
+        evidence["official_fund_acquisition"]={
+            "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
+                "crosswalk_status":ter.get("crosswalk_status") if ter.get("crosswalk_status") in crosswalk_allow else None,
+                **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count") if _count(ter.get(k))},
+                "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
+            "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
+                **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},
+                "publisher_cooldown_active":tri.get("publisher_cooldown_active") if type(tri.get("publisher_cooldown_active")) is bool else None}}
+
     global_state=_obj(jobs.get("global_source_recovery"));global_rows=global_state.get("providers")
     global_ok=global_state.get("status")=="PERSISTED_GLOBAL_RECOVERY" and isinstance(global_rows,list) and len(global_rows)==len(GLOBAL_PUBLISHERS)
     states={}

@@ -82,6 +82,32 @@ class OfficialTRITest(unittest.TestCase):
                 file.write_bytes(csv_bytes().replace(b"Total Returns Index",b"Close"))
                 self.assertEqual(t.local_csv_exports(NOW.date(),folder)["invalid_count"],1)
 
+    def test_website_failed_refresh_retains_original_chunk_and_does_not_publish_it(self):
+        import httpx
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"cache.sqlite");db.row_factory=sqlite3.Row;return db
+            def loader(name,start,end):
+                return json.dumps({"d":json.dumps([{"Index Name":name.removesuffix(" TRI"),
+                    "Date":start.strftime("%d %b %Y"),"TotalReturnsIndex":"100"}])}).encode()
+            with patch.object(t,"website_permitted",return_value=True),patch.object(t,"WEBSITE_NAMES",(NAME,)):
+                for i in range(5):t.refresh_website(NOW+timedelta(minutes=15*i),connect=connect,loader=loader)
+                before=t.read_website(NOW+timedelta(hours=1),connect=connect)
+                self.assertEqual(before["available_chunk_count"],5)
+                self.assertEqual(before["archived_chunk_count"],5)
+                self.assertEqual(before["indices"],{})
+                def denied(*args):
+                    httpx.Response(403,request=httpx.Request("POST",t.WEBSITE)).raise_for_status()
+                later=NOW+timedelta(hours=8)
+                self.assertFalse(t.refresh_website(later,connect=connect,loader=denied))
+                after=t.read_website(later,connect=connect)
+                self.assertEqual(after["archived_chunk_count"],5)
+                self.assertEqual(after["available_chunk_count"],4)
+                self.assertEqual(after["failed_chunk_count"],1)
+                self.assertEqual(after["indices"],{})
+                self.assertTrue(after["publisher_blocked_until"])
+                self.assertFalse(t.refresh_website(later+timedelta(minutes=15),connect=connect,loader=lambda *a:self.fail("cooldown")))
+
     def test_website_chunks_require_complete_exact_gross_history(self):
         with tempfile.TemporaryDirectory() as d:
             db=Path(d)/"cache.sqlite"

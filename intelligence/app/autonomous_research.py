@@ -701,6 +701,17 @@ def job_status():
     result["calendar"]=research_calendar.read(_connect,current) if calendar_job["status"]=="PASS_COMPLETED" else {"status":"CALENDAR_UNAVAILABLE_OR_PENDING","sessions":[]}
     result["company_acquisition"]=automatic_company_evidence.acquisition_status(read_market_snapshot(),_connect,current)
     result["fund_disclosure_acquisition"]=fund_disclosures.ingestion_coverage(current)
+    # Project aggregate source readiness only. Never expose manifests, scheme
+    # identities, URLs or raw publisher payloads through the job endpoint.
+    try:
+        ter=official_amfi_ter.read(current.astimezone(ZoneInfo("Asia/Kolkata")).date())
+        tri=official_tri.read(current)
+        result["official_fund_acquisition"]={
+            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts")} | {"current_scheme_count":len(ter["items"])},
+            "tri":{k:tri[k] for k in ("status","configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count") if k in tri}
+                | {"current_index_count":len(tri["indices"]),"publisher_cooldown_active":bool(tri.get("publisher_blocked_until"))}}
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
+        result["official_fund_acquisition"]={"status":"UNAVAILABLE"}
     result["global_source_recovery"]=global_macro.quote_recovery.status(current.timestamp(),global_sources=True)
     return result
 
