@@ -162,6 +162,9 @@ class AutomaticValidationTests(unittest.TestCase):
                 self.assertEqual(report["counts"],{"HISTORICAL_SESSION_MISMATCH":1})
                 self.assertEqual(report["calendar_withheld"][0]["unexpected_observations"],1)
                 self.assertEqual(report["items"],[])
+                self.assertEqual(report["recent_descriptive"]["observed_instruments"],1)
+                self.assertEqual(report["recent_descriptive"]["items"][0]["calendar_basis"],"FIXED_RECENT_316_DESCRIPTIVE")
+                self.assertFalse(report["recent_descriptive"]["qualified"])
                 # A newly recorded crossing event withholds even provider-labeled adjusted replay.
                 import json
                 identity["latest_action_date"]=candles[100]["trade_date"]

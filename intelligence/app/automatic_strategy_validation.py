@@ -436,6 +436,7 @@ def read(connect,instant=None,*,snapshot=None):
     horizons={}
     for horizon in WINDOWS:
         items=[]
+        recent_items=[]
         counts={}
         calendar_withheld=[]
         listing_withheld=[]
@@ -450,16 +451,24 @@ def read(connect,instant=None,*,snapshot=None):
                         status="STALE"
                 except (ValueError,TypeError,KeyError):
                     status="STALE"
+            # A recent-window experiment cannot count as a full-history result.
+            bounded=payload.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE"
+            if bounded and status=="REPLAY_OBSERVED":
+                recent_items.append({"exchange":row["exchange"],"symbol":row["symbol"],"as_of":payload["as_of"],**result,
+                    "calendar_basis":"FIXED_RECENT_316_DESCRIPTIVE","qualified":False})
+            if bounded:
+                status=(payload.get("full_calendar_continuity") or {}).get("status","HISTORICAL_CALENDAR_INCOMPLETE")
             counts[status]=counts.get(status,0)+1
             if payload.get("listing_evidence") and len(listing_withheld)<10:
                 listing_withheld.append({"exchange":row["exchange"],"symbol":row["symbol"],**payload["listing_evidence"]})
             withheld_calendar=payload.get("full_calendar_continuity") or payload.get("calendar_continuity")
             if withheld_calendar and len(calendar_withheld)<10:
                 calendar_withheld.append({"exchange":row["exchange"],"symbol":row["symbol"],**withheld_calendar})
-            if result and status=="REPLAY_OBSERVED":
+            if result and status=="REPLAY_OBSERVED" and not bounded:
                 items.append({"exchange":row["exchange"],"symbol":row["symbol"],"as_of":payload["as_of"],**result,
                     **({"calendar_basis":payload["calendar_basis"]} if payload.get("calendar_basis") else {})})
-        horizons[horizon]={"counts":counts,"observed_instruments":len(items),"items":items[:10],"calendar_withheld":calendar_withheld,"listing_withheld":listing_withheld}
+        horizons[horizon]={"counts":counts,"observed_instruments":len(items),"items":items[:10],"calendar_withheld":calendar_withheld,"listing_withheld":listing_withheld,
+            "recent_descriptive":{"observed_instruments":len(recent_items),"items":recent_items[:10],"qualified":False}}
     from . import multi_strategy_replay
     # Do not publish recovered official listing replays after source consent is revoked
     # or when the current exact listing evidence no longer corroborates the cached record.
@@ -472,18 +481,23 @@ def read(connect,instant=None,*,snapshot=None):
             expected=(listing_capture.get("items") or {}).get(p.get("isin"))
             if not isinstance(expected,dict) or expected.get("symbol")!=row["symbol"] or expected.get("listed_on")!=context.get("listed_on"):continue
         replay_payloads.append(p)
-    multi=multi_strategy_replay.summarize(replay_payloads,today)
+    bounded_payloads=[p for p in replay_payloads if p.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE"]
+    full_payloads=[p for p in replay_payloads if p.get("calendar_basis")!="FIXED_RECENT_316_DESCRIPTIVE"]
+    multi=multi_strategy_replay.summarize(full_payloads,today)
     from . import portfolio_channel_replay
     # Limit only after filtering for actual eligible histories. Unavailable early
     # registry IDs must not crowd every usable history out of shared-capital replay.
-    eligible=[p for p in replay_payloads if isinstance(p.get("_portfolio_channel_history"),list)]
+    eligible=[p for p in full_payloads if isinstance(p.get("_portfolio_channel_history"),list)]
     multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(eligible[:48],today)
     special_count=sum(p.get("calendar_basis")=="DAILY_OFFICIAL_SPECIAL_SESSIONS" for p in eligible[:48])
-    bounded_count=sum(p.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE" for p in eligible[:48])
-    if bounded_count and isinstance(multi["shared_cash_channel_replay"],dict):
-        multi["shared_cash_channel_replay"]["fixed_recent_window_input_count"]=bounded_count
-        multi["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_FIXED_RECENT_WINDOW"
-        multi["shared_cash_channel_replay"]["notice"]="Includes fixed recent-window descriptive inputs; full-history qualification is not established."
+    recent=multi_strategy_replay.summarize(bounded_payloads,today)
+    recent["calendar_basis"]="FIXED_RECENT_316_DESCRIPTIVE"
+    recent["notice"]="Fixed recent-window descriptive experiments; full-history qualification is not established."
+    recent["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(bounded_payloads[:48],today)
+    if isinstance(recent["shared_cash_channel_replay"],dict):
+        recent["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_FIXED_RECENT_WINDOW"
+        recent["shared_cash_channel_replay"]["notice"]="Fixed recent-window inputs; full-history qualification is not established."
+    multi["recent_descriptive"]=recent
     if special_count and isinstance(multi["shared_cash_channel_replay"],dict):
         multi["shared_cash_channel_replay"]["special_session_input_count"]=special_count
         multi["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_DAILY_WITH_OFFICIAL_SPECIAL_SESSIONS"
