@@ -71,5 +71,42 @@ class AIFailoverTests(unittest.TestCase):
         gemini=next(p for p in health["providers"] if p["name"]=="GEMINI")
         self.assertEqual(gemini["configuration_status"],"READY_TO_CALL")
         self.assertFalse(health["active_connection_verified"])
+    def test_groq_compatible_transport_and_no_redirects(self):
+        import httpx
+        from unittest.mock import MagicMock
+        response=MagicMock(status_code=200)
+        response.iter_bytes.return_value=iter([b'{"choices":[{"message":{"content":"OK"}}]}'])
+        with patch("httpx.Client") as factory, patch.object(ai,"urlopen") as legacy:
+            client=factory.return_value.__enter__.return_value
+            client.stream.return_value.__enter__.return_value=response
+            body=ai._post(ai.CHAT_ENDPOINTS["GROQ"][0],{"Authorization":"Bearer test"},{"model":"openai/gpt-oss-120b"})
+            self.assertEqual(body["choices"][0]["message"]["content"],"OK")
+            self.assertFalse(factory.call_args.kwargs["follow_redirects"])
+            self.assertFalse(factory.call_args.kwargs["trust_env"])
+            self.assertEqual(client.stream.call_args.kwargs["headers"]["User-Agent"],"ATLAS-Research/1.0")
+            legacy.assert_not_called()
+
+    def test_groq_denial_and_limits_are_not_retried_or_leaked(self):
+        from unittest.mock import MagicMock
+        for status,reason in ((401,"AUTHENTICATION_FAILED"),(403,"ACCESS_DENIED"),(429,"RATE_LIMITED"),(302,"PROVIDER_UNAVAILABLE")):
+            with self.subTest(status=status),patch("httpx.Client") as factory:
+                client=factory.return_value.__enter__.return_value
+                response=MagicMock(status_code=status)
+                client.stream.return_value.__enter__.return_value=response
+                with self.assertRaisesRegex(ai.AIProviderError,"^"+reason+"$"):
+                    ai._post(ai.CHAT_ENDPOINTS["GROQ"][0],{"Authorization":"Bearer test"},{})
+                client.stream.assert_called_once()
+                response.iter_bytes.assert_not_called()
+
+    def test_groq_response_size_is_bounded(self):
+        from unittest.mock import MagicMock
+        with patch("httpx.Client") as factory:
+            client=factory.return_value.__enter__.return_value
+            response=MagicMock(status_code=200)
+            response.iter_bytes.return_value=iter([b"x"*262145])
+            client.stream.return_value.__enter__.return_value=response
+            with self.assertRaisesRegex(ai.AIProviderError,"^RESPONSE_TOO_LARGE$"):
+                ai._post(ai.CHAT_ENDPOINTS["GROQ"][0],{},{})
+
 if __name__=="__main__":
     unittest.main()
