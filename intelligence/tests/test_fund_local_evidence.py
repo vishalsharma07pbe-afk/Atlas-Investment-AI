@@ -49,3 +49,17 @@ class LocalEvidenceTests(unittest.TestCase):
         conflict=f.reports([candidate],[row],loaded,TODAY,ter=ter)["123456"]
         self.assertIsNone(conflict["disclosure"]["ter_percent"])
         self.assertEqual(conflict["ter_components_evidence"]["status"],"CONFLICTING_SAME_DATE_TER")
+
+    def test_category_tri_without_disclosure_never_fabricates_mandate_or_cost(self):
+        from types import SimpleNamespace
+        data,row,days=fixture()
+        row.update(scheme_code=123456,isin_growth="INF179K01BB2",amfi_plan="DIRECT",amfi_option="GROWTH")
+        candidate=SimpleNamespace(identifier="123456",plan="DIRECT",option="GROWTH",category="LARGE_CAP",category_verified=True)
+        loaded={"status":"MISSING_OR_INVALID_LOCAL_EXPORTS","indices":{"NIFTY 100 TRI":{d:100+i for i,d in enumerate(days)}},"downloaded_tri_provenance":{"NIFTY 100 TRI":{"status":"AUTHORIZED_WEBSITE_JSON"}}}
+        report=f.reports([candidate],[row],loaded,TODAY)["123456"]
+        self.assertIsNone(report["disclosure"]["ter_percent"])
+        self.assertIsNone(report["disclosure"]["benchmark"])
+        self.assertEqual(report["benchmark_comparison"]["benchmark_scope"],"CATEGORY_PROXY_NOT_FUND_MANDATE")
+        self.assertEqual(report["benchmark_comparison"]["status"],"MATCHED_AUTHORIZED_WEBSITE_TRI")
+        del loaded["indices"]["NIFTY 100 TRI"][days[8]]
+        self.assertEqual(f.reports([candidate],[row],loaded,TODAY),{})

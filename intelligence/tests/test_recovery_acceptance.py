@@ -100,3 +100,7 @@ class RecoveryAcceptanceTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_MARKER",json.dumps(result))
         review["holdings"][0]["investment_analysis"]["qualified"]=True
         self.assertEqual(a.analyst_acceptance(overview,review,NOW)["status"],"BLOCKED")
+
+    def test_java_nanosecond_timestamp_is_accepted(self):
+        args=self.fixture();args[0]["generated_at"]="2026-11-28T04:00:00.898586258Z"
+        self.assertEqual(a.recovery_audit(*args,instant=NOW)["checks"]["history_recovery_contract"],"PASS")

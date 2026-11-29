@@ -897,16 +897,19 @@ def _execute_job(job):
             return "WAITING_EVIDENCE"
         outcome=automatic_company_evidence.refresh(snapshot,_connect,followup_isins=followups) if followups else automatic_company_evidence.refresh(snapshot,_connect)
         return "PASS_COMPLETED" if outcome in ("AVAILABLE","PARTIAL") else "WAITING_EVIDENCE"
+    # Independent historical replay is not dependent on today's stock screen.
+    if job=="STRATEGY_REPLAY":
+        from . import long_history_validation
+        try:offline_ready=long_history_validation.refresh(_connect,now())
+        except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):offline_ready=False
+        if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
+            return "PASS_COMPLETED" if offline_ready else "WAITING_EVIDENCE"
+        automatic_strategy_validation.refresh(snapshot,_connect)
+        return "PASS_COMPLETED"
     if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
         return "WAITING_EVIDENCE"
     if job=="COMPANY_NEWS":
         automatic_news.refresh(snapshot,_connect)
-    elif job=="STRATEGY_REPLAY":
-        automatic_strategy_validation.refresh(snapshot,_connect)
-        from . import long_history_validation
-        # Independent offline experiment must not prevent existing replay.
-        try:long_history_validation.refresh(_connect,now())
-        except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):pass
     elif job=="AI_REVIEW":
         # Same cached public evidence assembly as the dashboard; no extra provider calls.
         automatic_ai_review.refresh(snapshot,_connect)

@@ -170,7 +170,10 @@ class DiscoveryHistorySchedulerTest {
     when(db.queryForList(contains("LIMIT 10"),eq("BSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("BSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
       Map.of("id",7L,"instrument_key","BSE_EQ|TEST","candle_count",0L)));
     scheduler.refreshExchange("BSE",end);
-    verifyNoInteractions(stocks);
+    // Configuration inspection is local; an unsuccessful lease must still
+    // prevent every provider request.
+    verify(stocks).adjustedDiscoveryEnabled("BSE");
+    verifyNoMoreInteractions(stocks);
   }
 
   @Test void adaptiveAllocationReservesFairSlotsAndKeepsTotalProviderBudget(){

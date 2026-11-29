@@ -62,10 +62,10 @@ def fund_context(shortlist,detail,today):
     except (ValueError,TypeError,KeyError):pass
     comparison=obj(local.get("benchmark_comparison"))
     windows=comparison.get("windows")
-    if comparison.get("status") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV") and comparison.get("matched_anchors")==157 and comparison.get("rolling_windows")==105 and isinstance(windows,list):
+    if comparison.get("status") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV","MATCHED_AUTHORIZED_WEBSITE_TRI") and comparison.get("matched_anchors")==157 and comparison.get("rolling_windows")==105 and isinstance(windows,list):
         matched=[w for w in windows if isinstance(w,dict) and w.get("weeks")==156 and w.get("last_date")==shortlist.get("nav_date") and all(num(w.get(k),-100,1e6) for k in ("fund_cagr_percent","tri_cagr_percent","difference_pp"))]
         if len(matched)==1 and num(comparison.get("above_tri_percent"),0,100) and num(comparison.get("annualized_weekly_active_volatility_percent"),0,1e6):
-            result["benchmark_context"]={"basis":comparison["status"],"benchmark":obj(local.get("disclosure")).get("benchmark"),"three_year_difference_pp":matched[0]["difference_pp"],"rolling_outperformance_percent":comparison["above_tri_percent"],"active_volatility_percent":comparison["annualized_weekly_active_volatility_percent"],"notice":"Matched historical TRI dates; historical mandate and future outperformance are not established."}
+            result["benchmark_context"]={"basis":comparison["status"],"benchmark":comparison.get("benchmark") or obj(local.get("disclosure")).get("benchmark"),"benchmark_scope":comparison.get("benchmark_scope","DISCLOSED_BENCHMARK"),"three_year_difference_pp":matched[0]["difference_pp"],"rolling_outperformance_percent":comparison["above_tri_percent"],"active_volatility_percent":comparison["annualized_weekly_active_volatility_percent"],"notice":"Matched historical TRI dates; historical mandate and future outperformance are not established."}
     if ter.get("status")=="CONFLICTING_SAME_DATE_TER" or obj(local.get("ter_components_evidence")).get("status")=="CONFLICTING_SAME_DATE_TER":
         result["ter_status"]="CONFLICTING_SAME_DATE_TER";return result
     disclosure=obj(local.get("disclosure"));candidates=[]
@@ -166,8 +166,9 @@ def saved_fund_context(shortlist,records,category,today,*,website,local,tri,seco
         if (basis=="AMFI_WEBSITE_OPERATOR_CROSSWALK" and website and fresh("ter_date",7)) or (basis=="OPERATOR_OFFICIAL_EXPORT" and local and fresh("ter_date",90)):
             result.update({k:c[k] for k in ("ter_status","ter_basis","ter_date","ter_percent")})
     b=obj(c.get("benchmark_context"))
-    if (local or tri) and b.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV") and all(num(b.get(k),lo,hi) for k,lo,hi in (("three_year_difference_pp",-1e6,1e6),("rolling_outperformance_percent",0,100),("active_volatility_percent",0,1e6))):
-        result["benchmark_context"]={**{k:b[k] for k in ("basis","three_year_difference_pp","rolling_outperformance_percent","active_volatility_percent")},"benchmark":b.get("benchmark") if isinstance(b.get("benchmark"),str) and len(b["benchmark"])<=150 else None,"notice":"Matched historical TRI dates; historical mandate and future outperformance are not established."}
+    from . import official_tri
+    if ((local and b.get("basis")=="MATCHED_LOCAL_TRI_EXPORT") or (tri and b.get("basis")=="MATCHED_AUTHORIZED_DIRECT_TRI_CSV") or (tri and b.get("basis")=="MATCHED_AUTHORIZED_WEBSITE_TRI" and official_tri.website_permitted())) and all(num(b.get(k),lo,hi) for k,lo,hi in (("three_year_difference_pp",-1e6,1e6),("rolling_outperformance_percent",0,100),("active_volatility_percent",0,1e6))):
+        result["benchmark_context"]={**{k:b[k] for k in ("basis","three_year_difference_pp","rolling_outperformance_percent","active_volatility_percent")},"benchmark":b.get("benchmark") if isinstance(b.get("benchmark"),str) and len(b["benchmark"])<=150 else None,"benchmark_scope":b.get("benchmark_scope") if b.get("benchmark_scope") in ("DISCLOSED_BENCHMARK","CATEGORY_PROXY_NOT_FUND_MANDATE") else None,"notice":"Matched historical TRI dates; historical mandate and future outperformance are not established."}
     m=obj(c.get("reported_metadata"))
     if secondary and m.get("basis")=="SECONDARY_REPORTED":
         try:
