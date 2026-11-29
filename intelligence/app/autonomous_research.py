@@ -55,7 +55,22 @@ def _connect():
     return db
 
 
-def _save(section, result=None):
+SECTION_FAILURE_CODES=frozenset(("DISCOVERY_SCAN_DEADLINE","INVALID_DISCOVERY_PAGE","DISCOVERY_SCAN_INCOMPLETE",
+    "INVALID_DISCOVERY_CURSOR","DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_BOUND_OR_COUNT",
+    "DISCOVERY_SCAN_SESSION_CHANGED","DISCOVERY_SCAN_EXPIRED","INVALID_DISCOVERY_IDENTITY",
+    "INVALID_DISCOVERY_COVERAGE","INVALID_DISCOVERY_HISTORY","DISCOVERY_HISTORY_IDENTITY_MISMATCH",
+    "DISCOVERY_HISTORY_LIMIT_EXCEEDED","INVALID_DISCOVERY_CALENDAR","INVALID_SESSION_COVERAGE",
+    "INCONSISTENT_DISCOVERY_CALENDAR","DUPLICATE_DISCOVERY_IDENTITY","INVALID_REGISTRY"))
+
+def section_failure_code(error):
+    if isinstance(error,(ValueError,TimeoutError)) and str(error) in SECTION_FAILURE_CODES:
+        return str(error)
+    if getattr(error,"status_code",None) in (502,503):
+        return "LOCAL_MARKET_DATA_UNAVAILABLE"
+    return "RESEARCH_REFRESH_FAILED"
+
+
+def _save(section, result=None, *, error_code="RESEARCH_REFRESH_FAILED"):
     instant=now()
     stamp=instant.isoformat()
     with closing(_connect()) as db, db:
@@ -80,9 +95,9 @@ def _save(section, result=None):
                     pass
         if result is None:
             db.execute("""INSERT INTO research_sections(section,attempted_at,status,error_code)
-                VALUES(?,?,'FAILED','RESEARCH_REFRESH_FAILED')
+                VALUES(?,?,'FAILED',?)
                 ON CONFLICT(section) DO UPDATE SET attempted_at=excluded.attempted_at,
-                status=excluded.status,error_code=excluded.error_code""", (section, stamp))
+                status=excluded.status,error_code=excluded.error_code""", (section, stamp,error_code if error_code in SECTION_FAILURE_CODES or error_code=="LOCAL_MARKET_DATA_UNAVAILABLE" else "RESEARCH_REFRESH_FAILED"))
         else:
             db.execute("""INSERT INTO research_sections VALUES(?,?,?,'READY',?,NULL)
                 ON CONFLICT(section) DO UPDATE SET generated_at=excluded.generated_at,
@@ -98,7 +113,17 @@ def market_snapshot(exchange):
         try:calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
         except Exception:calendar=None
         dates=fip_research.calendar_suffix(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
-        return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
+        # Concurrent local ingestion may change a keyset page even with a cutoff.
+        # Retry only a short, failed consistency scan with a new cutoff, never a
+        # provider denial or a long/deadline failure. Publish complete sweeps only.
+        from time import monotonic
+        started=monotonic()
+        try:
+            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
+        except ValueError as error:
+            if str(error) not in ("DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_INCOMPLETE","DISCOVERY_SCAN_BOUND_OR_COUNT") or monotonic()-started>30:
+                raise
+            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
     instruments = backend_json("/api/v1/market-data/discovery-universe?" + urlencode({"exchange": exchange}))
     dates=()
     if isinstance(instruments,list) and any(isinstance(r,dict) and r.get("expected_session") and exact_isin(r.get("isin")) for r in instruments):
@@ -827,8 +852,8 @@ def _execute_job(job):
         try:
             result=market_snapshot(section) if section in ("NSE","BSE") else fund_snapshot(section)
             _save(section,result)
-        except Exception:
-            _save(section)
+        except Exception as error:
+            _save(section,error_code=section_failure_code(error))
             raise
         return "PASS_COMPLETED"
     if job=="PORTFOLIO_REVIEW":
