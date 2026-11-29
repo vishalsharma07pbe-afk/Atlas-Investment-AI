@@ -636,7 +636,8 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
         evidence["official_fund_acquisition"]={
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
                 "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
-                **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count") if _count(ter.get(k))},
+                **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count","identity_count") if _count(ter.get(k))},
+                "directory_status":ter.get("directory_status") if ter.get("directory_status") in ("NOT_ATTEMPTED","RUNNING","AVAILABLE","UNAVAILABLE") else None,
                 "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
             "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
                 **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},

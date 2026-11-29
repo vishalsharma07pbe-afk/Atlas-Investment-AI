@@ -178,6 +178,88 @@ def refresh_directory(instant,loader=fetch_directory):
     return True
 
 
+def _identity_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ssd_identities(
+        category TEXT PRIMARY KEY,attempted_at REAL NOT NULL,status TEXT NOT NULL,payload TEXT NOT NULL)""")
+
+
+def refresh_identities(instant,loader=None):
+    """Reuse the exact AMFI identities already validated by fund research.
+    Local backend calls only, in the scheduled job, never in status/GET reads.
+    """
+    if not automatic_permitted():return
+    from .market_client import backend_json
+    from .mutual_fund_recommendations import _official_history_candidates
+    from .fund_categories import LABELS
+    from zoneinfo import ZoneInfo
+    loader=loader or backend_json
+    ts=instant.timestamp();today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    categories=("LARGE_CAP","MID_CAP","SMALL_CAP")
+    with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+        _identity_table(db)
+        old={r["category"]:r for r in db.execute("SELECT category,attempted_at,status FROM official_amfi_ssd_identities")}
+    for category in categories:
+        prior=old.get(category)
+        if prior and prior["attempted_at"]>ts-(21600 if prior["status"]=="AVAILABLE" else 900):continue
+        values=[]
+        try:
+            data=loader("/api/v1/mutual-funds/historical-watch?category="+category)
+            if isinstance(data,dict) and data.get("category")==category:
+                eligible=_official_history_candidates(data,category,today)
+                ids={f.identifier for f in eligible}
+                for row in data.get("research_candidates",data.get("items",[])):
+                    code=str(row.get("scheme_code"))
+                    if code not in ids or not re.fullmatch(r"INF[A-Z0-9]{9}",row.get("isin_growth") or ""):continue
+                    values.append({"scheme_code":int(code),"isin_growth":row["isin_growth"],
+                        "nav_date":row["nav_date"],"category":LABELS[category]})
+        except Exception:
+            values=[]
+        with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+            _identity_table(db)
+            db.execute("""INSERT INTO official_amfi_ssd_identities VALUES(?,?,?,?)
+                ON CONFLICT(category) DO UPDATE SET attempted_at=excluded.attempted_at,status=excluded.status,payload=excluded.payload
+                WHERE excluded.attempted_at>=official_amfi_ssd_identities.attempted_at""",
+                (category,ts,"AVAILABLE" if values else "UNAVAILABLE",json.dumps(values,separators=(",",":"))))
+
+
+def identity_rows(db,instant):
+    from .fund_categories import LABELS
+    from . import fund_disclosures
+    from zoneinfo import ZoneInfo
+    ts=instant.timestamp();today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    _identity_table(db)
+    out={}
+    conflicts=set()
+    for row in db.execute("SELECT * FROM official_amfi_ssd_identities WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",(ts-21600,ts)):
+        if row["category"] not in ("LARGE_CAP","MID_CAP","SMALL_CAP"):continue
+        items=json.loads(row["payload"])
+        if not isinstance(items,list) or len(items)>40:continue
+        for item in items:
+            try:
+                code=item["scheme_code"];isin=item["isin_growth"]
+                if (type(code) is not int or not 100000<=code<=999999999
+                    or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)
+                    or item["category"]!=LABELS[row["category"]]
+                    or fund_disclosures._day(item["nav_date"],today,7) is None):continue
+                value=(isin,item["category"])
+                if code in out and out[code]!=value:conflicts.add(code)
+                out[code]=value
+            except (KeyError,TypeError,ValueError):continue
+    return {k:v for k,v in out.items() if k not in conflicts}
+
+
+def acquisition_diagnostics(instant):
+    out={"identity_count":0,"directory_status":"NOT_ATTEMPTED"}
+    try:
+        with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+            _directory_table(db)
+            out["identity_count"]=len(identity_rows(db,instant))
+            row=db.execute("SELECT status FROM official_amfi_ssd_directory WHERE singleton=1").fetchone()
+            if row and row["status"] in ("RUNNING","AVAILABLE","UNAVAILABLE"):out["directory_status"]=row["status"]
+    except (ValueError,TypeError,KeyError,AttributeError,sqlite3.Error,OSError):pass
+    return out
+
+
 def automatic_sources(instant):
     """Only exact secondary document IDs joined to a current official NAV
     code/ISIN. Directory IDs locate documents; official PDF + TER decides identity.
@@ -188,7 +270,7 @@ def automatic_sources(instant):
     from zoneinfo import ZoneInfo
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     ts=instant.timestamp()
-    grouped={k:{} for k in CORE_CATEGORIES}
+    grouped={k.lower():{} for k in CORE_CATEGORIES}
     try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
             _directory_table(db)
@@ -196,20 +278,19 @@ def automatic_sources(instant):
             if not d or not re.fullmatch(r"[a-f0-9]{64}",d["source_hash"] or ""):return {},{}
             directory=json.loads(d["payload"])
             if not isinstance(directory,dict) or len(directory)>30000:return {},{}
-            for row in db.execute("""SELECT f.scheme_code,f.payload,f.collected_at,n.isin_growth,n.nav_date,n.source
-              FROM fund_disclosure_snapshot f JOIN nav_schemes n ON n.scheme_code=CAST(f.scheme_code AS INTEGER)"""):
+            for code,(isin,category) in identity_rows(db,instant).items():
+                row=db.execute("SELECT payload,collected_at FROM fund_disclosure_snapshot WHERE scheme_code=?",(str(code),)).fetchone()
+                if not row:continue
                 try:
                     p=json.loads(row["payload"]);fund=p.get("fund_id");a=directory.get(fund)
-                    if (p.get("source")!=fund_disclosures.SOURCE or p.get("scheme_code")!=row["scheme_code"]
-                        or p.get("plan")!="DIRECT" or p.get("category") not in grouped
+                    if (p.get("source")!=fund_disclosures.SOURCE or p.get("scheme_code")!=str(code)
+                        or p.get("plan")!="DIRECT" or not isinstance(p.get("category"),str)
+                        or p["category"].strip().lower()!=category or category not in grouped
                         or not isinstance(fund,str) or not re.fullmatch(r"[1-9][0-9]{0,9}",fund)
-                        or type(a) is not int or not 1<=a<=10000 or p.get("isin")!=row["isin_growth"]
-                        or not re.fullmatch(r"INF[A-Z0-9]{9}",row["isin_growth"] or "")
-                        or not isinstance(row["source"],str) or not row["source"].startswith("AMFI")
-                        or fund_disclosures._day(row["collected_at"],today,2) is None
-                        or fund_disclosures._day(row["nav_date"],today,7) is None):continue
+                        or type(a) is not int or not 1<=a<=10000 or p.get("isin")!=isin
+                        or fund_disclosures._day(row["collected_at"],today,2) is None):continue
                     url="https://portal.amfiindia.com/spages/SSD_"+fund+".pdf"
-                    grouped[p["category"]].setdefault((url,a),set()).add((int(row["scheme_code"]),row["isin_growth"]))
+                    grouped[category].setdefault((url,a),set()).add((code,isin))
                 except (ValueError,TypeError,KeyError,AttributeError):continue
         # Interleave categories; do not exhaust one category before starting another.
         queues=[sorted(g.items())[:60] for g in grouped.values()]

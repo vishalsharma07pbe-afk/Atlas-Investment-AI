@@ -87,3 +87,33 @@ class SSDTests(unittest.TestCase):
                 self.assertFalse(s.refresh_one(sources,NOW+timedelta(minutes=1),loader))
                 self.assertTrue(s.refresh_one(sources,NOW+timedelta(minutes=15),loader,lambda raw:s.parse_text(TEXT)))
                 self.assertEqual(calls,[URL,other])
+
+    def test_backend_identity_join_without_python_nav_catalog(self):
+        from app import fund_disclosures as fd
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            row={"scheme_code":146549,"isin_growth":"INF174V01721","scheme_name":"Test Direct Growth",
+                "nav_date":"2026-11-27","amfi_metadata_date":"2026-11-27","amfi_plan":"DIRECT","amfi_option":"GROWTH",
+                "category":"Open Ended Schemes(Equity Scheme - Large Cap Fund)","observations":700,"sources":["AMFI","MFAPI"],"nav":100}
+            calls=[]
+            def loader(path):
+                category=path.split("=")[-1];calls.append(category)
+                return {"category":category,"comparison_date":"2026-11-27","items":[row] if category=="LARGE_CAP" else []}
+            with patch.object(s,"automatic_permitted",return_value=True),patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                with connect() as db:
+                    fd._table(db);s._directory_table(db)
+                    db.execute("INSERT INTO official_amfi_ssd_directory VALUES(1,?,'AVAILABLE',?,?)",(NOW.timestamp(),"a"*64,json.dumps({"11826":9})))
+                    payload={"scheme_code":"146549","isin":row["isin_growth"],"plan":"DIRECT","category":"Large Cap Fund","fund_id":"11826","source":fd.SOURCE}
+                    db.execute("INSERT INTO fund_disclosure_snapshot VALUES(?,?,?)",("146549",json.dumps(payload),NOW.isoformat()))
+                s.refresh_identities(NOW,loader)
+                self.assertEqual(calls,["LARGE_CAP","MID_CAP","SMALL_CAP"])
+                self.assertEqual(s.automatic_sources(NOW),({URL:9},{URL:{(146549,row["isin_growth"])}}))
+                self.assertEqual(s.acquisition_diagnostics(NOW),{"identity_count":1,"directory_status":"AVAILABLE"})
+                with connect() as db:
+                    payload["isin"]="INF174V01697"
+                    db.execute("UPDATE fund_disclosure_snapshot SET payload=?",(json.dumps(payload),))
+                self.assertEqual(s.automatic_sources(NOW),({},{}))
+                self.assertEqual(s.automatic_sources(NOW+timedelta(hours=7)),({},{}))
+                with connect() as db:
+                    self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='nav_schemes'").fetchone())

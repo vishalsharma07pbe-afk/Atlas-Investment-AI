@@ -119,6 +119,7 @@ def refresh(instant=None,loader=_download,path=PATH):
             try:sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
             except FileNotFoundError:
                 if not ssd.automatic_permitted():return 0
+                ssd.refresh_identities(instant)
                 if ssd.refresh_directory(instant):return 0
                 sources,expected=ssd.automatic_sources(instant)
                 if ssd.refresh_one(sources,instant,expected=expected):return 0
@@ -211,6 +212,7 @@ def read(today,path=PATH):
                 sources,expected=ssd.automatic_sources(instant)
                 mapping,digest=ssd.mapping(sources,instant,expected=expected)
                 out["directory_lead_count"]=len(sources)
+                out.update(ssd.acquisition_diagnostics(instant))
             except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
                 out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
         except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
