@@ -52,6 +52,20 @@ class ResearchSynthesisTest(unittest.TestCase):
         self.assertNotIn("reported_metadata",s.fund_context(r,d,today+timedelta(days=100)))
         self.assertNotIn("benchmark_context",s.fund_context({**r,"nav_date":"2026-11-26"},d,today))
 
+    def test_valuation_input_projection_does_not_annualize_or_infer_missing(self):
+        filing={"units":"INR_CRORE","year_to_date_start":"2026-04-01","cash_flow_ytd":{
+            "operating_cash_flow_cr":50,"period_basis":"PARTIAL_FISCAL_YEAR","component_sign_basis":"AS_REPORTED",
+            "reported_components_cr":{"ppe_purchases_cr":10,"borrowing_repayments_cr":-5,"untrusted":1}}}
+        out=s.filing_valuation_inputs(filing,date(2026,9,30))
+        self.assertEqual(out["reported_components_cr"],{"ppe_purchases_cr":10,"borrowing_repayments_cr":-5})
+        self.assertEqual(out["operating_cash_flow_cr"],50)
+        self.assertIn("FULL_FISCAL_YEAR_CASH_FLOW",out["remaining_gates"])
+        self.assertIn("lease_payments_cr",out["missing_component_fields"])
+        self.assertFalse(out["qualified"])
+        self.assertNotIn("cash_base_cr",out)
+        self.assertIsNone(s.filing_valuation_inputs(filing,date(2027,3,31)))
+        self.assertIsNone(s.filing_valuation_inputs({**filing,"units":"INR_LAKH"},date(2026,9,30)))
+
     def test_filing_context_requires_identity_date_and_permission(self):
         from unittest.mock import patch
         now=datetime(2026,11,28,5,tzinfo=timezone.utc)

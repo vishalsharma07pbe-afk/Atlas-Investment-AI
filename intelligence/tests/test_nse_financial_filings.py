@@ -31,6 +31,19 @@ class FinancialFilingTests(unittest.TestCase):
         self.assertIn("ISSUER_REPORTED_AUDIT_QUALIFICATION_REVIEW",decision["findings"])
         self.assertIn("POSITIVE_PROFIT_NEGATIVE_OPERATING_CASH_FLOW_REVIEW",decision["findings"])
         self.assertFalse(decision["clearance_verified"])
+    def test_cash_flow_components_preserve_signs_and_missing_fields(self):
+        original=html()
+        extra=b"<tr><td>Purchase of property, plant and equipment</td><td>1,500</td></tr><tr><td>Repayments of borrowings</td><td>(200)</td></tr><tr><td>Proceeds from borrowings</td><td>400</td></tr><tr><td>Purchase of intangible assets</td><td>0</td></tr>"
+        payload=original.replace(b"<tr><td>Net cash flows from (used in) operating activities</td>",extra+b"<tr><td>Net cash flows from (used in) operating activities</td>")
+        cash=f.parse(payload,ISIN,PERIOD,TODAY)["cash_flow_ytd"]
+        self.assertEqual(cash["reported_components_cr"],{"ppe_purchases_cr":15,"borrowing_repayments_cr":-2,"borrowing_proceeds_cr":4,"intangible_purchases_cr":0})
+        self.assertEqual(cash["period_basis"],"PARTIAL_FISCAL_YEAR")
+        self.assertEqual(cash["component_sign_basis"],"AS_REPORTED")
+        self.assertNotIn("lease_payments_cr",cash["reported_components_cr"])
+        duplicate=payload.replace(extra,extra+extra)
+        self.assertEqual(f.parse(duplicate,ISIN,PERIOD,TODAY)["cash_flow_ytd"]["reported_components_cr"],{})
+        self.assertIsNone(f.parse(payload.replace(b"<td>01-04-2026</td></tr><tr><td>Date of end of reporting period</td>",b"<td>01-07-2026</td></tr><tr><td>Date of end of reporting period</td>"),ISIN,PERIOD,TODAY)["cash_flow_ytd"])
+
     def test_invalid_identity_period_scope_reconciliation(self):
         for payload in (html().replace(ISIN.encode(),b"INE009A01021"),html().replace(b"30-09-2026",b"30-06-2026"),html().replace(b"Consolidated",b"Standalone"),html().replace(b"10,100",b"10,900")):
             with self.assertRaises(ValueError):f.parse(payload,ISIN,PERIOD,TODAY)

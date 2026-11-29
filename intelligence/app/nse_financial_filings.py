@@ -112,6 +112,31 @@ METRICS={"revenue":"Revenue from operations","other_income":"Other income","tota
          "continuing_profit":"Net Profit Loss for the period from continuing operations","net_profit":"Total profit (loss) for period",
          "owners_profit":"Profit or loss, attributable to owners of parent"}
 
+# Exact reported cash-flow leaves, not inferred aggregate investing flows.
+# Keep the filing's signs: issuers use different outflow sign conventions.
+CASH_COMPONENT_LABELS={
+    "ppe_purchases_cr":"Purchase of property, plant and equipment",
+    "investment_property_purchases_cr":"Purchase of investment property",
+    "intangible_purchases_cr":"Purchase of intangible assets",
+    "intangible_development_purchases_cr":"Purchase of intangible assets under development",
+    "goodwill_purchases_cr":"Purchase of goodwill",
+    "biological_asset_purchases_cr":"Purchase of biological assets other than bearer plants",
+    "other_long_term_asset_purchases_cr":"Purchase of other long-term assets",
+    "ppe_sale_proceeds_cr":"Proceeds from sales of property, plant and equipment",
+    "debt_security_proceeds_cr":"Proceeds from issuing debentures notes bonds etc",
+    "borrowing_proceeds_cr":"Proceeds from borrowings",
+    "borrowing_repayments_cr":"Repayments of borrowings",
+    "lease_payments_cr":"Payments of lease liabilities",
+    "depreciation_amortisation_cr":"Adjustments for depreciation and amortisation expense",
+}
+def cash_components(table):
+    values={}
+    for key,label in CASH_COMPONENT_LABELS.items():
+        try:values[key]=float(number(field(table,label,1)[0])/100)
+        except ValueError:continue
+    return values
+
+
 def parse(payload,isin,expected,today):
     if not exact_isin(isin) or not fresh_period(expected,today) or not 0<len(payload)<=MAX_BYTES:raise ValueError("FINANCIAL_IDENTITY")
     parser=Tables();parser.feed(payload.decode("utf-8-sig"));parser.close()
@@ -170,7 +195,10 @@ def parse(payload,isin,expected,today):
                 cfo=number(field(ct,cfo_label,1)[0])/100
                 profit=data["net_profit"][1]/100
                 cash={"operating_cash_flow_cr":float(cfo),"net_profit_cr":float(profit),
-                    "cash_to_profit_ratio":float(round(cfo/profit,4)) if profit>0 and abs(cfo/profit)<=10000 else None}
+                    "cash_to_profit_ratio":float(round(cfo/profit,4)) if profit>0 and abs(cfo/profit)<=10000 else None,
+                    "reported_components_cr":cash_components(ct),
+                    "component_sign_basis":"AS_REPORTED",
+                    "period_basis":"FULL_FISCAL_YEAR" if expected==end_fy else "PARTIAL_FISCAL_YEAR"}
         except ValueError:pass
     return {"isin":isin,"period":expected.isoformat(),"board_approval_date":board.isoformat(),"scope":"CONSOLIDATED","units":"INR_CRORE",
         "quarter_start":qstart.isoformat(),"year_to_date_start":fy.isoformat(),"quarter_audit_status":audit[0],"year_to_date_audit_status":audit[1],
