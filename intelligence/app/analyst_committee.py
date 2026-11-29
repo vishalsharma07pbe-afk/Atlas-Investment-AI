@@ -141,7 +141,7 @@ def refresh(report,connect,instant,runner=ai_failover.grounded_research):
     providers=providers_for_analyst();evidence=pack(report)
     if not providers or not evidence:return False
     digest=key(evidence,providers,report["research_date"])
-    previous=ai._claim(connect,digest,instant)
+    previous=ai._claim(connect,digest,instant,retry_transient_committee=True)
     if previous is None:return False
     reviews=obj(previous.get("decisions"));diagnostics=obj(previous.get("provider_diagnostics"))
     # Freeze one exact evidence pack for all configured reviewers. Running a single

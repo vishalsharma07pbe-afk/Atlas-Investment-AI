@@ -115,6 +115,17 @@ class AIFailoverTests(unittest.TestCase):
                 client.stream.assert_called_once()
                 response.iter_bytes.assert_not_called()
 
+    def test_local_inference_timeout_is_bounded_and_diagnostic_is_redacted(self):
+        from urllib.error import URLError
+        with patch.object(ai,"urlopen",side_effect=URLError(TimeoutError("private marker"))) as call:
+            with self.assertRaisesRegex(ai.AIProviderError,"^PROVIDER_TIMEOUT$"):
+                ai._post("http://host.docker.internal:11434/api/generate",{}, {})
+            self.assertEqual(call.call_args.kwargs["timeout"],90)
+        with patch.object(ai,"urlopen",side_effect=TimeoutError("private marker")) as call:
+            with self.assertRaisesRegex(ai.AIProviderError,"^PROVIDER_TIMEOUT$"):
+                ai._post("https://generativelanguage.googleapis.com/test",{}, {})
+            self.assertEqual(call.call_args.kwargs["timeout"],25)
+
     def test_groq_response_size_is_bounded(self):
         from unittest.mock import MagicMock
         with patch("httpx.Client") as factory:

@@ -103,6 +103,30 @@ class CommitteeTest(unittest.TestCase):
             self.assertEqual(summary["reviewed_providers"],4)
             self.assertEqual(summary["provider_diagnostics"]["GROQ"],"REVIEW_VALIDATED")
 
+    def test_transient_committee_failure_retries_only_missing_member(self):
+        import tempfile,sqlite3,json
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        from pathlib import Path
+        instant=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+            "stocks":[{"isin":"INE002A01018","tier":"ADJUSTED_JOINT","qualified":False,
+                "as_of":"2026-11-27","score":80}],"funds":[]}
+        calls=[]
+        def runner(prompt,ids,providers):
+            p=providers[0];calls.append(p)
+            if p=="OLLAMA" and calls.count(p)==1:
+                return {"status":"MODEL_UNAVAILABLE","attempts":[{"provider":p,"status":"FAILED","reason":"PROVIDER_TIMEOUT"}]}
+            return {"status":"MODEL_GROUNDED","provider":p,"response":{"findings":[
+                {"statement":json.dumps({"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}),"evidence_ids":["S1"]}]}}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=["GEMINI","OLLAMA"]):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertTrue(c.refresh(report,connect,instant,runner))
+            self.assertFalse(c.refresh(report,connect,instant+timedelta(minutes=29),runner))
+            self.assertTrue(c.refresh(report,connect,instant+timedelta(minutes=30),runner))
+            self.assertEqual(calls,["GEMINI","OLLAMA","OLLAMA"])
+            self.assertEqual(c.attach(report,connect,instant+timedelta(minutes=30))["committee"]["reviewed_providers"],2)
+
     def test_authorized_website_tri_is_in_committee_evidence(self):
         report={"status":"RESEARCH_AVAILABLE","stocks":[],"funds":[{"category":"SMALL_CAP","items":[
             {"identifier":"123456","tier":"HISTORICAL_ONLY","qualified":False,

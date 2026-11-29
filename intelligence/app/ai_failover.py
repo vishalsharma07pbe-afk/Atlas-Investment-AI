@@ -80,7 +80,9 @@ def _post_groq(url, headers, payload):
                 return body
     except httpx.TimeoutException:
         raise AIProviderError("PROVIDER_TIMEOUT") from None
-    except (httpx.HTTPError,OSError,ValueError):
+    except ValueError:
+        raise AIProviderError("INVALID_MODEL_RESPONSE") from None
+    except (httpx.HTTPError,OSError):
         raise AIProviderError("PROVIDER_UNAVAILABLE") from None
 
 
@@ -91,7 +93,12 @@ def _post(url, headers, payload):
     request = Request(url, data=json.dumps(payload).encode(), headers={
         **headers, "Content-Type":"application/json"}, method="POST")
     try:
-        with urlopen(request, timeout=25) as response:
+        # Local inference can take longer than a remote API, especially for
+        # a full committee pack or cold model. Keep remote timeouts unchanged.
+        local_generate=url in {u+"/api/generate" for u in (
+            "http://127.0.0.1:11434","http://localhost:11434",
+            "http://host.docker.internal:11434","http://ollama:11434")}
+        with urlopen(request, timeout=90 if local_generate else 25) as response:
             if response.status != 200:
                 raise AIProviderError("PROVIDER_HTTP_FAILURE")
             raw = response.read(262145)
@@ -100,8 +107,14 @@ def _post(url, headers, payload):
             return json.loads(raw)
     except HTTPError as exc:
         raise AIProviderError(_http_reason(exc.code)) from None
-    except (URLError,OSError,ValueError) as exc:
-        raise AIProviderError("PROVIDER_UNAVAILABLE") from exc
+    except TimeoutError:
+        raise AIProviderError("PROVIDER_TIMEOUT") from None
+    except URLError as exc:
+        raise AIProviderError("PROVIDER_TIMEOUT" if isinstance(exc.reason,TimeoutError) else "PROVIDER_UNAVAILABLE") from None
+    except ValueError:
+        raise AIProviderError("INVALID_MODEL_RESPONSE") from None
+    except OSError:
+        raise AIProviderError("PROVIDER_UNAVAILABLE") from None
 
 def _safe_payload(data):
     if not isinstance(data,dict) or not data or set(data)-FIELDS:

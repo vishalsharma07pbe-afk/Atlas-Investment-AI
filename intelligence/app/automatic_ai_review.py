@@ -129,7 +129,7 @@ def _read(connect, key):
         return (row[0], row[1], json.loads(row[2])) if row else None
 
 
-def _claim(connect, key, now):
+def _claim(connect, key, now, *, retry_transient_committee=False):
     with closing(connect()) as db, db:
         _table(db)
         db.execute("BEGIN IMMEDIATE")
@@ -139,9 +139,21 @@ def _claim(connect, key, now):
             status=row[1]
             if status=="COMPLETE":
                 return None
-            if status!="PENDING_MEMBERS" and row[0]>(now-timedelta(hours=6)).isoformat():
-                return None
             previous=json.loads(row[2])
+            cooldown=timedelta(hours=6)
+            if retry_transient_committee and status in ("PARTIAL","UNAVAILABLE") and isinstance(previous,dict):
+                # Retry only when every missing member failed transiently.
+                # Rate limits, authorization and invalid responses retain the
+                # existing six-hour cooldown; successful members are not called.
+                attempted=previous.get("attempted")
+                diagnostics=previous.get("provider_diagnostics")
+                decisions=previous.get("decisions")
+                if isinstance(attempted,list) and isinstance(diagnostics,dict) and isinstance(decisions,dict):
+                    missing=[p for p in attempted if p not in decisions]
+                    if missing and all(diagnostics.get(p) in ("PROVIDER_TIMEOUT","PROVIDER_UNAVAILABLE","PROVIDER_BUSY") for p in missing):
+                        cooldown=timedelta(minutes=30)
+            if status!="PENDING_MEMBERS" and row[0]>(now-cooldown).isoformat():
+                return None
         db.execute("""INSERT INTO automatic_ai_reviews VALUES(?,?,'RUNNING',?)
             ON CONFLICT(evidence_hash) DO UPDATE SET attempted_at=excluded.attempted_at,
             status='RUNNING',result=excluded.result""",
