@@ -472,6 +472,52 @@ class LiveFeedsDatabaseIntegrationTest {
   verifyNoInteractions(http,vault);
  }
 
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void adjustedRecoveryConvertsOnlyRefetchedProviderRowsUsingRealDatabase()throws Exception{
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(1);
+  db.update("UPDATE instruments SET active=false WHERE exchange_id=(SELECT id FROM exchanges WHERE code='NSE')");
+  long id=seedStock();
+  db.update("UPDATE instruments SET active=true WHERE id=?",id);
+  db.update("DELETE FROM discovery_history_attempts WHERE instrument_id=?",id);
+  db.update("DELETE FROM market_candles WHERE instrument_id=?",id);
+  db.update("""
+    INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
+    VALUES (?,'1d',?::date::timestamp AT TIME ZONE 'Asia/Kolkata',
+      (SELECT id FROM data_sources WHERE source_code='UPSTOX'),200,210,198,204,100,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
+    """,id,day);
+  var token=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  var rights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  var entitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  var adjustment=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"adjustedNse");
+  var schedulerToken=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"accessToken");
+  var gap=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"requestGapMs");
+  try{
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken","adjusted-test-token");
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"adjustedNse",true);
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","adjusted-test-token");
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",0L);
+    when(http.text(contains("NSE_EQ%7CINE000A01001"),eq("adjusted-test-token"),anyInt()))
+      .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T00:00:00+05:30\",100,105,99,102,200]]}}");
+    org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","NSE",day);
+    assertThat(db.queryForMap("SELECT adjustment_status,source_revision FROM market_candles WHERE instrument_id=?",id))
+      .containsEntry("adjustment_status","ADJUSTED").containsEntry("source_revision","UPSTOX_V3_PRICE_ADJUSTED_V1");
+    assertThat(db.queryForObject("SELECT close FROM market_candles WHERE instrument_id=?",BigDecimal.class,id)).isEqualByComparingTo("102");
+    assertThat(db.queryForMap("SELECT status,rows_written FROM discovery_history_attempts WHERE instrument_id=?",id))
+      .containsEntry("status","SUCCESS").containsEntry("rows_written",1);
+    verifyNoInteractions(vault);
+  }finally{
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",token);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",rights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",entitlement);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"adjustedNse",adjustment);
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",schedulerToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",gap);
+  }
+ }
+
  @Test void discoveryBackfillsMappedEquityWithoutBorrowingOwnerToken()throws Exception{
   db.update("INSERT INTO instruments(exchange_id,symbol,series,source,isin,instrument_type) VALUES ((SELECT id FROM exchanges WHERE code='BSE'),'DISCOVERYTEST','EQ','UPSTOX','INE000A01002','EQ')");
   db.update("INSERT INTO upstox_instrument_map(instrument_key,exchange_code,trading_symbol,instrument_type,isin) VALUES ('BSE_EQ|INE000A01002','BSE','DISCOVERYTEST','EQ','INE000A01002')");
