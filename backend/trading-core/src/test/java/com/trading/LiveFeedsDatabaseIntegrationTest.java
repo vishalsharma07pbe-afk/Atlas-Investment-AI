@@ -166,6 +166,27 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThat(db.queryForObject("SELECT count(DISTINCT timeframe) FROM market_candles WHERE instrument_id=?",Long.class,instrument)).isEqualTo(3);
   assertThat(db.queryForObject("SELECT count(*) FROM instrument_source_freshness WHERE instrument_id=?",Long.class,instrument)).isEqualTo(1);
  }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void unchangedHistoryPreservesCutoffAndChangedHistoryAdvancesRevision()throws Exception{
+  long instrument=seedStock();UUID owner=UUID.randomUUID();
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(4);
+  var stamp=java.sql.Timestamp.from(day.atStartOfDay(MarketCalendarService.IST).toInstant());
+  db.update("DELETE FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",instrument,stamp);
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("cutoff-test-token");
+  String original="{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T00:00:00+05:30\",100,105,99,102,200]]}}";
+  when(http.text(contains("historical-candle"),eq("cutoff-test-token"),anyInt())).thenReturn(original);
+  assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
+  var old=java.sql.Timestamp.from(Instant.parse("2020-01-01T00:00:00Z"));
+  db.update("UPDATE market_candles SET received_at=? WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",old,instrument,stamp);
+  int revision=db.queryForObject("SELECT revision FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Integer.class,instrument,stamp);
+  assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
+  assertThat(db.queryForObject("SELECT received_at=? AND revision=? FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Boolean.class,old,revision,instrument,stamp)).isTrue();
+  when(http.text(contains("historical-candle"),eq("cutoff-test-token"),anyInt())).thenReturn(original.replace(",102,200",",103,200"));
+  assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
+  assertThat(db.queryForObject("SELECT received_at>? AND revision=? FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Boolean.class,old,revision+1,instrument,stamp)).isTrue();
+ }
+
  @Test void invalidProviderCandlesAreRejectedAndAudited()throws Exception{
   long instrument=seedStock();UUID owner=UUID.randomUUID();
   when(vault.decrypt(owner,"UPSTOX")).thenReturn("only-in-memory");
