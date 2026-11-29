@@ -454,3 +454,20 @@ class AutonomousResearchTests(unittest.TestCase):
         self.assertEqual(len(result["sections"]),len(research.SECTIONS))
         self.assertEqual([r["section"] for r in result["sections"]],list(research.SECTIONS))
         self.assertTrue(all(r["status"]=="READY" for r in result["sections"]))
+
+    def test_broad_scan_retries_only_short_consistency_failure(self):
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=[ValueError("DISCOVERY_UNIVERSE_CHANGED"),{"scan":"complete"}]) as scan:
+            self.assertEqual(research.market_snapshot("NSE"),{"scan":"complete"})
+            self.assertEqual(scan.call_count,2)
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=ValueError("INVALID_DISCOVERY_IDENTITY")) as scan:
+            with self.assertRaises(ValueError):research.market_snapshot("NSE")
+            scan.assert_called_once()
+
+    def test_allowlisted_section_failure_does_not_expose_arbitrary_text(self):
+        self.assertEqual(research.section_failure_code(ValueError("DISCOVERY_UNIVERSE_CHANGED")),"DISCOVERY_UNIVERSE_CHANGED")
+        self.assertEqual(research.section_failure_code(ValueError("private-token")),"RESEARCH_REFRESH_FAILED")
+        research._save("NSE",error_code="DISCOVERY_UNIVERSE_CHANGED")
+        research._save("BSE",error_code="private-token")
+        sections=research.read_market_snapshot()["sections"]
+        self.assertEqual(sections[0]["error_code"],"DISCOVERY_UNIVERSE_CHANGED")
+        self.assertEqual(sections[1]["error_code"],"RESEARCH_REFRESH_FAILED")
