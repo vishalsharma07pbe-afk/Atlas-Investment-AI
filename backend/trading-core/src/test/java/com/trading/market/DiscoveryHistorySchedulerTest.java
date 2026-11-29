@@ -202,4 +202,11 @@ class DiscoveryHistorySchedulerTest {
       &&sql.contains("position,workload LIMIT 10")),
       eq("NSE"),eq(floor),eq(end),eq(end),eq(floor),eq(end),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end));
   }
+
+  @Test void adjustedFailureClassificationNeverPersistsProviderDetails(){
+    assertEquals("MISSING_TARGET_SESSION",DiscoveryHistoryScheduler.adjustedFailureCode(new IllegalArgumentException("MISSING_TARGET_SESSION")));
+    assertEquals("UPSTOX_ACCESS_OR_ENTITLEMENT_REJECTED",DiscoveryHistoryScheduler.adjustedFailureCode(new FeedHttp.ProviderHttpException(403)));
+    assertEquals("PROVIDER_RATE_LIMITED",DiscoveryHistoryScheduler.adjustedFailureCode(new FeedHttp.ProviderHttpException(429)));
+    assertEquals("ADJUSTED_WINDOW_FAILED",DiscoveryHistoryScheduler.adjustedFailureCode(new IllegalStateException("private-token")));
+  }
 }
