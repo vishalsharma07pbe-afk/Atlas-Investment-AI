@@ -33,5 +33,13 @@ class BudgetTests(unittest.TestCase):
         now=datetime(2026,11,14,8,0,tzinfo=timezone.utc)
         self.assertTrue(ai_budgets.reserve("OLLAMA",now))
         self.assertEqual(ai_budgets.usage("OLLAMA",now)["day_used"],1)
+    def test_background_headroom_is_atomic_and_preserves_daily_cap(self):
+        now=datetime(2026,11,14,8,0,tzinfo=timezone.utc)
+        with patch.dict("os.environ",{"ATLAS_CHATGPT_PLAN_RPM":"1","ATLAS_CHATGPT_PLAN_RPD":"3"},clear=False):
+            self.assertTrue(ai_budgets.reserve("CHATGPT_PLAN",now,daily_headroom=2))
+            self.assertFalse(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=1),daily_headroom=2))
+            self.assertTrue(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=1),daily_headroom=1))
+            self.assertTrue(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=2)))
+            self.assertFalse(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=3)))
 if __name__=="__main__":
     unittest.main()
