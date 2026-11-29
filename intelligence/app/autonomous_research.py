@@ -929,8 +929,8 @@ def _execute_job(job):
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):offline_ready=False
         if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
             return "PASS_COMPLETED" if offline_ready else "WAITING_EVIDENCE"
-        automatic_strategy_validation.refresh(snapshot,_connect)
-        return "PASS_COMPLETED"
+        replay_ready=automatic_strategy_validation.refresh(snapshot,_connect)
+        return "PASS_COMPLETED" if offline_ready or replay_ready else "WAITING_EVIDENCE"
     if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
         return "WAITING_EVIDENCE"
     if job=="COMPANY_NEWS":

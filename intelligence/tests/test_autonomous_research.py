@@ -161,13 +161,21 @@ class AutonomousResearchTests(unittest.TestCase):
              patch.object(research.automatic_news,"permitted",return_value=True), \
              patch.object(research.automatic_company_evidence,"refresh",return_value="AVAILABLE") as company, \
              patch.object(research.automatic_news,"refresh") as news, \
-             patch.object(research.automatic_strategy_validation,"refresh") as replay, \
+             patch.object(research.automatic_strategy_validation,"refresh",return_value=True) as replay, \
              patch.object(research.watch_outcomes,"refresh") as outcomes:
             for job in ("COMPANY_EVIDENCE","COMPANY_NEWS","STRATEGY_REPLAY","WATCH_OUTCOMES"):
                 self.assertEqual(research._execute_job(job),"PASS_COMPLETED")
             self.assertEqual(market.call_count,4)
             for consumer in (company,news,replay,outcomes):
                 consumer.assert_called_once_with(snapshot,research._connect)
+
+    def test_replay_job_waits_when_neither_replay_path_produces_evidence(self):
+        from app import long_history_validation
+        snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY"}]}
+        with patch.object(research,"read_market_snapshot",return_value=snapshot), \
+             patch.object(long_history_validation,"refresh",return_value=False), \
+             patch.object(research.automatic_strategy_validation,"refresh",return_value=False):
+            self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
 
     def test_invalid_interval_disables_scheduler(self):
         with patch.dict(os.environ, {"ATLAS_AUTONOMOUS_RESEARCH_INTERVAL_SECONDS": "1"}):

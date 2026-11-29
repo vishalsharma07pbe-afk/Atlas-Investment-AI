@@ -67,7 +67,8 @@ def _payload(row):
 
 def refresh(snapshot,connect,loader=backend_json,instant=None):
     if not snapshot["enabled"]:
-        return
+        return False
+    observed=False
     instant=instant or datetime.now(timezone.utc)
     today=instant.astimezone(IST).date()
     # At most one permission-gated official CSV request per day; cached failure cooldown survives restarts.
@@ -104,10 +105,17 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                 if i not in ready or previous["attempted_at"]>(instant-timedelta(minutes=30)).isoformat():
                     return False
                 payload=_payload(previous)
+                if payload.get("isin")!=registry[i]["isin"]:
+                    return False
+                # A general rotation may have run before adjusted history
+                # became eligible. Promote it once when the exact current
+                # validated-history hint first arrives, even on the same day.
+                # Persisting selection_observed_date prevents repeated promotion.
+                if not payload.get("selection_observed_date") and previous["status"]!="HISTORICAL_REPLAY_ONLY":
+                    return True
                 attempted=payload.get("selection_observed_date") or payload.get("as_of")
                 try:
-                    return (payload.get("isin")==registry[i]["isin"] and
-                            date.fromisoformat(attempted)<date.fromisoformat(ready[i]))
+                    return date.fromisoformat(attempted)<date.fromisoformat(ready[i])
                 except (ValueError,TypeError):return False
             due=[r for i,r in registry.items() if due_now(i)]
             if not due:
@@ -220,6 +228,8 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
             db.execute("""UPDATE strategy_validation SET status=?,payload=? WHERE exchange=? AND instrument_id=?
                 AND attempted_at=?""",(result["status"],json.dumps(result,allow_nan=False),exchange,i,stamp))
             db.execute("DELETE FROM strategy_validation WHERE attempted_at<?",((instant-timedelta(days=7)).isoformat(),))
+            observed=observed or (result["status"]=="HISTORICAL_REPLAY_ONLY" and bool(result.get("horizons")))
+    return observed
 
 def read(connect,instant=None,*,snapshot=None):
     instant=instant or datetime.now(timezone.utc)

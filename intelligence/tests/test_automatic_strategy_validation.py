@@ -248,3 +248,28 @@ class AutomaticValidationTests(unittest.TestCase):
                 refresh(snapshot,connect,loader,later)
                 refresh(snapshot,connect,loader,later+timedelta(hours=1))
             self.assertEqual(len(calls),2)
+
+    def test_newly_eligible_general_sample_retries_once_without_daily_delay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+            identity={"id":1,"symbol":"TEST","exchange":"NSE","isin":"INE002A01018",
+                      "active":True,"listing_status":"ACTIVE","series":"EQ","instrument_type":"EQUITY"}
+            result={"eligible_count":0,"replay_research_universe":[]}
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":result}]}
+            calls=[]
+            def loader(path):
+                if "discovery-universe" in path:return [identity]
+                calls.append(path)
+                return {"instrument":identity,"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"INSUFFICIENT_HISTORY","horizons":{}}):
+                self.assertFalse(refresh(snapshot,connect,loader,instant))
+                result.update(eligible_count=1,replay_research_universe=[{"id":1,"exchange":"NSE","isin":identity["isin"],"as_of":"2026-11-26"}])
+                self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(minutes=29)))
+                self.assertEqual(len(calls),1)
+                self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(minutes=30)))
+                self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(hours=2)))
+            self.assertEqual(len(calls),2)
