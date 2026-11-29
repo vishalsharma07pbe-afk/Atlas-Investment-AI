@@ -23,6 +23,12 @@ def definitions(sections):
             "RELEASE_FED":49,"RELEASE_ECB":50,"RELEASE_BLS_CPI":51,"RELEASE_BLS_PPI":52,"RELEASE_BLS_JOBS":53,"ECONOMIC_CALENDAR":54,"MARKET_REGIME":55,"PUBLIC_RESEARCH_ALERTS":56,"AMFI_EQUITY_CAP":57,"NSE_SURVEILLANCE":58,"NSE_PLEDGE_FILINGS":59,"NSE_FINANCIAL_FILINGS":60,"SECTOR_BENCHMARKS":61,"FUND_WATCH_OUTCOMES":62,"FUND_AI_REVIEW":63,"OFFICIAL_TRI_DOWNLOAD":64,"OFFICIAL_AMC_FACTSHEETS":65,"FORWARD_EARNINGS_BASELINE":66,"OFFICIAL_AMFI_TER":67,"INVESTMENT_ANALYST_AI":68,"INVESTMENT_ANALYST_SOURCES":69,"MULTI_STRATEGY_PUBLICATION":70}
 
 
+CORE_JOBS=frozenset(("CALENDAR_CONTEXT","SECTION:NSE","SECTION:BSE","SECTION:LARGE_CAP",
+    "SECTION:MID_CAP","SECTION:SMALL_CAP","COMPANY_EVIDENCE","FUND_COMPANY_EVIDENCE",
+    "FUND_DISCLOSURES","FUND_PORTFOLIOS","OFFICIAL_AMFI_TER","OFFICIAL_TRI_DOWNLOAD",
+    "OFFICIAL_AMC_FACTSHEETS","NSE_FINANCIAL_FILINGS","STRATEGY_REPLAY","FORWARD_EARNINGS_BASELINE",
+    "INVESTMENT_ANALYST_AI","INVESTMENT_ANALYST_SOURCES","MULTI_STRATEGY_PUBLICATION"))
+
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS research_job_state(
         job TEXT PRIMARY KEY, priority INTEGER NOT NULL, status TEXT NOT NULL,
@@ -30,6 +36,8 @@ def _table(db):
         last_completed_at REAL, lease_until REAL, claim_id TEXT,
         failures INTEGER NOT NULL DEFAULT 0, interrupted INTEGER NOT NULL DEFAULT 0,
         error_code TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_job_rotation(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),core_streak INTEGER NOT NULL)""")
 
 
 def claim(connect,jobs,instant):
@@ -46,9 +54,17 @@ def claim(connect,jobs,instant):
             return None
         rows=db.execute("""SELECT job FROM research_job_state WHERE next_due<=?
                            ORDER BY next_due,priority,job""",(instant,)).fetchall()
-        job=next((r["job"] for r in rows if r["job"] in jobs),None)
-        if job is None:
-            return None
+        due=[r["job"] for r in rows if r["job"] in jobs]
+        if not due:return None
+        core=[j for j in due if j in CORE_JOBS]
+        other=[j for j in due if j not in CORE_JOBS]
+        rotation=db.execute("SELECT core_streak FROM research_job_rotation WHERE singleton=1").fetchone()
+        streak=rotation[0] if rotation else 0
+        # Alternate bounded core recovery with all other due work. Keep the
+        # oldest-due order inside each lane, never shorten a job's cadence.
+        job=core[0] if core and (not other or streak<2) else other[0]
+        db.execute("INSERT OR REPLACE INTO research_job_rotation VALUES(1,?)",
+                   (min(2,streak+1) if job in CORE_JOBS else 0,))
         token=uuid4().hex
         db.execute("""UPDATE research_job_state SET status='RUNNING',attempted_at=?,lease_until=?,
                       claim_id=?,error_code=NULL WHERE job=?""",(instant,instant+LEASE_SECONDS,token,job))
