@@ -88,10 +88,10 @@ class InternalFeedControllerTest {
     when(request.getHeader("X-Atlas-Service-Token")).thenReturn("service-secret");
     assertThatThrownBy(()->api.strategyCalendar(request,"OTHER")).isInstanceOf(ResponseStatusException.class);
     verifyNoInteractions(jdbc);
-    when(jdbc.queryForList(contains("generate_series(1,1100)"),any(java.time.LocalDate.class),eq("NSE")))
+    when(jdbc.queryForList(contains("generate_series(1,CAST(? AS integer))"),any(java.time.LocalDate.class),eq(1100),eq("NSE")))
       .thenReturn(List.of(Map.of("trade_date","2026-11-11","state","REGULAR")));
     assertThat(api.strategyCalendar(request,"NSE")).containsEntry("exchange","NSE").containsKey("days");
-    verify(jdbc).queryForList(contains("generate_series(1,1100)"),any(java.time.LocalDate.class),eq("NSE"));
+    verify(jdbc).queryForList(contains("generate_series(1,CAST(? AS integer))"),any(java.time.LocalDate.class),eq(1100),eq("NSE"));
   }
 
   @Test void sessionContextRequiresInternalCredential() {
