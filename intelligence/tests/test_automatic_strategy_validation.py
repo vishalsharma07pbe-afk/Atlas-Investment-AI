@@ -184,6 +184,35 @@ class AutomaticValidationTests(unittest.TestCase):
             self.assertEqual(read(connect,instant)["selection_counts"],{
                 "VALIDATED_RECENT_HISTORY_HINT":2,"GENERAL_REGISTRY_ROTATION":2})
 
+    def test_broad_ready_hint_outside_legacy_sample_is_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
+            def identity(i):
+                return {"id":i,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE",
+                    "series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A{i:06d}"}
+            general=identity(1); ready=identity(401); mismatch=identity(402)
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{
+                "eligible_count":2,"replay_research_universe":[
+                    {"id":401,"exchange":"NSE","isin":ready["isin"],"as_of":"2026-11-25"},
+                    {"id":402,"exchange":"NSE","isin":"INE002A01018","as_of":"2026-11-25"}]}}]}
+            calls=[]
+            def loader(path):
+                if "discovery-universe-page?" in path:
+                    self.assertIn("afterId=400",path)
+                    return [ready,mismatch]
+                if "discovery-universe?" in path:return [general]
+                i=int(path.split("/")[5]);calls.append(i)
+                return {"instrument":ready if i==401 else general,"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"INSUFFICIENT_HISTORY","horizons":{}}):
+                for _ in range(3):refresh(snapshot,connect,loader,instant)
+            self.assertEqual(calls,[401,1])
+            self.assertEqual(read(connect,instant)["selection_counts"],{
+                "VALIDATED_RECENT_HISTORY_HINT":1,"GENERAL_REGISTRY_ROTATION":1})
+
     def test_reported_provider_crossing_withholds_replay_even_when_local_ledger_empty(self):
         from datetime import date
         with tempfile.TemporaryDirectory() as directory:

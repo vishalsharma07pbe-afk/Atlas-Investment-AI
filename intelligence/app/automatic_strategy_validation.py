@@ -23,8 +23,8 @@ def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS strategy_replay_rotation(
         exchange TEXT PRIMARY KEY, selection_basis TEXT NOT NULL)""")
 
-def _ready_observations(snapshot,exchange,registry,today):
-    """Exact eligible public identities, independent of watch scores."""
+def _ready_hints(snapshot,exchange,today):
+    """Bounded public adjusted-history hints; identity is verified separately."""
     for section in snapshot.get("sections",[]):
         if section.get("section")!=exchange or section.get("status")!="READY":
             continue
@@ -40,17 +40,54 @@ def _ready_observations(snapshot,exchange,registry,today):
                 return {}
             i=row["id"]
             seen.add(i)
-            identity=registry.get(i)
-            if not identity or row.get("exchange")!=exchange or row.get("isin")!=identity["isin"]:
+            if i<=0 or row.get("exchange")!=exchange or not exact_isin(row.get("isin")):
                 continue
             try:
                 age=(today-date.fromisoformat(row["as_of"])).days
                 if 1<=age<=4:
-                    ids[i]=row["as_of"]
+                    ids[i]=(row["isin"],row["as_of"])
             except (ValueError,KeyError,TypeError):
                 continue
         return ids
     return {}
+
+
+def _ready_observations(snapshot,exchange,registry,today):
+    return {i:as_of for i,(isin,as_of) in _ready_hints(snapshot,exchange,today).items()
+            if i in registry and registry[i]["isin"]==isin}
+
+
+def _registry_identity(row,exchange):
+    return (isinstance(row,dict) and type(row.get("id")) is int and row["id"]>0
+        and row.get("active") is True and row.get("listing_status")=="ACTIVE"
+        and row.get("series")=="EQ" and row.get("exchange")==exchange
+        and row.get("instrument_type") in ("EQUITY","EQ","STOCK") and exact_isin(row.get("isin")))
+
+
+def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader):
+    """Resolve broad-scan hints omitted by the legacy turnover-ranked 200 rows.
+    Read only local keyset pages, retain exact active identities, and never
+    expand the general rotation pool with unrelated rows. Bound each job.
+    """
+    from urllib.parse import urlencode
+    hints=_ready_hints(snapshot,exchange,today)
+    missing=set(hints)-set(registry)
+    for _ in range(10):
+        if not missing:break
+        cursor=min(missing)-1
+        try:
+            page=loader("/api/v1/market-data/discovery-universe-page?"+urlencode({
+                "exchange":exchange,"afterId":cursor,"cutoff":instant.isoformat()}))
+        except Exception:
+            break
+        if not isinstance(page,list) or not page or len(page)>200:break
+        ids=[r.get("id") if isinstance(r,dict) else None for r in page]
+        if any(type(i) is not int or i<=cursor for i in ids) or ids!=sorted(set(ids)):break
+        for row in page:
+            i=row["id"]
+            if i in missing and _registry_identity(row,exchange) and row["isin"]==hints[i][0]:
+                registry[i]=row
+        missing={i for i in missing if i>ids[-1]}
 
 
 def _ready_ids(snapshot,exchange,registry,today):
@@ -80,12 +117,10 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
             continue
         try:
             instruments=loader(f"/api/v1/market-data/discovery-universe?exchange={exchange}")
-            registry={r["id"]:r for r in instruments if type(r.get("id")) is int and r["id"]>0
-                and r.get("active") is True and r.get("listing_status")=="ACTIVE"
-                and r.get("series")=="EQ" and r.get("exchange")==exchange
-                and r.get("instrument_type") in ("EQUITY","EQ","STOCK") and exact_isin(r.get("isin"))}
+            registry={r["id"]:r for r in instruments if _registry_identity(r,exchange)}
         except Exception:
             continue
+        _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader)
         if not registry:
             continue
         stamp=instant.isoformat()
