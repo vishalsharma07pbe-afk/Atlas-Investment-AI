@@ -27,6 +27,11 @@ class IntegratedValuationTests(unittest.TestCase):
         self.assertEqual(result["models"]["FCFF"]["cash_base_cr"],60)
         self.assertEqual(result["models"]["FCFE"]["cash_base_cr"],85)
         self.assertFalse(result["qualified"])
+        primary=v.primary_scenario(result)
+        self.assertEqual(primary["selection_basis"],"LOWER_OF_RECONCILED_BASE_VALUES")
+        self.assertEqual(primary["source_hashes"],["a"*64,"b"*64,"c"*64])
+        self.assertEqual(primary["model"],"FCFF")
+        self.assertIsNone(v.primary_scenario({"status":"AWAITING_EVIDENCE"}))
         for change,reason in (({"reviewed_current_diluted_shares":100},"SHARE_ACTION_RECONCILIATION_REQUIRED"),({"reference_balance_date":"2026-11-26"},"CASH_DEBT_RECONCILIATION_REQUIRED"),({"scenarios":{}},"REVIEWED_ASSUMPTIONS_REQUIRED")):
             self.assertEqual(v.calculate({**review,**change},annual,share,price,[],DAY)["reason"],reason)
         missing=deepcopy(annual);missing["cash_flow_ytd"]["reported_components_cr"].pop("lease_payments_cr")

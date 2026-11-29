@@ -107,8 +107,11 @@ def calculate(review,annual,share,price,events,today):
         isin=review["isin"];period=date.fromisoformat(annual["period"]);ref=date.fromisoformat(price["price_date"])
         if not exact_isin(isin) or review.get("operator_reviewed") is not True or review.get("sector_type")!="NON_FINANCIAL" or not digest(obj(review.get("basis_document")).get("sha256")) or not all(v.get("isin")==isin for v in (annual,share,price)):return blocked("SCENARIO_INPUTS_INCOMPLETE")
         if not filings.annual_document_valid(annual,isin,period,annual["source_url"],today) or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
+        if annual.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"):return blocked("ANNUAL_FILING_REQUIRED")
         if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
         if not 0<=(today-ref).days<=5 or price.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
+        hashes=[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]]
+        if not all(digest(h) for h in hashes) or len(set(hashes))!=3:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
         shares=share_basis(review,share,price,events)
         if shares is None:return blocked("SHARE_ACTION_RECONCILIATION_REQUIRED")
         if review.get("reference_balance_date")!=ref.isoformat() or review.get("financial_basis_reviewed") is not True:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
@@ -130,6 +133,8 @@ def calculate(review,annual,share,price,events,today):
             if result is None:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
             # Do not attach model EPS from unrelated assumption fields.
             for case in result["scenarios"]:case.pop("conditional_eps",None)
+            result["source_hashes"]=hashes
+            result["source_basis"]="RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
         return {"methodology":VERSION,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
@@ -137,6 +142,20 @@ def calculate(review,annual,share,price,events,today):
             "source_hashes":[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]],
             "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
+
+def primary_scenario(result):
+    """Use the less optimistic base of both models; never cherry-pick upside."""
+    if result.get("status")!="RECONCILED_CONDITIONAL_SCENARIOS" or result.get("qualified") is not False:return None
+    try:
+        models=result["models"]
+        def base(model):
+            values=[c["conditional_value_per_share"] for c in model["scenarios"] if c["case"]=="BASE"]
+            if len(values)!=1 or not amount(values[0]) or model.get("qualified") is not False:raise ValueError("MODEL")
+            return values[0]
+        picked=min((models["FCFF"],models["FCFE"]),key=base)
+        return {**picked,"selection_basis":"LOWER_OF_RECONCILED_BASE_VALUES"}
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+
 
 def attach(stocks,evidence,snapshot,instant,path=PATH):
     if not iv.permitted():return
@@ -162,4 +181,19 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             row["automated_valuation"]=blocked("SCENARIO_INPUTS_INCOMPLETE");continue
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
-        row["automated_valuation"]=calculate(review,annual,share,price,events.get(isin,[]),today)
+        result=calculate(review,annual,share,price,events.get(isin,[]),today)
+        row["automated_valuation"]=result
+        primary=primary_scenario(result)
+        if primary is not None:
+            # Do not overwrite an independently supplied reviewed valuation.
+            # Keep the more conservative base when both are available.
+            previous=row.get("valuation_scenario")
+            if previous is not None:
+                old=[c.get("conditional_value_per_share") for c in previous.get("scenarios",[]) if c.get("case")=="BASE"]
+                new=[c["conditional_value_per_share"] for c in primary["scenarios"] if c["case"]=="BASE"]
+                if len(old)!=1 or not amount(old[0]) or abs(previous.get("price_inr",0)-primary["price_inr"])>.0051:
+                    row.pop("valuation_scenario",None)
+                    row["valuation_reference_status"]="CONFLICTING_REVIEWED_PRICE"
+                    continue
+                if old[0]<=new[0]:continue
+            row["valuation_scenario"]=primary
