@@ -31,6 +31,30 @@ class FinancialFilingTests(unittest.TestCase):
         self.assertIn("ISSUER_REPORTED_AUDIT_QUALIFICATION_REVIEW",decision["findings"])
         self.assertIn("POSITIVE_PROFIT_NEGATIVE_OPERATING_CASH_FLOW_REVIEW",decision["findings"])
         self.assertFalse(decision["clearance_verified"])
+    def test_cash_flow_components_preserve_signs_and_missing_fields(self):
+        original=html()
+        extra=b"<tr><td>Purchase of property, plant and equipment</td><td>1,500</td></tr><tr><td>Repayments of borrowings</td><td>(200)</td></tr><tr><td>Proceeds from borrowings</td><td>400</td></tr><tr><td>Purchase of intangible assets</td><td>0</td></tr>"
+        payload=original.replace(b"<tr><td>Net cash flows from (used in) operating activities</td>",extra+b"<tr><td>Net cash flows from (used in) operating activities</td>")
+        cash=f.parse(payload,ISIN,PERIOD,TODAY)["cash_flow_ytd"]
+        self.assertEqual(cash["reported_components_cr"],{"ppe_purchases_cr":15,"borrowing_repayments_cr":-2,"borrowing_proceeds_cr":4,"intangible_purchases_cr":0})
+        self.assertEqual(cash["period_basis"],"PARTIAL_FISCAL_YEAR")
+        self.assertEqual(cash["component_sign_basis"],"AS_REPORTED")
+        self.assertNotIn("lease_payments_cr",cash["reported_components_cr"])
+        duplicate=payload.replace(extra,extra+extra)
+        self.assertEqual(f.parse(duplicate,ISIN,PERIOD,TODAY)["cash_flow_ytd"]["reported_components_cr"],{})
+        self.assertIsNone(f.parse(payload.replace(b"<td>01-04-2026</td></tr><tr><td>Date of end of reporting period</td>",b"<td>01-07-2026</td></tr><tr><td>Date of end of reporting period</td>"),ISIN,PERIOD,TODAY)["cash_flow_ytd"])
+
+    def test_reported_capital_and_eps_do_not_infer_share_count(self):
+        extra=b"<tr><td>Paid-up equity share capital</td><td>1000</td><td>1000</td></tr><tr><td>Face value of equity share capital</td><td>10</td><td>10</td></tr><tr><td>Diluted earnings (loss) per share from continuing operations</td><td>2</td><td>3</td></tr>"
+        payload=html().replace(b"</table><table><tr><td>Date of start of reporting period</td>",extra+b"</table><table><tr><td>Date of start of reporting period</td>")
+        e=f.parse(payload,ISIN,PERIOD,TODAY)["reported_share_inputs"]
+        self.assertEqual(e["paid_up_equity_capital_cr"],{"quarter":10,"year_to_date":10})
+        self.assertEqual(e["face_value_inr"]["quarter"],10)
+        self.assertEqual(e["diluted_eps_continuing_inr"]["year_to_date"],3)
+        self.assertNotIn("diluted_shares_cr",e)
+        changed=payload.replace(b"<td>1000</td><td>1000</td>",b"<td>1000</td><td>2000</td>")
+        self.assertNotIn("paid_up_equity_capital_cr",f.parse(changed,ISIN,PERIOD,TODAY)["reported_share_inputs"])
+
     def test_invalid_identity_period_scope_reconciliation(self):
         for payload in (html().replace(ISIN.encode(),b"INE009A01021"),html().replace(b"30-09-2026",b"30-06-2026"),html().replace(b"Consolidated",b"Standalone"),html().replace(b"10,100",b"10,900")):
             with self.assertRaises(ValueError):f.parse(payload,ISIN,PERIOD,TODAY)
@@ -85,6 +109,78 @@ class FinancialFilingTests(unittest.TestCase):
                     f.attach(snapshot,connect,instant,path=manifest)
                     self.assertNotIn("independent_financial_evidence",item)
 
+    def test_broad_public_acquisition_without_shortlist_and_publisher_cooldown(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3,httpx
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        ids=[ISIN,"INE009A01021"]
+        items=[{"isin":isin,"exchange":"NSE","id":i+1,"symbol":"TEST"+str(i),"as_of":"2026-11-26"} for i,isin in enumerate(ids)]
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),"expected_session":"2026-11-26"},
+            "venue_observations":items,"company_research_universe":items,"eligible_count":2,"horizons":{}}}]}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"research.db");db.row_factory=sqlite3.Row;return db
+            manifest=Path(d)/"missing.json";calls=[]
+            def denied(symbol,isin,today):
+                calls.append((symbol,isin))
+                httpx.Response(429,request=httpx.Request("GET",f.INDEX),headers={"Retry-After":"86400"}).raise_for_status()
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertFalse(f.refresh(snapshot,connect,instant,path=manifest,index_loader=denied))
+                self.assertEqual(calls,[("TEST0",ISIN)])
+                self.assertFalse(f.refresh(snapshot,connect,instant+timedelta(hours=7),path=manifest,index_loader=lambda *a:self.fail("publisher cooldown")))
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT blocked_until FROM nse_financial_filing_cooldown").fetchone()[0],(instant+timedelta(days=1)).isoformat())
+                snapshot["scope"]="PRIVATE"
+                self.assertEqual(f._targets(snapshot,instant,{})[0],{})
+                snapshot["scope"]="PUBLIC_MARKET_RESEARCH_ONLY"
+                snapshot["sections"][0]["status"]="STALE"
+                self.assertEqual(f._targets(snapshot,instant,{})[0],{})
+
+    def test_annual_index_and_separate_acquisition_do_not_replace_latest_quarter(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        march=date(2026,3,31)
+        annual_url="https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_209924_04112026211009_iXBRL_WEB.html"
+        latest={"symbol":"TEST","qe_Date":"30-Sep-2026","consolidated":"Consolidated","ixbrl":URL}
+        annual_index={**latest,"qe_Date":"31-Mar-2026","ixbrl":annual_url}
+        index={"data":[latest,annual_index],"page":0,"totalCount":2}
+        self.assertEqual(f.select_index(index,"TEST",TODAY),(PERIOD,URL))
+        self.assertEqual(f.select_index(index,"TEST",TODAY,annual=True),(march,annual_url))
+        with self.assertRaises(ValueError):f.select_index({**index,"data":[latest,annual_index,{**annual_index,"ixbrl":URL}],"totalCount":3},"TEST",TODAY,annual=True)
+        item={"isin":ISIN,"exchange":"NSE","id":1,"symbol":"TEST","as_of":"2026-11-26"}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),"expected_session":item["as_of"]},
+            "venue_observations":[dict(item)],"horizons":{"SWING":{"candidates":[item]}}}}]}
+        result={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,"acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
+            "annual_document_lead":{"period":march.isoformat(),"source_url":annual_url}}
+        annual={**result,"period":march.isoformat(),"source_url":annual_url,"source_sha256":"c"*64,
+            "year_to_date_start":"2025-04-01","year_to_date_audit_status":"Audited","cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR","component_sign_basis":"AS_REPORTED","operating_cash_flow_cr":100}}
+        self.assertTrue(f.annual_document_valid(annual,ISIN,march,annual_url,TODAY))
+        self.assertFalse(f.annual_document_valid({**annual,"year_to_date_audit_status":"Unaudited"},ISIN,march,annual_url,TODAY))
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"research.db");db.row_factory=sqlite3.Row;return db
+            manifest=Path(d)/"missing.json"
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:result))
+                later=instant+timedelta(minutes=15)
+                self.assertTrue(f.refresh(snapshot,connect,later,path=manifest,index_loader=lambda *a:self.fail("quarter not due"),annual_loader=lambda *a:annual))
+                f.attach(snapshot,connect,later,path=manifest)
+                self.assertEqual(item["independent_financial_evidence"]["period"],PERIOD.isoformat())
+                self.assertEqual(item["independent_annual_financial_evidence"]["period"],march.isoformat())
+                self.assertFalse(item["independent_annual_financial_evidence"]["qualified"])
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM nse_annual_financial_filings").fetchone()[0],1)
+                with patch.object(f,"index_permitted",return_value=False):
+                    f.attach(snapshot,connect,later,path=manifest)
+                    self.assertNotIn("independent_annual_financial_evidence",item)
+
     def test_profit_reconciliation_keeps_total_and_parent_bases_distinct(self):
         e=f.parse(html(),ISIN,PERIOD,TODAY)
         company={"isin":ISIN,"quarterly_financials":{"latest_period":PERIOD.isoformat(),
@@ -99,3 +195,22 @@ class FinancialFilingTests(unittest.TestCase):
             "status":"REPORTED_CONSOLIDATED_FILING","comparison":comparison}}
         self.assertIn("INDEPENDENT_PROFIT_DIFFERENCE_REVIEW",governance_review.assess(row,company,TODAY)["findings"])
         self.assertFalse(governance_review.assess(row,company,TODAY)["clearance_verified"])
+
+    def test_invalid_index_rotation_preserves_per_issuer_cooldown(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        other="INE009A01021";calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"research.db");db.row_factory=sqlite3.Row;return db
+            def fail(symbol,isin,today):
+                calls.append(isin);raise ValueError("INDEX_INCOMPLETE")
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True),patch.object(f,"_targets",return_value=({ISIN:"TEST",other:"OTHER"},set())):
+                snap={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"};path=Path(d)/"missing.json"
+                self.assertFalse(f.refresh(snap,connect,instant,path=path,index_loader=fail))
+                self.assertFalse(f.refresh(snap,connect,instant+timedelta(minutes=1),path=path,index_loader=fail))
+                self.assertFalse(f.refresh(snap,connect,instant+timedelta(minutes=15),path=path,index_loader=fail))
+                self.assertEqual(calls,[ISIN,other])

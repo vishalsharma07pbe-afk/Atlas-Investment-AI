@@ -80,7 +80,9 @@ def _post_groq(url, headers, payload):
                 return body
     except httpx.TimeoutException:
         raise AIProviderError("PROVIDER_TIMEOUT") from None
-    except (httpx.HTTPError,OSError,ValueError):
+    except ValueError:
+        raise AIProviderError("INVALID_MODEL_RESPONSE") from None
+    except (httpx.HTTPError,OSError):
         raise AIProviderError("PROVIDER_UNAVAILABLE") from None
 
 
@@ -91,7 +93,12 @@ def _post(url, headers, payload):
     request = Request(url, data=json.dumps(payload).encode(), headers={
         **headers, "Content-Type":"application/json"}, method="POST")
     try:
-        with urlopen(request, timeout=25) as response:
+        # Local inference can take longer than a remote API, especially for
+        # a full committee pack or cold model. Keep remote timeouts unchanged.
+        local_generate=url in {u+"/api/generate" for u in (
+            "http://127.0.0.1:11434","http://localhost:11434",
+            "http://host.docker.internal:11434","http://ollama:11434")}
+        with urlopen(request, timeout=90 if local_generate else 25) as response:
             if response.status != 200:
                 raise AIProviderError("PROVIDER_HTTP_FAILURE")
             raw = response.read(262145)
@@ -100,8 +107,14 @@ def _post(url, headers, payload):
             return json.loads(raw)
     except HTTPError as exc:
         raise AIProviderError(_http_reason(exc.code)) from None
-    except (URLError,OSError,ValueError) as exc:
-        raise AIProviderError("PROVIDER_UNAVAILABLE") from exc
+    except TimeoutError:
+        raise AIProviderError("PROVIDER_TIMEOUT") from None
+    except URLError as exc:
+        raise AIProviderError("PROVIDER_TIMEOUT" if isinstance(exc.reason,TimeoutError) else "PROVIDER_UNAVAILABLE") from None
+    except ValueError:
+        raise AIProviderError("INVALID_MODEL_RESPONSE") from None
+    except OSError:
+        raise AIProviderError("PROVIDER_UNAVAILABLE") from None
 
 def _safe_payload(data):
     if not isinstance(data,dict) or not data or set(data)-FIELDS:
@@ -207,8 +220,12 @@ def _generate(provider, prompt, schema=VERDICT_SCHEMA, schema_name="atlas_verdic
         answer="".join(p.get("text","") for p in candidates[0].get("content",{}).get("parts",[])) if candidates else None
     elif provider=="GROQ":
         url,key_var,_=CHAT_ENDPOINTS[provider]
+        # JSON object mode guarantees syntax, not the required outer keys.
+        # Send the explicit schema without changing the model, budget,
+        # endpoint or citation validation.
+        contract="Return exactly one JSON object matching this JSON Schema, no markdown or extra keys: "+json.dumps(schema,separators=(",",":"),ensure_ascii=True)
         body=_post(url,{"Authorization":"Bearer "+os.environ[key_var]},{
-            "model":model,"messages":[{"role":"user","content":prompt}],
+            "model":model,"messages":[{"role":"system","content":contract},{"role":"user","content":prompt}],
             "max_completion_tokens":1200,"response_format":{"type":"json_object"}})
         choices=body.get("choices") or []
         answer=choices[0].get("message",{}).get("content") if choices else None
@@ -273,7 +290,7 @@ RESEARCH_SCHEMA = {
 }
 
 
-def grounded_research(prompt, evidence_ids, providers=None):
+def grounded_research(prompt, evidence_ids, providers=None, *, background=False):
     """Call configured models and reject any finding without a supplied citation."""
     if not isinstance(prompt, str) or not prompt or len(prompt) > 12000 or BLOCKED.search(prompt):
         raise ValueError("SENSITIVE_OR_OVERSIZED_RESEARCH_PROMPT")
@@ -285,7 +302,9 @@ def grounded_research(prompt, evidence_ids, providers=None):
             attempts.append({"provider": provider, "status": "DISABLED"})
             continue
         try:
-            if not ai_budgets.reserve(provider):
+            headroom = (2 if provider=="CHATGPT_PLAN" else 1 if provider in ("GEMINI","GROQ") else 0) if background else 0
+            reserved = ai_budgets.reserve(provider,daily_headroom=headroom) if headroom else ai_budgets.reserve(provider)
+            if not reserved:
                 attempts.append({"provider": provider, "status": "BUDGET_EXHAUSTED"})
                 continue
             answer = _generate(provider, prompt, RESEARCH_SCHEMA, "atlas_grounded_research")
@@ -308,6 +327,9 @@ def grounded_research(prompt, evidence_ids, providers=None):
             attempts.append({"provider": provider, "status": "FAILED", "reason": "INVALID_RESEARCH_RESPONSE"})
     return {"status": "MODEL_UNAVAILABLE", "provider": None, "response": None,
             "attempts": attempts, "personal_data_forwarded": False}
+
+def background_grounded_research(prompt,evidence_ids,providers=None):
+    return grounded_research(prompt,evidence_ids,providers,background=True)
 
 def provider_health():
     providers=[]

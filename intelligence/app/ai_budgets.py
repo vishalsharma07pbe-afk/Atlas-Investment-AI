@@ -43,9 +43,11 @@ def _db():
         count INTEGER NOT NULL, PRIMARY KEY(provider,window,bucket))""")
     return db
 
-def reserve(provider, now=None):
+def reserve(provider, now=None, *, daily_headroom=0):
     rpm,rpd=limits(provider)
-    if not rpm or not rpd:
+    if type(daily_headroom) is not int or daily_headroom<0:
+        raise ValueError("INVALID_BUDGET_HEADROOM")
+    if not rpm or rpd<=daily_headroom:
         return False
     instant=now or datetime.now(timezone.utc)
     if instant.tzinfo is None or instant.utcoffset() is None:
@@ -61,7 +63,7 @@ def reserve(provider, now=None):
                 row=db.execute("""SELECT count FROM ai_request_budget
                     WHERE provider=? AND window=? AND bucket=?""",(provider,window,bucket)).fetchone()
                 counts.append(row[0] if row else 0)
-            if counts[0]>=rpm or counts[1]>=rpd:
+            if counts[0]>=rpm or counts[1]>=rpd-daily_headroom:
                 db.rollback()
                 return False
             for window,bucket in (("minute",minute),("day",day)):

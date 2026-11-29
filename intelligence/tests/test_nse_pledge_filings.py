@@ -24,3 +24,57 @@ class PledgeFilingTests(unittest.TestCase):
         for u in ("https://example.org/"+URL.split("/")[-1],URL+"?token=x",URL.replace(".html",".xml")):
             with self.assertRaises(ValueError):p.choose_index([{"date":"30-SEP-2026","xbrl":u},{"date":"30-JUN-2026","xbrl":URL}],"TEST",TODAY)
         with self.assertRaises(ValueError):p.choose_index([{"date":"30-SEP-2026","xbrl":URL},{"date":"30-SEP-2026","xbrl":URL.replace("_123_","_124_")}],"TEST",TODAY)
+
+    def test_broad_shareholding_rotation_without_shortlist_and_cooldown(self):
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        import sqlite3,tempfile,httpx
+        now=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        item={"id":1,"isin":ISIN,"symbol":"TEST","exchange":"NSE","as_of":"2026-11-26"}
+        snap={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),"expected_session":item["as_of"]},
+            "eligible_count":1,"company_research_universe":[item],"venue_observations":[item],"horizons":{}}}]}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(d+"/pledge.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            def denied(symbol,isin,today):
+                calls.append((symbol,isin))
+                httpx.Response(429,request=httpx.Request("GET",p.INDEX),headers={"Retry-After":"86400"}).raise_for_status()
+            with patch.object(p,"permitted",return_value=True):
+                self.assertFalse(p.refresh(snap,connect,now,denied))
+                self.assertEqual(calls,[("TEST",ISIN)])
+                self.assertFalse(p.refresh(snap,connect,now+timedelta(hours=7),lambda *a:self.fail("cooldown")))
+                snap["scope"]="PRIVATE"
+                self.assertEqual(p.targets_for(snap,now),({},set()))
+
+    def test_complementary_hint_uses_only_current_available_cache(self):
+        import sqlite3
+        from datetime import datetime,timezone,timedelta
+        now=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        with sqlite3.connect(":memory:") as db:
+            db.row_factory=sqlite3.Row
+            self.assertEqual(p.complementary_available(db,"nse_annual_financial_filings",now,timedelta(days=7)),set())
+            db.execute("CREATE TABLE nse_annual_financial_filings(isin TEXT,status TEXT,attempted_at TEXT)")
+            db.executemany("INSERT INTO nse_annual_financial_filings VALUES(?,?,?)",[(ISIN,"AVAILABLE",now.isoformat()),("INE009A01021","AVAILABLE",(now-timedelta(days=8)).isoformat()),("INE003A01024","UNAVAILABLE",now.isoformat())])
+            self.assertEqual(p.complementary_available(db,"nse_annual_financial_filings",now,timedelta(days=7)),{ISIN})
+
+    def test_individual_invalid_document_does_not_freeze_all_issuers(self):
+        import sqlite3,tempfile
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        now=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        other="INE009A01021";calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(d+"/filings.sqlite");db.row_factory=sqlite3.Row;return db
+            def loader(symbol,isin,today):
+                calls.append(isin);raise ValueError("FILING_SUMMARY_LAYOUT")
+            with patch.object(p,"permitted",return_value=True),patch.object(p,"targets_for",return_value=({ISIN:"TEST",other:"OTHER"},set())):
+                snap={"enabled":True}
+                self.assertFalse(p.refresh(snap,connect,now,loader))
+                self.assertFalse(p.refresh(snap,connect,now+timedelta(minutes=1),loader))
+                self.assertFalse(p.refresh(snap,connect,now+timedelta(minutes=15),loader))
+                self.assertEqual(calls,[ISIN,other])
+                diag=p.acquisition_diagnostics(connect,now+timedelta(minutes=15))
+                self.assertEqual(diag["lanes"]["shareholding"]["failure_counts"],{"DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID":2})

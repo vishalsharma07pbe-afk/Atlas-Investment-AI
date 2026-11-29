@@ -113,8 +113,24 @@ def revision_audit(manifest,previous):
             "overlap_observations":len(overlap),"changed_observations":len(changed),
             "changed_dates":changed[:10],"history_fingerprint":manifest["digest"]}
 
-def session_audit(manifest,calendar,exchange,today):
-    """Match the entire observed period through yesterday to stored venue dates."""
+# Dated, reviewed public capital-market circular facts, not inferred from
+# provider candles. Historical-only exceptions; never drive live market hours.
+NSE_LIVE_SPECIAL_DATES={
+    "2025-02-01":"https://nsearchives.nseindia.com/content/circulars/CMTR65729.pdf",
+    "2025-10-21":"https://nsearchives.nseindia.com/content/circulars/CMTR70319.pdf",
+    "2026-02-01":"https://nsearchives.nseindia.com/content/circulars/CMTR72349.pdf",
+    "2026-11-08":"https://archives.nseindia.com/content/circulars/CMPT77037.pdf",
+}
+NSE_MOCK_REVIEW_DATES={
+    "2025-04-26":"https://nsearchives.nseindia.com/content/circulars/CMTR67685.pdf",
+}
+DAILY_SPECIAL_MATCH="STORED_SESSIONS_MATCHED_WITH_OFFICIAL_SPECIAL"
+
+
+def session_audit(manifest,calendar,exchange,today,*,official_special=False):
+    """Strict regular-session audit by default; reviewed historical exceptions
+    are opt-in solely for descriptive daily replay, not benchmark or ranking gates.
+    """
     result={"status":"HISTORICAL_CALENDAR_UNAVAILABLE","calendar_days":0,"regular_sessions":0,
             "missing_sessions":0,"unexpected_observations":0,"unknown_days":0,"special_days":0,
             "missing_dates":[],"unexpected_dates":[],"unknown_dates":[],"special_dates":[],
@@ -139,10 +155,27 @@ def session_audit(manifest,calendar,exchange,today):
         unknown=[]
         special=[]
         closed=set()
+        live_special={}
+        mock_review={}
         for i in range(span):
             day=first+timedelta(days=i)
             key=day.isoformat()
             state=states.get(day,"UNKNOWN")
+            if official_special and exchange=="NSE" and key in NSE_LIVE_SPECIAL_DATES:
+                # The exact dated exchange circular establishes a live day,
+                # even when the local weekend/holiday policy misclassifies it.
+                # It never establishes a normal-duration or executable session.
+                live_special[key]=NSE_LIVE_SPECIAL_DATES[key]
+                continue
+            if official_special and exchange=="NSE" and key in NSE_MOCK_REVIEW_DATES:
+                mock_review[key]=NSE_MOCK_REVIEW_DATES[key]
+                # Preserve a contradiction rather than silently discard candles
+                # or declare a recorded trading session closed.
+                if state=="CLOSED":closed.add(key)
+                elif state=="REGULAR":special.append(key)
+                elif state=="SPECIAL_SESSION_UNSUPPORTED":special.append(key)
+                else:unknown.append(key)
+                continue
             if state=="REGULAR":
                 regular.add(key)
             elif state=="CLOSED":
@@ -152,13 +185,21 @@ def session_audit(manifest,calendar,exchange,today):
             else:
                 unknown.append(key)
         observed=set(manifest["observations"])
-        missing=sorted(regular-observed)
+        missing=sorted((regular|set(live_special))-observed)
         unexpected=sorted(observed&closed)
+        mock_observed=sorted(observed&set(mock_review))
+        # A mock circular does not prove the origin of a provider candle.
+        # Any observed mock-review date must be resolved at the source.
         result.update(calendar_days=span,regular_sessions=len(regular),missing_sessions=len(missing),
                       unexpected_observations=len(unexpected),unknown_days=len(unknown),special_days=len(special),
                       missing_dates=missing[:10],unexpected_dates=unexpected[:10],unknown_dates=unknown[:10],special_dates=special[:10])
-        result["status"]=("HISTORICAL_SESSION_MISMATCH" if missing or unexpected else
-                          "HISTORICAL_CALENDAR_INCOMPLETE" if unknown or special else "STORED_SESSIONS_MATCHED")
+        result.update(official_live_special_count=len(live_special),official_live_special_dates=sorted(live_special),
+            official_session_sources=[{"date":d,"source_url":u,"kind":"LIVE_SPECIAL"} for d,u in sorted(live_special.items())]+
+                [{"date":d,"source_url":u,"kind":"MOCK_REVIEW"} for d,u in sorted(mock_review.items())],
+            mock_observation_dates=mock_observed,regular_session_qualification_eligible=not bool(live_special or unknown or special or missing or unexpected or mock_observed))
+        result["status"]=("HISTORICAL_SESSION_MISMATCH" if missing or unexpected or mock_observed else
+                          "HISTORICAL_CALENDAR_INCOMPLETE" if unknown or special else
+                          DAILY_SPECIAL_MATCH if live_special else "STORED_SESSIONS_MATCHED")
         return result
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
         return result

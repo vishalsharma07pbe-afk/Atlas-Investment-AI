@@ -33,6 +33,27 @@ class AutomaticValidationTests(unittest.TestCase):
             self.assertEqual(read(connect,now+timedelta(hours=49))["sample_count"],0)
             self.assertEqual(result["methodology"],VERSION)
 
+    def test_batched_replay_keeps_general_rotation_and_extra_adjusted_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/batch.sqlite");db.row_factory=sqlite3.Row;return db
+            now=datetime(2026,11,24,10,tzinfo=timezone.utc)
+            registry=[{"id":i,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE","series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A010{i:02d}"} for i in range(1,7)]
+            hints=[{"id":r["id"],"isin":r["isin"],"exchange":"NSE","as_of":"2026-11-23"} for r in registry[:4]]
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{"eligible_count":6,"replay_research_universe":hints}}]}
+            calls=[]
+            def loader(path):
+                if path.startswith("/api/v1/market-data/discovery-universe?"):return registry
+                i=int(path.split("/")[5]);calls.append(i)
+                return {"instrument":registry[i-1],"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"EVIDENCE_GAP","horizons":{}}),patch("app.automatic_strategy_validation.nse_listing_dates.refresh") as official:
+                refresh(snapshot,connect,loader,now,local_passes=3)
+                self.assertEqual(calls,[1,2,3])
+                official.assert_called_once()
+                refresh(snapshot,connect,loader,now,local_passes=3)
+                self.assertEqual(calls,[1,2,3,5,4])
+                with self.assertRaises(ValueError):refresh(snapshot,connect,loader,now,local_passes=50)
+
     def test_replay_attaches_only_exact_current_stock_and_observation(self):
         import json
         from app.automatic_strategy_validation import _table
@@ -69,7 +90,11 @@ class AutomaticValidationTests(unittest.TestCase):
             read(connect,instant,snapshot=snapshot)
             self.assertNotIn("matched_strategy_replay",items[0])
 
+    @patch("app.replay_evidence.NSE_LIVE_SPECIAL_DATES",{})
+    @patch("app.replay_evidence.NSE_MOCK_REVIEW_DATES",{})
     def test_regime_evidence_is_refreshed_and_cached_with_existing_replay(self):
+        # Synthetic all-days fixture intentionally has no exchange-specific
+        # event dates; dedicated session audit tests cover official exceptions.
         from datetime import date
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:
@@ -137,6 +162,9 @@ class AutomaticValidationTests(unittest.TestCase):
                 self.assertEqual(report["counts"],{"HISTORICAL_SESSION_MISMATCH":1})
                 self.assertEqual(report["calendar_withheld"][0]["unexpected_observations"],1)
                 self.assertEqual(report["items"],[])
+                self.assertEqual(report["recent_descriptive"]["observed_instruments"],1)
+                self.assertEqual(report["recent_descriptive"]["items"][0]["calendar_basis"],"FIXED_RECENT_316_DESCRIPTIVE")
+                self.assertFalse(report["recent_descriptive"]["qualified"])
                 # A newly recorded crossing event withholds even provider-labeled adjusted replay.
                 import json
                 identity["latest_action_date"]=candles[100]["trade_date"]
@@ -183,6 +211,78 @@ class AutomaticValidationTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT selection_basis FROM strategy_replay_rotation WHERE exchange=?",("NSE",)).fetchone()[0],"GENERAL_REGISTRY_ROTATION")
             self.assertEqual(read(connect,instant)["selection_counts"],{
                 "VALIDATED_RECENT_HISTORY_HINT":2,"GENERAL_REGISTRY_ROTATION":2})
+
+    def test_broad_ready_hint_outside_legacy_sample_is_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
+            def identity(i):
+                return {"id":i,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE",
+                    "series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A{i:05d}"}
+            general=identity(1); ready=identity(401); mismatch=identity(402)
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{
+                "eligible_count":2,"replay_research_universe":[
+                    {"id":401,"exchange":"NSE","isin":ready["isin"],"as_of":"2026-11-25"},
+                    {"id":402,"exchange":"NSE","isin":"INE002A01018","as_of":"2026-11-25"}]}}]}
+            calls=[]
+            def loader(path):
+                if "discovery-universe-page?" in path:
+                    self.assertIn("afterId=400",path)
+                    return [ready,mismatch]
+                if "discovery-universe?" in path:return [general]
+                i=int(path.split("/")[5]);calls.append(i)
+                return {"instrument":ready if i==401 else general,"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"INSUFFICIENT_HISTORY","horizons":{}}):
+                for _ in range(3):refresh(snapshot,connect,loader,instant)
+            self.assertEqual(calls,[401,1])
+            self.assertEqual(read(connect,instant)["selection_counts"],{
+                "VALIDATED_RECENT_HISTORY_HINT":1,"GENERAL_REGISTRY_ROTATION":1})
+
+    def test_new_crossing_withholds_cached_replay_even_if_snapshot_ready(self):
+        import json
+        from app.automatic_strategy_validation import _table
+        instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        payload={"isin":isin,"as_of":"2026-11-25","_history_manifest":{"first_date":"2025-01-01","last_date":"2026-11-25"},
+            "horizons":{"SWING":{"status":"REPLAY_OBSERVED"}}}
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite");db.row_factory=sqlite3.Row;return db
+            with connect() as db:
+                _table(db)
+                db.execute("INSERT INTO strategy_validation VALUES(?,?,?,?,?,?,?)",
+                    ("NSE",1,"TEST",CACHE_VERSION,instant.isoformat(),"HISTORICAL_REPLAY_ONLY",json.dumps(payload)))
+            with patch("app.automatic_strategy_validation.cached_action_events",return_value={isin:[{"date":"2026-11-20","action_type":"SPLIT"}]}):
+                report=read(connect,instant)
+            self.assertEqual(report["new_action_withheld_count"],1)
+            self.assertEqual(report["horizons"]["SWING"]["observed_instruments"],0)
+            self.assertEqual(report["sample_count"],0)
+
+    def test_action_stale_section_is_only_a_replay_scheduling_hint(self):
+        from app.automatic_strategy_validation import _ready_hints
+        instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
+        identity={"id":1,"symbol":"TEST","exchange":"NSE","isin":"INE002A01018","active":True,
+            "listing_status":"ACTIVE","series":"EQ","instrument_type":"EQUITY"}
+        observation={"id":1,"exchange":"NSE","isin":identity["isin"],"as_of":"2026-11-25"}
+        section={"section":"NSE","status":"STALE","error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED",
+            "result":{"eligible_count":1,"replay_research_universe":[observation]}}
+        snapshot={"enabled":True,"sections":[section]}
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite");db.row_factory=sqlite3.Row;return db
+            def loader(path):
+                if "discovery-universe?" in path:return [identity]
+                return {"instrument":identity,"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"EVIDENCE_GAP","horizons":{}}) as run:
+                self.assertFalse(refresh(snapshot,connect,loader,instant))
+                run.assert_called_once()
+            self.assertEqual(section["status"],"STALE")
+            self.assertEqual(read(connect,instant)["horizons"]["SWING"]["counts"],{"EVIDENCE_GAP":1})
+            section["error_code"]="UNDERLYING_OBSERVATION_STALE"
+            self.assertEqual(_ready_hints(snapshot,"NSE",instant.date()),{})
 
     def test_reported_provider_crossing_withholds_replay_even_when_local_ledger_empty(self):
         from datetime import date
@@ -248,3 +348,41 @@ class AutomaticValidationTests(unittest.TestCase):
                 refresh(snapshot,connect,loader,later)
                 refresh(snapshot,connect,loader,later+timedelta(hours=1))
             self.assertEqual(len(calls),2)
+
+    def test_newly_eligible_general_sample_retries_once_without_daily_delay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+            identity={"id":1,"symbol":"TEST","exchange":"NSE","isin":"INE002A01018",
+                      "active":True,"listing_status":"ACTIVE","series":"EQ","instrument_type":"EQUITY"}
+            result={"eligible_count":0,"replay_research_universe":[]}
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":result}]}
+            calls=[]
+            def loader(path):
+                if "discovery-universe" in path:return [identity]
+                calls.append(path)
+                return {"instrument":identity,"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"INSUFFICIENT_HISTORY","horizons":{}}):
+                self.assertFalse(refresh(snapshot,connect,loader,instant))
+                result.update(eligible_count=1,replay_research_universe=[{"id":1,"exchange":"NSE","isin":identity["isin"],"as_of":"2026-11-26"}])
+                self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(minutes=29)))
+                self.assertEqual(len(calls),1)
+                self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(minutes=30)))
+                self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(hours=2)))
+            self.assertEqual(len(calls),2)
+
+    def test_fixed_recent_window_never_deletes_interior_observations(self):
+        from datetime import date
+        from app.automatic_strategy_validation import recent_calendar_window
+        start=date(2024,1,1);today=start+timedelta(days=400)
+        rows=[{"trade_date":(start+timedelta(days=i)).isoformat(),"adjustment_status":"ADJUSTED","quality_status":"PROVIDER_VALIDATED","source_code":"UPSTOX","revision":1,"open":100,"high":101,"low":99,"close":100,"volume":1000} for i in range(400)]
+        calendar={"exchange":"BSE","through":(today-timedelta(days=1)).isoformat(),"days":[{"trade_date":r["trade_date"],"state":"UNKNOWN" if i<84 else "REGULAR"} for i,r in enumerate(rows)]}
+        result=recent_calendar_window({"candles":rows},calendar,"BSE",today)
+        self.assertIsNotNone(result)
+        self.assertEqual(len(result[0]["candles"]),316)
+        self.assertEqual(result[0]["candles"],rows[-316:])
+        calendar["days"][-30]["state"]="CLOSED"
+        self.assertIsNone(recent_calendar_window({"candles":rows},calendar,"BSE",today))

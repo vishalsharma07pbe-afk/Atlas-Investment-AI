@@ -148,3 +148,34 @@ class DurableResearchJobsTests(unittest.TestCase):
         self.assertTrue(jobs.finish(self.connect,job,token,self.clock+300,900,"WAITING_EVIDENCE"))
         self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+1199))
         self.assertEqual(jobs.claim(self.connect,definitions,self.clock+1200)[0],job)
+
+    def test_core_recovery_is_bounded_and_other_jobs_are_not_starved(self):
+        definitions={"GLOBAL_FX":0,"SECTION:NSE":10,"INVESTMENT_ANALYST_AI":68,"OFFICIAL_TRI_DOWNLOAD":64}
+        observed=[]
+        for n in range(4):
+            job,token=jobs.claim(self.connect,definitions,self.clock+n)
+            observed.append(job)
+            self.assertTrue(jobs.finish(self.connect,job,token,self.clock+n,900,"PASS_COMPLETED"))
+        self.assertEqual(observed,["SECTION:NSE","OFFICIAL_TRI_DOWNLOAD","GLOBAL_FX","INVESTMENT_ANALYST_AI"])
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899))
+
+    def test_action_rescan_advances_only_successful_market_scan_with_floor(self):
+        definitions={"SECTION:NSE":0,"SECTION:BSE":1,"STRATEGY_REPLAY":2}
+        for expected,status in (("SECTION:NSE","PASS_COMPLETED"),("SECTION:BSE","FAILED"),("STRATEGY_REPLAY","PASS_COMPLETED")):
+            job,token=jobs.claim(self.connect,definitions,self.clock)
+            self.assertEqual(job,expected)
+            self.assertTrue(jobs.finish(self.connect,job,token,self.clock,900,status))
+        jobs.request_action_rescan(self.connect,["NSE","BSE","STRATEGY_REPLAY"],self.clock+10)
+        with closing(self.connect()) as db:
+            due={r["job"]:r["next_due"] for r in db.execute("SELECT job,next_due FROM research_job_state")}
+        self.assertEqual(due,{"SECTION:NSE":self.clock+120,"SECTION:BSE":self.clock+60,"STRATEGY_REPLAY":self.clock+900})
+        jobs.request_action_rescan(self.connect,["NSE"],self.clock+20)
+        with closing(self.connect()) as db:
+            self.assertEqual(db.execute("SELECT next_due FROM research_job_state WHERE job='SECTION:NSE'").fetchone()[0],self.clock+120)
+
+    def test_replay_waiting_preserves_configured_request_cadence(self):
+        definitions={"STRATEGY_REPLAY":0}
+        job,token=jobs.claim(self.connect,definitions,self.clock)
+        self.assertTrue(jobs.finish(self.connect,job,token,self.clock,900,"WAITING_EVIDENCE"))
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899))
+        self.assertEqual(jobs.claim(self.connect,definitions,self.clock+900)[0],job)

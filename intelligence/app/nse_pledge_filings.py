@@ -19,7 +19,7 @@ import re
 import httpx
 from .replay_evidence import exact_isin
 from .company_venues import collect
-from .automatic_company_evidence import identify_priority
+from .automatic_company_evidence import identify_priority, identify_sample
 
 IST=ZoneInfo("Asia/Kolkata")
 INDEX="https://www.nseindia.com/api/corporate-share-holdings-master"
@@ -109,6 +109,32 @@ def percent(value,count,total):
     if abs(p-Decimal(count)*100/Decimal(total))>Decimal("0.02"):raise ValueError("FILING_PERCENT_RECONCILIATION")
     return float(p)
 
+def capital_summary(table,header):
+    # The modern Table I leaf order is verified before reading aggregates.
+    # No shareholder names, percentages inverted into counts, or rounded EPS.
+    labels=("No. of fully paid up equity shares held (IV)","No. Of Partly paid-up equity shares held (V)",
+            "No. Of shares underlying Depository Receipts (VI)","Total nos. shares held (VII)",
+            "No. Of Shares Underlying Outstanding convertible securities (XA)","No. Of Shares Underlying Outstanding Warrants (XB)",
+            "No. Of Outstanding ESOP Granted (XC)","Total No of shares on fully diluted basis")
+    normalized=" ".join(header).casefold()
+    if not all(label.casefold() in normalized for label in labels):return None
+    wanted=(("A","Promoter & Promoter Group"),("B","Public"),("C","Non Promoter-Non Public"),("","Total"))
+    try:
+        rows=[]
+        for prefix in wanted:
+            matching=[r for r in table if tuple(r[:2])==prefix]
+            if len(matching)!=1 or len(matching[0])!=32:return None
+            r=matching[0];v={i:shares(r[i]) for i in (3,4,5,6,12,13,14,15,16)}
+            if sum(v[i] for i in (3,4,5))!=v[6] or sum(v[i] for i in (12,13,14))!=v[15] or v[6]+v[15]!=v[16]:return None
+            rows.append(v)
+        t=rows[-1]
+        if not 0<t[6]<=t[16]<=10**15 or any(sum(r[i] for r in rows[:3])!=t[i] for i in t):return None
+        return {"status":"REPORTED_FULL_CONVERSION_CAPITAL","outstanding_shares":t[6],"fully_paid_shares":t[3],
+            "partly_paid_shares":t[4],"depositary_receipt_shares":t[5],"convertible_shares":t[12],
+            "warrant_shares":t[13],"esop_shares":t[14],"fully_diluted_shares":t[16]}
+    except (ValueError,TypeError,IndexError):return None
+
+
 def parse(payload,isin,expected,today):
     if not exact_isin(isin) or not 0<len(payload)<=MAX_BYTES:raise ValueError("FILING_BYTES_OR_IDENTITY")
     parser=Tables()
@@ -125,7 +151,7 @@ def parse(payload,isin,expected,today):
     if metadata.get("ISIN")!=isin or metadata.get("Class of Security")!="Equity" or metadata.get("Type of report")!="Quarterly" or metadata.get("SEBI Regulation under which Shareholding pattern is filed")!="Regulation 31 (1)(b)":
         raise ValueError("FILING_IDENTITY_SCOPE")
     if quarter(metadata.get(period_key,""),today)!=expected:raise ValueError("FILING_DATE_MISMATCH")
-    candidates=[]
+    candidates=[];capital=None
     for table in parser.tables:
         # This specific modern Table I summary has 32 leaf cells; verify
         # distinctive ordered headers before reading a single aggregate row.
@@ -137,6 +163,7 @@ def parse(payload,isin,expected,today):
         indexes=[text.index(v) if v in text else -1 for v in labels]
         if min(indexes)<0 or indexes!=sorted(set(indexes)) or not any(v.startswith("Total Number of Shares encumbered (XVII)") for v in text):raise ValueError("FILING_HEADER_CHANGED")
         candidates.extend(r for r in table if r[:2]==["A","Promoter & Promoter Group"])
+        capital=capital_summary(table,text)
     if len(candidates)!=1 or len(candidates[0])!=32:raise ValueError("FILING_SUMMARY_LAYOUT")
     r=candidates[0]
     total=shares(r[6])
@@ -149,7 +176,8 @@ def parse(payload,isin,expected,today):
         values[key+"_percent_of_promoter_shares"]=percent(r[i+1],count,total)
     if sum(values[k+"_shares"] for k in ("pledged","non_disposal","other_encumbrance"))!=values["total_encumbered_shares"]:
         raise ValueError("FILING_ENCUMBRANCE_TOTAL")
-    return {"isin":isin,"period":expected.isoformat(),"promoter_shares":total,**values}
+    return {"isin":isin,"period":expected.isoformat(),"promoter_shares":total,**values,
+        **({"share_capital":capital} if capital is not None else {})}
 
 def fetch(client,url,params=None):
     data=bytearray()
@@ -162,7 +190,7 @@ def fetch(client,url,params=None):
 
 def load(symbol,isin,today):
     # No cookies, access-control bypass, redirects or arbitrary host requests.
-    with httpx.Client(timeout=20,follow_redirects=False) as client:
+    with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
         latest,url=choose_index(json.loads(fetch(client,INDEX,{"index":"equities","symbol":symbol})),symbol,today)
         raw=fetch(client,url)
     return {**parse(raw,isin,latest,today),"source_url":url,"source_sha256":sha256(raw).hexdigest()}
@@ -170,38 +198,149 @@ def load(symbol,isin,today):
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filings(
       isin TEXT PRIMARY KEY,attempted_at TEXT NOT NULL,next_due TEXT NOT NULL,status TEXT NOT NULL,payload TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filing_rotation(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filing_cooldown(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
+
+
+def targets_for(snapshot,instant):
+    if snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return {},set()
+    observations=collect(snapshot,instant)
+    targets={};priority=set()
+    def add(isin,as_of):
+        venues=[r for r in observations.get(isin,[]) if r["exchange"]=="NSE"]
+        if len(venues)!=1 or venues[0].get("as_of")!=as_of or as_of is None:return
+        symbol=venues[0].get("symbol")
+        if isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):targets[isin]=symbol
+    for item,isin in identify_priority(snapshot):
+        if not any(r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange") and r.get("as_of")==item.get("as_of") for r in observations.get(isin,[])):continue
+        add(isin,item.get("as_of"))
+        if isin in targets:priority.add(isin)
+    for venue,isin in identify_sample(snapshot,instant):
+        if venue!="NSE" or isin in targets:continue
+        rows=[r for r in observations.get(isin,[]) if r.get("exchange")=="NSE"]
+        if len(rows)==1:add(isin,rows[0].get("as_of"))
+    return targets,priority
+
+
+def complementary_available(db,table,instant,max_age):
+    """Scheduling hint only: never admits a filing into research or valuation."""
+    if table not in ("nse_pledge_filings","nse_financial_filings","nse_annual_financial_filings"):
+        raise ValueError("UNSUPPORTED_FILING_CACHE")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():return set()
+    return {r["isin"] for r in db.execute(f"SELECT isin FROM {table} WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+        ((instant-max_age).isoformat(),instant.isoformat())) if exact_isin(r["isin"])}
+
+
+FILING_TABLES=("nse_pledge_filings","nse_financial_filings","nse_annual_financial_filings")
+FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID")
+
+
+def filing_failure(error):
+    if isinstance(error,httpx.HTTPStatusError):
+        return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(error.response.status_code,"HTTP_REJECTED")
+    if isinstance(error,httpx.TimeoutException):return "TRANSPORT_TIMEOUT"
+    if isinstance(error,(OSError,httpx.HTTPError)):return "TRANSPORT_UNAVAILABLE"
+    if isinstance(error,ValueError) and str(error) in ("INDEX_SCHEMA","INDEX_INCOMPLETE","INDEX_IDENTITY_OR_SCOPE","INDEX_PERIOD","INDEX_STALE","INDEX_ARCHIVE","INDEX_AMBIGUOUS_REVISION","FILING_INDEX_SCHEMA","FILING_INDEX_SYMBOL","FILING_INDEX_DATE","FILING_REVISION_AMBIGUOUS","UNSUPPORTED_FILING_FORMAT"):
+        return "INDEX_INVALID_OR_INCOMPLETE"
+    return "DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID"
+
+
+def record_filing_attempt(db,table,isin,stamp,reason):
+    if table not in FILING_TABLES:raise ValueError("UNSUPPORTED_FILING_CACHE")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_filing_diagnostics(
+        lane TEXT NOT NULL,isin TEXT NOT NULL,attempted_at TEXT NOT NULL,reason TEXT NOT NULL,
+        PRIMARY KEY(lane,isin))""")
+    db.execute("INSERT OR REPLACE INTO nse_filing_diagnostics VALUES(?,?,?,?)",(table,isin,stamp,reason if reason in FILING_FAILURES else "AVAILABLE"))
+
+
+def acquisition_diagnostics(connect,instant):
+    """Aggregate cached receipts only, not eligibility or independent audit."""
+    import sqlite3
+    from . import nse_financial_filings
+    from . import independent_valuation
+    out={"valuation_enabled":independent_valuation.permitted(),"lanes":{}}
+    try:
+        with closing(connect()) as db:
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for lane,label,allowed,age in ((FILING_TABLES[0],"shareholding",permitted(),7),
+                    (FILING_TABLES[1],"quarterly",nse_financial_filings.permitted(),1),
+                    (FILING_TABLES[2],"annual",nse_financial_filings.index_permitted(),30)):
+                d={"enabled":allowed,"fresh_receipts":0,"attempt_counts":{},"failure_counts":{}}
+                out["lanes"][label]=d
+                if not allowed or lane not in tables:continue
+                for r in db.execute(f"SELECT status,attempted_at FROM {lane}"):
+                    if r["status"] in ("RUNNING","UNAVAILABLE","AVAILABLE"):
+                        d["attempt_counts"][r["status"]]=d["attempt_counts"].get(r["status"],0)+1
+                    if r["status"]=="AVAILABLE" and (instant-timedelta(days=age)).isoformat()<=r["attempted_at"]<=instant.isoformat():
+                        d["fresh_receipts"]+=1
+                if "nse_filing_diagnostics" in tables:
+                    for r in db.execute(f"""SELECT d.reason FROM nse_filing_diagnostics d JOIN {lane} f
+                        ON f.isin=d.isin AND f.attempted_at=d.attempted_at WHERE d.lane=? AND f.status='UNAVAILABLE'""",(lane,)):
+                        if r[0] in FILING_FAILURES:d["failure_counts"][r[0]]=d["failure_counts"].get(r[0],0)+1
+            return out
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
+        return {"status":"UNAVAILABLE","lanes":{}}
+
 
 def refresh(snapshot,connect,instant,loader=load):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
-    observations=collect(snapshot,instant)
-    targets={}
-    for item,isin in identify_priority(snapshot):
-        venues=[r for r in observations.get(isin,[]) if r["exchange"]=="NSE" and r.get("as_of")==item.get("as_of")]
-        if len(venues)==1 and re.fullmatch(r"[A-Z0-9._&-]{1,40}",venues[0]["symbol"]):
-            targets[isin]=venues[0]["symbol"]
+    targets,priority=targets_for(snapshot,instant)
     stamp=instant.isoformat()
     with closing(connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
         old={r["isin"]:r for r in db.execute("SELECT * FROM nse_pledge_filings")}
-        # Global persisted cooldown after any failed request; no retry storm.
-        if any(r["status"] in ("RUNNING","UNAVAILABLE") and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in old.values()):return False
+        blocked=db.execute("SELECT blocked_until FROM nse_pledge_filing_cooldown WHERE singleton=1").fetchone()
+        if blocked and blocked[0]>stamp:return False
+        # Publisher denials use the persisted global cooldown above. Individual
+        # invalid documents keep their six-hour per-identity retry; do not stall
+        # unrelated issuers. Preserve the normal 15-minute lane-wide cadence.
+        if any(r["attempted_at"]>(instant-timedelta(seconds=INTERVAL)).isoformat() or
+               r["status"]=="RUNNING" and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in old.values()):return False
         due=sorted((i for i in targets if i not in old or old[i]["next_due"]<=stamp),key=lambda i:(old[i]["attempted_at"] if i in old else "",i))
-        if not due:return bool(targets)
-        isin=due[0]
+        if not due:
+            return any(i in old and old[i]["status"]=="AVAILABLE" and old[i]["attempted_at"]>=(instant-timedelta(hours=24)).isoformat() for i in targets)
+        rotation=db.execute("SELECT priority_streak FROM nse_pledge_filing_rotation WHERE singleton=1").fetchone()
+        streak=rotation[0] if rotation else 0
+        preferred=[i for i in due if i in priority];broad=[i for i in due if i not in priority]
+        pool=preferred if preferred and (not broad or streak<2) else broad
+        # Preserve the priority/broad and oldest-first rotation; among equally
+        # old candidates prefer those with complementary annual evidence.
+        annual=complementary_available(db,"nse_annual_financial_filings",instant,timedelta(days=7))
+        quarterly=complementary_available(db,"nse_financial_filings",instant,timedelta(days=1))
+        isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in annual,i not in quarterly,i))
+        db.execute("INSERT OR REPLACE INTO nse_pledge_filing_rotation VALUES(1,?)",(min(2,streak+1) if isin in priority else 0,))
         db.execute("""INSERT INTO nse_pledge_filings VALUES(?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None
+    result=None;publisher_block=None;reason=None
     try:
         result=loader(targets[isin],isin,today)
-        if result.get("isin")!=isin or not archive_url(result.get("source_url")):result=None
-    except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,httpx.HTTPError,OSError):pass
+        if (result.get("isin")!=isin or not archive_url(result.get("source_url"))
+            or not re.fullmatch(r"[a-f0-9]{64}",result.get("source_sha256","")) or not 0<=(today-date.fromisoformat(result["period"])).days<=150):
+            raise ValueError("FILING_RESULT")
+    except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,httpx.HTTPError,OSError) as error:
+        result=None;reason=filing_failure(error)
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            from email.utils import parsedate_to_datetime
+            deadline=instant+timedelta(hours=6)
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                retry=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if retry.tzinfo is not None:deadline=max(deadline,retry)
+            except (ValueError,TypeError,OverflowError):pass
+            publisher_block=deadline.isoformat()
     with closing(connect()) as db,db:
         _table(db)
-        db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
+        updated=db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
-            (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp))
+            (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp)).rowcount
+        if updated:record_filing_attempt(db,"nse_pledge_filings",isin,stamp,reason)
+        if publisher_block:
+            db.execute("""INSERT INTO nse_pledge_filing_cooldown VALUES(1,?)
+                ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
     return result is not None
 
 def attach(snapshot,connect,instant):

@@ -166,6 +166,27 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThat(db.queryForObject("SELECT count(DISTINCT timeframe) FROM market_candles WHERE instrument_id=?",Long.class,instrument)).isEqualTo(3);
   assertThat(db.queryForObject("SELECT count(*) FROM instrument_source_freshness WHERE instrument_id=?",Long.class,instrument)).isEqualTo(1);
  }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void unchangedHistoryPreservesCutoffAndChangedHistoryAdvancesRevision()throws Exception{
+  long instrument=seedStock();UUID owner=UUID.randomUUID();
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(4);
+  var stamp=java.sql.Timestamp.from(day.atStartOfDay(MarketCalendarService.IST).toInstant());
+  db.update("DELETE FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",instrument,stamp);
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("cutoff-test-token");
+  String original="{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T00:00:00+05:30\",100,105,99,102,200]]}}";
+  when(http.text(contains("historical-candle"),eq("cutoff-test-token"),anyInt())).thenReturn(original);
+  assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
+  var old=java.sql.Timestamp.from(Instant.parse("2020-01-01T00:00:00Z"));
+  db.update("UPDATE market_candles SET received_at=? WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",old,instrument,stamp);
+  int revision=db.queryForObject("SELECT revision FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Integer.class,instrument,stamp);
+  assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
+  assertThat(db.queryForObject("SELECT received_at=? AND revision=? FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Boolean.class,old,revision,instrument,stamp)).isTrue();
+  when(http.text(contains("historical-candle"),eq("cutoff-test-token"),anyInt())).thenReturn(original.replace(",102,200",",103,200"));
+  assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
+  assertThat(db.queryForObject("SELECT received_at>? AND revision=? FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Boolean.class,old,revision+1,instrument,stamp)).isTrue();
+ }
+
  @Test void invalidProviderCandlesAreRejectedAndAudited()throws Exception{
   long instrument=seedStock();UUID owner=UUID.randomUUID();
   when(vault.decrypt(owner,"UPSTOX")).thenReturn("only-in-memory");
@@ -449,6 +470,52 @@ class LiveFeedsDatabaseIntegrationTest {
     .containsEntry("adjusted_depth_listings",0L);
   assertThat(rows.getFirst()).doesNotContainKeys("instrument_key","isin","claim_token","access_token");
   verifyNoInteractions(http,vault);
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void adjustedRecoveryConvertsOnlyRefetchedProviderRowsUsingRealDatabase()throws Exception{
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(1);
+  db.update("UPDATE instruments SET active=false WHERE exchange_id=(SELECT id FROM exchanges WHERE code='NSE')");
+  long id=seedStock();
+  db.update("UPDATE instruments SET active=true WHERE id=?",id);
+  db.update("DELETE FROM discovery_history_attempts WHERE instrument_id=?",id);
+  db.update("DELETE FROM market_candles WHERE instrument_id=?",id);
+  db.update("""
+    INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
+    VALUES (?,'1d',?::date::timestamp AT TIME ZONE 'Asia/Kolkata',
+      (SELECT id FROM data_sources WHERE source_code='UPSTOX'),200,210,198,204,100,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
+    """,id,day);
+  var token=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  var rights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  var entitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  var adjustment=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"adjustedNse");
+  var schedulerToken=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"accessToken");
+  var gap=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"requestGapMs");
+  try{
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken","adjusted-test-token");
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"adjustedNse",true);
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","adjusted-test-token");
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",0L);
+    when(http.text(contains("NSE_EQ%7CINE000A01001"),eq("adjusted-test-token"),anyInt()))
+      .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T00:00:00+05:30\",100,105,99,102,200]]}}");
+    org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","NSE",day);
+    assertThat(db.queryForMap("SELECT adjustment_status,source_revision FROM market_candles WHERE instrument_id=?",id))
+      .containsEntry("adjustment_status","ADJUSTED").containsEntry("source_revision","UPSTOX_V3_PRICE_ADJUSTED_V1");
+    assertThat(db.queryForObject("SELECT close FROM market_candles WHERE instrument_id=?",BigDecimal.class,id)).isEqualByComparingTo("102");
+    assertThat(db.queryForMap("SELECT status,rows_written FROM discovery_history_attempts WHERE instrument_id=?",id))
+      .containsEntry("status","SUCCESS").containsEntry("rows_written",1);
+    verifyNoInteractions(vault);
+  }finally{
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",token);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",rights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",entitlement);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"adjustedNse",adjustment);
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",schedulerToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",gap);
+  }
  }
 
  @Test void discoveryBackfillsMappedEquityWithoutBorrowingOwnerToken()throws Exception{

@@ -75,7 +75,7 @@ public class DiscoveryHistoryScheduler {
       VALUES (?,now(),now()+interval '30 minutes','RUNNING',?,?)
       ON CONFLICT(instrument_id) DO UPDATE SET attempted_at=now(),
         next_attempt_at=now()+interval '30 minutes',status='RUNNING',
-        target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0
+        target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0,adjusted_failure_code=NULL
       WHERE (discovery_history_attempts.target_session IS NULL
           OR discovery_history_attempts.target_session<=EXCLUDED.target_session)
         AND (discovery_history_attempts.next_attempt_at<=now()
@@ -109,6 +109,8 @@ public class DiscoveryHistoryScheduler {
   private static LocalDate localDate(Object raw){
     return raw instanceof java.sql.Date d?d.toLocalDate():raw instanceof LocalDate d?d:null;
   }
+
+  boolean adjustedEnabled(String exchange){return stocks.adjustedDiscoveryEnabled(exchange);}
 
   void refreshExchange(String exchange,LocalDate end){
     if(!Set.of("NSE","BSE").contains(exchange))throw new IllegalArgumentException("exchange");
@@ -239,7 +241,7 @@ public class DiscoveryHistoryScheduler {
       INSERT INTO discovery_history_attempts(instrument_id,attempted_at,next_attempt_at,status,target_session,claim_token)
       VALUES (?,now(),now()+interval '30 minutes','RUNNING',?,?)
       ON CONFLICT(instrument_id) DO UPDATE SET attempted_at=now(),next_attempt_at=now()+interval '30 minutes',
-        status='RUNNING',target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0
+        status='RUNNING',target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0,adjusted_failure_code=NULL
       WHERE (discovery_history_attempts.target_session IS NULL OR discovery_history_attempts.target_session<=EXCLUDED.target_session)
         AND (discovery_history_attempts.next_attempt_at<=now() OR (discovery_history_attempts.status='SUCCESS'
           AND (discovery_history_attempts.target_session IS NULL OR discovery_history_attempts.target_session<EXCLUDED.target_session
@@ -250,13 +252,48 @@ public class DiscoveryHistoryScheduler {
       """,id,end,claim,floor);
   }
 
+  private static final Set<String> ADJUSTED_FAILURE_CODES=Set.of(
+    "INVALID_PRICE_WINDOW","INVALID_PRICE_BAR","INVALID_PRICE_DATE","INVALID_PRICE_OHLC",
+    "INVALID_PRICE_OHLCV","DUPLICATE_PRICE_DATE","MISSING_TARGET_SESSION",
+    "ADJUSTED_WINDOW_NOT_AUTHORIZED","ADJUSTED_WINDOW_CLAIM_LOST",
+    "ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE","ADJUSTED_WINDOW_WRITE_CONFLICT");
+  static String adjustedFailureCode(Exception error){
+    var provider=OperatorFeedCooldown.classify(error);
+    if(provider!=null)return provider.code();
+    if(error instanceof FeedHttp.ProviderHttpException)return "PROVIDER_HTTP_FAILED";
+    if(error instanceof java.time.DateTimeException)return "INVALID_PRICE_DATE";
+    if(error instanceof org.springframework.dao.DataAccessException)return "ADJUSTED_DATABASE_FAILURE";
+    String message=error.getMessage();
+    return message!=null&&ADJUSTED_FAILURE_CODES.contains(message)?message:"ADJUSTED_WINDOW_FAILED";
+  }
+
+  int finishAdjustedAttempt(long id,UUID claim,boolean complete,int written,int retryMinutes,String code){
+    return jdbc.update("""
+      UPDATE discovery_history_attempts SET status=?,rows_written=?,adjusted_failure_code=?,
+        next_attempt_at=now()+(? * interval '1 minute')
+      WHERE instrument_id=? AND status='RUNNING' AND claim_token=?
+      """,complete?"SUCCESS":"FAILED",Math.max(0,written),code,retryMinutes,id,claim);
+  }
+
   /** Uses the existing ten-request venue budget and claim/cooldown ledger.
    * Established raw histories get a migration allocation, existing managed
    * histories a maintenance allocation, and new listings retain a slot. */
   void refreshAdjustedExchange(String exchange,LocalDate end){
     LocalDate floor=end.minusMonths(30);
     var rows=jdbc.queryForList("""
-      WITH candidates AS (
+      WITH expected AS (
+        SELECT s.exchange_id,s.session_date
+        FROM market_sessions s JOIN exchanges ex ON ex.id=s.exchange_id
+        WHERE ex.code=? AND s.session_date BETWEEN ? AND ?
+          AND s.session_type='REGULAR' AND s.is_trading_day
+          AND extract(isodow FROM s.session_date) BETWEEN 1 AND 5
+          AND s.open_time IS NOT NULL AND s.close_time IS NOT NULL AND s.open_time<s.close_time
+          AND (s.open_time AT TIME ZONE 'Asia/Kolkata')::date=s.session_date
+          AND (s.close_time AT TIME ZONE 'Asia/Kolkata')::date=s.session_date
+          AND NOT EXISTS(SELECT 1 FROM exchange_holidays z WHERE z.exchange_code=ex.code AND z.holiday_date=s.session_date)
+          AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=s.exchange_id
+            AND x.session_date=s.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
+      ), candidates AS (
         SELECT u.instrument_id AS id,u.instrument_key,a.attempted_at,
           coalesce(q.priority,0) priority,h.managed_dates,h.raw_dates,
           CASE WHEN h.managed_dates>0 THEN 0 WHEN h.raw_dates>=253 THEN 1 ELSE 2 END workload
@@ -267,6 +304,8 @@ public class DiscoveryHistoryScheduler {
         CROSS JOIN LATERAL (
           SELECT count(*) FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates,
             count(*) FILTER (WHERE c.adjustment_status='RAW_UNADJUSTED') raw_dates,
+            min((c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
+              FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') first_managed_date,
             bool_or(c.source_id IS DISTINCT FROM (SELECT id FROM data_sources WHERE source_code='UPSTOX')
               OR c.quality_status<>'PROVIDER_VALIDATED'
               OR (c.adjustment_status='ADJUSTED' AND c.source_revision IS DISTINCT FROM 'UPSTOX_V3_PRICE_ADJUSTED_V1')) protected,
@@ -276,37 +315,56 @@ public class DiscoveryHistoryScheduler {
             AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
             AND c.candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
         ) h
+        LEFT JOIN LATERAL (
+          SELECT min(s.session_date) first_missing_date
+          FROM expected s WHERE h.managed_dates>0 AND s.exchange_id=i.exchange_id
+            AND s.session_date>=h.first_managed_date
+            AND (i.listed_on IS NULL OR s.session_date>=i.listed_on)
+            AND (i.delisted_on IS NULL OR s.session_date<i.delisted_on)
+            AND NOT EXISTS(SELECT 1 FROM market_candles c WHERE c.instrument_id=i.id AND c.timeframe='1d'
+              AND c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
+              AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
+              AND c.candle_time>=s.session_date::timestamp AT TIME ZONE 'Asia/Kolkata'
+              AND c.candle_time<(s.session_date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+        ) g ON true
         WHERE u.exchange=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
           AND coalesce(security.security_state,'UNKNOWN')<>'SUSPENDED_REPORTED'
           AND NOT coalesce(h.protected,false)
-          AND (h.raw_dates>0 OR NOT coalesce(h.managed_current,false))
+          AND (h.raw_dates>0 OR NOT coalesce(h.managed_current,false)
+            OR g.first_missing_date IS NOT NULL
+            OR (h.managed_dates<253 AND i.listed_on IS NOT NULL AND i.listed_on<=?::date))
           AND (a.target_session IS NULL OR a.target_session<=?)
           AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
             OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<? OR h.raw_dates>0)))
-      ), ranked AS (
-        SELECT *,row_number() OVER(PARTITION BY workload ORDER BY attempted_at ASC NULLS FIRST,priority DESC,raw_dates DESC,id) position
+      ), oldest AS (
+        SELECT *,row_number() OVER(PARTITION BY workload ORDER BY attempted_at ASC NULLS FIRST,id) oldest_position
         FROM candidates
+      ), ranked AS (
+        SELECT *,row_number() OVER(PARTITION BY workload ORDER BY
+          CASE WHEN oldest_position=1 THEN 1 ELSE 0 END DESC,priority DESC,
+          attempted_at ASC NULLS FIRST,raw_dates DESC,id) position
+        FROM oldest
       )
       SELECT id,instrument_key FROM ranked
       ORDER BY CASE WHEN workload=0 AND position<=4 THEN 0
                     WHEN workload=1 AND position<=5 THEN 1
                     WHEN workload=2 AND position<=1 THEN 2 ELSE 3 END,
         position,workload LIMIT 10
-      """,end,floor,end,exchange,end,end);
+      """,exchange,floor,end,end,floor,end,exchange,end.minusMonths(BACKFILL_MONTHS),end,end);
     for(var row:rows){
       if(OperatorFeedCooldown.blocked(jdbc))return;
       long id=((Number)row.get("id")).longValue();UUID claim=UUID.randomUUID();
       if(claimAdjustedAttempt(id,end,claim,floor)==0)continue;
       try{
         if(requestGapMs>0)Thread.sleep(Math.max(1000,requestGapMs));
-        if(OperatorFeedCooldown.blocked(jdbc)){finishAttempt(id,claim,false,0,15);return;}
+        if(OperatorFeedCooldown.blocked(jdbc)){finishAdjustedAttempt(id,claim,false,0,15,"PROVIDER_COOLDOWN");return;}
         int written=stocks.discoveryAdjustedWindow(accessToken,(String)row.get("instrument_key"),exchange,id,claim,floor,end);
-        finishAttempt(id,claim,written>0,written,written>0?720:360);
+        finishAdjustedAttempt(id,claim,written>0,written,written>0?720:360,written>0?null:"NO_VALID_ADJUSTED_ROWS");
         if(written>0)OperatorFeedCooldown.recovered(jdbc);
       }catch(InterruptedException ex){
-        Thread.currentThread().interrupt();finishAttempt(id,claim,false,0,15);return;
+        Thread.currentThread().interrupt();finishAdjustedAttempt(id,claim,false,0,15,"INTERRUPTED");return;
       }catch(Exception ex){
-        finishAttempt(id,claim,false,0,360);
+        finishAdjustedAttempt(id,claim,false,0,360,adjustedFailureCode(ex));
         if(OperatorFeedCooldown.record(jdbc,ex))return;
       }
     }

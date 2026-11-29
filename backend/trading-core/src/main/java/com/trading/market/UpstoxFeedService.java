@@ -272,7 +272,10 @@ import org.springframework.transaction.annotation.Transactional;
      INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status,source_revision)
      VALUES (?,'1d',?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','ADJUSTED',?)
      ON CONFLICT(instrument_id,timeframe,candle_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,
-       ingestion_run_id=EXCLUDED.ingestion_run_id,quality_status=EXCLUDED.quality_status,is_complete=true,received_at=now(),adjustment_status='ADJUSTED',source_revision=EXCLUDED.source_revision,
+       ingestion_run_id=EXCLUDED.ingestion_run_id,quality_status=EXCLUDED.quality_status,is_complete=true,
+       received_at=CASE WHEN (market_candles.open,market_candles.high,market_candles.low,market_candles.close,market_candles.volume,market_candles.adjustment_status,market_candles.source_revision,market_candles.is_complete)
+         IS DISTINCT FROM (EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume,EXCLUDED.adjustment_status,EXCLUDED.source_revision,EXCLUDED.is_complete)
+         THEN now() ELSE market_candles.received_at END,adjustment_status='ADJUSTED',source_revision=EXCLUDED.source_revision,
        revision=CASE WHEN (market_candles.open,market_candles.high,market_candles.low,market_candles.close,market_candles.volume,market_candles.adjustment_status,market_candles.source_revision)
          IS DISTINCT FROM (EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume,EXCLUDED.adjustment_status,EXCLUDED.source_revision)
          THEN market_candles.revision+1 ELSE market_candles.revision END
@@ -344,7 +347,13 @@ import org.springframework.transaction.annotation.Transactional;
     int written=jdbc.update("""
       INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
       VALUES (?,?,?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
-      ON CONFLICT(instrument_id,timeframe,candle_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,source_id=EXCLUDED.source_id,ingestion_run_id=EXCLUDED.ingestion_run_id,quality_status=EXCLUDED.quality_status,is_complete=true,received_at=now()
+      ON CONFLICT(instrument_id,timeframe,candle_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,source_id=EXCLUDED.source_id,ingestion_run_id=EXCLUDED.ingestion_run_id,quality_status=EXCLUDED.quality_status,is_complete=true,
+        received_at=CASE WHEN (market_candles.open,market_candles.high,market_candles.low,market_candles.close,market_candles.volume,market_candles.quality_status,market_candles.is_complete)
+          IS DISTINCT FROM (EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume,EXCLUDED.quality_status,EXCLUDED.is_complete)
+          THEN now() ELSE market_candles.received_at END,
+        revision=CASE WHEN (market_candles.open,market_candles.high,market_candles.low,market_candles.close,market_candles.volume,market_candles.quality_status,market_candles.is_complete)
+          IS DISTINCT FROM (EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume,EXCLUDED.quality_status,EXCLUDED.is_complete)
+          THEN market_candles.revision+1 ELSE market_candles.revision END
       WHERE market_candles.adjustment_status='RAW_UNADJUSTED' AND market_candles.source_id=EXCLUDED.source_id
       """,instrument,timeframe,java.sql.Timestamp.from(timestamp.toInstant()),source,run,open,high,low,close,volume);
     count+=written;

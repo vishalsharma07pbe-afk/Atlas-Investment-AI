@@ -33,3 +33,30 @@ class SourceDiscoveryTests(unittest.TestCase):
         v=d.document_receipt(url,ids,now,lambda u:("application/pdf",b"%PDF-1.4"))
         self.assertEqual(v["status"],"PDF_BYTES_ONLY")
         self.assertFalse(v["financial_facts_verified"])
+
+    def test_partial_document_search_reuses_leads_and_tries_next_document(self):
+        import tempfile, sqlite3
+        from pathlib import Path
+        from datetime import datetime, timezone, timedelta
+        now=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+                "stocks":[{"isin":"INE002A01018","qualified":False}],"funds":[]}
+        first="https://www.nseindia.com/filing.pdf"
+        second="https://portal.amfiindia.com/spages/123.pdf"
+        calls=[]
+        def runner(*args,source_links):
+            source_links.extend([first,second]);calls.append("SEARCH")
+        def loader(url):
+            calls.append(url)
+            return ("application/pdf",b"%PDF-1.4") if url==second else ("text/html",b"")
+        with tempfile.TemporaryDirectory() as tmp,patch.object(d,"enabled",return_value=True),patch.object(d,"document_permitted",return_value=True),patch.object(d.ai_budgets,"reserve",return_value=True):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertTrue(d.refresh(report,connect,now,runner,loader))
+            d.attach(report,connect,now)
+            self.assertEqual(report["source_discovery"]["document_status"],"AWAITING_DOCUMENT_RECEIPT")
+            self.assertFalse(d.refresh(report,connect,now+timedelta(minutes=15),runner,loader))
+            self.assertTrue(d.refresh(report,connect,now+timedelta(hours=6),runner,loader))
+            self.assertEqual(calls,["SEARCH",first,second])
+            d.attach(report,connect,now+timedelta(hours=6))
+            self.assertEqual(report["source_discovery"]["document_receipts"][0]["url"],second)
+            self.assertFalse(report["source_discovery"]["document_receipts"][0]["financial_facts_verified"])

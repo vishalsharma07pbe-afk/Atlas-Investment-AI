@@ -11,7 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import json, os, re, sqlite3, stat, time
 import httpx
-from . import nav_catalog, fund_local_evidence as local
+from . import nav_catalog, fund_local_evidence as local, official_amfi_ssd as ssd
 
 URL="https://www.amfiindia.com/api/populate-te-rdata-revised"
 PATH=local.PATH.with_name("amfi-ter-crosswalk.json")
@@ -22,7 +22,7 @@ MAX_BYTES=8_000_000
 PAGE_SIZE=10000
 FIELDS=dict(base_expense_percent="D_BER",brokerage_percent="D_BrokerageCost",
     transaction_percent="D_TransactionCost",statutory_levies_percent="D_StatutoryLevies",ter_percent="D_TER")
-NOTICE="AMFI website response with operator-authenticated NSDL-to-Direct-Growth crosswalk; not independently authenticated identity or qualified ranking evidence."
+NOTICE="AMFI website response with operator-authorized identity crosswalk (manual or exact publisher scheme summary extraction); not independently authenticated identity or qualified ranking evidence."
 
 def permitted():
     return os.getenv("ATLAS_MF_AMFI_TER_AUTO_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
@@ -48,6 +48,12 @@ def crosswalk(today,path=PATH):
         by[amc,nsdl]={"scheme_code":code,"isin_growth":isin,"plan":"DIRECT","option":"GROWTH"}
         codes.add(code);isins.add(isin)
     return by,sha256(raw).hexdigest()
+
+def mapping_digest(digest,amc):
+    # Legacy manual file hashes stay compatible; document-derived mappings
+    # are scoped per AMC so adding another AMC does not erase current evidence.
+    return digest.get(amc) if isinstance(digest,dict) else digest
+
 
 def parse(raw,amc,month,today,mapping):
     if not 0<len(raw)<=MAX_BYTES:raise ValueError("RESPONSE_SIZE")
@@ -108,6 +114,21 @@ def refresh(instant=None,loader=_download,path=PATH):
     if not permitted():return 0
     instant=instant or datetime.now(timezone.utc);today=instant.astimezone(IST).date()
     try: mapping,digest=crosswalk(today,path)
+    except FileNotFoundError:
+        try:
+            try:sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
+            except FileNotFoundError:
+                if not ssd.automatic_permitted():return 0
+                ssd.refresh_identities(instant)
+                if ssd.refresh_directory(instant):return 0
+                sources,expected=ssd.automatic_sources(instant)
+                if ssd.refresh_one(sources,instant,expected=expected):return 0
+                mapping,digest=ssd.mapping(sources,instant,expected=expected)
+            else:
+                if ssd.refresh_one(sources,instant):return 0
+                mapping,digest=ssd.mapping(sources,instant)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):return 0
+        if not mapping:return 0
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return 0
     ts=instant.timestamp()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
@@ -119,11 +140,13 @@ def refresh(instant=None,loader=_download,path=PATH):
         ids=sorted({k[0] for k in mapping},key=lambda a:(attempts[a]["attempted_at"] if a in attempts else 0,a))
         amc=next((a for a in ids if a not in attempts or attempts[a]["next_due"]<=ts),None)
         if amc is None:return 0
+        digest=mapping_digest(digest,amc)
         month=today.strftime("%m-%Y")
         # During the first week, alternate to the prior period after a
-        # complete response without current matches. Never increase the
-        # existing AMC/day or global request budget.
-        if today.day<=7 and today.day%2==0 and amc in attempts and attempts[amc]["status"]=="NO_CURRENT_MATCHES":
+        # complete response without current matches. Use the actual previous
+        # outcome, not calendar-day parity (a delayed scheduler can miss it).
+        # Never increase the existing AMC/day or global request budget.
+        if today.day<=7 and amc in attempts and attempts[amc]["status"]=="NO_CURRENT_MATCHES":
             month=(today.replace(day=1)-timedelta(days=1)).strftime("%m-%Y")
         db.execute("""INSERT INTO official_amfi_ter_attempt VALUES(?,?,?,'RUNNING')
           ON CONFLICT(amc_id) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING'""",(amc,ts,ts+1800))
@@ -131,7 +154,7 @@ def refresh(instant=None,loader=_download,path=PATH):
           ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)""",(ts+INTERVAL,))
     try:
         items=parse(loader(amc,month),amc,month,today,mapping)
-        status="AVAILABLE" if items else "NO_CURRENT_MATCHES";delay=86400;block=0
+        status="AVAILABLE" if items else ("NO_CURRENT_MATCHES" if month==today.strftime("%m-%Y") else "NO_PRIOR_MATCHES");delay=86400;block=0
     except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError) as error:
         items={};status="UNAVAILABLE";delay=21600;block=ts+delay
         if isinstance(error,httpx.HTTPStatusError):
@@ -171,14 +194,46 @@ def refresh(instant=None,loader=_download,path=PATH):
     return len(items) if updated else 0
 
 def read(today,path=PATH):
-    out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE}
+    out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE,
+         "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{}}
     if not permitted():return out
     out["status"]="AWAITING_CURRENT_MAPPED_RESPONSE"
     try:
-        mapping,digest=crosswalk(today,path);identities={str(v["scheme_code"]):v for v in mapping.values()}
+        mapping,digest=crosswalk(today,path)
+    except FileNotFoundError:
+        try:
+            sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
+            mapping,digest=ssd.mapping(sources,datetime.combine(today,datetime.max.time(),IST))
+        except FileNotFoundError:
+            if not ssd.automatic_permitted():
+                out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
+            try:
+                instant=min(datetime.now(timezone.utc),datetime.combine(today,datetime.max.time(),IST))
+                sources,expected=ssd.automatic_sources(instant)
+                mapping,digest=ssd.mapping(sources,instant,expected=expected)
+                out["directory_lead_count"]=len(sources)
+                out.update(ssd.acquisition_diagnostics(instant))
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
+                out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
+            out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
+        out.update(crosswalk_status="AUTHORIZED_DOCUMENT_CROSSWALK_LOADED" if mapping else "AWAITING_AUTHORIZED_SCHEME_DOCUMENTS",mapped_scheme_count=len(mapping))
+        if not mapping:return out
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
+    else:
+        out.update(crosswalk_status="AUTHORIZED_OPERATOR_CROSSWALK_LOADED",mapped_scheme_count=len(mapping))
+    identities={str(v["scheme_code"]):v for v in mapping.values()}
+    try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db:
             _table(db)
-            for row in db.execute("SELECT * FROM official_amfi_ter_cache WHERE mapping_hash=?",(digest,)):
+            amcs={key[0] for key in mapping}
+            for row in db.execute("SELECT amc_id,status FROM official_amfi_ter_attempt"):
+                if row["amc_id"] in amcs and row["status"] in ("RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"):
+                    status=row["status"]
+                    out["attempt_counts"][status]=out["attempt_counts"].get(status,0)+1
+            for row in db.execute("SELECT * FROM official_amfi_ter_cache"):
+                if row["mapping_hash"]!=mapping_digest(digest,row["amc_id"]):continue
                 code=row["scheme_code"];expected=identities.get(code)
                 try:
                     v=json.loads(row["payload"])

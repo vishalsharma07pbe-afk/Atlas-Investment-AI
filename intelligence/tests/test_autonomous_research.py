@@ -161,13 +161,33 @@ class AutonomousResearchTests(unittest.TestCase):
              patch.object(research.automatic_news,"permitted",return_value=True), \
              patch.object(research.automatic_company_evidence,"refresh",return_value="AVAILABLE") as company, \
              patch.object(research.automatic_news,"refresh") as news, \
-             patch.object(research.automatic_strategy_validation,"refresh") as replay, \
+             patch.object(research.automatic_strategy_validation,"refresh",return_value=True) as replay, \
              patch.object(research.watch_outcomes,"refresh") as outcomes:
             for job in ("COMPANY_EVIDENCE","COMPANY_NEWS","STRATEGY_REPLAY","WATCH_OUTCOMES"):
                 self.assertEqual(research._execute_job(job),"PASS_COMPLETED")
             self.assertEqual(market.call_count,4)
-            for consumer in (company,news,replay,outcomes):
+            for consumer in (company,news,outcomes):
                 consumer.assert_called_once_with(snapshot,research._connect)
+            replay.assert_called_once_with(snapshot,research._connect,local_passes=3)
+
+    def test_replay_job_waits_when_neither_replay_path_produces_evidence(self):
+        from app import long_history_validation
+        snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY"}]}
+        with patch.object(research,"read_market_snapshot",return_value=snapshot), \
+             patch.object(long_history_validation,"refresh",return_value=False), \
+             patch.object(research.automatic_strategy_validation,"refresh",return_value=False):
+            self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
+
+    def test_action_invalidated_market_requests_rescan_and_independent_replay(self):
+        from app import long_history_validation
+        snapshot={"enabled":True,"sections":[{"section":"NSE","status":"STALE","error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"}]}
+        with patch.object(research,"read_market_snapshot",return_value=snapshot), \
+             patch.object(research.research_jobs,"request_action_rescan") as rescan, \
+             patch.object(long_history_validation,"refresh",return_value=False), \
+             patch.object(research.automatic_strategy_validation,"refresh",return_value=False) as replay:
+            self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
+            replay.assert_called_once_with(snapshot,research._connect,local_passes=3)
+            self.assertEqual(rescan.call_args.args[1],["NSE"])
 
     def test_invalid_interval_disables_scheduler(self):
         with patch.dict(os.environ, {"ATLAS_AUTONOMOUS_RESEARCH_INTERVAL_SECONDS": "1"}):
@@ -454,3 +474,29 @@ class AutonomousResearchTests(unittest.TestCase):
         self.assertEqual(len(result["sections"]),len(research.SECTIONS))
         self.assertEqual([r["section"] for r in result["sections"]],list(research.SECTIONS))
         self.assertTrue(all(r["status"]=="READY" for r in result["sections"]))
+
+    def test_broad_scan_retries_only_short_consistency_failure(self):
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=[ValueError("DISCOVERY_UNIVERSE_CHANGED"),{"scan":"complete"}]) as scan:
+            self.assertEqual(research.market_snapshot("NSE"),{"scan":"complete"})
+            self.assertEqual(scan.call_count,2)
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=ValueError("INVALID_DISCOVERY_IDENTITY")) as scan:
+            with self.assertRaises(ValueError):research.market_snapshot("NSE")
+            scan.assert_called_once()
+
+    def test_broad_scan_retries_local_transport_once_and_not_other_failures(self):
+        from fastapi import HTTPException
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=[HTTPException(503),{"scan":"complete"}]) as scan:
+            self.assertEqual(research.market_snapshot("NSE"),{"scan":"complete"})
+            self.assertEqual(scan.call_count,2)
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=HTTPException(422)) as scan:
+            with self.assertRaises(HTTPException):research.market_snapshot("NSE")
+            scan.assert_called_once()
+
+    def test_allowlisted_section_failure_does_not_expose_arbitrary_text(self):
+        self.assertEqual(research.section_failure_code(ValueError("DISCOVERY_UNIVERSE_CHANGED")),"DISCOVERY_UNIVERSE_CHANGED")
+        self.assertEqual(research.section_failure_code(ValueError("private-token")),"RESEARCH_REFRESH_FAILED")
+        research._save("NSE",error_code="DISCOVERY_UNIVERSE_CHANGED")
+        research._save("BSE",error_code="private-token")
+        sections=research.read_market_snapshot()["sections"]
+        self.assertEqual(sections[0]["error_code"],"DISCOVERY_UNIVERSE_CHANGED")
+        self.assertEqual(sections[1]["error_code"],"RESEARCH_REFRESH_FAILED")

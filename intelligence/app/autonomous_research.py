@@ -55,7 +55,22 @@ def _connect():
     return db
 
 
-def _save(section, result=None):
+SECTION_FAILURE_CODES=frozenset(("DISCOVERY_SCAN_DEADLINE","INVALID_DISCOVERY_PAGE","DISCOVERY_SCAN_INCOMPLETE",
+    "INVALID_DISCOVERY_CURSOR","DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_BOUND_OR_COUNT",
+    "DISCOVERY_SCAN_SESSION_CHANGED","DISCOVERY_SCAN_EXPIRED","INVALID_DISCOVERY_IDENTITY",
+    "INVALID_DISCOVERY_COVERAGE","INVALID_DISCOVERY_HISTORY","DISCOVERY_HISTORY_IDENTITY_MISMATCH",
+    "DISCOVERY_HISTORY_LIMIT_EXCEEDED","INVALID_DISCOVERY_CALENDAR","INVALID_SESSION_COVERAGE",
+    "INCONSISTENT_DISCOVERY_CALENDAR","DUPLICATE_DISCOVERY_IDENTITY","INVALID_REGISTRY"))
+
+def section_failure_code(error):
+    if isinstance(error,(ValueError,TimeoutError)) and str(error) in SECTION_FAILURE_CODES:
+        return str(error)
+    if getattr(error,"status_code",None) in (502,503):
+        return "LOCAL_MARKET_DATA_UNAVAILABLE"
+    return "RESEARCH_REFRESH_FAILED"
+
+
+def _save(section, result=None, *, error_code="RESEARCH_REFRESH_FAILED"):
     instant=now()
     stamp=instant.isoformat()
     with closing(_connect()) as db, db:
@@ -80,9 +95,9 @@ def _save(section, result=None):
                     pass
         if result is None:
             db.execute("""INSERT INTO research_sections(section,attempted_at,status,error_code)
-                VALUES(?,?,'FAILED','RESEARCH_REFRESH_FAILED')
+                VALUES(?,?,'FAILED',?)
                 ON CONFLICT(section) DO UPDATE SET attempted_at=excluded.attempted_at,
-                status=excluded.status,error_code=excluded.error_code""", (section, stamp))
+                status=excluded.status,error_code=excluded.error_code""", (section, stamp,error_code if error_code in SECTION_FAILURE_CODES or error_code=="LOCAL_MARKET_DATA_UNAVAILABLE" else "RESEARCH_REFRESH_FAILED"))
         else:
             db.execute("""INSERT INTO research_sections VALUES(?,?,?,'READY',?,NULL)
                 ON CONFLICT(section) DO UPDATE SET generated_at=excluded.generated_at,
@@ -98,7 +113,22 @@ def market_snapshot(exchange):
         try:calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
         except Exception:calendar=None
         dates=fip_research.calendar_suffix(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
-        return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
+        # Concurrent local ingestion may change a keyset page even with a cutoff.
+        # Retry only a short, failed consistency scan with a new cutoff, never a
+        # provider denial or a long/deadline failure. Publish complete sweeps only.
+        from time import monotonic
+        started=monotonic()
+        try:
+            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
+        except Exception as error:
+            consistency=isinstance(error,ValueError) and str(error) in ("DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_INCOMPLETE","DISCOVERY_SCAN_BOUND_OR_COUNT")
+            # Retry a transient internal feed transport failure once, on a
+            # completely new cutoff. This endpoint reads the local cache;
+            # neither provider permissions nor provider cadence change.
+            transient=getattr(error,"status_code",None) in (502,503)
+            if not (consistency or transient) or monotonic()-started>30:
+                raise
+            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
     instruments = backend_json("/api/v1/market-data/discovery-universe?" + urlencode({"exchange": exchange}))
     dates=()
     if isinstance(instruments,list) and any(isinstance(r,dict) and r.get("expected_session") and exact_isin(r.get("isin")) for r in instruments):
@@ -514,6 +544,15 @@ def read_snapshot(include_ai=True):
             snapshot["independent_pledge_filings"]={"status":"UNAVAILABLE","notice":nse_pledge_filings.NOTICE}
         try:
             nse_financial_filings.attach(snapshot,_connect,current)
+            from . import company_venues
+            company_venues.attach_final_close(snapshot,_connect,current)
+            # Only positive event evidence. The valuation review must still
+            # establish completeness and exact basis independently.
+            from . import company_reports
+            ids={r["isin"] for _,r in company_reports.entries(snapshot)}
+            # The pre-Elite horizon set is supplemented by all sampled identities.
+            ids.update(i for _,i in automatic_company_evidence.identify_sample(snapshot,current))
+            snapshot["_valuation_action_events"]=automatic_company_evidence.cached_action_events(_connect,ids,current)
         except (ValueError,TypeError,OSError,sqlite3.Error):
             snapshot["independent_financial_filings"]={"status":"UNAVAILABLE","notice":nse_financial_filings.NOTICE}
         try:
@@ -676,6 +715,18 @@ def job_status():
     result["calendar"]=research_calendar.read(_connect,current) if calendar_job["status"]=="PASS_COMPLETED" else {"status":"CALENDAR_UNAVAILABLE_OR_PENDING","sessions":[]}
     result["company_acquisition"]=automatic_company_evidence.acquisition_status(read_market_snapshot(),_connect,current)
     result["fund_disclosure_acquisition"]=fund_disclosures.ingestion_coverage(current)
+    result["official_company_acquisition"]=nse_pledge_filings.acquisition_diagnostics(_connect,current)
+    # Project aggregate source readiness only. Never expose manifests, scheme
+    # identities, URLs or raw publisher payloads through the job endpoint.
+    try:
+        ter=official_amfi_ter.read(current.astimezone(ZoneInfo("Asia/Kolkata")).date())
+        tri=official_tri.read(current)
+        result["official_fund_acquisition"]={
+            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","directory_lead_count","identity_count","directory_status") if k in ter} | {"current_scheme_count":len(ter["items"])},
+            "tri":{k:tri[k] for k in ("status","configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count") if k in tri}
+                | {"current_index_count":len(tri["indices"]),"publisher_cooldown_active":bool(tri.get("publisher_blocked_until")),"failure_counts":tri.get("failure_counts",{})}}
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
+        result["official_fund_acquisition"]={"status":"UNAVAILABLE"}
     result["global_source_recovery"]=global_macro.quote_recovery.status(current.timestamp(),global_sources=True)
     return result
 
@@ -827,8 +878,8 @@ def _execute_job(job):
         try:
             result=market_snapshot(section) if section in ("NSE","BSE") else fund_snapshot(section)
             _save(section,result)
-        except Exception:
-            _save(section)
+        except Exception as error:
+            _save(section,error_code=section_failure_code(error))
             raise
         return "PASS_COMPLETED"
     if job=="PORTFOLIO_REVIEW":
@@ -860,9 +911,12 @@ def _execute_job(job):
         decision_outcomes.publish(report,_connect,instant)
         return "PASS_COMPLETED"
     if job=="INVESTMENT_ANALYST_SOURCES":
-        from . import investment_analyst,analyst_source_discovery
-        if not analyst_source_discovery.enabled():return "DISABLED_OR_NOT_AUTHORIZED"
+        from . import investment_analyst,analyst_source_discovery,company_venues
         instant=now()
+        if company_venues.final_close_permitted():
+            attempted,available=company_venues.refresh_final_close(read_market_snapshot(),_connect,instant)
+            if attempted:return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
+        if not analyst_source_discovery.enabled():return "DISABLED_OR_NOT_AUTHORIZED"
         report=investment_analyst.analyze(read_snapshot(),instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
         return "PASS_COMPLETED" if analyst_source_discovery.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
     if job=="INVESTMENT_ANALYST_AI":
@@ -870,7 +924,7 @@ def _execute_job(job):
         if not automatic_ai_review.providers():return "DISABLED_OR_NOT_AUTHORIZED"
         instant=now()
         report=investment_analyst.analyze(read_snapshot(),instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
-        return "PASS_COMPLETED" if analyst_committee.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
+        return "PASS_COMPLETED" if analyst_committee.refresh(report,_connect,instant,parallel=True) else "WAITING_EVIDENCE"
     if job=="AI_REVIEW" and (not automatic_ai_review.enabled() or not automatic_ai_review.providers()):
         return "DISABLED_OR_NOT_AUTHORIZED"
     # AI review intentionally uses the complete enriched snapshot. All other
@@ -878,6 +932,13 @@ def _execute_job(job):
     snapshot=read_snapshot() if job=="AI_REVIEW" else read_market_snapshot()
     if not snapshot["enabled"]:
         return "DISABLED_OR_NOT_AUTHORIZED"
+    # Only the worker can advance a local rescan. Read endpoints remain
+    # non-mutating, and source/provider job cadences are not accelerated.
+    invalidated=[s["section"] for s in snapshot["sections"]
+        if s.get("section") in ("NSE","BSE") and s.get("status")=="STALE"
+        and s.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED"]
+    if invalidated:
+        research_jobs.request_action_rescan(_connect,invalidated,now().timestamp())
     # Previously published mature watches still need outcome evaluation even
     # when today's discovery failed; new publication uses READY sections only.
     if job=="WATCH_OUTCOMES":
@@ -902,10 +963,10 @@ def _execute_job(job):
         from . import long_history_validation
         try:offline_ready=long_history_validation.refresh(_connect,now())
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):offline_ready=False
-        if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
+        if not any(s["section"] in ("NSE","BSE") and automatic_strategy_validation.replay_section_usable(s) for s in snapshot["sections"]):
             return "PASS_COMPLETED" if offline_ready else "WAITING_EVIDENCE"
-        automatic_strategy_validation.refresh(snapshot,_connect)
-        return "PASS_COMPLETED"
+        replay_ready=automatic_strategy_validation.refresh(snapshot,_connect,local_passes=3)
+        return "PASS_COMPLETED" if offline_ready or replay_ready else "WAITING_EVIDENCE"
     if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
         return "WAITING_EVIDENCE"
     if job=="COMPANY_NEWS":

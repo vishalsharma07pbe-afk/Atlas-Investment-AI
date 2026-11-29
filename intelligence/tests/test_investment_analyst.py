@@ -29,6 +29,25 @@ class AnalystTest(unittest.TestCase):
         self.assertIsNone(a.analyze(s,TODAY)["stocks"][0]["price_plan"])
         row["governance_review"]={"findings":["REVIEW"]}
         self.assertEqual(a.analyze(s,TODAY)["stocks"],[])
+    def test_exact_raw_valuation_reference_never_uses_adjusted_close(self):
+        from datetime import datetime,timezone
+        from app import company_venues as cv
+        now=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        s=snapshot();result=s["sections"][0]["result"]
+        row=result["horizons"]["SWING"]["candidates"][0]
+        bar={"instrument_id":1,"trade_date":row["as_of"],"source_code":"UPSTOX","quality_status":"PROVIDER_VALIDATED","adjustment_status":"RAW_UNADJUSTED","revision":1,"close":120}
+        raw=cv.raw_price_observation(row,[bar],date(2026,11,27))
+        self.assertIsNotNone(raw)
+        for change in ({"adjustment_status":"ADJUSTED"},{"instrument_id":2},{"quality_status":"VALIDATED_MANUAL"},{"trade_date":"2026-11-26"}):
+            self.assertIsNone(cv.raw_price_observation(row,[{**bar,**change}],date(2026,11,27)))
+        result["venue_observations"]=[{**row,"valuation_reference_price":raw}]
+        pick=a.analyze(s,TODAY,now)["stocks"][0]
+        self.assertEqual(pick["close"],100)
+        self.assertEqual(pick["valuation_reference_price"]["price_inr"],120)
+        self.assertFalse(pick["valuation_reference_price"]["qualified"])
+        result["venue_observations"][0]["valuation_reference_price"]={**raw,"id":2}
+        self.assertNotIn("valuation_reference_price",a.analyze(s,TODAY,now)["stocks"][0])
+
     def test_fund_driver_join_does_not_certify(self):
         s=snapshot();s["sections"].append(fund())
         p=a.analyze(s,TODAY)["funds"][0]["items"][0]

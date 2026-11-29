@@ -111,6 +111,25 @@ class ReplayEvidenceTests(unittest.TestCase):
         self.assertEqual(audit["status"],"STORED_SESSIONS_MATCHED")
         self.assertEqual(audit["regular_sessions"],4)
 
+    def test_official_live_special_not_regular_and_mock_never_silently_removed(self):
+        from app.replay_evidence import session_audit,DAILY_SPECIAL_MATCH
+        from datetime import date
+        day=date(2025,2,2)
+        manifest={"first_date":"2025-02-01","observations":["2025-02-01"]}
+        calendar={"exchange":"NSE","through":"2025-02-01","days":[{"trade_date":"2025-02-01","state":"CLOSED"}]}
+        self.assertEqual(session_audit(manifest,calendar,"NSE",day)["status"],"HISTORICAL_SESSION_MISMATCH")
+        result=session_audit(manifest,calendar,"NSE",day,official_special=True)
+        self.assertEqual(result["status"],DAILY_SPECIAL_MATCH)
+        self.assertFalse(result["regular_session_qualification_eligible"])
+        self.assertEqual(result["official_live_special_dates"],["2025-02-01"])
+        self.assertEqual(session_audit({**manifest,"observations":[]},calendar,"NSE",day,official_special=True)["status"],"HISTORICAL_SESSION_MISMATCH")
+        self.assertEqual(session_audit(manifest,{**calendar,"exchange":"BSE"},"BSE",day,official_special=True)["status"],"HISTORICAL_SESSION_MISMATCH")
+        mock={"first_date":"2025-04-26","observations":["2025-04-26"]}
+        for state in ("CLOSED","REGULAR","SPECIAL_SESSION_UNSUPPORTED","UNKNOWN"):
+            result=session_audit(mock,{"exchange":"NSE","through":"2025-04-26","days":[{"trade_date":"2025-04-26","state":state}]},"NSE",date(2025,4,27),official_special=True)
+            self.assertEqual(result["status"],"HISTORICAL_SESSION_MISMATCH")
+            self.assertEqual(result["mock_observation_dates"],["2025-04-26"])
+
     def test_listing_audit_checks_recorded_dates_without_certifying_universe(self):
         from app.replay_evidence import full_manifest,listing_audit
         manifest=full_manifest(history(50),TODAY)

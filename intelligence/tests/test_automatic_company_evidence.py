@@ -430,3 +430,10 @@ class CompanyEvidenceTests(unittest.TestCase):
         self.snapshot["sections"]=[]
         company.refresh(self.snapshot,research._connect,loader,self.now+timedelta(days=1),followup_isins=[other])
         self.assertEqual(len(calls),2)
+
+    def test_generic_company_http_failure_does_not_block_other_identities(self):
+        import json
+        row={"status":"UNAVAILABLE","attempted_at":self.now.isoformat(),"payload":json.dumps({"sections":{"profile":{"diagnostic":"PROVIDER_HTTP_FAILURE"}}})}
+        self.assertFalse(company._global_block({self.isin:row},self.now+timedelta(minutes=1)))
+        row["payload"]=json.dumps({"sections":{"profile":{"diagnostic":"PROVIDER_RATE_LIMITED"}}})
+        self.assertTrue(company._global_block({self.isin:row},self.now+timedelta(minutes=1)))

@@ -257,7 +257,21 @@ def analyze(snapshot,today,instant=None):
             if v and v["price_date"]==row["as_of"]:row["valuation_scenario"]=v
     # Join exact current listing observations only, not a different company or period.
     evidence=list(company_reports.entries(snapshot))
+    if instant is not None:
+        from . import integrated_valuation
+        integrated_valuation.attach(stocks,evidence,snapshot,instant)
     for row in stocks:
+        if instant is not None:
+            from . import company_venues
+            reference=company_venues.valuation_price(snapshot,row,instant)
+            if reference is not None:
+                row["valuation_reference_price"]=reference
+                # A reviewed valuation may have a different reference close.
+                # Withhold rather than silently reprice its signed assumptions.
+                v=row.get("valuation_scenario")
+                if v and abs(v["price_inr"]-reference["price_inr"])>.0051:
+                    row.pop("valuation_scenario",None)
+                    row["valuation_reference_status"]="CONFLICTING_REVIEWED_PRICE"
         # Financial statements are company-level, not venue price evidence.
         # Include same-session exact ISIN observations across both venues; no
         # transfer of price, stop, replay or execution evidence.

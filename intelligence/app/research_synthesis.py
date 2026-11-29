@@ -194,6 +194,39 @@ def forecast_challengers(baseline):
         if len(metrics)==2:result.append({"model":model,"metrics":metrics,"qualified":False})
     return result
 
+def filing_valuation_inputs(filing,period):
+    """Project exact reported inputs, never a completed FCFF/FCFE model.
+
+    A YTD cash statement is not an annual valuation anchor. Preserve signs,
+    missing fields and issuer period. No annualization or guessed debt/capex.
+    """
+    from . import nse_financial_filings as filings
+    if filing.get("units")!="INR_CRORE":return None
+    cash=obj(filing.get("cash_flow_ytd"))
+    try:
+        start=date.fromisoformat(filing["year_to_date_start"])
+        fiscal_start=date(period.year if period.month>=4 else period.year-1,4,1)
+        if start!=fiscal_start or period<start:return None
+    except (ValueError,TypeError,KeyError):return None
+    full=period==date(start.year+1,3,31)
+    if cash.get("component_sign_basis")!="AS_REPORTED" or cash.get("period_basis")!=("FULL_FISCAL_YEAR" if full else "PARTIAL_FISCAL_YEAR"):return None
+    if not num(cash.get("operating_cash_flow_cr"),-1e13,1e13):return None
+    components=obj(cash.get("reported_components_cr"))
+    values={k:components[k] for k in filings.CASH_COMPONENT_LABELS if num(components.get(k),-1e13,1e13)}
+    required=("ppe_purchases_cr","intangible_purchases_cr","borrowing_proceeds_cr","borrowing_repayments_cr","lease_payments_cr","debt_security_proceeds_cr")
+    missing=[k for k in required if k not in values]
+    gaps=["RECONCILED_CAPEX_AND_DEBT_SIGN_BASIS","SHARE_AND_UNADJUSTED_PRICE_BASIS","REVIEWED_VALUATION_ASSUMPTIONS","SECTOR_APPROPRIATE_MODEL"]
+    if not full:gaps.insert(0,"FULL_FISCAL_YEAR_CASH_FLOW")
+    if missing:gaps.insert(0,"EXPLICIT_CASH_FLOW_COMPONENTS")
+    return {"status":"REPORTED_VALUATION_INPUTS_ONLY","qualified":False,
+        "period_start":start.isoformat(),"period_end":period.isoformat(),
+        "period_basis":cash["period_basis"],"component_sign_basis":"AS_REPORTED",
+        "operating_cash_flow_cr":cash["operating_cash_flow_cr"],
+        "reported_components_cr":values,"missing_component_fields":missing,
+        "remaining_gates":gaps,
+        "notice":"Consolidated issuer cash-flow leaves at the stated reporting period. Missing is not zero; no annualization, completed free cash flow or valuation."}
+
+
 def filing_context(row,instant):
     """Exact issuer/provider quarter reconciliation already acquired by the NSE worker."""
     from . import nse_financial_filings
@@ -213,7 +246,32 @@ def filing_context(row,instant):
     # Preserve explicit conflicting financial evidence even if the projection has no forecast.
     if revenue not in ("WITHIN_ILLUSTRATIVE_TOLERANCE","REVENUE_DIFFERENCE_REVIEW","NOT_COMPARABLE") or profit not in ("BOTH_BASES_WITHIN_TOLERANCE","ONE_REPORTED_BASIS_WITHIN_TOLERANCE","PROFIT_DIFFERENCE_REVIEW","NOT_COMPARABLE",None):return None
     status="CONFLICT_REVIEW" if revenue=="REVENUE_DIFFERENCE_REVIEW" or profit=="PROFIT_DIFFERENCE_REVIEW" else "CORROBORATED_REPORTED_QUARTER" if revenue=="WITHIN_ILLUSTRATIVE_TOLERANCE" and profit in ("BOTH_BASES_WITHIN_TOLERANCE","ONE_REPORTED_BASIS_WITHIN_TOLERANCE") else "PARTIAL_COMPARISON"
+    inputs=filing_valuation_inputs(f,period)
+    share_inputs={}
+    for key in ("paid_up_equity_capital_cr","face_value_inr","basic_eps_continuing_inr","diluted_eps_continuing_inr"):
+        values=obj(obj(f.get("reported_share_inputs")).get(key))
+        low=.000001 if key in ("paid_up_equity_capital_cr","face_value_inr") else -1e10
+        if all(num(values.get(p),low,1e10) for p in ("quarter","year_to_date")):
+            if key in ("paid_up_equity_capital_cr","face_value_inr") and values["quarter"]!=values["year_to_date"]:continue
+            share_inputs[key]={p:values[p] for p in ("quarter","year_to_date")}
+    annual_inputs=None
+    annual=obj(row.get("independent_annual_financial_evidence"))
+    try:
+        annual_day=date.fromisoformat(annual["period"])
+        annual_stamp=datetime.fromisoformat(annual["retrieved_at"])
+        if (nse_financial_filings.index_permitted() and annual.get("status")=="REPORTED_ANNUAL_FILING" and annual.get("qualified") is False
+            and annual_stamp.tzinfo is not None and instant-timedelta(days=30)<=annual_stamp<=instant
+            and annual.get("acquisition_method")=="NSE-ANNUAL-INDEX-1" and annual.get("index_source")==nse_financial_filings.INDEX
+            and re.fullmatch(r"[a-f0-9]{64}",annual.get("index_sha256",""))
+            and nse_financial_filings.annual_document_valid(annual,row["isin"],annual_day,annual["source_url"],today)):
+            value=filing_valuation_inputs(annual,annual_day)
+            if value:annual_inputs={**value,"source_sha256":annual["source_sha256"],"retrieved_at":annual_stamp.isoformat()}
+    except (ValueError,TypeError,KeyError,AttributeError):pass
     return {"status":status,"period":f["period"],"retrieved_at":stamp.isoformat(),"source_sha256":f["source_sha256"],
+        **({"valuation_inputs":inputs} if inputs is not None else {}),
+        **({"reported_share_inputs":{"status":"REPORTED_CAPITAL_AND_EPS_ONLY","qualified":False,"period":f["period"],"values":share_inputs,
+            "notice":"Reported capital and EPS, not an exact outstanding/diluted share count or verified current share basis."}} if share_inputs else {}),
+        **({"annual_valuation_inputs":annual_inputs} if annual_inputs is not None else {}),
         "revenue_comparison":revenue,"profit_comparison":profit,"automatic_index_source":f.get("acquisition_method")==nse_financial_filings.INDEX_METHOD,
         "audit_opinion":f.get("audit_opinion") if f.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION","ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED","DECLARATION_PRESENT_UNAUDITED_PERIOD","NOT_ESTABLISHED") else None,
         "qualified":False,"notice":"Issuer/provider arithmetic corroboration under illustrative tolerances; net profit accounting basis may differ. Not audit certification."}

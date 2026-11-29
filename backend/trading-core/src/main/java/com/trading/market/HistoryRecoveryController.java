@@ -39,12 +39,30 @@ public class HistoryRecoveryController {
           SELECT u.instrument_id,u.isin,p.target,p.depth,a.status,a.target_session,a.attempted_at,a.next_attempt_at,
             coalesce(q.security_state,'UNKNOWN')='SUSPENDED_REPORTED' suspended,
             coalesce(h.has_adjusted,false) protected_adjusted,
-            coalesce(h.current_candle,false) current_candle,h.daily_dates,h.adjusted_dates
+            coalesce(h.current_candle,false) current_candle,h.daily_dates,h.adjusted_dates,
+            coalesce(h.managed_adjusted,false) managed_adjusted,
+            coalesce(h.independent_adjusted,false) independent_adjusted,
+            coalesce(h.managed_current,false) managed_current,
+            coalesce(h.raw_current,false) raw_current
           FROM discovery_quote_universe u CROSS JOIN params p
           LEFT JOIN discovery_history_attempts a ON a.instrument_id=u.instrument_id
           LEFT JOIN discovery_security_context q ON q.instrument_id=u.instrument_id AND q.instrument_key=u.instrument_key AND q.isin=u.isin
           CROSS JOIN LATERAL (
             SELECT bool_or(c.adjustment_status='ADJUSTED') has_adjusted,
+              bool_or(c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
+                AND c.quality_status='PROVIDER_VALIDATED'
+                AND c.source_id=(SELECT id FROM data_sources WHERE source_code='UPSTOX')) managed_adjusted,
+              bool_or(c.adjustment_status='ADJUSTED' AND (c.source_revision IS DISTINCT FROM 'UPSTOX_V3_PRICE_ADJUSTED_V1'
+                OR c.quality_status IS DISTINCT FROM 'PROVIDER_VALIDATED'
+                OR c.source_id IS DISTINCT FROM (SELECT id FROM data_sources WHERE source_code='UPSTOX'))) independent_adjusted,
+              bool_or(c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
+                AND c.quality_status='PROVIDER_VALIDATED'
+                AND c.source_id=(SELECT id FROM data_sources WHERE source_code='UPSTOX')
+                AND c.candle_time>=p.target::timestamp AT TIME ZONE 'Asia/Kolkata'
+                AND c.candle_time<(p.target+1)::timestamp AT TIME ZONE 'Asia/Kolkata') managed_current,
+              bool_or(c.adjustment_status='RAW_UNADJUSTED'
+                AND c.candle_time>=p.target::timestamp AT TIME ZONE 'Asia/Kolkata'
+                AND c.candle_time<(p.target+1)::timestamp AT TIME ZONE 'Asia/Kolkata') raw_current,
               bool_or(c.candle_time>=p.target::timestamp AT TIME ZONE 'Asia/Kolkata'
                 AND c.candle_time<(p.target+1)::timestamp AT TIME ZONE 'Asia/Kolkata') current_candle,
               count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
@@ -76,6 +94,10 @@ public class HistoryRecoveryController {
           count(*) FILTER (WHERE status IS NULL) AS never_attempted,
           count(*) FILTER (WHERE suspended) AS suspended_listings,
           count(*) FILTER (WHERE protected_adjusted) AS protected_adjusted_listings,
+          count(*) FILTER (WHERE managed_adjusted) AS managed_adjusted_listings,
+          count(*) FILTER (WHERE independent_adjusted) AS independently_protected_adjusted_listings,
+          CASE WHEN (SELECT target FROM params) IS NOT NULL THEN count(*) FILTER (WHERE managed_current) END AS managed_current_listings,
+          CASE WHEN (SELECT target FROM params) IS NOT NULL THEN count(*) FILTER (WHERE raw_current AND NOT managed_current AND NOT independent_adjusted AND NOT suspended) END AS raw_current_without_managed_adjustment,
           max(attempted_at) AS last_attempt_at,
           max(attempted_at) FILTER (WHERE status='SUCCESS') AS last_successful_attempt_started_at,
           CASE WHEN (SELECT target FROM params) IS NOT NULL THEN
@@ -83,6 +105,13 @@ public class HistoryRecoveryController {
         FROM classified
         """,target,floor,DiscoveryHistoryScheduler.REQUIRED_DAILY_CANDLES,exchange));
       row.put("exchange",exchange);
+      row.put("adjusted_acquisition_enabled",configured&&scheduler.adjustedEnabled(exchange));
+      row.put("adjusted_failure_counts",jdbc.queryForList("""
+        SELECT a.adjusted_failure_code AS reason,count(*) AS listings
+        FROM discovery_history_attempts a JOIN discovery_quote_universe u ON u.instrument_id=a.instrument_id
+        WHERE u.exchange=? AND a.status='FAILED' AND a.adjusted_failure_code IS NOT NULL
+        GROUP BY a.adjusted_failure_code ORDER BY a.adjusted_failure_code
+        """,exchange));
       row.put("target_session",target==null?null:target.toString());
       row.put("calendar_status",target==null?"UNVERIFIED":"VERIFIED_PRIOR_REGULAR_SESSION");
       exchanges.add(row);

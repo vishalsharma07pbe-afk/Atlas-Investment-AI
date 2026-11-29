@@ -47,6 +47,16 @@ class StrategyValidationTests(unittest.TestCase):
         del data["candles"][50:60]
         self.assertEqual(replay(data,TODAY)["status"],"EVIDENCE_GAP")
 
+    def test_replay_rejection_codes_are_bounded_and_do_not_admit_raw_history(self):
+        data=history()
+        data["candles"][0]["adjustment_status"]="RAW_UNADJUSTED"
+        result=replay(data,TODAY)
+        self.assertEqual(result["status"],"EVIDENCE_GAP")
+        self.assertEqual(result["history_rejection"],"ADJUSTED_VALIDATED_SOURCE_REQUIRED")
+        self.assertEqual(result["horizons"],{})
+        with patch("app.strategy_validation._history",side_effect=ValueError("private-token")):
+            self.assertEqual(replay(data,TODAY)["history_rejection"],"INVALID_HISTORY_PAYLOAD")
+
     def test_insufficient_history_and_no_signal_are_not_performance(self):
         self.assertEqual(replay(history(100),TODAY)["status"],"INSUFFICIENT_HISTORY")
         with patch("app.strategy_validation.evaluate",return_value={h:("RULES_NOT_MET",None) for h in ("SWING","SHORT_TERM","LONG_TERM")}):

@@ -569,6 +569,23 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
             elif row.get("calendar_status")!="UNVERIFIED" or row.get("target_session") is not None or any(row.get(k) is not None for k in RECOVERY_FIELDS):
                 history_ok=False;break
             market[venue]={"target_session":target.isoformat() if known else None,**{k:row.get(k) for k in RECOVERY_COUNTS+RECOVERY_FIELDS}}
+            # Optional additive diagnostics for compatibility with older backends.
+            # Never echo provider messages, credentials or unknown reason strings.
+            adjusted=row.get("adjusted_acquisition_enabled")
+            market[venue]["adjusted_acquisition_enabled"]=adjusted if type(adjusted) is bool else None
+            for k in ("managed_adjusted_listings","independently_protected_adjusted_listings"):
+                value=row.get(k)
+                market[venue][k]=value if _count(value) and value<=mapped else None
+            reasons={"INVALID_PRICE_WINDOW","INVALID_PRICE_BAR","INVALID_PRICE_DATE","INVALID_PRICE_OHLC",
+                "INVALID_PRICE_OHLCV","DUPLICATE_PRICE_DATE","MISSING_TARGET_SESSION","ADJUSTED_WINDOW_NOT_AUTHORIZED",
+                "ADJUSTED_WINDOW_CLAIM_LOST","ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE","ADJUSTED_WINDOW_WRITE_CONFLICT",
+                "ADJUSTED_DATABASE_FAILURE","ADJUSTED_WINDOW_FAILED","NO_VALID_ADJUSTED_ROWS","PROVIDER_COOLDOWN","INTERRUPTED",
+                "PROVIDER_HTTP_FAILED","UPSTOX_REAUTHORIZATION_REQUIRED","UPSTOX_ACCESS_OR_ENTITLEMENT_REJECTED",
+                "PROVIDER_RATE_LIMITED","PROVIDER_TEMPORARY_FAILURE","PROVIDER_TRANSPORT_FAILURE"}
+            failures=row.get("adjusted_failure_counts")
+            market[venue]["adjusted_failure_counts"]=None if not isinstance(failures,list) else {
+                f["reason"]:f["listings"] for f in failures if isinstance(f,dict) and isinstance(f.get("reason"),str)
+                and f["reason"] in reasons and _count(f.get("listings")) and f["listings"]<=mapped}
         if history_ok:
             counts=[v["mapped_companies"] for v in market.values()]
             history_ok=max(counts)<=history["distinct_mapped_companies"]<=sum(counts)
@@ -608,6 +625,35 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
     check("fund_disclosure_recovery_contract",fund_ok)
     evidence["fund_disclosures"]=fund_evidence
 
+    # Optional additive diagnostics. Project only fixed status enums/counts.
+    sources=_obj(jobs.get("official_fund_acquisition"))
+    if sources:
+        ter=_obj(sources.get("ter"));tri=_obj(sources.get("tri"))
+        status_allow={"DISABLED_OR_NOT_AUTHORIZED","AWAITING_CURRENT_MAPPED_RESPONSE","CURRENT_MAPPED_RESPONSES",
+            "AWAITING_AUTHORIZED_SOURCE","AWAITING_CURRENT_TRI","CURRENT_TRI_AVAILABLE","UNAVAILABLE"}
+        crosswalk_allow={"NOT_ENABLED","MISSING_AUTHORIZED_CROSSWALK","INVALID_OR_STALE_CROSSWALK","AUTHORIZED_OPERATOR_CROSSWALK_LOADED","AUTHORIZED_DOCUMENT_CROSSWALK_LOADED","AWAITING_AUTHORIZED_SCHEME_DOCUMENTS"}
+        attempt_allow={"RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"}
+        evidence["official_fund_acquisition"]={
+            "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
+                "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
+                **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count","identity_count") if _count(ter.get(k))},
+                "directory_status":ter.get("directory_status") if ter.get("directory_status") in ("NOT_ATTEMPTED","RUNNING","AVAILABLE","UNAVAILABLE") else None,
+                "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
+            "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
+                **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},
+                "failure_counts":{k:v for k,v in _obj(tri.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID") and _count(v)},
+                "publisher_cooldown_active":tri.get("publisher_cooldown_active") if type(tri.get("publisher_cooldown_active")) is bool else None}}
+
+    company_sources=_obj(jobs.get("official_company_acquisition"))
+    if company_sources:
+        lanes={}
+        for name,lane in _obj(company_sources.get("lanes")).items():
+            if name not in ("shareholding","quarterly","annual") or not isinstance(lane,dict):continue
+            lanes[name]={"enabled":lane.get("enabled") if type(lane.get("enabled")) is bool else None,
+                "fresh_receipts":lane.get("fresh_receipts") if _count(lane.get("fresh_receipts")) else None,
+                "attempt_counts":{k:v for k,v in _obj(lane.get("attempt_counts")).items() if k in ("RUNNING","AVAILABLE","UNAVAILABLE") and _count(v)},
+                "failure_counts":{k:v for k,v in _obj(lane.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID") and _count(v)}}
+        evidence["official_company_acquisition"]={"lanes":lanes,"valuation_enabled":company_sources.get("valuation_enabled") if type(company_sources.get("valuation_enabled")) is bool else None}
     global_state=_obj(jobs.get("global_source_recovery"));global_rows=global_state.get("providers")
     global_ok=global_state.get("status")=="PERSISTED_GLOBAL_RECOVERY" and isinstance(global_rows,list) and len(global_rows)==len(GLOBAL_PUBLISHERS)
     states={}
@@ -791,12 +837,37 @@ def advanced_engine_acceptance(overview,review):
             for g in groups if g.get("category")==category for r in _list(g.get("items")) if isinstance(r,dict))
     required={"CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"}
     providers=sorted({v for v in _list(_obj(a.get("committee")).get("reviewed_provider_ids")) if isinstance(v,str) and v in required})
+    # Fixed status vocabulary only; never include raw prompts, exceptions or tokens.
+    diagnostic_codes={"REVIEW_VALIDATED","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE",
+        "PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED","BUDGET_EXHAUSTED","DISABLED",
+        "AUTHENTICATION_FAILED","ACCESS_DENIED","PAYMENT_REQUIRED","RATE_LIMITED","MODEL_NOT_FOUND",
+        "INVALID_PROVIDER_REQUEST","PROVIDER_TIMEOUT","PROVIDER_BUSY","PROVIDER_UNAVAILABLE",
+        "INVALID_MODEL_RESPONSE","INVALID_RESEARCH_RESPONSE","UNSUPPORTED_CITATION",
+        "PLAN_USAGE_LIMIT","PLAN_REAUTH_REQUIRED","PLAN_NOT_READY","PLAN_INCOMPLETE",
+        "PLAN_REQUEST_FAILED","INVALID_PLAN_STREAM"}
+    committee_diagnostics={p:v for p,v in _obj(_obj(a.get("committee")).get("provider_diagnostics")).items()
+        if p in required and isinstance(v,str) and v in diagnostic_codes}
     receipts=sum(r.get("financial_facts_verified") is False for r in _list(_obj(a.get("source_discovery")).get("document_receipts")) if isinstance(r,dict))
     history=_obj(_obj(a.get("multi_strategy")).get("historical_validation"))
     channel_count=_bounded_count(history.get("turtle_channel_experiments"),20000)
     shared=_obj(history.get("shared_cash_channel_replay"))
     shared_count=_bounded_count(shared.get("companies"),12) if shared.get("status")=="DESCRIPTIVE_SHARED_CASH_REPLAY" and shared.get("qualified") is False else None
     valuations=sum(_obj(r.get("valuation_scenario")).get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and len(_list(_obj(r.get("valuation_scenario")).get("scenarios")))==3 for r in stocks)
+    auto_counts={"FCFF":0,"FCFE":0}
+    valuation_gaps={};both_models_count=0
+    allowed_gaps={"REVIEWED_SOURCE_BASIS_REQUIRED","CURRENT_RAW_PRICE_REQUIRED","ANNUAL_FILING_REQUIRED","EXACT_SHARE_FILING_REQUIRED","SHARE_ACTION_RECONCILIATION_REQUIRED","CASH_DEBT_RECONCILIATION_REQUIRED","REVIEWED_ASSUMPTIONS_REQUIRED","SCENARIO_INPUTS_INCOMPLETE"}
+    for row in stocks:
+        v=_obj(row.get("automated_valuation"))
+        if v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS" and v.get("qualified") is False:
+            observed=set()
+            for model in auto_counts:
+                m=_obj(_obj(v.get("models")).get(model))
+                cases=_list(m.get("scenarios"))
+                if m.get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and m.get("qualified") is False and [c.get("case") for c in cases if isinstance(c,dict)]==["BEAR","BASE","BULL"]:
+                    auto_counts[model]+=1;observed.add(model)
+            if observed==set(auto_counts):both_models_count+=1
+        gap=v.get("reason")
+        if isinstance(gap,str) and gap in allowed_gaps:valuation_gaps[gap]=valuation_gaps.get(gap,0)+1
     benchmark_counts={g.get("category"):sum(bool(_obj(_obj(r.get("fund_evidence")).get("benchmark_context"))) for r in _list(g.get("items")) if isinstance(r,dict)) for g in groups if g.get("category") in ("LARGE_CAP","MID_CAP","SMALL_CAP")}
     owner=_obj(review.get("investment_analysis"));stress=_obj(owner.get("stress_test"))
     stress_ok=stress.get("status")=="ILLUSTRATIVE_SHOCKS" and len(_list(stress.get("scenarios")))==3
@@ -829,8 +900,9 @@ def advanced_engine_acceptance(overview,review):
     if not stress_ok and not empty:blockers.append("OWNER_STRESS_SCENARIO_REQUIRED")
     if any(r.get("qualified") is not False for r in stocks+funds):blockers.append("UNSUPPORTED_QUALIFICATION")
     return {"status":"INTEGRATED_OUTPUTS_OBSERVED" if not blockers else "AWAITING_INTEGRATED_OUTPUTS",
-        "final_decision_state_counts":quality_counts,"final_decision_policy_observed":policy_ok,"stock_risk_scenarios":stock_plans,"stock_amount_scenarios":amount_scenarios,"source_bound_stock_valuations":valuations,"fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
-        "actual_review_providers":providers,"official_document_receipt_count":receipts,
+        "final_decision_state_counts":quality_counts,"final_decision_policy_observed":policy_ok,"stock_risk_scenarios":stock_plans,"stock_amount_scenarios":amount_scenarios,"source_bound_stock_valuations":valuations,"automated_valuation_models":auto_counts,"automated_valuation_blockers":valuation_gaps,
+        "automated_valuation_company_count":both_models_count,"automated_valuation_acceptance":"OBSERVED" if both_models_count else "AWAITING_EVIDENCE","fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
+        "actual_review_providers":providers,"committee_provider_diagnostics":committee_diagnostics,"official_document_receipt_count":receipts,
         "turtle_channel_experiments":channel_count,"shared_cash_channel_companies":shared_count,"owner_stress_status":"OBSERVED" if stress_ok else "NOT_APPLICABLE_EMPTY_PORTFOLIO" if empty else "AWAITING_EVIDENCE",
         "blockers":blockers,"investment_qualification":"NOT_CERTIFIED"}
 
@@ -882,7 +954,14 @@ def main():
     parser.add_argument("--require-analyst-results",action="store_true",help="Also require populated stock and all core fund decision lists and at least one current model review; absence may be legitimate")
     parser.add_argument("--require-multi-strategy-results",action="store_true",help="Require actual distinct company research across two families, replay and frozen paper publications; not certification")
     parser.add_argument("--require-advanced-engine-results",action="store_true",help="Require actual integrated scenarios, matched TER, four provider reviews, document receipts and channel replay; not investment certification")
+    parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
+    parser.add_argument("--full-acceptance",action="store_true",help="Run every research output and recovery gate; add --require-live during market hours")
     args=parser.parse_args()
+    if args.full_acceptance:
+        for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
+                     "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
+                     "require_advanced_engine_results","require_automated_valuations"):
+            setattr(args,flag,True)
     session=LocalSession(args.base_url)
     result=None
     try:
@@ -897,7 +976,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results)
+        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations)
     except (RuntimeError,ValueError,TypeError,KeyError,AttributeError):
         print(json.dumps({"runtime":"BLOCKED","reason":"LOCAL_ACCEPTANCE_REQUEST_OR_CONTRACT_FAILED"}))
         return 1
@@ -909,6 +988,7 @@ def main():
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1
+    if args.require_automated_valuations and result["advanced_engine_acceptance"]["automated_valuation_acceptance"]!="OBSERVED":return 1
     return 0 if result["runtime"]==result["stored_provider_evidence"]=="PASS" and (not args.require_live or result["live_feed"]=="OBSERVED") and (not args.advanced_audit or result["advanced_audit"]["status"]=="PASS") and (not args.recovery_audit or result["recovery_audit"]["status"]=="PASS") and (not args.require_research_results or result["result_acceptance"]["status"]=="POPULATED_RESEARCH_OBSERVED") and (not args.investment_analyst_audit or result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED") and (not args.require_analyst_results or (result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["analyst_acceptance"]["populated_outputs_observed"] and (result["analyst_acceptance"]["model_reviews"] or 0)>0)) and (not args.require_multi_strategy_results or (result["multi_strategy_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["multi_strategy_acceptance"]["populated_results_observed"])) else 1
 
 if __name__=="__main__":

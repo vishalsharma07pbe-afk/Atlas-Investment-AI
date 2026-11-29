@@ -319,8 +319,11 @@ def _chronological_validation(candles,signal_at,horizon,hold,start,end):
 def replay(payload, today, *, positions=None):
     try:
         candles=_history(payload,today)
-    except (ValueError,TypeError,KeyError,OverflowError):
-        return {"status":"EVIDENCE_GAP","horizons":{}}
+    except (ValueError,TypeError,KeyError,OverflowError) as error:
+        reason=str(error) if isinstance(error,ValueError) else ""
+        if reason not in ("INVALID_DATES_OR_GAPS","ADJUSTED_VALIDATED_SOURCE_REQUIRED","INVALID_OHLCV","MIXED_OR_MISSING_SOURCE","STALE_HISTORY"):
+            reason="INVALID_HISTORY_PAYLOAD"
+        return {"status":"EVIDENCE_GAP","history_rejection":reason,"horizons":{}}
     # Fixed existing rules, no fitting or tuning on either period. Chronological
     # split keeps the first 60% as warm-up/development context only.
     split=max(200,int(len(candles)*0.6))

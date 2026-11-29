@@ -59,3 +59,24 @@ class OfficialTerTest(unittest.TestCase):
         bad={"meta":{"page":1,"pageCount":2,"total":0},"data":[]}
         with self.assertRaises(ValueError):
             t.parse(json.dumps(bad).encode(),9,"11-2026",NOW.date(),MAPPING)
+
+    def test_delayed_rollover_uses_last_outcome_not_day_parity(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"schemes":[{"amc_id":9,"nsdl_scheme_code":KEY[1],"verified_date":"2026-11-27",**MAPPING[KEY]}]}))
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            empty={"meta":{"page":1,"pageCount":0,"total":0},"data":[]}
+            def loader(a,m):
+                calls.append(m)
+                return json.dumps(empty).encode()
+            first=datetime(2026,12,1,5,tzinfo=timezone.utc)
+            with patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.read(first.date(),Path(d)/"missing.json")["crosswalk_status"],"MISSING_AUTHORIZED_CROSSWALK")
+                self.assertEqual(t.refresh(first,loader,path),0)
+                self.assertEqual(t.refresh(first+timedelta(days=2),loader,path),0)
+                self.assertEqual(t.read((first+timedelta(days=2)).date(),path)["attempt_counts"],{"NO_PRIOR_MATCHES":1})
+                self.assertEqual(t.refresh(first+timedelta(days=3),loader,path),0)
+                self.assertEqual(calls,["12-2026","11-2026","12-2026"])
+                self.assertEqual(t.read(first.date(),path)["mapped_scheme_count"],1)
