@@ -3,7 +3,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/reac
 import {afterEach,describe,expect,it,vi} from "vitest";
 import MarketIndexStrip from "./MarketIndexStrip";
 
-afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 describe("MarketIndexStrip",()=>{
  it("renders verified provider values and refreshes on demand",async()=>{
@@ -89,4 +89,23 @@ it("keeps streamed quotes when an older HTTP response completes, then marks them
  act(()=>FakeSource.current.emit(snapshot("UPSTOX_V3_STREAM",25125,"2026-11-19T04:30:06Z")));
  expect(await screen.findByText("25,125.00")).toBeTruthy();
  expect(screen.getByText("LIVE")).toBeTruthy();
+});
+
+it("recovers an unavailable initial snapshot without pressing refresh",async()=>{
+ vi.useFakeTimers();
+ vi.spyOn(document,"visibilityState","get").mockReturnValue("visible");
+ vi.stubGlobal("EventSource",undefined);
+ const fetchMock=vi.spyOn(globalThis,"fetch")
+  .mockResolvedValueOnce({ok:false,status:503} as Response)
+  .mockResolvedValue({ok:true,json:async()=>({status:"AVAILABLE",source:"UPSTOX",notice:"Recovered",items:[
+   {label:"NIFTY 50",price:25050,change:50,change_percent:.2,as_of:"2026-11-18T04:30:00Z",freshness:"DELAYED"}]
+  })} as Response);
+ render(<MarketIndexStrip/>);
+ await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+ expect(screen.getByText("Index quotes unavailable")).toBeTruthy();
+ await act(async()=>{await vi.advanceTimersByTimeAsync(14999);});
+ expect(fetchMock).toHaveBeenCalledTimes(1);
+ await act(async()=>{await vi.advanceTimersByTimeAsync(1);});
+ expect(screen.getByText("25,050.00")).toBeTruthy();
+ expect(fetchMock).toHaveBeenCalledTimes(2);
 });
