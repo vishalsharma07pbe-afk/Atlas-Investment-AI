@@ -14,7 +14,7 @@ def inputs():
         "share_capital":{"status":"REPORTED_FULL_CONVERSION_CAPITAL","outstanding_shares":100000000,"fully_paid_shares":100000000,"partly_paid_shares":0,"depositary_receipt_shares":0,"convertible_shares":0,"warrant_shares":0,"esop_shares":0,"fully_diluted_shares":100000000}}
     price={"isin":ISIN,"status":"PROVIDER_VALIDATED_RAW_CLOSE","qualified":False,"price_date":"2026-11-27","price_inr":100}
     cases=[{"case":c,"growth_percent":g,"discount_percent":d,"terminal_growth_percent":2} for c,g,d in (("BEAR",0,15),("BASE",5,12),("BULL",10,10))]
-    review={"isin":ISIN,"sector_type":"NON_FINANCIAL","annual_sha256":"a"*64,"share_sha256":"b"*64,"basis_document":{"sha256":"c"*64},"share_basis_through":"2026-11-27",
+    review={"isin":ISIN,"operator_reviewed":True,"sector_type":"NON_FINANCIAL","annual_sha256":"a"*64,"share_sha256":"b"*64,"basis_document":{"sha256":"c"*64},"share_basis_through":"2026-11-27",
         "share_basis_complete_reviewed":True,"reviewed_current_diluted_shares":100000000,"share_actions":[],"reference_balance_date":"2026-11-27","financial_basis_reviewed":True,
         "review_date":"2026-11-28","outflow_sign":"POSITIVE_MAGNITUDE","debt_cashflow_scope_reviewed":True,"debt_bridge":{"opening_debt_cr":30,"closing_debt_cr":35,"noncash_debt_change_cr":0,"reference_debt_cr":35,"reference_cash_cr":10,"interest_outside_cfo_cr":0},
         "fcff_inputs":{"ebit_cr":100,"working_capital_increase_cr":5,"tax_rate_percent":25},"scenarios":{"FCFF":cases,"FCFE":cases}}

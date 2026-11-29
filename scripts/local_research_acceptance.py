@@ -842,16 +842,18 @@ def advanced_engine_acceptance(overview,review):
     shared_count=_bounded_count(shared.get("companies"),12) if shared.get("status")=="DESCRIPTIVE_SHARED_CASH_REPLAY" and shared.get("qualified") is False else None
     valuations=sum(_obj(r.get("valuation_scenario")).get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and len(_list(_obj(r.get("valuation_scenario")).get("scenarios")))==3 for r in stocks)
     auto_counts={"FCFF":0,"FCFE":0}
-    valuation_gaps={}
+    valuation_gaps={};both_models_count=0
     allowed_gaps={"REVIEWED_SOURCE_BASIS_REQUIRED","CURRENT_RAW_PRICE_REQUIRED","ANNUAL_FILING_REQUIRED","EXACT_SHARE_FILING_REQUIRED","SHARE_ACTION_RECONCILIATION_REQUIRED","CASH_DEBT_RECONCILIATION_REQUIRED","REVIEWED_ASSUMPTIONS_REQUIRED","SCENARIO_INPUTS_INCOMPLETE"}
     for row in stocks:
         v=_obj(row.get("automated_valuation"))
         if v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS" and v.get("qualified") is False:
+            observed=set()
             for model in auto_counts:
                 m=_obj(_obj(v.get("models")).get(model))
                 cases=_list(m.get("scenarios"))
                 if m.get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and m.get("qualified") is False and [c.get("case") for c in cases if isinstance(c,dict)]==["BEAR","BASE","BULL"]:
-                    auto_counts[model]+=1
+                    auto_counts[model]+=1;observed.add(model)
+            if observed==set(auto_counts):both_models_count+=1
         gap=v.get("reason")
         if isinstance(gap,str) and gap in allowed_gaps:valuation_gaps[gap]=valuation_gaps.get(gap,0)+1
     benchmark_counts={g.get("category"):sum(bool(_obj(_obj(r.get("fund_evidence")).get("benchmark_context"))) for r in _list(g.get("items")) if isinstance(r,dict)) for g in groups if g.get("category") in ("LARGE_CAP","MID_CAP","SMALL_CAP")}
@@ -887,7 +889,7 @@ def advanced_engine_acceptance(overview,review):
     if any(r.get("qualified") is not False for r in stocks+funds):blockers.append("UNSUPPORTED_QUALIFICATION")
     return {"status":"INTEGRATED_OUTPUTS_OBSERVED" if not blockers else "AWAITING_INTEGRATED_OUTPUTS",
         "final_decision_state_counts":quality_counts,"final_decision_policy_observed":policy_ok,"stock_risk_scenarios":stock_plans,"stock_amount_scenarios":amount_scenarios,"source_bound_stock_valuations":valuations,"automated_valuation_models":auto_counts,"automated_valuation_blockers":valuation_gaps,
-        "automated_valuation_acceptance":"OBSERVED" if all(auto_counts.values()) else "AWAITING_EVIDENCE","fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
+        "automated_valuation_company_count":both_models_count,"automated_valuation_acceptance":"OBSERVED" if both_models_count else "AWAITING_EVIDENCE","fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
         "actual_review_providers":providers,"committee_provider_diagnostics":committee_diagnostics,"official_document_receipt_count":receipts,
         "turtle_channel_experiments":channel_count,"shared_cash_channel_companies":shared_count,"owner_stress_status":"OBSERVED" if stress_ok else "NOT_APPLICABLE_EMPTY_PORTFOLIO" if empty else "AWAITING_EVIDENCE",
         "blockers":blockers,"investment_qualification":"NOT_CERTIFIED"}

@@ -61,15 +61,15 @@ def share_basis(review,share,price,events):
         # Potential conversion proceeds/debt treatment cannot be inferred.
         if cap["fully_diluted_shares"]!=cap["outstanding_shares"] and review.get("dilution_financing_reviewed") is not True:return None
         actions=review["share_actions"]
-        if not isinstance(actions,list) or len(actions)>32:return None
-        factor=Fraction(1);seen=set()
+        if not isinstance(actions,list) or len(actions)>32 or not isinstance(events,list) or len(events)>100:return None
+        factor=Fraction(1);seen=set();days=set()
         for action in actions:
             day=date.fromisoformat(action["date"]);kind=action["action_type"];key=(action["date"],kind)
             n,d=action["post_shares"],action["pre_shares"]
-            if not start<day<=end or kind not in ("SPLIT","BONUS") or key in seen or type(n) is not int or type(d) is not int or not 1<=n<=1000 or not 1<=d<=1000:return None
+            if not start<day<=end or kind not in ("SPLIT","BONUS") or key in seen or day in days or type(n) is not int or type(d) is not int or not 1<=n<=1000 or not 1<=d<=1000:return None
             ratio=Fraction(n,d)
             if ratio==1 or kind=="BONUS" and ratio<=1:return None
-            factor*=ratio;seen.add(key)
+            factor*=ratio;seen.add(key);days.add(day)
         for event in events:
             day=date.fromisoformat(event["date"]);kind=event["action_type"]
             if start<day<=end and kind!="DIVIDEND" and (event["date"],kind) not in seen:return None
@@ -105,7 +105,7 @@ def calculate(review,annual,share,price,events,today):
     if not price:return blocked("CURRENT_RAW_PRICE_REQUIRED")
     try:
         isin=review["isin"];period=date.fromisoformat(annual["period"]);ref=date.fromisoformat(price["price_date"])
-        if review.get("sector_type")!="NON_FINANCIAL" or not all(v.get("isin")==isin for v in (annual,share,price)):return blocked("SCENARIO_INPUTS_INCOMPLETE")
+        if not exact_isin(isin) or review.get("operator_reviewed") is not True or review.get("sector_type")!="NON_FINANCIAL" or not digest(obj(review.get("basis_document")).get("sha256")) or not all(v.get("isin")==isin for v in (annual,share,price)):return blocked("SCENARIO_INPUTS_INCOMPLETE")
         if not filings.annual_document_valid(annual,isin,period,annual["source_url"],today) or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
         if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
         if not 0<=(today-ref).days<=5 or price.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
@@ -141,7 +141,7 @@ def calculate(review,annual,share,price,events,today):
 def attach(stocks,evidence,snapshot,instant,path=PATH):
     if not iv.permitted():return
     saved=reviews(path);today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
-    events=obj(snapshot.get("_valuation_action_events"))
+    events=snapshot.get("_valuation_action_events")
     for row in stocks:
         isin=row["isin"]
         review=saved.get(isin)
@@ -160,4 +160,6 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                 if stamp.tzinfo is None or not instant-timedelta(days=age)<=stamp<=instant:raise ValueError("STALE")
         except (ValueError,TypeError,KeyError):
             row["automated_valuation"]=blocked("SCENARIO_INPUTS_INCOMPLETE");continue
+        if not isinstance(events,dict):
+            row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
         row["automated_valuation"]=calculate(review,annual,share,price,events.get(isin,[]),today)

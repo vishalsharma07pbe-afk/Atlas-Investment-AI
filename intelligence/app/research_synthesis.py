@@ -269,7 +269,7 @@ def filing_context(row,instant):
     except (ValueError,TypeError,KeyError,AttributeError):pass
     return {"status":status,"period":f["period"],"retrieved_at":stamp.isoformat(),"source_sha256":f["source_sha256"],
         **({"valuation_inputs":inputs} if inputs is not None else {}),
-        **({"reported_share_inputs":{"status":"REPORTED_CAPITAL_AND_EPS_ONLY","qualified":False","period":f["period"],"values":share_inputs,
+        **({"reported_share_inputs":{"status":"REPORTED_CAPITAL_AND_EPS_ONLY","qualified":False,"period":f["period"],"values":share_inputs,
             "notice":"Reported capital and EPS, not an exact outstanding/diluted share count or verified current share basis."}} if share_inputs else {}),
         **({"annual_valuation_inputs":annual_inputs} if annual_inputs is not None else {}),
         "revenue_comparison":revenue,"profit_comparison":profit,"automatic_index_source":f.get("acquisition_method")==nse_financial_filings.INDEX_METHOD,
