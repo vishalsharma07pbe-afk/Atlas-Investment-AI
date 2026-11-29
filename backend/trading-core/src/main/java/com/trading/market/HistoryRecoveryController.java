@@ -105,6 +105,13 @@ public class HistoryRecoveryController {
         FROM classified
         """,target,floor,DiscoveryHistoryScheduler.REQUIRED_DAILY_CANDLES,exchange));
       row.put("exchange",exchange);
+      row.put("adjusted_acquisition_enabled",configured&&scheduler.adjustedEnabled(exchange));
+      row.put("adjusted_failure_counts",jdbc.queryForList("""
+        SELECT a.adjusted_failure_code AS reason,count(*) AS listings
+        FROM discovery_history_attempts a JOIN discovery_quote_universe u ON u.instrument_id=a.instrument_id
+        WHERE u.exchange=? AND a.status='FAILED' AND a.adjusted_failure_code IS NOT NULL
+        GROUP BY a.adjusted_failure_code ORDER BY a.adjusted_failure_code
+        """,exchange));
       row.put("target_session",target==null?null:target.toString());
       row.put("calendar_status",target==null?"UNVERIFIED":"VERIFIED_PRIOR_REGULAR_SESSION");
       exchanges.add(row);
