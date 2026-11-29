@@ -206,9 +206,13 @@ def read(today,path=PATH):
         except FileNotFoundError:
             if not ssd.automatic_permitted():
                 out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
-            sources,expected=ssd.automatic_sources(datetime.now(timezone.utc))
-            mapping,digest=ssd.mapping(sources,datetime.now(timezone.utc),expected=expected)
-            out["directory_lead_count"]=len(sources)
+            try:
+                instant=min(datetime.now(timezone.utc),datetime.combine(today,datetime.max.time(),IST))
+                sources,expected=ssd.automatic_sources(instant)
+                mapping,digest=ssd.mapping(sources,instant,expected=expected)
+                out["directory_lead_count"]=len(sources)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
+                out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
         except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
             out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
         out.update(crosswalk_status="AUTHORIZED_DOCUMENT_CROSSWALK_LOADED" if mapping else "AWAITING_AUTHORIZED_SCHEME_DOCUMENTS",mapped_scheme_count=len(mapping))

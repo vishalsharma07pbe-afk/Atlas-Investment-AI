@@ -636,7 +636,7 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
         evidence["official_fund_acquisition"]={
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
                 "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
-                **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count") if _count(ter.get(k))},
+                **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count") if _count(ter.get(k))},
                 "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
             "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
                 **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},
@@ -943,7 +943,13 @@ def main():
     parser.add_argument("--require-multi-strategy-results",action="store_true",help="Require actual distinct company research across two families, replay and frozen paper publications; not certification")
     parser.add_argument("--require-advanced-engine-results",action="store_true",help="Require actual integrated scenarios, matched TER, four provider reviews, document receipts and channel replay; not investment certification")
     parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
+    parser.add_argument("--full-acceptance",action="store_true",help="Run every research output and recovery gate; add --require-live during market hours")
     args=parser.parse_args()
+    if args.full_acceptance:
+        for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
+                     "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
+                     "require_advanced_engine_results","require_automated_valuations"):
+            setattr(args,flag,True)
     session=LocalSession(args.base_url)
     result=None
     try:

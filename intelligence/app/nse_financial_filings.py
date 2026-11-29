@@ -17,7 +17,7 @@ import os
 import re
 import stat
 import httpx
-from .nse_pledge_filings import Tables, fetch
+from .nse_pledge_filings import Tables, fetch, complementary_available
 from .replay_evidence import exact_isin
 from .automatic_company_evidence import identify_priority, identify_sample
 from .company_venues import collect
@@ -393,12 +393,13 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         preferred=[i for i in due if i in priority]
         broad=[i for i in due if i not in priority]
         pool=preferred if preferred and (not broad or streak<2) else broad
+        shares=complementary_available(db,"nse_pledge_filings",instant,timedelta(days=7))
         if annual:
-            isin=min(annual_targets,key=lambda i:(i not in priority,annual_old[i]["attempted_at"] if i in annual_old else "",i))
+            isin=min(annual_targets,key=lambda i:(i not in priority,annual_old[i]["attempted_at"] if i in annual_old else "",i not in shares,i))
             period,url,index_hash=annual_targets[isin];manual=False
             table="nse_annual_financial_filings"
         else:
-            isin=pool[0];manual=isin in links
+            isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in shares,i));manual=isin in links
             db.execute("INSERT OR REPLACE INTO nse_financial_filing_rotation VALUES(1,?)",
                 (min(2,streak+1) if isin in priority else 0,))
             period,url=links[isin] if manual else (None,INDEX)

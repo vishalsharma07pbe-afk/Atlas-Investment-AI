@@ -69,3 +69,21 @@ class SSDTests(unittest.TestCase):
             with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
                 self.assertTrue(s.refresh_one({URL:9},NOW,lambda u:b"%PDF-test",lambda _:s.parse_text(TEXT),expected={URL:{(123456,"INF174V01721")}}))
                 self.assertEqual(s.mapping({URL:9},NOW+timedelta(minutes=1),expected={URL:{(146549,"INF174V01721")}}),({},{}))
+
+    def test_missing_document_preserves_rotation(self):
+        import httpx
+        other="https://portal.amfiindia.com/spages/SSD_14008.pdf"
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            def loader(url):
+                calls.append(url)
+                if url==URL:httpx.Response(404,request=httpx.Request("GET",url)).raise_for_status()
+                return b"%PDF-test"
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                sources={URL:9,other:10}
+                self.assertTrue(s.refresh_one(sources,NOW,loader,lambda raw:s.parse_text(TEXT)))
+                self.assertFalse(s.refresh_one(sources,NOW+timedelta(minutes=1),loader))
+                self.assertTrue(s.refresh_one(sources,NOW+timedelta(minutes=15),loader,lambda raw:s.parse_text(TEXT)))
+                self.assertEqual(calls,[URL,other])

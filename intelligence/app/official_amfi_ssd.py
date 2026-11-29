@@ -277,7 +277,9 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None
         if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):
             raise ValueError("SSD_PDF_RESPONSE")
     except (ValueError,TypeError,KeyError,AttributeError,OSError,httpx.HTTPError) as error:
-        cooldown=ts+21600
+        # Missing individual documents are not a publisher-wide outage.
+        # Keep the normal shared 15-minute budget and per-document retry.
+        cooldown=0 if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (404,410) else ts+21600
         if isinstance(error,httpx.HTTPStatusError):
             from email.utils import parsedate_to_datetime
             hint=error.response.headers.get("Retry-After","")

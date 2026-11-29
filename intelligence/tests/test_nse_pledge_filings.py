@@ -47,3 +47,14 @@ class PledgeFilingTests(unittest.TestCase):
                 self.assertFalse(p.refresh(snap,connect,now+timedelta(hours=7),lambda *a:self.fail("cooldown")))
                 snap["scope"]="PRIVATE"
                 self.assertEqual(p.targets_for(snap,now),({},set()))
+
+    def test_complementary_hint_uses_only_current_available_cache(self):
+        import sqlite3
+        from datetime import datetime,timezone,timedelta
+        now=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        with sqlite3.connect(":memory:") as db:
+            db.row_factory=sqlite3.Row
+            self.assertEqual(p.complementary_available(db,"nse_annual_financial_filings",now,timedelta(days=7)),set())
+            db.execute("CREATE TABLE nse_annual_financial_filings(isin TEXT,status TEXT,attempted_at TEXT)")
+            db.executemany("INSERT INTO nse_annual_financial_filings VALUES(?,?,?)",[(ISIN,"AVAILABLE",now.isoformat()),("INE009A01021","AVAILABLE",(now-timedelta(days=8)).isoformat()),("INE003A01024","UNAVAILABLE",now.isoformat())])
+            self.assertEqual(p.complementary_available(db,"nse_annual_financial_filings",now,timedelta(days=7)),{ISIN})

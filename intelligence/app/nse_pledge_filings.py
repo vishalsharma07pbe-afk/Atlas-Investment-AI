@@ -224,6 +224,15 @@ def targets_for(snapshot,instant):
     return targets,priority
 
 
+def complementary_available(db,table,instant,max_age):
+    """Scheduling hint only: never admits a filing into research or valuation."""
+    if table not in ("nse_pledge_filings","nse_financial_filings","nse_annual_financial_filings"):
+        raise ValueError("UNSUPPORTED_FILING_CACHE")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():return set()
+    return {r["isin"] for r in db.execute(f"SELECT isin FROM {table} WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+        ((instant-max_age).isoformat(),instant.isoformat())) if exact_isin(r["isin"])}
+
+
 def refresh(snapshot,connect,instant,loader=load):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
@@ -243,7 +252,11 @@ def refresh(snapshot,connect,instant,loader=load):
         streak=rotation[0] if rotation else 0
         preferred=[i for i in due if i in priority];broad=[i for i in due if i not in priority]
         pool=preferred if preferred and (not broad or streak<2) else broad
-        isin=pool[0]
+        # Preserve the priority/broad and oldest-first rotation; among equally
+        # old candidates prefer those with complementary annual evidence.
+        annual=complementary_available(db,"nse_annual_financial_filings",instant,timedelta(days=7))
+        quarterly=complementary_available(db,"nse_financial_filings",instant,timedelta(days=1))
+        isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in annual,i not in quarterly,i))
         db.execute("INSERT OR REPLACE INTO nse_pledge_filing_rotation VALUES(1,?)",(min(2,streak+1) if isin in priority else 0,))
         db.execute("""INSERT INTO nse_pledge_filings VALUES(?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",

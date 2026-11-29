@@ -135,11 +135,15 @@ def calculate(review,annual,share,price,events,today):
             # Do not attach model EPS from unrelated assumption fields.
             for case in result["scenarios"]:case.pop("conditional_eps",None)
             result["source_hashes"]=hashes
+            if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE":
+                result["price_source"]="NSE_UDIFF_FINAL"
+                result["price_source_sha256"]=price["source_sha256"]
             result["source_basis"]="RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
         return {"methodology":VERSION,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
+            **({"price_source":"NSE_UDIFF_FINAL","price_source_sha256":price["source_sha256"]} if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" else {}),
             "source_hashes":[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]],
             "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
