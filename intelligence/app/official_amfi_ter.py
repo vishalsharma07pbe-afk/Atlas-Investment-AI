@@ -121,9 +121,10 @@ def refresh(instant=None,loader=_download,path=PATH):
         if amc is None:return 0
         month=today.strftime("%m-%Y")
         # During the first week, alternate to the prior period after a
-        # complete response without current matches. Never increase the
-        # existing AMC/day or global request budget.
-        if today.day<=7 and today.day%2==0 and amc in attempts and attempts[amc]["status"]=="NO_CURRENT_MATCHES":
+        # complete response without current matches. Use the actual previous
+        # outcome, not calendar-day parity (a delayed scheduler can miss it).
+        # Never increase the existing AMC/day or global request budget.
+        if today.day<=7 and amc in attempts and attempts[amc]["status"]=="NO_CURRENT_MATCHES":
             month=(today.replace(day=1)-timedelta(days=1)).strftime("%m-%Y")
         db.execute("""INSERT INTO official_amfi_ter_attempt VALUES(?,?,?,'RUNNING')
           ON CONFLICT(amc_id) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING'""",(amc,ts,ts+1800))
@@ -131,7 +132,7 @@ def refresh(instant=None,loader=_download,path=PATH):
           ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)""",(ts+INTERVAL,))
     try:
         items=parse(loader(amc,month),amc,month,today,mapping)
-        status="AVAILABLE" if items else "NO_CURRENT_MATCHES";delay=86400;block=0
+        status="AVAILABLE" if items else ("NO_CURRENT_MATCHES" if month==today.strftime("%m-%Y") else "NO_PRIOR_MATCHES");delay=86400;block=0
     except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError) as error:
         items={};status="UNAVAILABLE";delay=21600;block=ts+delay
         if isinstance(error,httpx.HTTPStatusError):
@@ -171,13 +172,26 @@ def refresh(instant=None,loader=_download,path=PATH):
     return len(items) if updated else 0
 
 def read(today,path=PATH):
-    out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE}
+    out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE,
+         "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{}}
     if not permitted():return out
     out["status"]="AWAITING_CURRENT_MAPPED_RESPONSE"
     try:
-        mapping,digest=crosswalk(today,path);identities={str(v["scheme_code"]):v for v in mapping.values()}
+        mapping,digest=crosswalk(today,path)
+    except FileNotFoundError:
+        out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
+    out.update(crosswalk_status="AUTHORIZED_OPERATOR_CROSSWALK_LOADED",mapped_scheme_count=len(mapping))
+    identities={str(v["scheme_code"]):v for v in mapping.values()}
+    try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db:
             _table(db)
+            amcs={key[0] for key in mapping}
+            for row in db.execute("SELECT amc_id,status FROM official_amfi_ter_attempt"):
+                if row["amc_id"] in amcs and row["status"] in ("RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"):
+                    status=row["status"]
+                    out["attempt_counts"][status]=out["attempt_counts"].get(status,0)+1
             for row in db.execute("SELECT * FROM official_amfi_ter_cache WHERE mapping_hash=?",(digest,)):
                 code=row["scheme_code"];expected=identities.get(code)
                 try:

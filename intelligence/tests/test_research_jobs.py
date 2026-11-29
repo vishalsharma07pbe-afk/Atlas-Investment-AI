@@ -158,3 +158,10 @@ class DurableResearchJobsTests(unittest.TestCase):
             self.assertTrue(jobs.finish(self.connect,job,token,self.clock+n,900,"PASS_COMPLETED"))
         self.assertEqual(observed,["SECTION:NSE","OFFICIAL_TRI_DOWNLOAD","GLOBAL_FX","INVESTMENT_ANALYST_AI"])
         self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899))
+
+    def test_replay_waiting_preserves_configured_request_cadence(self):
+        definitions={"STRATEGY_REPLAY":0}
+        job,token=jobs.claim(self.connect,definitions,self.clock)
+        self.assertTrue(jobs.finish(self.connect,job,token,self.clock,900,"WAITING_EVIDENCE"))
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899))
+        self.assertEqual(jobs.claim(self.connect,definitions,self.clock+900)[0],job)
