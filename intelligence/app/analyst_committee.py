@@ -12,7 +12,7 @@ from . import automatic_ai_review as ai, ai_failover
 from .investment_analyst import obj, rows, num
 
 VERSION="ANALYST-COMMITTEE-1"
-EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V3"
+EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V4"
 NOTICE="Model judgments are conditional research priorities, not independently verified facts, return probabilities or order instructions. Disagreement is caution, not a vote to trade."
 TIERS={"ADJUSTED_JOINT","REPORTED_JOINT","BUSINESS_SCREEN","TECHNICAL_LEAD","MULTI_STRATEGY_RESEARCH","DRIVER_SUPPORTED","HISTORICAL_ONLY","DRIVER_REVIEW"}
 REASONS={
@@ -67,7 +67,7 @@ def pack(report):
         if group!="EQUITY":
             if fund.get("ter_status")=="CONFLICTING_SAME_DATE_TER":allowed.append("CONFLICTING_TER")
             if num(fund.get("ter_percent"),0,100) and fund.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED":facts["reported_ter_percent"]=fund["ter_percent"]
-            if benchmark.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV") and num(benchmark.get("three_year_difference_pp"),-1e6,1e6):
+            if benchmark.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV","MATCHED_AUTHORIZED_WEBSITE_TRI") and num(benchmark.get("three_year_difference_pp"),-1e6,1e6):
                 facts["matched_tri_difference_pp"]=benchmark["three_year_difference_pp"]
                 if facts["matched_tri_difference_pp"]<0:allowed.append("BENCHMARK_LAG")
         if tier in ("ADJUSTED_JOINT","REPORTED_JOINT","BUSINESS_SCREEN") and all(k in facts for k in ("earnings_growth_percent","reported_pe","reported_sector_pe")):
@@ -123,53 +123,77 @@ def providers_for_analyst():
     roles={"CHATGPT_PLAN":0,"GEMINI":1,"OLLAMA":2,"GROQ":3}
     return sorted(allowed,key=lambda p:roles.get(p,4))
 
+# Sanitized diagnostics only; never persist exception text or provider responses.
+FAILURE_CODES={"BUDGET_EXHAUSTED","DISABLED","AUTHENTICATION_FAILED","ACCESS_DENIED",
+    "PAYMENT_REQUIRED","RATE_LIMITED","MODEL_NOT_FOUND","INVALID_PROVIDER_REQUEST",
+    "PROVIDER_TIMEOUT","PROVIDER_BUSY","PROVIDER_UNAVAILABLE","INVALID_MODEL_RESPONSE",
+    "INVALID_RESEARCH_RESPONSE","UNSUPPORTED_CITATION","PLAN_USAGE_LIMIT","PLAN_REAUTH_REQUIRED",
+    "PLAN_NOT_READY","PLAN_INCOMPLETE","PLAN_REQUEST_FAILED","INVALID_PLAN_STREAM"}
+
+def _failure(result,provider):
+    for attempt in rows(obj(result).get("attempts")):
+        if isinstance(attempt,dict) and attempt.get("provider")==provider:
+            code=attempt.get("reason") or attempt.get("status")
+            if isinstance(code,str) and code in FAILURE_CODES:return code
+    return "NO_VALID_GROUNDED_RESPONSE"
+
 def refresh(report,connect,instant,runner=ai_failover.grounded_research):
     providers=providers_for_analyst();evidence=pack(report)
     if not providers or not evidence:return False
     digest=key(evidence,providers,report["research_date"])
     previous=ai._claim(connect,digest,instant)
     if previous is None:return False
-    reviews=obj(previous.get("decisions"));attempted=set(rows(previous.get("attempted")))&set(providers)
-    pending=[p for p in providers if p not in attempted]
-    if not pending:
-        attempted=set(reviews);pending=[p for p in providers if p not in attempted]
-    if not pending:
-        ai._finish(connect,digest,instant,"COMPLETE",{"decisions":reviews,"attempted":sorted(attempted)})
-        return bool(reviews)
-    p=pending[0];attempted.add(p)
-    try:
-        role={"CHATGPT_PLAN":"Lead research reviewer: compare business growth, valuation and risks.",
-              "GEMINI":"Independent financial reviewer: challenge business and valuation assumptions.",
-              "OLLAMA":"Independent adversarial reviewer: identify downside and missing evidence.",
-              "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
-        prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
-            "Select the strongest research priority or caution; do not give buy/sell, allocations or forecasts. "
-            "Return up to eight findings, each statement a JSON string with exactly candidate, decision, reason. "
-            "decision must be PRIORITIZE_REVIEW or DEFER_REVIEW. Use only allowed_reasons for that candidate; "
-            "cite exactly its candidate ID. No prose is retained. A score is not return probability. "
-            "A positive earnings scenario is an uncalibrated assumption, not a forecast. Conditional valuation uses operator assumptions, and historical TRI lag is not predictive. Evidence: "+
-            json.dumps(evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
-        result=runner(prompt,list(evidence),providers=[p])
-        if result.get("status")=="MODEL_GROUNDED" and result.get("provider")==p:
-            valid=validate(result.get("response"),evidence)
-            if valid:reviews[p]=valid
-    except Exception:pass
-    status="COMPLETE" if set(reviews)==set(providers) else "PENDING_MEMBERS" if set(providers)-attempted else "PARTIAL" if reviews else "UNAVAILABLE"
-    ai._finish(connect,digest,instant,status,{"decisions":reviews,"attempted":sorted(attempted)})
+    reviews=obj(previous.get("decisions"));diagnostics=obj(previous.get("provider_diagnostics"))
+    # Freeze one exact evidence pack for all configured reviewers. Running a single
+    # reviewer per 15-minute snapshot caused the digest to drift before completion.
+    # At most one call per missing provider in this claim; the shared router still
+    # reserves the existing per-minute/day budgets and enforces consent per call.
+    for p in providers:
+        if p in reviews:continue
+        try:
+            role={"CHATGPT_PLAN":"Lead research reviewer: compare business growth, valuation and risks.",
+                  "GEMINI":"Independent financial reviewer: challenge business and valuation assumptions.",
+                  "OLLAMA":"Independent adversarial reviewer: identify downside and missing evidence.",
+                  "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
+            prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
+                "Select the strongest research priority or caution; do not give buy/sell, allocations or forecasts. "
+                "Return one to eight findings, each statement a JSON string with exactly candidate, decision, reason. "
+                'Example statement: {"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}. '
+                "Use only actual candidate IDs and allowed_reasons; cite exactly the candidate ID. Prefer covering distinct groups where possible. "
+                "Use a brief answer and empty uncertainties and follow_up_questions arrays; no free prose is retained. "
+                "A score is not return probability. Earnings scenarios and valuation assumptions are conditional; historical TRI lag is not predictive. Evidence: "+
+                json.dumps(evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
+            if len(prompt)>12000:
+                diagnostics[p]="PROMPT_LIMIT_EXCEEDED"
+                continue
+            result=runner(prompt,list(evidence),providers=[p])
+            if result.get("status")=="MODEL_GROUNDED" and result.get("provider")==p:
+                valid=validate(result.get("response"),evidence)
+                if valid:
+                    reviews[p]=valid;diagnostics[p]="REVIEW_VALIDATED"
+                else:diagnostics[p]="NO_VALID_DECISIONS"
+            else:diagnostics[p]=_failure(result,p)
+        except Exception:
+            diagnostics[p]="REVIEW_FAILED"
+    status="COMPLETE" if set(reviews)==set(providers) else "PARTIAL" if reviews else "UNAVAILABLE"
+    ai._finish(connect,digest,instant,status,{"decisions":reviews,"attempted":providers,"provider_diagnostics":diagnostics})
     return bool(reviews)
 
 def attach(report,connect,instant):
     providers=providers_for_analyst();evidence=pack(report)
     result={"methodology":VERSION,"status":"AWAITING_REVIEW" if providers and evidence else "DISABLED_OR_NO_EVIDENCE",
-        "reviewed_providers":0,"reviewed_provider_ids":[],"configured_reviewers":len(providers),"review_agreement":"NOT_REVIEWED","notice":NOTICE}
+        "reviewed_providers":0,"reviewed_provider_ids":[],"configured_reviewers":len(providers),"provider_diagnostics":{},"review_agreement":"NOT_REVIEWED","notice":NOTICE}
     report["committee"]=result
     if not providers or not evidence:return report
     cached=ai._read(connect,key(evidence,providers,report["research_date"]))
-    if not cached or cached[1] not in ("COMPLETE","PENDING_MEMBERS","PARTIAL","RUNNING"):return report
+    if not cached or cached[1] not in ("COMPLETE","PENDING_MEMBERS","PARTIAL","RUNNING","UNAVAILABLE"):return report
     try:
         stamp=datetime.fromisoformat(cached[0])
         if stamp.tzinfo is None or not instant-timedelta(hours=24)<=stamp<=instant:return report
     except (TypeError,ValueError):return report
+    codes=FAILURE_CODES|{"REVIEW_VALIDATED","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE","PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED"}
+    result["provider_diagnostics"]={p:v for p,v in obj(obj(cached[2]).get("provider_diagnostics")).items()
+        if p in providers and isinstance(v,str) and v in codes}
     decisions=obj(obj(cached[2]).get("decisions"))
     accepted={}
     for p in providers:
