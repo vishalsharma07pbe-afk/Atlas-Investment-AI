@@ -124,18 +124,19 @@ public class ExchangeCalendarSync {
  public void scheduled(){
   if(!enabled||!rights||!entitlement||token.isBlank()||OperatorFeedCooldown.blocked(jdbc))return;
   LocalDate today=LocalDate.now(MarketCalendarService.IST);
-  // Most recent dates first, then repair enough calendar days for the
-  // 15-month discovery window plus the maximum seven-day prior-session lag. A
-  // successful or unresolved date has a persisted cooldown; no hot retries.
+  // Recover the full retrospective replay calendar, not only the shorter
+  // discovery window. Current sessions remain first; old weekday evidence
+  // precedes old weekend evidence. Keep the same four-date batch and cooldown.
+  // No closure or trading session is synthesized from candle dates.
   var due=jdbc.query("""
-    SELECT CAST(? AS date)-n AS day FROM generate_series(0,470) g(n)
+    SELECT CAST(? AS date)-n AS day FROM generate_series(0,CAST(? AS integer)) g(n)
     LEFT JOIN exchange_calendar_attempts a ON a.session_date=CAST(? AS date)-n
     WHERE (a.next_attempt_at IS NULL OR a.next_attempt_at<=now())
       AND (SELECT count(DISTINCT e.code) FROM market_sessions s JOIN exchanges e ON e.id=s.exchange_id
            WHERE s.session_date=CAST(? AS date)-n AND e.code IN ('NSE','BSE'))<2
     ORDER BY CASE WHEN n<=7 THEN 0
                  WHEN extract(isodow FROM CAST(? AS date)-n) BETWEEN 1 AND 5 THEN 1 ELSE 2 END,n LIMIT ?
-    """,(rs,i)->rs.getObject("day",LocalDate.class),today,today,today,today,BATCH);
+    """,(rs,i)->rs.getObject("day",LocalDate.class),today,MarketCalendarService.HISTORICAL_AUDIT_DAYS,today,today,today,BATCH);
   for(LocalDate day:due){
    if(OperatorFeedCooldown.blocked(jdbc))return;
    UUID claim=UUID.randomUUID();

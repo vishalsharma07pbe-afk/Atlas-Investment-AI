@@ -120,8 +120,13 @@ def market_snapshot(exchange):
         started=monotonic()
         try:
             return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
-        except ValueError as error:
-            if str(error) not in ("DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_INCOMPLETE","DISCOVERY_SCAN_BOUND_OR_COUNT") or monotonic()-started>30:
+        except Exception as error:
+            consistency=isinstance(error,ValueError) and str(error) in ("DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_INCOMPLETE","DISCOVERY_SCAN_BOUND_OR_COUNT")
+            # Retry a transient internal feed transport failure once, on a
+            # completely new cutoff. This endpoint reads the local cache;
+            # neither provider permissions nor provider cadence change.
+            transient=getattr(error,"status_code",None) in (502,503)
+            if not (consistency or transient) or monotonic()-started>30:
                 raise
             return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
     instruments = backend_json("/api/v1/market-data/discovery-universe?" + urlencode({"exchange": exchange}))

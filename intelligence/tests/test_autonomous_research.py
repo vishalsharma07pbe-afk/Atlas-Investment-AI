@@ -482,6 +482,15 @@ class AutonomousResearchTests(unittest.TestCase):
             with self.assertRaises(ValueError):research.market_snapshot("NSE")
             scan.assert_called_once()
 
+    def test_broad_scan_retries_local_transport_once_and_not_other_failures(self):
+        from fastapi import HTTPException
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=[HTTPException(503),{"scan":"complete"}]) as scan:
+            self.assertEqual(research.market_snapshot("NSE"),{"scan":"complete"})
+            self.assertEqual(scan.call_count,2)
+        with patch.dict(os.environ,{"ATLAS_BROAD_DISCOVERY_ENABLED":"true"}),patch.object(research,"backend_json",return_value={}),patch.object(research.discovery_scan,"scan",side_effect=HTTPException(422)) as scan:
+            with self.assertRaises(HTTPException):research.market_snapshot("NSE")
+            scan.assert_called_once()
+
     def test_allowlisted_section_failure_does_not_expose_arbitrary_text(self):
         self.assertEqual(research.section_failure_code(ValueError("DISCOVERY_UNIVERSE_CHANGED")),"DISCOVERY_UNIVERSE_CHANGED")
         self.assertEqual(research.section_failure_code(ValueError("private-token")),"RESEARCH_REFRESH_FAILED")

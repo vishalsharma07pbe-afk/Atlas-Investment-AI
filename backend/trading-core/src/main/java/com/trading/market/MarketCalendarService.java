@@ -5,6 +5,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 @Service public class MarketCalendarService {
  public static final ZoneId IST=ZoneId.of("Asia/Kolkata");
+ // Calendar evidence must cover the entire bounded strategy replay audit.
+ static final int HISTORICAL_AUDIT_DAYS=1100;
  private final JdbcTemplate jdbc;
  public MarketCalendarService(JdbcTemplate jdbc){this.jdbc=jdbc;}
  public boolean isTradingDay(String exchange,LocalDate day){
@@ -57,7 +59,7 @@ import org.springframework.stereotype.Service;
  public Map<String,Object> historicalContext(String exchange,LocalDate today){
   if(!Set.of("NSE","BSE").contains(exchange))throw new IllegalArgumentException("exchange");
   var rows=jdbc.queryForList("""
-    WITH days AS (SELECT CAST(? AS date)-n AS day FROM generate_series(1,1100) AS g(n))
+    WITH days AS (SELECT CAST(? AS date)-n AS day FROM generate_series(1,CAST(? AS integer)) AS g(n))
     SELECT to_char(d.day,'YYYY-MM-DD') AS trade_date,
       CASE
         WHEN EXISTS(SELECT 1 FROM market_sessions s WHERE s.exchange_id=e.id AND s.session_date=d.day
@@ -72,7 +74,7 @@ import org.springframework.stereotype.Service;
     LEFT JOIN exchange_holidays h ON h.exchange_code=e.code AND h.holiday_date=d.day
     LEFT JOIN market_sessions s ON s.exchange_id=e.id AND s.session_date=d.day AND s.session_type='REGULAR'
     ORDER BY d.day
-    """,today,exchange);
+    """,today,HISTORICAL_AUDIT_DAYS,exchange);
   return Map.of("exchange",exchange,"through",today.minusDays(1).toString(),"days",rows);
  }
  public boolean isMarketOpen(){return isMarketOpen("NSE",Instant.now());}

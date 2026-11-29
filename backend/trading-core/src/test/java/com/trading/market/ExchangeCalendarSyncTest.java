@@ -15,6 +15,9 @@ class ExchangeCalendarSyncTest {
  private String holiday(String kind,String closed,String open){
   return "{\"date\":\""+day+"\",\"holiday_type\":\""+kind+"\",\"closed_exchanges\":["+closed+"],\"open_exchanges\":["+open+"]}";
  }
+ @Test void calendarRecoveryMatchesRetrospectiveAuditBound(){
+  assertThat(MarketCalendarService.HISTORICAL_AUDIT_DAYS).isEqualTo(1100);
+ }
  @Test void exactDateAndStandardHoursAreRequired()throws Exception{
   var result=ExchangeCalendarSync.parse(day,rows(open("NSE",9,15)+","+open("BSE",9,15)),rows(""));
   assertThat(result).hasSize(2).allMatch(s->s.trading()&&s.type().equals("REGULAR")&&s.date().equals(day));
