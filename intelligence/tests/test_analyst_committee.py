@@ -47,7 +47,7 @@ class CommitteeTest(unittest.TestCase):
                 return {"status":"MODEL_GROUNDED","provider":p,"response":{"findings":[{"statement":json.dumps(v),"evidence_ids":["S1"]}]}}
             with patch.object(c.ai,"providers",return_value=["OLLAMA","GEMINI"]):
                 self.assertTrue(c.refresh(report(),connect,now,run))
-                self.assertTrue(c.refresh(report(),connect,now+timedelta(minutes=15),run))
+                self.assertFalse(c.refresh(report(),connect,now+timedelta(minutes=15),run))
                 self.assertEqual(calls,["GEMINI","OLLAMA"])
                 r=c.attach(report(),connect,now+timedelta(minutes=16))
                 self.assertEqual(r["stocks"][0]["action"],"WATCH_FOR_CONFIRMATION")
@@ -71,3 +71,42 @@ class CommitteeTest(unittest.TestCase):
             return {"statement":json.dumps({"candidate":key,"decision":decision,"reason":reason}),"evidence_ids":[key]}
         self.assertEqual(c.validate({"findings":[row("PRIORITIZE_REVIEW","GROWTH_DRIVERS")]},e),{})
         self.assertEqual(c.validate({"findings":[row("DEFER_REVIEW","CONFLICTING_TER")]},e)[key]["reason"],"CONFLICTING_TER")
+
+    def test_four_reviewers_share_one_snapshot_and_retry_only_missing(self):
+        import tempfile,sqlite3,json
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        from pathlib import Path
+        instant=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+            "stocks":[{"isin":"INE002A01018","tier":"ADJUSTED_JOINT","qualified":False,
+                "as_of":"2026-11-27","score":80}],"funds":[]}
+        providers=["CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"]
+        calls=[]
+        def runner(prompt,ids,providers):
+            p=providers[0];calls.append(p)
+            if p=="GROQ" and calls.count(p)==1:
+                return {"status":"MODEL_UNAVAILABLE","attempts":[{"provider":p,"status":"FAILED","reason":"RATE_LIMITED"}]}
+            return {"status":"MODEL_GROUNDED","provider":p,"response":{"findings":[
+                {"statement":json.dumps({"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}),"evidence_ids":["S1"]}]}}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=providers):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertTrue(c.refresh(report,connect,instant,runner))
+            self.assertEqual(calls,providers)
+            summary=c.attach(report,connect,instant)["committee"]
+            self.assertEqual(summary["reviewed_providers"],3)
+            self.assertEqual(summary["provider_diagnostics"]["GROQ"],"RATE_LIMITED")
+            self.assertFalse(c.refresh(report,connect,instant+timedelta(minutes=15),runner))
+            self.assertTrue(c.refresh(report,connect,instant+timedelta(hours=6),runner))
+            self.assertEqual(calls,providers+["GROQ"])
+            summary=c.attach(report,connect,instant+timedelta(hours=6))["committee"]
+            self.assertEqual(summary["reviewed_providers"],4)
+            self.assertEqual(summary["provider_diagnostics"]["GROQ"],"REVIEW_VALIDATED")
+
+    def test_authorized_website_tri_is_in_committee_evidence(self):
+        report={"status":"RESEARCH_AVAILABLE","stocks":[],"funds":[{"category":"SMALL_CAP","items":[
+            {"identifier":"123456","tier":"HISTORICAL_ONLY","qualified":False,
+             "fund_evidence":{"benchmark_context":{"basis":"MATCHED_AUTHORIZED_WEBSITE_TRI","three_year_difference_pp":-3}}}]}]}
+        item=c.pack(report)["SMALL_CAP1"]
+        self.assertEqual(item["facts"]["matched_tri_difference_pp"],-3)
+        self.assertIn("BENCHMARK_LAG",item["allowed_reasons"])
