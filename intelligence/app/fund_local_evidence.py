@@ -222,7 +222,7 @@ def overview(loaded,today):
                     if num(cagr,-100,1e6):
                         item.update(status="LOCAL_TRI_EXPORT_OBSERVATION",benchmark=name,period="52 weeks",last_available_date=last.isoformat(),
                             evidence=["Annualized historical TRI return: "+str(round(cagr,4))+"%",
-                                      "Authorized direct CSV; segment proxy only" if name in loaded.get("downloaded_tri_provenance",{}) else "Operator-supplied export; segment proxy only"],blocker=None)
-                        if name in loaded.get("downloaded_tri_provenance",{}):item["status"]="AUTHORIZED_DIRECT_TRI_OBSERVATION"
+                                      "Authorized publisher website; segment proxy only" if (loaded.get("downloaded_tri_provenance",{}).get(name) or {}).get("status")=="AUTHORIZED_WEBSITE_JSON" else "Authorized direct CSV; segment proxy only" if name in loaded.get("downloaded_tri_provenance",{}) else "Operator-supplied export; segment proxy only"],blocker=None)
+                        if name in loaded.get("downloaded_tri_provenance",{}):item["status"]="AUTHORIZED_WEBSITE_TRI_OBSERVATION" if loaded["downloaded_tri_provenance"][name].get("status")=="AUTHORIZED_WEBSITE_JSON" else "AUTHORIZED_DIRECT_TRI_OBSERVATION"
         result.append(item)
     return result
