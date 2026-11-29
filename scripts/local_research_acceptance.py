@@ -841,6 +841,19 @@ def advanced_engine_acceptance(overview,review):
     shared=_obj(history.get("shared_cash_channel_replay"))
     shared_count=_bounded_count(shared.get("companies"),12) if shared.get("status")=="DESCRIPTIVE_SHARED_CASH_REPLAY" and shared.get("qualified") is False else None
     valuations=sum(_obj(r.get("valuation_scenario")).get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and len(_list(_obj(r.get("valuation_scenario")).get("scenarios")))==3 for r in stocks)
+    auto_counts={"FCFF":0,"FCFE":0}
+    valuation_gaps={}
+    allowed_gaps={"REVIEWED_SOURCE_BASIS_REQUIRED","CURRENT_RAW_PRICE_REQUIRED","ANNUAL_FILING_REQUIRED","EXACT_SHARE_FILING_REQUIRED","SHARE_ACTION_RECONCILIATION_REQUIRED","CASH_DEBT_RECONCILIATION_REQUIRED","REVIEWED_ASSUMPTIONS_REQUIRED","SCENARIO_INPUTS_INCOMPLETE"}
+    for row in stocks:
+        v=_obj(row.get("automated_valuation"))
+        if v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS" and v.get("qualified") is False:
+            for model in auto_counts:
+                m=_obj(_obj(v.get("models")).get(model))
+                cases=_list(m.get("scenarios"))
+                if m.get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and m.get("qualified") is False and [c.get("case") for c in cases if isinstance(c,dict)]==["BEAR","BASE","BULL"]:
+                    auto_counts[model]+=1
+        gap=v.get("reason")
+        if isinstance(gap,str) and gap in allowed_gaps:valuation_gaps[gap]=valuation_gaps.get(gap,0)+1
     benchmark_counts={g.get("category"):sum(bool(_obj(_obj(r.get("fund_evidence")).get("benchmark_context"))) for r in _list(g.get("items")) if isinstance(r,dict)) for g in groups if g.get("category") in ("LARGE_CAP","MID_CAP","SMALL_CAP")}
     owner=_obj(review.get("investment_analysis"));stress=_obj(owner.get("stress_test"))
     stress_ok=stress.get("status")=="ILLUSTRATIVE_SHOCKS" and len(_list(stress.get("scenarios")))==3
@@ -873,7 +886,8 @@ def advanced_engine_acceptance(overview,review):
     if not stress_ok and not empty:blockers.append("OWNER_STRESS_SCENARIO_REQUIRED")
     if any(r.get("qualified") is not False for r in stocks+funds):blockers.append("UNSUPPORTED_QUALIFICATION")
     return {"status":"INTEGRATED_OUTPUTS_OBSERVED" if not blockers else "AWAITING_INTEGRATED_OUTPUTS",
-        "final_decision_state_counts":quality_counts,"final_decision_policy_observed":policy_ok,"stock_risk_scenarios":stock_plans,"stock_amount_scenarios":amount_scenarios,"source_bound_stock_valuations":valuations,"fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
+        "final_decision_state_counts":quality_counts,"final_decision_policy_observed":policy_ok,"stock_risk_scenarios":stock_plans,"stock_amount_scenarios":amount_scenarios,"source_bound_stock_valuations":valuations,"automated_valuation_models":auto_counts,"automated_valuation_blockers":valuation_gaps,
+        "automated_valuation_acceptance":"OBSERVED" if all(auto_counts.values()) else "AWAITING_EVIDENCE","fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
         "actual_review_providers":providers,"committee_provider_diagnostics":committee_diagnostics,"official_document_receipt_count":receipts,
         "turtle_channel_experiments":channel_count,"shared_cash_channel_companies":shared_count,"owner_stress_status":"OBSERVED" if stress_ok else "NOT_APPLICABLE_EMPTY_PORTFOLIO" if empty else "AWAITING_EVIDENCE",
         "blockers":blockers,"investment_qualification":"NOT_CERTIFIED"}
@@ -926,6 +940,7 @@ def main():
     parser.add_argument("--require-analyst-results",action="store_true",help="Also require populated stock and all core fund decision lists and at least one current model review; absence may be legitimate")
     parser.add_argument("--require-multi-strategy-results",action="store_true",help="Require actual distinct company research across two families, replay and frozen paper publications; not certification")
     parser.add_argument("--require-advanced-engine-results",action="store_true",help="Require actual integrated scenarios, matched TER, four provider reviews, document receipts and channel replay; not investment certification")
+    parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
     args=parser.parse_args()
     session=LocalSession(args.base_url)
     result=None
@@ -941,7 +956,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results)
+        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations)
     except (RuntimeError,ValueError,TypeError,KeyError,AttributeError):
         print(json.dumps({"runtime":"BLOCKED","reason":"LOCAL_ACCEPTANCE_REQUEST_OR_CONTRACT_FAILED"}))
         return 1
@@ -953,6 +968,7 @@ def main():
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1
+    if args.require_automated_valuations and result["advanced_engine_acceptance"]["automated_valuation_acceptance"]!="OBSERVED":return 1
     return 0 if result["runtime"]==result["stored_provider_evidence"]=="PASS" and (not args.require_live or result["live_feed"]=="OBSERVED") and (not args.advanced_audit or result["advanced_audit"]["status"]=="PASS") and (not args.recovery_audit or result["recovery_audit"]["status"]=="PASS") and (not args.require_research_results or result["result_acceptance"]["status"]=="POPULATED_RESEARCH_OBSERVED") and (not args.investment_analyst_audit or result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED") and (not args.require_analyst_results or (result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["analyst_acceptance"]["populated_outputs_observed"] and (result["analyst_acceptance"]["model_reviews"] or 0)>0)) and (not args.require_multi_strategy_results or (result["multi_strategy_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["multi_strategy_acceptance"]["populated_results_observed"])) else 1
 
 if __name__=="__main__":

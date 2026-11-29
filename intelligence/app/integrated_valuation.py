@@ -1,0 +1,163 @@
+"""Source-bound automatic FCFF/FCFE calculations from reviewed basis + cached filings.
+
+No network, no inferred absence of actions, no synthetic prices or assumptions.
+The operator attests supplementary accounting and capital-basis evidence.
+Every observed publisher input remains bound to its original source hash.
+"""
+from datetime import date,datetime,timedelta
+from fractions import Fraction
+from pathlib import Path
+from hashlib import sha256
+import json,re
+from . import independent_valuation as iv, nse_financial_filings as filings, nse_pledge_filings as pledge, company_venues
+from .replay_evidence import exact_isin
+from zoneinfo import ZoneInfo
+
+PATH=iv.PATH.with_name("valuation-basis.json")
+VERSION="RECONCILED-VALUATION-1"
+CAPEX=("ppe_purchases_cr","investment_property_purchases_cr","intangible_purchases_cr","intangible_development_purchases_cr","biological_asset_purchases_cr","other_long_term_asset_purchases_cr")
+DEBT=("debt_security_proceeds_cr","borrowing_proceeds_cr","borrowing_repayments_cr","lease_payments_cr")
+TOTALS=("investing_cash_cr","financing_cash_cr","fx_cash_effect_cr","cash_open_cr","cash_close_cr","cash_movement_cr")
+def blocked(reason):return {"status":"AWAITING_EVIDENCE","reason":reason,"qualified":False}
+def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
+def amount(v):return iv.num(v,-1e12,1e12)
+def near(a,b):return abs(a-b)<=.020001 # displayed 2-lakh rounding tolerance
+def obj(v):return v if isinstance(v,dict) else {}
+
+def reviews(path=PATH):
+    if not iv.permitted():return {}
+    try:
+        root=json.loads(iv.bounded_read(path,iv.MAX_BYTES))
+        if root.get("schema")!=VERSION or root.get("authorization_attested") is not True:return {}
+        rows=root["companies"]
+        if not isinstance(rows,list) or len(rows)>200:return {}
+        result={};duplicates=set();size=0
+        for e in rows:
+            if not isinstance(e,dict) or not exact_isin(e.get("isin")) or e.get("operator_reviewed") is not True:continue
+            isin=e["isin"]
+            if isin in result:duplicates.add(isin);continue
+            src=obj(e.get("basis_document"));name=src.get("file");h=src.get("sha256")
+            if not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}",name) or ".." in name or not digest(h):continue
+            try:
+                remaining=iv.MAX_TOTAL_DOCUMENT_BYTES-size
+                if remaining<=0:return {}
+                raw=iv.bounded_read(path.parent/name,min(iv.MAX_DOC,remaining));size+=len(raw)
+                if sha256(raw).hexdigest()!=h:continue
+            except (ValueError,OSError):continue
+            result[isin]=e
+        return {i:e for i,e in result.items() if i not in duplicates}
+    except (ValueError,TypeError,OSError,KeyError,AttributeError):return {}
+
+def share_basis(review,share,price,events):
+    cap=obj(share.get("share_capital"))
+    try:
+        if cap.get("status")!="REPORTED_FULL_CONVERSION_CAPITAL" or share.get("source_sha256")!=review["share_sha256"] or not digest(share["source_sha256"]):return None
+        start=date.fromisoformat(share["period"]);end=date.fromisoformat(price["price_date"])
+        if not 0<=(end-start).days<=150 or review.get("share_basis_through")!=end.isoformat() or review.get("share_basis_complete_reviewed") is not True:return None
+        fields=("outstanding_shares","fully_paid_shares","partly_paid_shares","depositary_receipt_shares","convertible_shares","warrant_shares","esop_shares","fully_diluted_shares")
+        if any(type(cap.get(k)) is not int or not 0<=cap[k]<=10**15 for k in fields):return None
+        if cap["outstanding_shares"]<=0 or cap["partly_paid_shares"] or cap["depositary_receipt_shares"] or cap["fully_paid_shares"]!=cap["outstanding_shares"]:return None
+        if cap["fully_diluted_shares"]!=cap["outstanding_shares"]+sum(cap[k] for k in ("convertible_shares","warrant_shares","esop_shares")):return None
+        # Potential conversion proceeds/debt treatment cannot be inferred.
+        if cap["fully_diluted_shares"]!=cap["outstanding_shares"] and review.get("dilution_financing_reviewed") is not True:return None
+        actions=review["share_actions"]
+        if not isinstance(actions,list) or len(actions)>32:return None
+        factor=Fraction(1);seen=set()
+        for action in actions:
+            day=date.fromisoformat(action["date"]);kind=action["action_type"];key=(action["date"],kind)
+            n,d=action["post_shares"],action["pre_shares"]
+            if not start<day<=end or kind not in ("SPLIT","BONUS") or key in seen or type(n) is not int or type(d) is not int or not 1<=n<=1000 or not 1<=d<=1000:return None
+            ratio=Fraction(n,d)
+            if ratio==1 or kind=="BONUS" and ratio<=1:return None
+            factor*=ratio;seen.add(key)
+        for event in events:
+            day=date.fromisoformat(event["date"]);kind=event["action_type"]
+            if start<day<=end and kind!="DIVIDEND" and (event["date"],kind) not in seen:return None
+        adjusted=cap["fully_diluted_shares"]*factor
+        if adjusted.denominator!=1 or not 0<adjusted<=10**15 or review.get("reviewed_current_diluted_shares")!=adjusted.numerator:return None
+        return adjusted.numerator
+    except (ValueError,TypeError,KeyError,AttributeError,ZeroDivisionError,OverflowError):return None
+
+def cash_basis(review,annual):
+    cash=obj(annual.get("cash_flow_ytd"));values=obj(cash.get("reported_components_cr"))
+    if cash.get("period_basis")!="FULL_FISCAL_YEAR" or cash.get("component_sign_basis")!="AS_REPORTED":return None
+    if not all(amount(values.get(k)) for k in (*CAPEX,*DEBT,*TOTALS,"goodwill_purchases_cr","depreciation_amortisation_cr")) or not amount(cash.get("operating_cash_flow_cr")):return None
+    cfo=cash["operating_cash_flow_cr"]
+    if not near(cfo+values["investing_cash_cr"]+values["financing_cash_cr"]+values["fx_cash_effect_cr"],values["cash_movement_cr"]) or not near(values["cash_close_cr"]-values["cash_open_cr"],values["cash_movement_cr"]):return None
+    if min(values["cash_open_cr"],values["cash_close_cr"],values["depreciation_amortisation_cr"])<0:return None
+    # Gross capital expenditures only. Acquisitions/goodwill and investing
+    # cash-flow aggregate are not substituted for explicit capital purchases.
+    sign=review.get("outflow_sign")
+    if sign not in ("POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW") or values["goodwill_purchases_cr"]!=0:return None
+    s=1 if sign=="POSITIVE_MAGNITUDE" else -1
+    if any(s*values[k]<0 for k in (*CAPEX,"borrowing_repayments_cr","lease_payments_cr")) or min(values[k] for k in DEBT[:2])<0:return None
+    capex=sum(s*values[k] for k in CAPEX)
+    net=values[DEBT[0]]+values[DEBT[1]]-s*(values[DEBT[2]]+values[DEBT[3]])
+    debt=obj(review.get("debt_bridge"));required=("opening_debt_cr","closing_debt_cr","noncash_debt_change_cr","reference_debt_cr","reference_cash_cr","interest_outside_cfo_cr")
+    if not all(amount(debt.get(k)) for k in required) or any(debt[k]<0 for k in required if k!="noncash_debt_change_cr"):return None
+    if review.get("debt_cashflow_scope_reviewed") is not True or not near(debt["opening_debt_cr"]+net+debt["noncash_debt_change_cr"],debt["closing_debt_cr"]):return None
+    # Interest classified as financing is removed from operating cash for FCFE.
+    return {"capex_cr":capex,"net_borrowing_cr":net,"operating_cash_cr":cfo-debt["interest_outside_cfo_cr"],
+        "depreciation_cr":values["depreciation_amortisation_cr"],"net_debt_cr":debt["reference_debt_cr"]-debt["reference_cash_cr"]}
+
+def calculate(review,annual,share,price,events,today):
+    if not review:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
+    if not price:return blocked("CURRENT_RAW_PRICE_REQUIRED")
+    try:
+        isin=review["isin"];period=date.fromisoformat(annual["period"]);ref=date.fromisoformat(price["price_date"])
+        if review.get("sector_type")!="NON_FINANCIAL" or not all(v.get("isin")==isin for v in (annual,share,price)):return blocked("SCENARIO_INPUTS_INCOMPLETE")
+        if not filings.annual_document_valid(annual,isin,period,annual["source_url"],today) or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
+        if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
+        if not 0<=(today-ref).days<=5 or price.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
+        shares=share_basis(review,share,price,events)
+        if shares is None:return blocked("SHARE_ACTION_RECONCILIATION_REQUIRED")
+        if review.get("reference_balance_date")!=ref.isoformat() or review.get("financial_basis_reviewed") is not True:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
+        cash=cash_basis(review,annual)
+        if cash is None:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
+        date_review=date.fromisoformat(review["review_date"])
+        if not ref<=date_review<=today or (today-date_review).days>30:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
+        common={"isin":isin,"operator_reviewed":True,"scope":"CONSOLIDATED_INR_CRORE","sector_type":"NON_FINANCIAL",
+            "fiscal_period_end":period.isoformat(),"review_date":date_review.isoformat(),"price_date":ref.isoformat(),
+            "price_basis":"ACTUAL_UNADJUSTED_INR","same_share_basis":True,"price_inr":price["price_inr"],"diluted_shares_cr":shares/1e7,**cash}
+        extra=obj(review.get("fcff_inputs"))
+        if not all(amount(extra.get(k)) for k in ("ebit_cr","working_capital_increase_cr","tax_rate_percent")) or not 0<=extra["tax_rate_percent"]<=50:return blocked("SCENARIO_INPUTS_INCOMPLETE")
+        scenarios=obj(review.get("scenarios"))
+        models={}
+        for model in ("FCFF","FCFE"):
+            inputs={**common,"model":model,"scenarios":scenarios.get(model)}
+            if model=="FCFF":inputs.update({k:extra[k] for k in ("ebit_cr","working_capital_increase_cr","tax_rate_percent")})
+            result=iv.scenario(inputs,today)
+            if result is None:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
+            # Do not attach model EPS from unrelated assumption fields.
+            for case in result["scenarios"]:case.pop("conditional_eps",None)
+            models[model]=result
+        return {"methodology":VERSION,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
+            "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
+            "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
+            "source_hashes":[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]],
+            "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
+
+def attach(stocks,evidence,snapshot,instant,path=PATH):
+    if not iv.permitted():return
+    saved=reviews(path);today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    events=obj(snapshot.get("_valuation_action_events"))
+    for row in stocks:
+        isin=row["isin"]
+        review=saved.get(isin)
+        if not review:row["automated_valuation"]=blocked("REVIEWED_SOURCE_BASIS_REQUIRED");continue
+        price=company_venues.valuation_price(snapshot,row,instant)
+        candidates=[r for _,r in evidence if r.get("isin")==isin and r.get("as_of")==row["as_of"]]
+        def unique(key):
+            values=[r[key] for r in candidates if isinstance(r.get(key),dict)]
+            return values[0] if values and all(v==values[0] for v in values) else {}
+        annual=unique("independent_annual_financial_evidence");share=unique("independent_pledge_evidence")
+        if not filings.index_permitted() or not annual:row["automated_valuation"]=blocked("ANNUAL_FILING_REQUIRED");continue
+        if not pledge.permitted() or not share:row["automated_valuation"]=blocked("EXACT_SHARE_FILING_REQUIRED");continue
+        try:
+            for source,age in ((annual,30),(share,7)):
+                stamp=datetime.fromisoformat(source["retrieved_at"])
+                if stamp.tzinfo is None or not instant-timedelta(days=age)<=stamp<=instant:raise ValueError("STALE")
+        except (ValueError,TypeError,KeyError):
+            row["automated_valuation"]=blocked("SCENARIO_INPUTS_INCOMPLETE");continue
+        row["automated_valuation"]=calculate(review,annual,share,price,events.get(isin,[]),today)

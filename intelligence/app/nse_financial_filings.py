@@ -128,6 +128,12 @@ CASH_COMPONENT_LABELS={
     "borrowing_repayments_cr":"Repayments of borrowings",
     "lease_payments_cr":"Payments of lease liabilities",
     "depreciation_amortisation_cr":"Adjustments for depreciation and amortisation expense",
+    "investing_cash_cr":"Net cash flows from (used in) investing activities",
+    "financing_cash_cr":"Net cash flows from (used in) financing activities",
+    "fx_cash_effect_cr":"Effect of exchange rate changes on cash and cash equivalents",
+    "cash_open_cr":"Cash and cash equivalents cash flow statement at beginning of period",
+    "cash_close_cr":"Cash and cash equivalents cash flow statement at end of period",
+    "cash_movement_cr":"Net increase (decrease) in cash and cash equivalents",
 }
 def cash_components(table):
     values={}

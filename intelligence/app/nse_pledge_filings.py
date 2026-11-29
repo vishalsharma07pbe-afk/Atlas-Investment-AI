@@ -109,6 +109,32 @@ def percent(value,count,total):
     if abs(p-Decimal(count)*100/Decimal(total))>Decimal("0.02"):raise ValueError("FILING_PERCENT_RECONCILIATION")
     return float(p)
 
+def capital_summary(table,header):
+    # The modern Table I leaf order is verified before reading aggregates.
+    # No shareholder names, percentages inverted into counts, or rounded EPS.
+    labels=("No. of fully paid up equity shares held (IV)","No. Of Partly paid-up equity shares held (V)",
+            "No. Of shares underlying Depository Receipts (VI)","Total nos. shares held (VII)",
+            "No. Of Shares Underlying Outstanding convertible securities (XA)","No. Of Shares Underlying Outstanding Warrants (XB)",
+            "No. Of Outstanding ESOP Granted (XC)","Total No of shares on fully diluted basis")
+    normalized=" ".join(header).casefold()
+    if not all(label.casefold() in normalized for label in labels):return None
+    wanted=(("A","Promoter & Promoter Group"),("B","Public"),("C","Non Promoter-Non Public"),("","Total"))
+    try:
+        rows=[]
+        for prefix in wanted:
+            matching=[r for r in table if tuple(r[:2])==prefix]
+            if len(matching)!=1 or len(matching[0])!=32:return None
+            r=matching[0];v={i:shares(r[i]) for i in (3,4,5,6,12,13,14,15,16)}
+            if sum(v[i] for i in (3,4,5))!=v[6] or sum(v[i] for i in (12,13,14))!=v[15] or v[6]+v[15]!=v[16]:return None
+            rows.append(v)
+        t=rows[-1]
+        if not 0<t[6]<=t[16]<=10**15 or any(sum(r[i] for r in rows[:3])!=t[i] for i in t):return None
+        return {"status":"REPORTED_FULL_CONVERSION_CAPITAL","outstanding_shares":t[6],"fully_paid_shares":t[3],
+            "partly_paid_shares":t[4],"depositary_receipt_shares":t[5],"convertible_shares":t[12],
+            "warrant_shares":t[13],"esop_shares":t[14],"fully_diluted_shares":t[16]}
+    except (ValueError,TypeError,IndexError):return None
+
+
 def parse(payload,isin,expected,today):
     if not exact_isin(isin) or not 0<len(payload)<=MAX_BYTES:raise ValueError("FILING_BYTES_OR_IDENTITY")
     parser=Tables()
@@ -125,7 +151,7 @@ def parse(payload,isin,expected,today):
     if metadata.get("ISIN")!=isin or metadata.get("Class of Security")!="Equity" or metadata.get("Type of report")!="Quarterly" or metadata.get("SEBI Regulation under which Shareholding pattern is filed")!="Regulation 31 (1)(b)":
         raise ValueError("FILING_IDENTITY_SCOPE")
     if quarter(metadata.get(period_key,""),today)!=expected:raise ValueError("FILING_DATE_MISMATCH")
-    candidates=[]
+    candidates=[];capital=None
     for table in parser.tables:
         # This specific modern Table I summary has 32 leaf cells; verify
         # distinctive ordered headers before reading a single aggregate row.
@@ -137,6 +163,7 @@ def parse(payload,isin,expected,today):
         indexes=[text.index(v) if v in text else -1 for v in labels]
         if min(indexes)<0 or indexes!=sorted(set(indexes)) or not any(v.startswith("Total Number of Shares encumbered (XVII)") for v in text):raise ValueError("FILING_HEADER_CHANGED")
         candidates.extend(r for r in table if r[:2]==["A","Promoter & Promoter Group"])
+        capital=capital_summary(table,text)
     if len(candidates)!=1 or len(candidates[0])!=32:raise ValueError("FILING_SUMMARY_LAYOUT")
     r=candidates[0]
     total=shares(r[6])
@@ -149,7 +176,8 @@ def parse(payload,isin,expected,today):
         values[key+"_percent_of_promoter_shares"]=percent(r[i+1],count,total)
     if sum(values[k+"_shares"] for k in ("pledged","non_disposal","other_encumbrance"))!=values["total_encumbered_shares"]:
         raise ValueError("FILING_ENCUMBRANCE_TOTAL")
-    return {"isin":isin,"period":expected.isoformat(),"promoter_shares":total,**values}
+    return {"isin":isin,"period":expected.isoformat(),"promoter_shares":total,**values,
+        **({"share_capital":capital} if capital is not None else {})}
 
 def fetch(client,url,params=None):
     data=bytearray()

@@ -257,6 +257,9 @@ def analyze(snapshot,today,instant=None):
             if v and v["price_date"]==row["as_of"]:row["valuation_scenario"]=v
     # Join exact current listing observations only, not a different company or period.
     evidence=list(company_reports.entries(snapshot))
+    if instant is not None:
+        from . import integrated_valuation
+        integrated_valuation.attach(stocks,evidence,snapshot,instant)
     for row in stocks:
         if instant is not None:
             from . import company_venues

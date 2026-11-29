@@ -539,6 +539,13 @@ def read_snapshot(include_ai=True):
             snapshot["independent_pledge_filings"]={"status":"UNAVAILABLE","notice":nse_pledge_filings.NOTICE}
         try:
             nse_financial_filings.attach(snapshot,_connect,current)
+            # Only positive event evidence. The valuation review must still
+            # establish completeness and exact basis independently.
+            from . import company_reports
+            ids={r["isin"] for _,r in company_reports.entries(snapshot)}
+            # The pre-Elite horizon set is supplemented by all sampled identities.
+            ids.update(i for _,i in automatic_company_evidence.identify_sample(snapshot,current))
+            snapshot["_valuation_action_events"]=automatic_company_evidence.cached_action_events(_connect,ids,current)
         except (ValueError,TypeError,OSError,sqlite3.Error):
             snapshot["independent_financial_filings"]={"status":"UNAVAILABLE","notice":nse_financial_filings.NOTICE}
         try:
