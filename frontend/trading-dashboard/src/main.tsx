@@ -3,6 +3,7 @@ import {createRoot} from "react-dom/client";
 import "./style.css";
 import "./research-accessibility.css";
 import {useOverlayFocus} from "./useOverlayFocus";
+import {recoveringPolling} from "./visiblePolling";
 import ResearchHome from "./ResearchHome";
 import WorkspaceNavigation,{pages,validPage} from "./WorkspaceNavigation";
 import AdvancedSection from "./AdvancedSection";
@@ -116,6 +117,8 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   const visibleHoldings=holdings.filter(h=>(holdingFilter==="ALL"||h.asset_type===holdingFilter)&&(!holdingSearch.trim()||(h.symbol+" "+(h.notes??"")).toLowerCase().includes(holdingSearch.trim().toLowerCase()))).sort((a,b)=>{if(holdingSort==="NAME")return a.symbol.localeCompare(b.symbol);const av=holdingSort==="PNL"?a.unrealized_pnl:a.market_value,bv=holdingSort==="PNL"?b.unrealized_pnl:b.market_value;return av==null?(bv==null?a.symbol.localeCompare(b.symbol):1):bv==null?-1:Number(bv)-Number(av)||a.symbol.localeCompare(b.symbol);});
   const [analysis, setAnalysis] = useState<Analysis|null>(null);
   const [error, setError] = useState("");
+  const [portfolioLoadError,setPortfolioLoadError]=useState("");
+  const [healthLoadError,setHealthLoadError]=useState("");
   const [loading, setLoading] = useState(false);
   const [health, setHealth] = useState<DataHealth|null>(null);
   const [portfolioRevision, setPortfolioRevision] = useState(0);
@@ -127,29 +130,30 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   const portfolioFingerprint=useRef<string|null>(null);
   const feedPending=useRef(false);const livePending=useRef(false);const positionFingerprint=useRef<string|null>(null);
 
-  async function load(background=false) {
-    if(background&&portfolioPending.current)return;
+  async function load(background=false,signal?:AbortSignal):Promise<boolean> {
+    if(background&&portfolioPending.current)return false;
     const request=++portfolioRequest.current;
     portfolioPending.current=true;
     try {
-      const [h, a] = await Promise.all([fetch(API + "/holdings"), fetch(API + "/analysis")]);
+      const [h, a] = await Promise.all([fetch(API + "/holdings",{signal,cache:"no-store"}), fetch(API + "/analysis",{signal,cache:"no-store"})]);
       if (!h.ok || !a.ok) throw Error("Portfolio API is unavailable. Start the local backend.");
       const nextHoldings:Holding[]=await h.json(),nextAnalysis:Analysis=await a.json();
-      if(request!==portfolioRequest.current)return;
+      if(signal?.aborted||request!==portfolioRequest.current)return false;
       const fingerprint=JSON.stringify([nextHoldings,nextAnalysis]);
       if(fingerprint!==portfolioFingerprint.current){
         portfolioFingerprint.current=fingerprint;setHoldings(nextHoldings);setAnalysis(nextAnalysis);
         const positions=JSON.stringify(nextHoldings.map(h=>[h.id,h.symbol,h.asset_type,h.quantity,h.average_cost,h.notes]));
         if(positions!==positionFingerprint.current||!background){positionFingerprint.current=positions;setPortfolioRevision(v=>v+1);}
       }
-      setError("");
-    } catch (e) { if(request===portfolioRequest.current)setError(String(e)); }
+      setPortfolioLoadError("");
+      return true;
+    } catch (e) { if(!signal?.aborted&&request===portfolioRequest.current)setPortfolioLoadError("Portfolio connection interrupted. Reconnecting automatically."); return false; }
     finally{if(request===portfolioRequest.current)portfolioPending.current=false;}
   }
 
-  async function loadHealth() {
-    try { const response=await fetch("/api/v1/data-health/summary"); if(!response.ok) throw Error("Data Health API is unavailable."); setHealth(await response.json()); setError(""); }
-    catch(e){ setError(String(e)); }
+  async function loadHealth(signal?:AbortSignal):Promise<boolean> {
+    try { const response=await fetch("/api/v1/data-health/summary",{signal,cache:"no-store"}); if(!response.ok) throw Error(); const next=await response.json(); if(signal?.aborted)return false; setHealth(next); setHealthLoadError(""); return true; }
+    catch(e){ if(!signal?.aborted)setHealthLoadError("Data Health connection interrupted. Reconnecting automatically."); return false; }
   }
 
   async function refreshFeedState(){
@@ -190,19 +194,19 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
     catch{/* The ten-second background reconciler remains the fallback. */}
   }
 
-  useEffect(() => {
-    if(!initialRefreshStarted.current){
+  useEffect(()=>recoveringPolling(async signal=>{
+    const ready=await load(true,signal);
+    if(ready&&!signal.aborted&&!initialRefreshStarted.current){
       initialRefreshStarted.current=true;
-      void (async()=>{await load();await refreshPortfolioPrices(true);})();
+      // Keep the existing one-time startup price refresh; do not automatically
+      // repeat a provider-writing request after an ambiguous network failure.
+      void refreshPortfolioPrices(true);
     }
-    const poll=()=>{if(document.visibilityState==="visible")void load(true);};
-    const timer=window.setInterval(poll,60_000);
-    document.addEventListener("visibilitychange",poll);
-    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
-  }, []);
+    return ready;
+  },60_000),[]);
   useEffect(()=>{if(!feedState?.transport_connected)return;void refreshLiveValuations();const timer=window.setInterval(()=>void refreshLiveValuations(),5000);return()=>window.clearInterval(timer);},[feedState?.transport_connected]);
   useEffect(()=>{const poll=()=>{if(document.visibilityState==="visible")void refreshFeedState();};poll();const timer=window.setInterval(poll,10000);document.addEventListener("visibilitychange",poll);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};},[]);
-  useEffect(() => { if(tab === 6) loadHealth(); }, [tab]);
+  useEffect(() => { if(tab === 6)return recoveringPolling(loadHealth,60_000); }, [tab]);
   useEffect(() => { try { localStorage.setItem(TAB_STORAGE_KEY, String(tab)); } catch { /* Storage may be blocked. */ } }, [tab]);
   useEffect(() => { try { localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance)); } catch { /* Storage may be blocked. */ } }, [appearance]);
 
@@ -281,7 +285,8 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         {providerActionRequired&&!feedState?.transport_connected&&holdings.some(h=>h.asset_type==="EQUITY")&&<div className="provider-action-banner" role="status"><div><strong>Market-data access needs attention</strong><span>Check the existing Analytics Token configuration and data permissions. Account synchronization is optional.</span></div><button className="secondary" onClick={()=>setTab(6)}>Review connection</button></div>}
         <OnboardingGuide onNavigate={navigate}/>
         {loading&&<div className="global-loading" role="status" aria-live="polite"><span/>Saving your changes…</div>}
-        {error && <div className="error glass" role="alert">{error} <button type="button" onClick={() => tab === 6 ? loadHealth() : load()}>Retry</button></div>}
+        {error && <div className="error glass" role="alert">{error} <button type="button" onClick={()=>setError("")}>Dismiss</button></div>}
+        {(tab===6?healthLoadError:portfolioLoadError)&&<div className="error glass" role="status">{tab===6?healthLoadError:portfolioLoadError} <button type="button" onClick={()=>void (tab===6?loadHealth():load())}>Retry now</button></div>}
 
         {tab === 0 ? <>
           <div className="terminal-overview-grid"><PortfolioSummary analysis={analysis} holdings={holdings} feedConnected={feedState?.transport_connected===true} onOpen={()=>navigate(9)}/><PortfolioVisuals holdings={holdings}/></div>
