@@ -90,7 +90,11 @@ class AutomaticValidationTests(unittest.TestCase):
             read(connect,instant,snapshot=snapshot)
             self.assertNotIn("matched_strategy_replay",items[0])
 
+    @patch("app.replay_evidence.NSE_LIVE_SPECIAL_DATES",{})
+    @patch("app.replay_evidence.NSE_MOCK_REVIEW_DATES",{})
     def test_regime_evidence_is_refreshed_and_cached_with_existing_replay(self):
+        # Synthetic all-days fixture intentionally has no exchange-specific
+        # event dates; dedicated session audit tests cover official exceptions.
         from datetime import date
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:

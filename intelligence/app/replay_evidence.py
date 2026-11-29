@@ -127,8 +127,10 @@ NSE_MOCK_REVIEW_DATES={
 DAILY_SPECIAL_MATCH="STORED_SESSIONS_MATCHED_WITH_OFFICIAL_SPECIAL"
 
 
-def session_audit(manifest,calendar,exchange,today):
-    """Match the entire observed period through yesterday to stored venue dates."""
+def session_audit(manifest,calendar,exchange,today,*,official_special=False):
+    """Strict regular-session audit by default; reviewed historical exceptions
+    are opt-in solely for descriptive daily replay, not benchmark or ranking gates.
+    """
     result={"status":"HISTORICAL_CALENDAR_UNAVAILABLE","calendar_days":0,"regular_sessions":0,
             "missing_sessions":0,"unexpected_observations":0,"unknown_days":0,"special_days":0,
             "missing_dates":[],"unexpected_dates":[],"unknown_dates":[],"special_dates":[],
@@ -159,13 +161,13 @@ def session_audit(manifest,calendar,exchange,today):
             day=first+timedelta(days=i)
             key=day.isoformat()
             state=states.get(day,"UNKNOWN")
-            if exchange=="NSE" and key in NSE_LIVE_SPECIAL_DATES:
+            if official_special and exchange=="NSE" and key in NSE_LIVE_SPECIAL_DATES:
                 # The exact dated exchange circular establishes a live day,
                 # even when the local weekend/holiday policy misclassifies it.
                 # It never establishes a normal-duration or executable session.
                 live_special[key]=NSE_LIVE_SPECIAL_DATES[key]
                 continue
-            if exchange=="NSE" and key in NSE_MOCK_REVIEW_DATES:
+            if official_special and exchange=="NSE" and key in NSE_MOCK_REVIEW_DATES:
                 mock_review[key]=NSE_MOCK_REVIEW_DATES[key]
                 # Preserve a contradiction rather than silently discard candles
                 # or declare a recorded trading session closed.

@@ -265,7 +265,7 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                             calendar=loader(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
                         except Exception:
                             calendar=None
-                        continuity=session_audit(manifest,calendar,exchange,today)
+                        continuity=session_audit(manifest,calendar,exchange,today,official_special=True)
                         regular_only=continuity["status"]=="STORED_SESSIONS_MATCHED"
                         if not regular_only and continuity["status"]!=DAILY_SPECIAL_MATCH:
                             result={"status":continuity["status"],"horizons":{},"calendar_continuity":continuity}
