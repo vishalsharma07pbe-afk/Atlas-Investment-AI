@@ -247,6 +247,13 @@ def filing_context(row,instant):
     if revenue not in ("WITHIN_ILLUSTRATIVE_TOLERANCE","REVENUE_DIFFERENCE_REVIEW","NOT_COMPARABLE") or profit not in ("BOTH_BASES_WITHIN_TOLERANCE","ONE_REPORTED_BASIS_WITHIN_TOLERANCE","PROFIT_DIFFERENCE_REVIEW","NOT_COMPARABLE",None):return None
     status="CONFLICT_REVIEW" if revenue=="REVENUE_DIFFERENCE_REVIEW" or profit=="PROFIT_DIFFERENCE_REVIEW" else "CORROBORATED_REPORTED_QUARTER" if revenue=="WITHIN_ILLUSTRATIVE_TOLERANCE" and profit in ("BOTH_BASES_WITHIN_TOLERANCE","ONE_REPORTED_BASIS_WITHIN_TOLERANCE") else "PARTIAL_COMPARISON"
     inputs=filing_valuation_inputs(f,period)
+    share_inputs={}
+    for key in ("paid_up_equity_capital_cr","face_value_inr","basic_eps_continuing_inr","diluted_eps_continuing_inr"):
+        values=obj(obj(f.get("reported_share_inputs")).get(key))
+        low=.000001 if key in ("paid_up_equity_capital_cr","face_value_inr") else -1e10
+        if all(num(values.get(p),low,1e10) for p in ("quarter","year_to_date")):
+            if key in ("paid_up_equity_capital_cr","face_value_inr") and values["quarter"]!=values["year_to_date"]:continue
+            share_inputs[key]={p:values[p] for p in ("quarter","year_to_date")}
     annual_inputs=None
     annual=obj(row.get("independent_annual_financial_evidence"))
     try:
@@ -262,6 +269,8 @@ def filing_context(row,instant):
     except (ValueError,TypeError,KeyError,AttributeError):pass
     return {"status":status,"period":f["period"],"retrieved_at":stamp.isoformat(),"source_sha256":f["source_sha256"],
         **({"valuation_inputs":inputs} if inputs is not None else {}),
+        **({"reported_share_inputs":{"status":"REPORTED_CAPITAL_AND_EPS_ONLY","qualified":False","period":f["period"],"values":share_inputs,
+            "notice":"Reported capital and EPS, not an exact outstanding/diluted share count or verified current share basis."}} if share_inputs else {}),
         **({"annual_valuation_inputs":annual_inputs} if annual_inputs is not None else {}),
         "revenue_comparison":revenue,"profit_comparison":profit,"automatic_index_source":f.get("acquisition_method")==nse_financial_filings.INDEX_METHOD,
         "audit_opinion":f.get("audit_opinion") if f.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION","ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED","DECLARATION_PRESENT_UNAUDITED_PERIOD","NOT_ESTABLISHED") else None,

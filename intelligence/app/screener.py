@@ -228,6 +228,8 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
                 company_research_universe.append(identity)
                 if instrument["id"] in venue_observations:
                     venue_observations[instrument["id"]]=company_venues.observation(instrument,candles)
+                    reference=company_venues.raw_price_observation(instrument,raw,expected_session)
+                    if reference is not None:venue_observations[instrument["id"]]["valuation_reference_price"]=reference
                 # A recent validated adjusted window is a scheduling hint only.
                 # The replay worker still validates its complete 500-row input.
                 if len(candles)>=250 and 1<=age<=4 and fingerprint(raw,today) is not None:

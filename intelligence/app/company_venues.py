@@ -44,6 +44,38 @@ def observation(instrument,candles=None):
             "price":price,"spread_percent":spread,"turnover_proxy_cr":turnover/1e7}
     return row
 
+def raw_price_observation(instrument,raw,expected_session):
+    """Exact local provider-validated raw close; no adjusted-price substitution."""
+    if not expected_session or not isinstance(raw,list) or not raw:return None
+    try:
+        row=raw[-1]
+        if (type(instrument.get("id")) is not int or instrument["id"]<=0 or not exact_isin(instrument.get("isin"))
+            or instrument.get("exchange") not in ("NSE","BSE") or row.get("instrument_id")!=instrument["id"]
+            or row.get("trade_date")!=expected_session.isoformat()
+            or row.get("source_code")!="UPSTOX" or row.get("quality_status")!="PROVIDER_VALIDATED"
+            or row.get("adjustment_status")!="RAW_UNADJUSTED" or type(row.get("revision")) is not int or row["revision"]<1):return None
+        value=number(row.get("close"))
+        if value is None or value<=0:return None
+        return {"status":"PROVIDER_VALIDATED_RAW_CLOSE","price_inr":value,"price_date":expected_session.isoformat(),
+            "exchange":instrument["exchange"],"id":instrument["id"],"isin":instrument["isin"],
+            "source":"UPSTOX","revision":row["revision"],"qualified":False}
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+
+
+def valuation_price(snapshot,row,instant):
+    if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return None
+    observations=collect(snapshot,instant).get(row.get("isin"),[])
+    exact=[r for r in observations if r.get("id")==row.get("id") and r.get("exchange")==row.get("exchange") and r.get("as_of")==row.get("as_of")]
+    if len(exact)!=1 or exact[0].get("security_state") in SPECIAL:return None
+    p=exact[0].get("valuation_reference_price")
+    if not isinstance(p,dict) or p.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or p.get("qualified") is not False:return None
+    if (p.get("source")!="UPSTOX" or any(p.get(k)!=row.get(k) for k in ("id","exchange","isin"))
+        or p.get("price_date")!=row.get("as_of") or type(p.get("revision")) is not int or p["revision"]<1
+        or not isinstance(p.get("price_inr"),(int,float)) or isinstance(p["price_inr"],bool)
+        or number(p["price_inr"]) is None or p["price_inr"]<=0):return None
+    return {k:p[k] for k in ("status","price_inr","price_date","exchange","id","isin","source","revision","qualified")}
+
+
 def collect(snapshot,instant):
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     groups=defaultdict(list)

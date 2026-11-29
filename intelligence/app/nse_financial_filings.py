@@ -137,6 +137,24 @@ def cash_components(table):
     return values
 
 
+def reported_share_inputs(table):
+    # Capital is rounded in lakhs, while face value and EPS are INR/share.
+    # Do not invert rounded EPS or capital into a diluted share denominator.
+    labels={"paid_up_equity_capital_cr":"Paid-up equity share capital",
+            "face_value_inr":"Face value of equity share capital",
+            "basic_eps_continuing_inr":"Basic earnings (loss) per share from continuing operations",
+            "diluted_eps_continuing_inr":"Diluted earnings (loss) per share from continuing operations"}
+    out={}
+    for key,label in labels.items():
+        try:
+            vals=[number(v) for v in field(table,label,2)]
+            if key in ("paid_up_equity_capital_cr","face_value_inr") and (min(vals)<=0 or vals[0]!=vals[1]):continue
+            out[key]={"quarter":float(vals[0]/100 if key=="paid_up_equity_capital_cr" else vals[0]),
+                      "year_to_date":float(vals[1]/100 if key=="paid_up_equity_capital_cr" else vals[1])}
+        except ValueError:continue
+    return out
+
+
 def annual_period(day,today):
     # The latest completed March fiscal year only. Do not substitute an
     # older year for a missing or not-yet-published annual statement.
@@ -208,7 +226,8 @@ def parse(payload,isin,expected,today,*,annual=False):
         except ValueError:pass
     return {"isin":isin,"period":expected.isoformat(),"board_approval_date":board.isoformat(),"scope":"CONSOLIDATED","units":"INR_CRORE",
         "quarter_start":qstart.isoformat(),"year_to_date_start":fy.isoformat(),"quarter_audit_status":audit[0],"year_to_date_audit_status":audit[1],
-        "quarter":amounts(0),"year_to_date":amounts(1),"audit_opinion":opinion,"cash_flow_ytd":cash}
+        "quarter":amounts(0),"year_to_date":amounts(1),"audit_opinion":opinion,"cash_flow_ytd":cash,
+        "reported_share_inputs":reported_share_inputs(table)}
 
 def load(isin,period,url,today,*,annual=False):
     if not valid_url(url):raise ValueError("FINANCIAL_URL")

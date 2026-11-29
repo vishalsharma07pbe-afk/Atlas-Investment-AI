@@ -44,6 +44,17 @@ class FinancialFilingTests(unittest.TestCase):
         self.assertEqual(f.parse(duplicate,ISIN,PERIOD,TODAY)["cash_flow_ytd"]["reported_components_cr"],{})
         self.assertIsNone(f.parse(payload.replace(b"<td>01-04-2026</td></tr><tr><td>Date of end of reporting period</td>",b"<td>01-07-2026</td></tr><tr><td>Date of end of reporting period</td>"),ISIN,PERIOD,TODAY)["cash_flow_ytd"])
 
+    def test_reported_capital_and_eps_do_not_infer_share_count(self):
+        extra=b"<tr><td>Paid-up equity share capital</td><td>1000</td><td>1000</td></tr><tr><td>Face value of equity share capital</td><td>10</td><td>10</td></tr><tr><td>Diluted earnings (loss) per share from continuing operations</td><td>2</td><td>3</td></tr>"
+        payload=html().replace(b"</table><table><tr><td>Date of start of reporting period</td>",extra+b"</table><table><tr><td>Date of start of reporting period</td>")
+        e=f.parse(payload,ISIN,PERIOD,TODAY)["reported_share_inputs"]
+        self.assertEqual(e["paid_up_equity_capital_cr"],{"quarter":10,"year_to_date":10})
+        self.assertEqual(e["face_value_inr"]["quarter"],10)
+        self.assertEqual(e["diluted_eps_continuing_inr"]["year_to_date"],3)
+        self.assertNotIn("diluted_shares_cr",e)
+        changed=payload.replace(b"<td>1000</td><td>1000</td>",b"<td>1000</td><td>2000</td>")
+        self.assertNotIn("paid_up_equity_capital_cr",f.parse(changed,ISIN,PERIOD,TODAY)["reported_share_inputs"])
+
     def test_invalid_identity_period_scope_reconciliation(self):
         for payload in (html().replace(ISIN.encode(),b"INE009A01021"),html().replace(b"30-09-2026",b"30-06-2026"),html().replace(b"Consolidated",b"Standalone"),html().replace(b"10,100",b"10,900")):
             with self.assertRaises(ValueError):f.parse(payload,ISIN,PERIOD,TODAY)
