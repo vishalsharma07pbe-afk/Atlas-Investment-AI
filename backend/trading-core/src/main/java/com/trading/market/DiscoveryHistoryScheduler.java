@@ -232,6 +232,24 @@ public class DiscoveryHistoryScheduler {
       }
     }
   }
+  int claimAdjustedAttempt(long id,LocalDate end,UUID claim,LocalDate floor){
+    // A successful raw capture must not delay the first adjusted migration.
+    // FAILED and RUNNING rows retain the existing retry and fencing policy.
+    return jdbc.update("""
+      INSERT INTO discovery_history_attempts(instrument_id,attempted_at,next_attempt_at,status,target_session,claim_token)
+      VALUES (?,now(),now()+interval '30 minutes','RUNNING',?,?)
+      ON CONFLICT(instrument_id) DO UPDATE SET attempted_at=now(),next_attempt_at=now()+interval '30 minutes',
+        status='RUNNING',target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0
+      WHERE (discovery_history_attempts.target_session IS NULL OR discovery_history_attempts.target_session<=EXCLUDED.target_session)
+        AND (discovery_history_attempts.next_attempt_at<=now() OR (discovery_history_attempts.status='SUCCESS'
+          AND (discovery_history_attempts.target_session IS NULL OR discovery_history_attempts.target_session<EXCLUDED.target_session
+            OR EXISTS(SELECT 1 FROM market_candles c WHERE c.instrument_id=EXCLUDED.instrument_id AND c.timeframe='1d'
+              AND c.adjustment_status='RAW_UNADJUSTED' AND c.quality_status='PROVIDER_VALIDATED'
+              AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+              AND c.candle_time<(EXCLUDED.target_session+1)::timestamp AT TIME ZONE 'Asia/Kolkata'))))
+      """,id,end,claim,floor);
+  }
+
   /** Uses the existing ten-request venue budget and claim/cooldown ledger.
    * Established raw histories get a migration allocation, existing managed
    * histories a maintenance allocation, and new listings retain a slot. */
@@ -264,7 +282,7 @@ public class DiscoveryHistoryScheduler {
           AND (h.raw_dates>0 OR NOT coalesce(h.managed_current,false))
           AND (a.target_session IS NULL OR a.target_session<=?)
           AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
-            OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<?)))
+            OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<? OR h.raw_dates>0)))
       ), ranked AS (
         SELECT *,row_number() OVER(PARTITION BY workload ORDER BY attempted_at ASC NULLS FIRST,priority DESC,raw_dates DESC,id) position
         FROM candidates
@@ -278,7 +296,7 @@ public class DiscoveryHistoryScheduler {
     for(var row:rows){
       if(OperatorFeedCooldown.blocked(jdbc))return;
       long id=((Number)row.get("id")).longValue();UUID claim=UUID.randomUUID();
-      if(claimAttempt(id,end,claim)==0)continue;
+      if(claimAdjustedAttempt(id,end,claim,floor)==0)continue;
       try{
         if(requestGapMs>0)Thread.sleep(Math.max(1000,requestGapMs));
         if(OperatorFeedCooldown.blocked(jdbc)){finishAttempt(id,claim,false,0,15);return;}
