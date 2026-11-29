@@ -143,10 +143,10 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf):
         usable=any(r["status"]=="AVAILABLE" and r["attempted_at"]>=ts-30*86400 and sources.get(u)==r["amc_id"] for u,r in rows.items())
         # Alternate document acquisition and TER downloads once an identity
         # exists. Never hold an idle turn if there is no due TER request.
-        due_ter=db.execute("SELECT 1 FROM official_amfi_ter_attempt WHERE next_due<=? LIMIT 1",(ts,)).fetchone()
-        mapped_amcs={r["amc_id"] for u,r in rows.items() if r["status"]=="AVAILABLE" and sources.get(u)==r["amc_id"]}
-        attempted_amcs={r[0] for r in db.execute("SELECT amc_id FROM official_amfi_ter_attempt")}
-        if usable and last_doc>last_ter and (due_ter or mapped_amcs-attempted_amcs):return False
+        mapped_amcs={r["amc_id"] for u,r in rows.items() if r["status"]=="AVAILABLE" and r["attempted_at"]>=ts-30*86400 and sources.get(u)==r["amc_id"]}
+        ter_attempts={r["amc_id"]:r["next_due"] for r in db.execute("SELECT amc_id,next_due FROM official_amfi_ter_attempt")}
+        due_ter=any(ter_attempts.get(a,0)<=ts for a in mapped_amcs)
+        if usable and last_doc>last_ter and due_ter:return False
         due=[u for u,a in sources.items() if u not in rows or rows[u]["amc_id"]!=a or rows[u]["attempted_at"]<=ts-(7*86400 if rows[u]["status"]=="AVAILABLE" else 86400)]
         if not due:return False
         url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,u));amc=sources[url]
@@ -154,9 +154,24 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf):
         db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
     result=None;digest=None;cooldown=0
     try:
-        raw=loader(url);result=extractor(raw);digest=sha256(raw).hexdigest()
-    except (ValueError,TypeError,KeyError,AttributeError,OSError,httpx.HTTPError,subprocess.SubprocessError):
+        raw=loader(url)
+        if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):
+            raise ValueError("SSD_PDF_RESPONSE")
+    except (ValueError,TypeError,KeyError,AttributeError,OSError,httpx.HTTPError) as error:
         cooldown=ts+21600
+        if isinstance(error,httpx.HTTPStatusError):
+            from email.utils import parsedate_to_datetime
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                retry=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if retry.tzinfo is not None:cooldown=max(cooldown,retry.timestamp())
+            except (ValueError,TypeError,OverflowError):pass
+    else:
+        # A valid PDF with an unsupported layout is not a publisher outage.
+        # Retry that document tomorrow, leaving other authorized documents
+        # eligible at the normal shared 15-minute interval.
+        try:result=extractor(raw);digest=sha256(raw).hexdigest()
+        except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError):pass
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         db.execute("UPDATE official_amfi_ssd SET status=?,source_hash=?,payload=? WHERE url=? AND attempted_at=? AND status='RUNNING'",
           ("AVAILABLE" if result else "UNAVAILABLE",digest,json.dumps(result) if result else None,url,ts))

@@ -20,6 +20,22 @@ class SSDTests(unittest.TestCase):
         for bad in (TEXT.replace("Direct - Growth - 146549","Direct - IDCW - 146549"),TEXT.replace("30 SEBI Codes MAHM/O/E /LCF/18/09/0009","30 SEBI Codes NA"),TEXT.replace("Direct - Growth - 146549","Direct - Growth - 146549, Direct - Growth - 146552")):
             with self.assertRaises(ValueError):s.parse_text(bad)
         self.assertFalse(s.valid_url("https://portal.amfiindia.com.evil.test/spages/SSD_11826.pdf"))
+    def test_unsupported_document_does_not_block_other_approved_documents(self):
+        other="https://portal.amfiindia.com/spages/SSD_14008.pdf"
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            def fail(raw):raise ValueError("unsupported layout")
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                calls=[]
+                def loader(url):calls.append(url);return b"%PDF-test"
+                sources={URL:9,other:10}
+                self.assertTrue(s.refresh_one(sources,NOW,loader,fail))
+                self.assertFalse(s.refresh_one(sources,NOW+timedelta(minutes=1),loader,fail))
+                self.assertTrue(s.refresh_one(sources,NOW+timedelta(minutes=15),loader,fail))
+                self.assertEqual(calls,[URL,other])
+                self.assertEqual(s.mapping(sources,NOW+timedelta(hours=1)),({},{}))
+
     def test_document_then_ter_shared_budget_and_exact_matching(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"amfi-ter-crosswalk.json";dbpath=Path(d)/"nav.sqlite"
