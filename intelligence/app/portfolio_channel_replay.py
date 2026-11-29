@@ -111,17 +111,28 @@ def from_cache(payloads,today):
     from datetime import date
     from collections import defaultdict
     cohorts=defaultdict(dict)
+    # Exact common ending session sequence, not intersection/forward-fill.
+    # A shorter history can be valid if its last 316 sessions exactly match
+    # the longer history. Any missing interior session in this suffix fails.
     for p in payloads:
         isin=p.get("isin");r=p.get("_portfolio_channel_history")
         if not exact_isin(isin) or not isinstance(r,list):continue
         c=unpack(r)
         if not c:continue
         if not 1<=(today-date.fromisoformat(c[-1].date)).days<=5:continue
-        key=tuple(x.date for x in c)
-        cohorts[key].setdefault(isin,c)
+        key=tuple(x.date for x in c[-316:])
+        old=cohorts[key].get(isin)
+        if old is None or len(c)>len(old):cohorts[key][isin]=c
     if not cohorts:return None
-    key=max(cohorts,key=lambda k:(len(cohorts[k]),k[-1],len(k),k))
+    key=max(cohorts,key=lambda k:(len(cohorts[k]),k[-1],k))
     cohort=cohorts[key]
     if len(cohort)<2:return None
-    # deterministic selection, not based on later returns.
-    return _cached_result(json.dumps({k:pack(cohort[k]) for k in sorted(cohort)[:12]},separators=(",",":")))
+    # Select deterministically before inspecting performance. Trim only the
+    # start to a contiguous, exact common suffix; never hide a missing test day.
+    names=sorted(cohort)[:12]
+    common=0
+    for i in range(1,min(len(cohort[k]) for k in names)+1):
+        if len({cohort[k][-i].date for k in names})!=1:break
+        common=i
+    if common<316:return None
+    return _cached_result(json.dumps({k:pack(cohort[k][-common:]) for k in names},separators=(",",":")))
