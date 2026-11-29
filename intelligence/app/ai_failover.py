@@ -50,7 +50,44 @@ def _record_success(provider):
     with _SUCCESS_LOCK:
         _LAST_SUCCESS[provider]=datetime.now(timezone.utc).isoformat()
 
+def _http_reason(status):
+    return {400:"INVALID_PROVIDER_REQUEST",401:"AUTHENTICATION_FAILED",
+            402:"PAYMENT_REQUIRED",403:"ACCESS_DENIED",404:"MODEL_NOT_FOUND",
+            408:"PROVIDER_TIMEOUT",409:"PROVIDER_CONFLICT",429:"RATE_LIMITED",
+            500:"PROVIDER_BUSY",502:"PROVIDER_BUSY",503:"PROVIDER_BUSY",
+            504:"PROVIDER_TIMEOUT"}.get(status,"PROVIDER_UNAVAILABLE")
+
+
+def _post_groq(url, headers, payload):
+    """Fixed provider endpoint; use the compatible HTTP client, not retries around denial."""
+    import httpx
+    if url != CHAT_ENDPOINTS["GROQ"][0]:
+        raise AIProviderError("INVALID_PROVIDER_ENDPOINT")
+    try:
+        with httpx.Client(timeout=httpx.Timeout(25,connect=10),follow_redirects=False,trust_env=False) as client:
+            with client.stream("POST",url,headers={**headers,"User-Agent":"ATLAS-Research/1.0"},
+                               json=payload) as response:
+                if response.status_code != 200:
+                    raise AIProviderError(_http_reason(response.status_code))
+                raw=bytearray()
+                for chunk in response.iter_bytes():
+                    raw.extend(chunk)
+                    if len(raw)>262144:
+                        raise AIProviderError("RESPONSE_TOO_LARGE")
+                body=json.loads(raw)
+                if not isinstance(body,dict):
+                    raise AIProviderError("INVALID_MODEL_RESPONSE")
+                return body
+    except httpx.TimeoutException:
+        raise AIProviderError("PROVIDER_TIMEOUT") from None
+    except (httpx.HTTPError,OSError,ValueError):
+        raise AIProviderError("PROVIDER_UNAVAILABLE") from None
+
+
 def _post(url, headers, payload):
+    if url == CHAT_ENDPOINTS["GROQ"][0]:
+        return _post_groq(url,headers,payload)
+
     request = Request(url, data=json.dumps(payload).encode(), headers={
         **headers, "Content-Type":"application/json"}, method="POST")
     try:
@@ -62,13 +99,7 @@ def _post(url, headers, payload):
                 raise AIProviderError("RESPONSE_TOO_LARGE")
             return json.loads(raw)
     except HTTPError as exc:
-        reason={400:"INVALID_PROVIDER_REQUEST",401:"AUTHENTICATION_FAILED",
-                402:"PAYMENT_REQUIRED",403:"ACCESS_DENIED",404:"MODEL_NOT_FOUND",
-                408:"PROVIDER_TIMEOUT",409:"PROVIDER_CONFLICT",429:"RATE_LIMITED",
-                500:"PROVIDER_BUSY",502:"PROVIDER_BUSY",503:"PROVIDER_BUSY",
-                504:"PROVIDER_TIMEOUT"}.get(
-                    exc.code,"PROVIDER_UNAVAILABLE")
-        raise AIProviderError(reason) from exc
+        raise AIProviderError(_http_reason(exc.code)) from None
     except (URLError,OSError,ValueError) as exc:
         raise AIProviderError("PROVIDER_UNAVAILABLE") from exc
 
