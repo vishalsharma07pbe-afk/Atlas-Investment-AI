@@ -35,3 +35,12 @@ class SharedCashReplayTest(unittest.TestCase):
         raw=p.pack(a)
         self.assertIsNone(p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":A,"_portfolio_channel_history":raw}],today))
         self.assertIsNone(p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":raw[:-1]}],today))
+
+    def test_cache_accepts_exact_common_suffix_but_not_missing_interior_session(self):
+        a=history();today=date.fromisoformat(a[-1].date)+timedelta(days=1)
+        raw=p.pack(a)
+        result=p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":raw[4:]}],today)
+        self.assertEqual(result["companies"],2)
+        self.assertFalse(result["qualified"])
+        broken=raw[:10]+raw[11:]
+        self.assertIsNone(p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":broken}],today))
