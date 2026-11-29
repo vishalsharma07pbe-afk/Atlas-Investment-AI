@@ -148,3 +148,13 @@ class DurableResearchJobsTests(unittest.TestCase):
         self.assertTrue(jobs.finish(self.connect,job,token,self.clock+300,900,"WAITING_EVIDENCE"))
         self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+1199))
         self.assertEqual(jobs.claim(self.connect,definitions,self.clock+1200)[0],job)
+
+    def test_core_recovery_is_bounded_and_other_jobs_are_not_starved(self):
+        definitions={"GLOBAL_FX":0,"SECTION:NSE":10,"INVESTMENT_ANALYST_AI":68,"OFFICIAL_TRI_DOWNLOAD":64}
+        observed=[]
+        for n in range(4):
+            job,token=jobs.claim(self.connect,definitions,self.clock+n)
+            observed.append(job)
+            self.assertTrue(jobs.finish(self.connect,job,token,self.clock+n,900,"PASS_COMPLETED"))
+        self.assertEqual(observed,["SECTION:NSE","OFFICIAL_TRI_DOWNLOAD","GLOBAL_FX","INVESTMENT_ANALYST_AI"])
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899))
