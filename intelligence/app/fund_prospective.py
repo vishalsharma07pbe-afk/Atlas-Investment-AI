@@ -220,6 +220,7 @@ def summary(category,today,connect=None):
                     d["observed"].append(outcome["nav_change_percent"])
                     from . import fund_local_evidence as local,official_tri
                     pair=outcome.get("category_tri_comparison") or {}
+                    if not isinstance(pair,dict):pair={}
                     if ((pair.get("source_basis")=="AUTHORIZED_LOCAL_EXPORT" and local.permitted()) or (pair.get("source_basis")=="AUTHORIZED_DIRECT_CSV" and official_tri.permitted()) or (pair.get("source_basis")=="AUTHORIZED_WEBSITE_JSON" and official_tri.website_permitted())) and pair.get("methodology")=="FROZEN-CATEGORY-TRI-1" and pair.get("benchmark")==e.get("category_tri_proxy")==local.SEGMENTS.get(category) and pair.get("start_date")==outcome.get("start_date") and pair.get("end_date")==outcome.get("end_date"):
                         try:
                             change=float(100*(nav(pair["end_tri"])/nav(pair["start_tri"])-1))
