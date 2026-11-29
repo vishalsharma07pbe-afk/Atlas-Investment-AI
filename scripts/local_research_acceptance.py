@@ -791,6 +791,16 @@ def advanced_engine_acceptance(overview,review):
             for g in groups if g.get("category")==category for r in _list(g.get("items")) if isinstance(r,dict))
     required={"CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"}
     providers=sorted({v for v in _list(_obj(a.get("committee")).get("reviewed_provider_ids")) if isinstance(v,str) and v in required})
+    # Fixed status vocabulary only; never include raw prompts, exceptions or tokens.
+    diagnostic_codes={"REVIEW_VALIDATED","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE",
+        "PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED","BUDGET_EXHAUSTED","DISABLED",
+        "AUTHENTICATION_FAILED","ACCESS_DENIED","PAYMENT_REQUIRED","RATE_LIMITED","MODEL_NOT_FOUND",
+        "INVALID_PROVIDER_REQUEST","PROVIDER_TIMEOUT","PROVIDER_BUSY","PROVIDER_UNAVAILABLE",
+        "INVALID_MODEL_RESPONSE","INVALID_RESEARCH_RESPONSE","UNSUPPORTED_CITATION",
+        "PLAN_USAGE_LIMIT","PLAN_REAUTH_REQUIRED","PLAN_NOT_READY","PLAN_INCOMPLETE",
+        "PLAN_REQUEST_FAILED","INVALID_PLAN_STREAM"}
+    committee_diagnostics={p:v for p,v in _obj(_obj(a.get("committee")).get("provider_diagnostics")).items()
+        if p in required and isinstance(v,str) and v in diagnostic_codes}
     receipts=sum(r.get("financial_facts_verified") is False for r in _list(_obj(a.get("source_discovery")).get("document_receipts")) if isinstance(r,dict))
     history=_obj(_obj(a.get("multi_strategy")).get("historical_validation"))
     channel_count=_bounded_count(history.get("turtle_channel_experiments"),20000)
@@ -830,7 +840,7 @@ def advanced_engine_acceptance(overview,review):
     if any(r.get("qualified") is not False for r in stocks+funds):blockers.append("UNSUPPORTED_QUALIFICATION")
     return {"status":"INTEGRATED_OUTPUTS_OBSERVED" if not blockers else "AWAITING_INTEGRATED_OUTPUTS",
         "final_decision_state_counts":quality_counts,"final_decision_policy_observed":policy_ok,"stock_risk_scenarios":stock_plans,"stock_amount_scenarios":amount_scenarios,"source_bound_stock_valuations":valuations,"fund_matched_ter_counts":fund_costs,"fund_matched_tri_counts":benchmark_counts,
-        "actual_review_providers":providers,"official_document_receipt_count":receipts,
+        "actual_review_providers":providers,"committee_provider_diagnostics":committee_diagnostics,"official_document_receipt_count":receipts,
         "turtle_channel_experiments":channel_count,"shared_cash_channel_companies":shared_count,"owner_stress_status":"OBSERVED" if stress_ok else "NOT_APPLICABLE_EMPTY_PORTFOLIO" if empty else "AWAITING_EVIDENCE",
         "blockers":blockers,"investment_qualification":"NOT_CERTIFIED"}
 
