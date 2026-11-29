@@ -273,7 +273,7 @@ RESEARCH_SCHEMA = {
 }
 
 
-def grounded_research(prompt, evidence_ids, providers=None):
+def grounded_research(prompt, evidence_ids, providers=None, *, background=False):
     """Call configured models and reject any finding without a supplied citation."""
     if not isinstance(prompt, str) or not prompt or len(prompt) > 12000 or BLOCKED.search(prompt):
         raise ValueError("SENSITIVE_OR_OVERSIZED_RESEARCH_PROMPT")
@@ -285,7 +285,9 @@ def grounded_research(prompt, evidence_ids, providers=None):
             attempts.append({"provider": provider, "status": "DISABLED"})
             continue
         try:
-            if not ai_budgets.reserve(provider):
+            headroom = (2 if provider=="CHATGPT_PLAN" else 1 if provider in ("GEMINI","GROQ") else 0) if background else 0
+            reserved = ai_budgets.reserve(provider,daily_headroom=headroom) if headroom else ai_budgets.reserve(provider)
+            if not reserved:
                 attempts.append({"provider": provider, "status": "BUDGET_EXHAUSTED"})
                 continue
             answer = _generate(provider, prompt, RESEARCH_SCHEMA, "atlas_grounded_research")
@@ -308,6 +310,9 @@ def grounded_research(prompt, evidence_ids, providers=None):
             attempts.append({"provider": provider, "status": "FAILED", "reason": "INVALID_RESEARCH_RESPONSE"})
     return {"status": "MODEL_UNAVAILABLE", "provider": None, "response": None,
             "attempts": attempts, "personal_data_forwarded": False}
+
+def background_grounded_research(prompt,evidence_ids,providers=None):
+    return grounded_research(prompt,evidence_ids,providers,background=True)
 
 def provider_health():
     providers=[]
