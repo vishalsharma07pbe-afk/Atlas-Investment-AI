@@ -168,7 +168,11 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
             rotation=db.execute("SELECT selection_basis FROM strategy_replay_rotation WHERE exchange=?",(exchange,)).fetchone()
             last_basis=rotation["selection_basis"] if rotation else None
             # Alternate when both queues are due; never eliminate registry rotation.
-            prefer_ready=bool(eligible) and (not general or last_basis!="VALIDATED_RECENT_HISTORY_HINT")
+            # When the broad ranking was invalidated, prioritize the exact
+            # independently rechecked hints over raw general samples. Resume
+            # ordinary alternating rotation as soon as the section recovers.
+            action_stale=any(s.get("section")==exchange and s.get("status")=="STALE" for s in snapshot["sections"])
+            prefer_ready=bool(eligible) and (action_stale or not general or last_basis!="VALIDATED_RECENT_HISTORY_HINT")
             pool=eligible if prefer_ready else general
             basis="VALIDATED_RECENT_HISTORY_HINT" if prefer_ready else "GENERAL_REGISTRY_ROTATION"
             selected=min(pool,key=lambda r:(existing[r["id"]]["attempted_at"] if r["id"] in existing else "",r["id"]))

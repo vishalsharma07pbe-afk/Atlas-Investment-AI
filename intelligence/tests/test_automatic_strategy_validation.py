@@ -213,6 +213,26 @@ class AutomaticValidationTests(unittest.TestCase):
             self.assertEqual(read(connect,instant)["selection_counts"],{
                 "VALIDATED_RECENT_HISTORY_HINT":1,"GENERAL_REGISTRY_ROTATION":1})
 
+    def test_new_crossing_withholds_cached_replay_even_if_snapshot_ready(self):
+        import json
+        from app.automatic_strategy_validation import _table
+        instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        payload={"isin":isin,"as_of":"2026-11-25","_history_manifest":{"first_date":"2025-01-01","last_date":"2026-11-25"},
+            "horizons":{"SWING":{"status":"REPLAY_OBSERVED"}}}
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite");db.row_factory=sqlite3.Row;return db
+            with connect() as db:
+                _table(db)
+                db.execute("INSERT INTO strategy_validation VALUES(?,?,?,?,?,?,?)",
+                    ("NSE",1,"TEST",CACHE_VERSION,instant.isoformat(),"HISTORICAL_REPLAY_ONLY",json.dumps(payload)))
+            with patch("app.automatic_strategy_validation.cached_action_events",return_value={isin:[{"date":"2026-11-20","action_type":"SPLIT"}]}):
+                report=read(connect,instant)
+            self.assertEqual(report["new_action_withheld_count"],1)
+            self.assertEqual(report["horizons"]["SWING"]["observed_instruments"],0)
+            self.assertEqual(report["sample_count"],0)
+
     def test_action_stale_section_is_only_a_replay_scheduling_hint(self):
         from app.automatic_strategy_validation import _ready_hints
         instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
