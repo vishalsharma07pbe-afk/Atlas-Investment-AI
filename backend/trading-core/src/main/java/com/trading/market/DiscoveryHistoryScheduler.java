@@ -239,7 +239,7 @@ public class DiscoveryHistoryScheduler {
       INSERT INTO discovery_history_attempts(instrument_id,attempted_at,next_attempt_at,status,target_session,claim_token)
       VALUES (?,now(),now()+interval '30 minutes','RUNNING',?,?)
       ON CONFLICT(instrument_id) DO UPDATE SET attempted_at=now(),next_attempt_at=now()+interval '30 minutes',
-        status='RUNNING',target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0
+        status='RUNNING',target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0,adjusted_failure_code=NULL
       WHERE (discovery_history_attempts.target_session IS NULL OR discovery_history_attempts.target_session<=EXCLUDED.target_session)
         AND (discovery_history_attempts.next_attempt_at<=now() OR (discovery_history_attempts.status='SUCCESS'
           AND (discovery_history_attempts.target_session IS NULL OR discovery_history_attempts.target_session<EXCLUDED.target_session
@@ -248,6 +248,29 @@ public class DiscoveryHistoryScheduler {
               AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
               AND c.candle_time<(EXCLUDED.target_session+1)::timestamp AT TIME ZONE 'Asia/Kolkata'))))
       """,id,end,claim,floor);
+  }
+
+  private static final Set<String> ADJUSTED_FAILURE_CODES=Set.of(
+    "INVALID_PRICE_WINDOW","INVALID_PRICE_BAR","INVALID_PRICE_DATE","INVALID_PRICE_OHLC",
+    "INVALID_PRICE_OHLCV","DUPLICATE_PRICE_DATE","MISSING_TARGET_SESSION",
+    "ADJUSTED_WINDOW_NOT_AUTHORIZED","ADJUSTED_WINDOW_CLAIM_LOST",
+    "ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE","ADJUSTED_WINDOW_WRITE_CONFLICT");
+  static String adjustedFailureCode(Exception error){
+    var provider=OperatorFeedCooldown.classify(error);
+    if(provider!=null)return provider.code();
+    if(error instanceof FeedHttp.ProviderHttpException)return "PROVIDER_HTTP_FAILED";
+    if(error instanceof java.time.DateTimeException)return "INVALID_PRICE_DATE";
+    if(error instanceof org.springframework.dao.DataAccessException)return "ADJUSTED_DATABASE_FAILURE";
+    String message=error.getMessage();
+    return message!=null&&ADJUSTED_FAILURE_CODES.contains(message)?message:"ADJUSTED_WINDOW_FAILED";
+  }
+
+  int finishAdjustedAttempt(long id,UUID claim,boolean complete,int written,int retryMinutes,String code){
+    return jdbc.update("""
+      UPDATE discovery_history_attempts SET status=?,rows_written=?,adjusted_failure_code=?,
+        next_attempt_at=now()+(? * interval '1 minute')
+      WHERE instrument_id=? AND status='RUNNING' AND claim_token=?
+      """,complete?"SUCCESS":"FAILED",Math.max(0,written),code,retryMinutes,id,claim);
   }
 
   /** Uses the existing ten-request venue budget and claim/cooldown ledger.
@@ -332,14 +355,14 @@ public class DiscoveryHistoryScheduler {
       if(claimAdjustedAttempt(id,end,claim,floor)==0)continue;
       try{
         if(requestGapMs>0)Thread.sleep(Math.max(1000,requestGapMs));
-        if(OperatorFeedCooldown.blocked(jdbc)){finishAttempt(id,claim,false,0,15);return;}
+        if(OperatorFeedCooldown.blocked(jdbc)){finishAdjustedAttempt(id,claim,false,0,15,"PROVIDER_COOLDOWN");return;}
         int written=stocks.discoveryAdjustedWindow(accessToken,(String)row.get("instrument_key"),exchange,id,claim,floor,end);
-        finishAttempt(id,claim,written>0,written,written>0?720:360);
+        finishAdjustedAttempt(id,claim,written>0,written,written>0?720:360,written>0?null:"NO_VALID_ADJUSTED_ROWS");
         if(written>0)OperatorFeedCooldown.recovered(jdbc);
       }catch(InterruptedException ex){
-        Thread.currentThread().interrupt();finishAttempt(id,claim,false,0,15);return;
+        Thread.currentThread().interrupt();finishAdjustedAttempt(id,claim,false,0,15,"INTERRUPTED");return;
       }catch(Exception ex){
-        finishAttempt(id,claim,false,0,360);
+        finishAdjustedAttempt(id,claim,false,0,360,adjustedFailureCode(ex));
         if(OperatorFeedCooldown.record(jdbc,ex))return;
       }
     }
