@@ -320,7 +320,7 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
     windows=website_windows(today)
     with nav_catalog._LOCK,closing(connect()) as db,db:
-        website_table(db);db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN IMMEDIATE");website_table(db)
         cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
         if cooldown and datetime.fromisoformat(cooldown[0])>instant:return False
         old={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
@@ -332,12 +332,13 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
                 period=timedelta(hours=6) if current or previous and previous["status"]!="AVAILABLE" else timedelta(days=30)
                 if previous is None or previous["attempted_at"]<=(instant-period).isoformat():
                     due.append((previous["attempted_at"] if previous else "",name,start,end))
-        if not due:return True
-        _,name,start,end=min(due)
-        stamp=instant.isoformat()
-        db.execute("""INSERT INTO official_tri_website_chunks VALUES(?,?,?,?,'RUNNING',NULL,NULL)
-            ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,attempted_at=excluded.attempted_at,status='RUNNING'
-            """, (name,start.isoformat(),end.isoformat(),stamp))
+        if due:
+            _,name,start,end=min(due)
+            stamp=instant.isoformat()
+            db.execute("""INSERT INTO official_tri_website_chunks VALUES(?,?,?,?,'RUNNING',NULL,NULL)
+                ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,attempted_at=excluded.attempted_at,status='RUNNING'
+                """, (name,start.isoformat(),end.isoformat(),stamp))
+    if not due:return bool(read_website(instant,connect=connect)["indices"])
     points=None;digest=None;blocked=None
     try:
         raw=loader(name,start,end);points=parse_website(raw,name,start,end);digest=sha256(raw).hexdigest()
