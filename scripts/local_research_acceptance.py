@@ -530,7 +530,10 @@ def _date(value):
 
 def _timestamp(value):
     try:
-        stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+        # Java Instant may carry nanoseconds. Normalize for older Python versions.
+        import re
+        normalized=re.sub(r"\.(\d+)(?=Z$|[+-]\d{2}:\d{2}$)",lambda m:"."+m[1][:6].ljust(6,"0"),value)
+        stamp=datetime.fromisoformat(normalized.replace("Z","+00:00"))
         return stamp if stamp.tzinfo is not None else None
     except (ValueError,TypeError,AttributeError,OverflowError):return None
 
