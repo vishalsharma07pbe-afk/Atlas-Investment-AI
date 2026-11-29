@@ -631,7 +631,7 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
         ter=_obj(sources.get("ter"));tri=_obj(sources.get("tri"))
         status_allow={"DISABLED_OR_NOT_AUTHORIZED","AWAITING_CURRENT_MAPPED_RESPONSE","CURRENT_MAPPED_RESPONSES",
             "AWAITING_AUTHORIZED_SOURCE","AWAITING_CURRENT_TRI","CURRENT_TRI_AVAILABLE","UNAVAILABLE"}
-        crosswalk_allow={"NOT_ENABLED","MISSING_AUTHORIZED_CROSSWALK","INVALID_OR_STALE_CROSSWALK","AUTHORIZED_OPERATOR_CROSSWALK_LOADED"}
+        crosswalk_allow={"NOT_ENABLED","MISSING_AUTHORIZED_CROSSWALK","INVALID_OR_STALE_CROSSWALK","AUTHORIZED_OPERATOR_CROSSWALK_LOADED","AUTHORIZED_DOCUMENT_CROSSWALK_LOADED","AWAITING_AUTHORIZED_SCHEME_DOCUMENTS"}
         attempt_allow={"RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"}
         evidence["official_fund_acquisition"]={
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,

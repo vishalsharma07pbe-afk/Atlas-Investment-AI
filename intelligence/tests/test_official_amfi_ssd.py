@@ -1,0 +1,44 @@
+import json,sqlite3,tempfile,unittest
+from datetime import datetime,timezone,timedelta
+from pathlib import Path
+from unittest.mock import patch
+from app import official_amfi_ssd as s,official_amfi_ter as t
+NOW=datetime(2026,11,29,5,tzinfo=timezone.utc)
+URL="https://portal.amfiindia.com/spages/SSD_11826.pdf"
+TEXT="""SCHEME SUMMARY DOCUMENT
+28 ISINs Regular Plan - Growth - INF174V01697, Direct Plan - Growth - INF174V01721, Direct - IDCW - INF174V01739
+29 AMFI Codes (To be phased out) Regular Plan - Growth - 146551, Direct - Growth - 146549, Direct Plan - IDCW - 146550
+30 SEBI Codes MAHM/O/E /LCF/18/09/0009
+31 Minimum Application Amount 1000
+"""
+class SSDTests(unittest.TestCase):
+    def test_exact_labels_and_rejection(self):
+        result=s.parse_text(TEXT)
+        self.assertEqual(result["scheme_code"],146549)
+        self.assertEqual(result["isin_growth"],"INF174V01721")
+        self.assertEqual(result["nsdl_scheme_code"],"MAHM/O/E/LCF/18/09/0009")
+        for bad in (TEXT.replace("Direct - Growth - 146549","Direct - IDCW - 146549"),TEXT.replace("30 SEBI Codes MAHM/O/E /LCF/18/09/0009","30 SEBI Codes NA"),TEXT.replace("Direct - Growth - 146549","Direct - Growth - 146549, Direct - Growth - 146552")):
+            with self.assertRaises(ValueError):s.parse_text(bad)
+        self.assertFalse(s.valid_url("https://portal.amfiindia.com.evil.test/spages/SSD_11826.pdf"))
+    def test_document_then_ter_shared_budget_and_exact_matching(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"amfi-ter-crosswalk.json";dbpath=Path(d)/"nav.sqlite"
+            p.with_name("amfi-ssd-sources.json").write_text(json.dumps({"schema":s.VERSION,"authorization_attested":True,"sources":[{"amc_id":9,"url":URL}]}))
+            def connect():
+                db=sqlite3.connect(dbpath);db.row_factory=sqlite3.Row;return db
+            original=s.refresh_one
+            def refresh(sources,instant):
+                return original(sources,instant,loader=lambda u:b"%PDF-test",extractor=lambda raw:s.parse_text(TEXT))
+            response={"meta":{"page":1,"pageCount":1,"total":1},"data":[{"NSDLSchemeCode":"MAHM/O/E/LCF/18/09/0009","MF_ID":9,"Month":"11-2026","SchemeType_Desc":"Open Ended","TER_Date":"2026-11-28T00:00:00.000Z","D_BER":"0.30","D_BrokerageCost":"0.05","D_TransactionCost":"0.05","D_StatutoryLevies":"0.10","D_TER":"0.50"}]}
+            calls=[]
+            def loader(a,m):calls.append((a,m));return json.dumps(response).encode()
+            with patch.object(s,"permitted",return_value=True),patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect),patch.object(s,"refresh_one",side_effect=refresh):
+                self.assertEqual(t.refresh(NOW,loader,p),0)
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=1),loader,p),0)
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=15),loader,p),1)
+                self.assertEqual(calls,[(9,"11-2026")])
+                data=t.read(NOW.date(),p)
+                self.assertEqual(data["crosswalk_status"],"AUTHORIZED_DOCUMENT_CROSSWALK_LOADED")
+                self.assertEqual(data["items"]["146549"]["isin_growth"],"INF174V01721")
+                p.with_name("amfi-ssd-sources.json").unlink()
+                self.assertEqual(t.read(NOW.date(),p)["items"],{})
