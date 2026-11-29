@@ -230,6 +230,10 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
     if not permitted():return False
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
     try:links,automatic=sources(today,path)
+    except FileNotFoundError:
+        # Explicit module and rights opt-in authorize the fixed publisher index.
+        # A malformed existing manifest still fails closed; never guess URLs.
+        links,automatic={},True
     except (OSError,ValueError,TypeError,KeyError):return False
     if automatic:
         # Cache the actual publisher link separately; no URL construction from date.
