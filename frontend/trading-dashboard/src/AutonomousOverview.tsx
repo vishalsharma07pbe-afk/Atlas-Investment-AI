@@ -2,7 +2,7 @@ import InvestmentAnalystPanel,{type InvestmentAnalysis} from "./InvestmentAnalys
 import {MarketTiles,EvidenceBars} from "./TerminalCharts";
 import {CoverageMeter} from "./ResearchVisuals";
 import SteadyMomentumCard,{type SteadyScreen,type EliteTarget} from "./SteadyMomentumCard";
-import {visiblePolling} from "./visiblePolling";
+import {recoveringPolling} from "./visiblePolling";
 import "./overview.css";
 import type {WatchReportTarget} from "./HorizonResearch";
 import {useEffect,useState,type ReactNode} from "react";
@@ -52,13 +52,14 @@ export default function AutonomousOverview({children,onPortfolio,onFunds,onSetti
  const [data,setData]=useState<Snapshot|null>(null);
  const [error,setError]=useState(false);
  const [manual,setManual]=useState(false);
- useEffect(()=>visiblePolling(async signal=>{
+ useEffect(()=>recoveringPolling(async signal=>{
   try{
    const response=await fetch("/intelligence/api/v1/intelligence/research/overview",{cache:"no-store",signal});
    if(!response.ok)throw Error();
    const body:Snapshot=await response.json();if(!Array.isArray(body.sections))throw Error();
-   if(!signal.aborted){setData(body);setError(false);}
-  }catch{if(!signal.aborted)setError(true);}
+   if(!signal.aborted){setData(body);setError(false);return true;}
+   return false;
+  }catch{if(!signal.aborted)setError(true);return false;}
  },30000),[]);
  const market=data?.sections.filter(row=>row.section==="NSE"||row.section==="BSE")||[];
  const funds=data?.sections.filter(row=>row.section!=="NSE"&&row.section!=="BSE")||[];
