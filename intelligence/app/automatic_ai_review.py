@@ -269,7 +269,7 @@ def _committee(pack, selected, reviews, attempted):
             "notice":"Exact scalar checks against the supplied evidence only, not independent source verification, interpretive agreement, confidence or investment qualification."}
 
 
-def refresh(snapshot, connect, runner=ai_failover.grounded_research, *, candidate_loader=None):
+def refresh(snapshot, connect, runner=ai_failover.background_grounded_research, *, candidate_loader=None):
     if not snapshot["enabled"] or not enabled():
         return
     selected=providers()
