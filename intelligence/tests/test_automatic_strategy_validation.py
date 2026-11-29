@@ -193,7 +193,7 @@ class AutomaticValidationTests(unittest.TestCase):
             instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
             def identity(i):
                 return {"id":i,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE",
-                    "series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A{i:06d}"}
+                    "series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A{i:05d}"}
             general=identity(1); ready=identity(401); mismatch=identity(402)
             snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{
                 "eligible_count":2,"replay_research_universe":[
