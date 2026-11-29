@@ -194,6 +194,95 @@ import org.springframework.transaction.annotation.Transactional;
   if(!to.isBefore(LocalDate.now(MarketCalendarService.IST)))throw new IllegalArgumentException("Only completed prior dates are allowed");
   return ingestCandles(accessToken,key,from,to,"1d");
  }
+ static final String PRICE_BASIS="UPSTOX_V3_PRICE_ADJUSTED_V1";
+ @org.springframework.beans.factory.annotation.Value("${ATLAS_UPSTOX_PRICE_ADJUSTED_NSE_CONFIRMED:false}") boolean adjustedNse;
+ @org.springframework.beans.factory.annotation.Value("${ATLAS_UPSTOX_PRICE_ADJUSTED_BSE_CONFIRMED:false}") boolean adjustedBse;
+ boolean adjustedDiscoveryEnabled(String exchange){
+  return marketRights&&marketEntitlement&&("NSE".equals(exchange)?adjustedNse:"BSE".equals(exchange)&&adjustedBse);
+ }
+ record PriceBar(Instant time,LocalDate date,BigDecimal open,BigDecimal high,BigDecimal low,BigDecimal close,long volume){}
+ // A provider price-adjusted window is NOT a dividend-reinvested total-return series.
+ // Validate the complete response before writing any row; never infer the basis
+ // from the size of a price jump or relabel previously stored bytes.
+ static List<PriceBar> validatedPriceWindow(JsonNode body,LocalDate from,LocalDate to){
+  if(!"success".equals(body.path("status").asText()))throw new IllegalArgumentException("INVALID_PRICE_WINDOW");
+  JsonNode rows=body.path("data").path("candles");
+  if(!rows.isArray()||rows.isEmpty()||rows.size()>850)throw new IllegalArgumentException("INVALID_PRICE_WINDOW");
+  TreeMap<LocalDate,PriceBar> result=new TreeMap<>();
+  for(JsonNode row:rows){
+   if(!row.isArray()||row.size()<6)throw new IllegalArgumentException("INVALID_PRICE_BAR");
+   OffsetDateTime time=OffsetDateTime.parse(row.get(0).asText());
+   var local=time.atZoneSameInstant(MarketCalendarService.IST);
+   LocalDate date=local.toLocalDate();
+   if(!local.toLocalTime().equals(LocalTime.MIDNIGHT)||date.isBefore(from)||date.isAfter(to))throw new IllegalArgumentException("INVALID_PRICE_DATE");
+   for(int i=1;i<=4;i++)if(!row.get(i).isNumber())throw new IllegalArgumentException("INVALID_PRICE_OHLC");
+   BigDecimal o=row.get(1).decimalValue(),h=row.get(2).decimalValue(),l=row.get(3).decimalValue(),c=row.get(4).decimalValue();
+   if(l.signum()<=0||h.compareTo(o)<0||h.compareTo(c)<0||l.compareTo(o)>0||l.compareTo(c)>0||h.compareTo(l)<0||
+      !row.get(5).isIntegralNumber()||!row.get(5).canConvertToLong()||row.get(5).asLong()<0)throw new IllegalArgumentException("INVALID_PRICE_OHLCV");
+   if(result.putIfAbsent(date,new PriceBar(time.toInstant(),date,o,h,l,c,row.get(5).asLong()))!=null)throw new IllegalArgumentException("DUPLICATE_PRICE_DATE");
+  }
+  if(!result.lastKey().equals(to))throw new IllegalArgumentException("MISSING_TARGET_SESSION");
+  return List.copyOf(result.values());
+ }
+ /** Complete-window refresh of provider-attested split/bonus/demerger-adjusted
+  * daily prices. Operator opt-in, exact venue identity and lease required.
+  * No automatic relabeling, no transformation or dividend adjustment. */
+ @Transactional(rollbackFor=Exception.class)
+ public int discoveryAdjustedWindow(String accessToken,String key,String exchange,long instrument,UUID claim,LocalDate from,LocalDate to)throws Exception{
+  if(!adjustedDiscoveryEnabled(exchange)||accessToken==null||accessToken.isBlank()||!accessToken.equals(analyticsToken)
+      ||!key.startsWith(exchange+"_EQ|")||!from.equals(to.minusMonths(30))||!to.isBefore(LocalDate.now(MarketCalendarService.IST)))
+    throw new IllegalStateException("ADJUSTED_WINDOW_NOT_AUTHORIZED");
+  String url="https://api.upstox.com/v3/historical-candle/"+URLEncoder.encode(key,StandardCharsets.UTF_8)+"/days/1/"+to+"/"+from;
+  var bars=validatedPriceWindow(json.readTree(http.text(url,accessToken,8_000_000)),from,to);
+  // Recheck mapping and lease after the network request; transaction rollback
+  // protects the entire existing series if any conflict occurs.
+  var mapped=jdbc.queryForList("""
+    SELECT i.id FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
+    JOIN discovery_quote_universe m ON m.instrument_id=i.id AND m.exchange=e.code AND m.isin=i.isin
+    JOIN discovery_history_attempts a ON a.instrument_id=i.id
+    WHERE i.id=? AND e.code=? AND m.instrument_key=? AND i.active AND i.series='EQ' AND i.listing_status='ACTIVE'
+      AND a.claim_token=? AND a.status='RUNNING' AND a.target_session=? AND a.next_attempt_at>now()
+    FOR UPDATE OF i,a
+    """,instrument,exchange,key,claim,to);
+  if(mapped.size()!=1)throw new IllegalStateException("ADJUSTED_WINDOW_CLAIM_LOST");
+  long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='UPSTOX'",Long.class);
+  var existing=jdbc.queryForList("""
+    SELECT candle_time,source_id,quality_status,adjustment_status,source_revision
+    FROM market_candles WHERE instrument_id=? AND timeframe='1d'
+      AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+      AND candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+    FOR UPDATE
+    """,instrument,from,to);
+  Set<Instant> times=new HashSet<>();for(var b:bars)times.add(b.time());
+  for(var old:existing){
+   Object t=old.get("candle_time");
+   Instant instant=t instanceof java.sql.Timestamp ts?ts.toInstant():t instanceof OffsetDateTime dt?dt.toInstant():null;
+   if(instant==null||!times.contains(instant)||((Number)old.get("source_id")).longValue()!=source||
+       !"PROVIDER_VALIDATED".equals(old.get("quality_status"))||
+       ("ADJUSTED".equals(old.get("adjustment_status"))&&!PRICE_BASIS.equals(old.get("source_revision"))))
+     throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
+  }
+  UUID run=jdbc.queryForObject("""
+    INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision)
+    VALUES (?,'upstox-v3-price-adjusted-window','RUNNING',now(),?) RETURNING id
+    """,UUID.class,source,PRICE_BASIS);
+  int count=0;
+  for(var b:bars){
+   int written=jdbc.update("""
+     INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status,source_revision)
+     VALUES (?,'1d',?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','ADJUSTED',?)
+     ON CONFLICT(instrument_id,timeframe,candle_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,
+       ingestion_run_id=EXCLUDED.ingestion_run_id,quality_status=EXCLUDED.quality_status,is_complete=true,received_at=now(),adjustment_status='ADJUSTED',source_revision=EXCLUDED.source_revision
+     WHERE market_candles.source_id=EXCLUDED.source_id AND market_candles.quality_status='PROVIDER_VALIDATED'
+       AND (market_candles.adjustment_status='RAW_UNADJUSTED' OR market_candles.source_revision=EXCLUDED.source_revision)
+     """,instrument,java.sql.Timestamp.from(b.time()),source,run,b.open(),b.high(),b.low(),b.close(),b.volume(),PRICE_BASIS);
+   if(written!=1)throw new IllegalStateException("ADJUSTED_WINDOW_WRITE_CONFLICT");
+   count++;
+  }
+  jdbc.update("UPDATE ingestion_runs SET status='SUCCESS',finished_at=now(),records_seen=?,records_written=?,failure_count=0 WHERE id=?",count,count,run);
+  jdbc.update("INSERT INTO instrument_source_freshness(instrument_id,source_id,last_synced_at,latest_candle_at) VALUES (?,?,now(),(SELECT max(candle_time) FROM market_candles WHERE instrument_id=? AND timeframe='1d')) ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at",instrument,source,instrument);
+  return count;
+ }
  /** Current-session operator research, completed bars only; no user vault access. */
  int discoveryIntradayCandles(String accessToken,String key,Instant cutoff)throws Exception{
   if(accessToken==null||accessToken.isBlank())throw new IllegalStateException("Discovery credential unavailable");
