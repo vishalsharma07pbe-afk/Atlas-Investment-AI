@@ -160,7 +160,7 @@ def compare(row,values):
 def reports(candidates,source_rows,loaded,today,ter=None):
     result={}
     ter=ter or {}
-    if loaded.get("status")!="LOCAL_EXPORTS_LOADED" and ter.get("status")!="LOCAL_TER_COMPONENTS_LOADED":return result
+    if loaded.get("status")!="LOCAL_EXPORTS_LOADED" and ter.get("status")!="LOCAL_TER_COMPONENTS_LOADED" and not loaded.get("indices"):return result
     by_code={}
     conflicts=set()
     for r in source_rows:
@@ -176,8 +176,12 @@ def reports(candidates,source_rows,loaded,today,ter=None):
         c=(ter.get("items") or {}).get(f.identifier)
         if s and (s["isin_growth"]!=r.get("isin_growth") or not 0<=(today-day(s["disclosure_date"])).days<=60):s=None
         if c and (c["isin_growth"]!=r.get("isin_growth") or not 0<=(today-day(c["ter_date"])).days<=7):c=None
-        if not s and not c:continue
-        disclosure={**s} if s else {"scheme_code":int(f.identifier),"isin_growth":c["isin_growth"],"plan":"DIRECT","option":"GROWTH",
+        isin=r.get("isin_growth")
+        category=getattr(f,"category",None)
+        # Category proxy is public research, not a statement of the fund mandate.
+        proxy=SEGMENTS.get(category) if getattr(f,"category_verified",False) is True and isinstance(isin,str) and re.fullmatch(r"INF[A-Z0-9]{9}",isin) and r.get("amfi_plan")=="DIRECT" and r.get("amfi_option")=="GROWTH" else None
+        if not s and not c and (not proxy or proxy not in loaded.get("indices",{})):continue
+        disclosure={**s} if s else {"scheme_code":int(f.identifier),"isin_growth":isin,"plan":"DIRECT","option":"GROWTH",
             "benchmark":None,"disclosure_date":None,"ter_date":None,"ter_percent":None,"riskometer":None,
             "riskometer_date":None,"source_url":None,"ter_source_url":AMFI_SOURCE}
         if s and (today-day(s["ter_date"])).days>90:disclosure.update(ter_date=None,ter_percent=None)
@@ -190,13 +194,15 @@ def reports(candidates,source_rows,loaded,today,ter=None):
             elif disclosure["ter_date"] is None or c["ter_date"]>=disclosure["ter_date"]:
                 disclosure.update(ter_date=c["ter_date"],ter_percent=c["ter_percent"])
                 ter_evidence={"status":"OPERATOR_NORMALIZED_TER_COMPONENTS",**c,"source_sha256":ter["sha256"]}
-        benchmark=disclosure["benchmark"]
+        benchmark=disclosure["benchmark"] or proxy
         index=loaded.get("indices",{}).get(benchmark,{})
         comparison=compare(r,index) if benchmark else None
         provenance=(loaded.get("downloaded_tri_provenance") or {}).get(benchmark)
-        if comparison and provenance:comparison={**comparison,"status":"MATCHED_AUTHORIZED_DIRECT_TRI_CSV","source_provenance":provenance}
+        if comparison and provenance:comparison={**comparison,"status":"MATCHED_AUTHORIZED_WEBSITE_TRI" if provenance.get("status")=="AUTHORIZED_WEBSITE_JSON" else "MATCHED_AUTHORIZED_DIRECT_TRI_CSV","source_provenance":provenance}
         elif comparison and (loaded.get("operator_tri_provenance") or {}).get(benchmark):
             comparison={**comparison,"source_provenance":loaded["operator_tri_provenance"][benchmark]}
+        if comparison:comparison.update(benchmark=benchmark,benchmark_scope="DISCLOSED_BENCHMARK" if disclosure["benchmark"] else "CATEGORY_PROXY_NOT_FUND_MANDATE")
+        if not s and not c and not comparison:continue
         result[f.identifier]={"status":"LOCAL_EXPORT_EVIDENCE_ONLY","disclosure":disclosure,"benchmark_comparison":comparison,
             "input_sha256":loaded.get("sha256"),"ter_components_evidence":ter_evidence,"notice":NOTICE}
     return result
