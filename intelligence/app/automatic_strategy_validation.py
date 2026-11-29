@@ -10,7 +10,7 @@ from .horizon_research import VERSION
 from .automatic_company_evidence import cached_action_reports, cached_action_events
 from .corporate_action_normalization import reported_crossings, archived_crossings
 from .replay_evidence import (VERSION as EVIDENCE_VERSION, exact_isin, fingerprint,
-    full_manifest, corporate_action_status, revision_audit, session_audit, listing_audit)
+    full_manifest, corporate_action_status, revision_audit, session_audit, listing_audit, DAILY_SPECIAL_MATCH)
 CACHE_VERSION = VERSION + ':' + EVIDENCE_VERSION + ':market-price-index-v1:signal-regime-v1:chronological-folds-v1:execution-proxy-v1:full-provenance-v1:session-continuity-v1:listing-evidence-v1:scoped-action-v1:provider-action-and-rotation-v1:multi-strategy-v4-shared-capital'
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -150,6 +150,10 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                 payload=_payload(previous)
                 if payload.get("isin")!=registry[i]["isin"]:
                     return False
+                # Calendar recovery can resolve an existing candidate without
+                # a new trading day. Re-audit locally at most every two hours.
+                if previous["status"] in ("HISTORICAL_SESSION_MISMATCH","HISTORICAL_CALENDAR_INCOMPLETE","HISTORICAL_CALENDAR_UNAVAILABLE") and previous["attempted_at"]<=(instant-timedelta(hours=2)).isoformat():
+                    return True
                 # A general rotation may have run before adjusted history
                 # became eligible. Promote it once when the exact current
                 # validated-history hint first arrives, even on the same day.
@@ -231,7 +235,8 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                         except Exception:
                             calendar=None
                         continuity=session_audit(manifest,calendar,exchange,today)
-                        if continuity["status"]!="STORED_SESSIONS_MATCHED":
+                        regular_only=continuity["status"]=="STORED_SESSIONS_MATCHED"
+                        if not regular_only and continuity["status"]!=DAILY_SPECIAL_MATCH:
                             result={"status":continuity["status"],"horizons":{},"calendar_continuity":continuity}
                         else:
                             try:
@@ -239,12 +244,15 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                             except Exception:
                                 benchmark=None
                             attach_market_benchmark(result,payload,benchmark,today,positions=positions)
-                            if audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
+                            if not regular_only:
+                                result["calendar_basis"]="DAILY_OFFICIAL_SPECIAL_SESSIONS"
+                                result["notice"]="Descriptive daily replay includes separately verified live special sessions; duration, volume and execution proxies may differ. Not eligible for strict regular-session matched replay."
+                            if regular_only and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
                                 from . import bracket_research
                                 bracket=bracket_research.replay(payload,today,positions)
                                 for h,report in bracket.items():
                                     if h in result["horizons"]:result["horizons"][h]["bracket_replay"]=report
-                            if audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
+                            if regular_only and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
                                 from . import fip_research
                                 fip=fip_research.replay(payload["candles"],today)
                                 if fip is not None:result["fip_replay"]=fip
@@ -256,6 +264,9 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                                 from . import multi_strategy_replay
                                 result["multi_strategy_replay"]=multi_strategy_replay.replay(payload,benchmark,today)
                                 if result["multi_strategy_replay"].get("status")=="DESCRIPTIVE_REPLAY_ONLY":
+                                    if not regular_only:
+                                        result["multi_strategy_replay"]["calendar_basis"]="DAILY_OFFICIAL_SPECIAL_SESSIONS"
+                                        result["multi_strategy_replay"]["notice"]+=" Includes verified live special days; execution and volume are not comparable to normal sessions."
                                     from . import portfolio_channel_replay, strategy_validation
                                     result["_portfolio_channel_history"]=portfolio_channel_replay.pack(strategy_validation._history(payload,today))
                             for horizon in result["horizons"].values():
@@ -391,6 +402,11 @@ def read(connect,instant=None,*,snapshot=None):
     # registry IDs must not crowd every usable history out of shared-capital replay.
     eligible=[p for p in replay_payloads if isinstance(p.get("_portfolio_channel_history"),list)]
     multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(eligible[:48],today)
+    special_count=sum(p.get("calendar_basis")=="DAILY_OFFICIAL_SPECIAL_SESSIONS" for p in eligible[:48])
+    if special_count:
+        multi["shared_cash_channel_replay"]["special_session_input_count"]=special_count
+        multi["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_DAILY_WITH_OFFICIAL_SPECIAL_SESSIONS"
+        multi["shared_cash_channel_replay"]["notice"]="Daily execution proxies include verified live special sessions of differing duration; no execution or investment qualification."
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
         "new_action_withheld_count":withheld,
