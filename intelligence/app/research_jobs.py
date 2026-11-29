@@ -103,6 +103,20 @@ def finish(connect,job,token,instant,interval,status):
         return True
 
 
+def request_action_rescan(connect,exchanges,instant):
+    """Advance only successful local market scans, with a two-minute floor.
+    Do not override failed-job backoff, running leases, or existing earlier due times.
+    """
+    with closing(connect()) as db,db:
+        _table(db)
+        db.execute("BEGIN IMMEDIATE")
+        for exchange in set(exchanges)&{"NSE","BSE"}:
+            db.execute("""UPDATE research_job_state
+                SET next_due=min(next_due,max(?,coalesce(finished_at,?)+120))
+                WHERE job=? AND status='PASS_COMPLETED'""",
+                (instant,instant,"SECTION:"+exchange))
+
+
 def _stamp(value):
     return datetime.fromtimestamp(value,timezone.utc).isoformat() if value is not None else None
 

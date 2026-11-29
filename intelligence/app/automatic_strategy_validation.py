@@ -23,10 +23,18 @@ def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS strategy_replay_rotation(
         exchange TEXT PRIMARY KEY, selection_basis TEXT NOT NULL)""")
 
+def replay_section_usable(section):
+    # A corporate-action-invalidated broad ranking is not publishable, but
+    # its exact identity hints can schedule an independent full-history audit.
+    # Never use other failed/stale sections or mark the source READY.
+    return section.get("status")=="READY" or (
+        section.get("status")=="STALE" and section.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED")
+
+
 def _ready_hints(snapshot,exchange,today):
     """Bounded public adjusted-history hints; identity is verified separately."""
     for section in snapshot.get("sections",[]):
-        if section.get("section")!=exchange or section.get("status")!="READY":
+        if section.get("section")!=exchange or not replay_section_usable(section):
             continue
         result=section.get("result") or {}
         rows=result.get("replay_research_universe")
@@ -109,11 +117,11 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
     instant=instant or datetime.now(timezone.utc)
     today=instant.astimezone(IST).date()
     # At most one permission-gated official CSV request per day; cached failure cooldown survives restarts.
-    if any(s.get("section")=="NSE" and s.get("status")=="READY" for s in snapshot["sections"]):
+    if any(s.get("section")=="NSE" and replay_section_usable(s) for s in snapshot["sections"]):
         nse_listing_dates.refresh(connect,instant)
     listing_capture=nse_listing_dates.read(connect,instant)
     for exchange in ("NSE","BSE"):
-        if not any(s["section"]==exchange and s["status"]=="READY" for s in snapshot["sections"]):
+        if not any(s["section"]==exchange and replay_section_usable(s) for s in snapshot["sections"]):
             continue
         try:
             instruments=loader(f"/api/v1/market-data/discovery-universe?exchange={exchange}")
@@ -273,6 +281,25 @@ def read(connect,instant=None,*,snapshot=None):
         _table(db)
         rows=db.execute("""SELECT * FROM strategy_validation WHERE methodology=? AND attempted_at BETWEEN ? AND ?
             ORDER BY exchange,instrument_id""",(CACHE_VERSION,(instant-timedelta(hours=48)).isoformat(),instant.isoformat())).fetchall()
+    # New positive corporate-action evidence can arrive after an independent
+    # replay was cached. Withhold all its derived outputs until re-audited;
+    # this is independent of whether the broad market snapshot is READY.
+    manifests=[(_payload(row),row) for row in rows]
+    action_events=cached_action_events(connect,{p.get("isin") for p,_ in manifests if exact_isin(p.get("isin"))},instant)
+    retained=[]
+    withheld=0
+    for p,row in manifests:
+        manifest=p.get("_history_manifest")
+        try:
+            crossing=isinstance(manifest,dict) and archived_crossings(action_events.get(p.get("isin")),
+                date.fromisoformat(manifest["first_date"]),date.fromisoformat(manifest["last_date"]))
+        except (ValueError,TypeError,KeyError):
+            crossing=False
+        if crossing and row["status"]=="HISTORICAL_REPLAY_ONLY":
+            withheld+=1
+            continue
+        retained.append(row)
+    rows=retained
     if snapshot is not None and snapshot.get("enabled"):
         # Match the cached replay by registry ID, venue, symbol and observation
         # date, not by ticker alone or membership in the public top-ten sample.
@@ -362,4 +389,5 @@ def read(connect,instant=None,*,snapshot=None):
     multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(eligible[:48],today)
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
+        "new_action_withheld_count":withheld,
         "notice":"Bounded rotating current-registry sample alternating recent validated adjusted-history hints with general registry entries, not selected by current watch score. History availability selection bias remains. Delisted/suspended historical membership is not established; survivorship and selection bias remain. Per-instrument replay only; results are not independent or a portfolio backtest. Nifty 50 price-index comparison and signal-date trend cohorts require matching observed dates; Repeated fixed-rule test windows are descriptive; no prospective validation. No recommendation gate is lifted."}

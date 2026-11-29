@@ -177,6 +177,17 @@ class AutonomousResearchTests(unittest.TestCase):
              patch.object(research.automatic_strategy_validation,"refresh",return_value=False):
             self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
 
+    def test_action_invalidated_market_requests_rescan_and_independent_replay(self):
+        from app import long_history_validation
+        snapshot={"enabled":True,"sections":[{"section":"NSE","status":"STALE","error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"}]}
+        with patch.object(research,"read_market_snapshot",return_value=snapshot), \
+             patch.object(research.research_jobs,"request_action_rescan") as rescan, \
+             patch.object(long_history_validation,"refresh",return_value=False), \
+             patch.object(research.automatic_strategy_validation,"refresh",return_value=False) as replay:
+            self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
+            replay.assert_called_once_with(snapshot,research._connect)
+            self.assertEqual(rescan.call_args.args[1],["NSE"])
+
     def test_invalid_interval_disables_scheduler(self):
         with patch.dict(os.environ, {"ATLAS_AUTONOMOUS_RESEARCH_INTERVAL_SECONDS": "1"}):
             self.assertFalse(research.config()[0])

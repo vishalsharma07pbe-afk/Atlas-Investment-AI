@@ -903,6 +903,13 @@ def _execute_job(job):
     snapshot=read_snapshot() if job=="AI_REVIEW" else read_market_snapshot()
     if not snapshot["enabled"]:
         return "DISABLED_OR_NOT_AUTHORIZED"
+    # Only the worker can advance a local rescan. Read endpoints remain
+    # non-mutating, and source/provider job cadences are not accelerated.
+    invalidated=[s["section"] for s in snapshot["sections"]
+        if s.get("section") in ("NSE","BSE") and s.get("status")=="STALE"
+        and s.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED"]
+    if invalidated:
+        research_jobs.request_action_rescan(_connect,invalidated,now().timestamp())
     # Previously published mature watches still need outcome evaluation even
     # when today's discovery failed; new publication uses READY sections only.
     if job=="WATCH_OUTCOMES":
@@ -927,7 +934,7 @@ def _execute_job(job):
         from . import long_history_validation
         try:offline_ready=long_history_validation.refresh(_connect,now())
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):offline_ready=False
-        if not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
+        if not any(s["section"] in ("NSE","BSE") and automatic_strategy_validation.replay_section_usable(s) for s in snapshot["sections"]):
             return "PASS_COMPLETED" if offline_ready else "WAITING_EVIDENCE"
         replay_ready=automatic_strategy_validation.refresh(snapshot,_connect)
         return "PASS_COMPLETED" if offline_ready or replay_ready else "WAITING_EVIDENCE"

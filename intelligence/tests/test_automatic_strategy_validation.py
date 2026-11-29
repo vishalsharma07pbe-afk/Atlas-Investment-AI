@@ -213,6 +213,29 @@ class AutomaticValidationTests(unittest.TestCase):
             self.assertEqual(read(connect,instant)["selection_counts"],{
                 "VALIDATED_RECENT_HISTORY_HINT":1,"GENERAL_REGISTRY_ROTATION":1})
 
+    def test_action_stale_section_is_only_a_replay_scheduling_hint(self):
+        from app.automatic_strategy_validation import _ready_hints
+        instant=datetime(2026,11,26,10,tzinfo=timezone.utc)
+        identity={"id":1,"symbol":"TEST","exchange":"NSE","isin":"INE002A01018","active":True,
+            "listing_status":"ACTIVE","series":"EQ","instrument_type":"EQUITY"}
+        observation={"id":1,"exchange":"NSE","isin":identity["isin"],"as_of":"2026-11-25"}
+        section={"section":"NSE","status":"STALE","error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED",
+            "result":{"eligible_count":1,"replay_research_universe":[observation]}}
+        snapshot={"enabled":True,"sections":[section]}
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite");db.row_factory=sqlite3.Row;return db
+            def loader(path):
+                if "discovery-universe?" in path:return [identity]
+                return {"instrument":identity,"candles":[]}
+            with patch("app.automatic_strategy_validation.replay",return_value={"status":"EVIDENCE_GAP","horizons":{}}) as run:
+                self.assertFalse(refresh(snapshot,connect,loader,instant))
+                run.assert_called_once()
+            self.assertEqual(section["status"],"STALE")
+            self.assertEqual(read(connect,instant)["horizons"]["SWING"]["counts"],{"EVIDENCE_GAP":1})
+            section["error_code"]="UNDERLYING_OBSERVATION_STALE"
+            self.assertEqual(_ready_hints(snapshot,"NSE",instant.date()),{})
+
     def test_reported_provider_crossing_withholds_replay_even_when_local_ledger_empty(self):
         from datetime import date
         with tempfile.TemporaryDirectory() as directory:
