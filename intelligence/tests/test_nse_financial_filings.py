@@ -128,6 +128,48 @@ class FinancialFilingTests(unittest.TestCase):
                 snapshot["sections"][0]["status"]="STALE"
                 self.assertEqual(f._targets(snapshot,instant,{})[0],{})
 
+    def test_annual_index_and_separate_acquisition_do_not_replace_latest_quarter(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        march=date(2026,3,31)
+        annual_url="https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_209924_04112026211009_iXBRL_WEB.html"
+        latest={"symbol":"TEST","qe_Date":"30-Sep-2026","consolidated":"Consolidated","ixbrl":URL}
+        annual_index={**latest,"qe_Date":"31-Mar-2026","ixbrl":annual_url}
+        index={"data":[latest,annual_index],"page":0,"totalCount":2}
+        self.assertEqual(f.select_index(index,"TEST",TODAY),(PERIOD,URL))
+        self.assertEqual(f.select_index(index,"TEST",TODAY,annual=True),(march,annual_url))
+        with self.assertRaises(ValueError):f.select_index({**index,"data":[latest,annual_index,{**annual_index,"ixbrl":URL}],"totalCount":3},"TEST",TODAY,annual=True)
+        item={"isin":ISIN,"exchange":"NSE","id":1,"symbol":"TEST","as_of":"2026-11-26"}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),"expected_session":item["as_of"]},
+            "venue_observations":[dict(item)],"horizons":{"SWING":{"candidates":[item]}}}}]}
+        result={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,"acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
+            "annual_document_lead":{"period":march.isoformat(),"source_url":annual_url}}
+        annual={**result,"period":march.isoformat(),"source_url":annual_url,"source_sha256":"c"*64,
+            "year_to_date_start":"2025-04-01","year_to_date_audit_status":"Audited","cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR","component_sign_basis":"AS_REPORTED","operating_cash_flow_cr":100}}
+        self.assertTrue(f.annual_document_valid(annual,ISIN,march,annual_url,TODAY))
+        self.assertFalse(f.annual_document_valid({**annual,"year_to_date_audit_status":"Unaudited"},ISIN,march,annual_url,TODAY))
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"research.db");db.row_factory=sqlite3.Row;return db
+            manifest=Path(d)/"missing.json"
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:result))
+                later=instant+timedelta(minutes=15)
+                self.assertTrue(f.refresh(snapshot,connect,later,path=manifest,index_loader=lambda *a:self.fail("quarter not due"),annual_loader=lambda *a:annual))
+                f.attach(snapshot,connect,later,path=manifest)
+                self.assertEqual(item["independent_financial_evidence"]["period"],PERIOD.isoformat())
+                self.assertEqual(item["independent_annual_financial_evidence"]["period"],march.isoformat())
+                self.assertFalse(item["independent_annual_financial_evidence"]["qualified"])
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM nse_annual_financial_filings").fetchone()[0],1)
+                with patch.object(f,"index_permitted",return_value=False):
+                    f.attach(snapshot,connect,later,path=manifest)
+                    self.assertNotIn("independent_annual_financial_evidence",item)
+
     def test_profit_reconciliation_keeps_total_and_parent_bases_distinct(self):
         e=f.parse(html(),ISIN,PERIOD,TODAY)
         company={"isin":ISIN,"quarterly_financials":{"latest_period":PERIOD.isoformat(),

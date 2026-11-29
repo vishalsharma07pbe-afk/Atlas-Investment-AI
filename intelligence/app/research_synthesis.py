@@ -247,8 +247,22 @@ def filing_context(row,instant):
     if revenue not in ("WITHIN_ILLUSTRATIVE_TOLERANCE","REVENUE_DIFFERENCE_REVIEW","NOT_COMPARABLE") or profit not in ("BOTH_BASES_WITHIN_TOLERANCE","ONE_REPORTED_BASIS_WITHIN_TOLERANCE","PROFIT_DIFFERENCE_REVIEW","NOT_COMPARABLE",None):return None
     status="CONFLICT_REVIEW" if revenue=="REVENUE_DIFFERENCE_REVIEW" or profit=="PROFIT_DIFFERENCE_REVIEW" else "CORROBORATED_REPORTED_QUARTER" if revenue=="WITHIN_ILLUSTRATIVE_TOLERANCE" and profit in ("BOTH_BASES_WITHIN_TOLERANCE","ONE_REPORTED_BASIS_WITHIN_TOLERANCE") else "PARTIAL_COMPARISON"
     inputs=filing_valuation_inputs(f,period)
+    annual_inputs=None
+    annual=obj(row.get("independent_annual_financial_evidence"))
+    try:
+        annual_day=date.fromisoformat(annual["period"])
+        annual_stamp=datetime.fromisoformat(annual["retrieved_at"])
+        if (nse_financial_filings.index_permitted() and annual.get("status")=="REPORTED_ANNUAL_FILING" and annual.get("qualified") is False
+            and annual_stamp.tzinfo is not None and instant-timedelta(days=30)<=annual_stamp<=instant
+            and annual.get("acquisition_method")=="NSE-ANNUAL-INDEX-1" and annual.get("index_source")==nse_financial_filings.INDEX
+            and re.fullmatch(r"[a-f0-9]{64}",annual.get("index_sha256",""))
+            and nse_financial_filings.annual_document_valid(annual,row["isin"],annual_day,annual["source_url"],today)):
+            value=filing_valuation_inputs(annual,annual_day)
+            if value:annual_inputs={**value,"source_sha256":annual["source_sha256"],"retrieved_at":annual_stamp.isoformat()}
+    except (ValueError,TypeError,KeyError,AttributeError):pass
     return {"status":status,"period":f["period"],"retrieved_at":stamp.isoformat(),"source_sha256":f["source_sha256"],
         **({"valuation_inputs":inputs} if inputs is not None else {}),
+        **({"annual_valuation_inputs":annual_inputs} if annual_inputs is not None else {}),
         "revenue_comparison":revenue,"profit_comparison":profit,"automatic_index_source":f.get("acquisition_method")==nse_financial_filings.INDEX_METHOD,
         "audit_opinion":f.get("audit_opinion") if f.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION","ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED","DECLARATION_PRESENT_UNAUDITED_PERIOD","NOT_ESTABLISHED") else None,
         "qualified":False,"notice":"Issuer/provider arithmetic corroboration under illustrative tolerances; net profit accounting basis may differ. Not audit certification."}
