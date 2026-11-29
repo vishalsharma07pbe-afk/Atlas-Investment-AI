@@ -113,6 +113,7 @@ public class DiscoveryHistoryScheduler {
   void refreshExchange(String exchange,LocalDate end){
     if(!Set.of("NSE","BSE").contains(exchange))throw new IllegalArgumentException("exchange");
     if(OperatorFeedCooldown.blocked(jdbc))return;
+    if(stocks.adjustedDiscoveryEnabled(exchange)){refreshAdjustedExchange(exchange,end);return;}
     // Keep only active cash equities with explicit mappings. Skip adjusted
     // series rather than create a mixed adjustment history.
     var rows=jdbc.queryForList("""
@@ -226,6 +227,67 @@ public class DiscoveryHistoryScheduler {
         return;
       }catch(Exception ex){
         // Never store provider response bodies, URLs or credentials.
+        finishAttempt(id,claim,false,0,360);
+        if(OperatorFeedCooldown.record(jdbc,ex))return;
+      }
+    }
+  }
+  /** Uses the existing ten-request venue budget and claim/cooldown ledger.
+   * Established raw histories get a migration allocation, existing managed
+   * histories a maintenance allocation, and new listings retain a slot. */
+  void refreshAdjustedExchange(String exchange,LocalDate end){
+    LocalDate floor=end.minusMonths(30);
+    var rows=jdbc.queryForList("""
+      WITH candidates AS (
+        SELECT u.instrument_id AS id,u.instrument_key,a.attempted_at,
+          coalesce(q.priority,0) priority,h.managed_dates,h.raw_dates,
+          CASE WHEN h.managed_dates>0 THEN 0 WHEN h.raw_dates>=253 THEN 1 ELSE 2 END workload
+        FROM discovery_quote_universe u JOIN instruments i ON i.id=u.instrument_id AND i.isin=u.isin
+        LEFT JOIN discovery_history_attempts a ON a.instrument_id=i.id
+        LEFT JOIN discovery_candidate_queue q ON q.instrument_id=i.id AND q.isin=u.isin AND q.instrument_key=u.instrument_key
+        LEFT JOIN discovery_security_context security ON security.instrument_id=i.id AND security.isin=u.isin AND security.instrument_key=u.instrument_key
+        CROSS JOIN LATERAL (
+          SELECT count(*) FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates,
+            count(*) FILTER (WHERE c.adjustment_status='RAW_UNADJUSTED') raw_dates,
+            bool_or(c.source_id IS DISTINCT FROM (SELECT id FROM data_sources WHERE source_code='UPSTOX')
+              OR c.quality_status<>'PROVIDER_VALIDATED'
+              OR (c.adjustment_status='ADJUSTED' AND c.source_revision IS DISTINCT FROM 'UPSTOX_V3_PRICE_ADJUSTED_V1')) protected,
+            bool_or(c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
+              AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata') managed_current
+          FROM market_candles c WHERE c.instrument_id=i.id AND c.timeframe='1d'
+            AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+            AND c.candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+        ) h
+        WHERE u.exchange=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
+          AND coalesce(security.security_state,'UNKNOWN')<>'SUSPENDED_REPORTED'
+          AND NOT coalesce(h.protected,false)
+          AND (h.raw_dates>0 OR NOT coalesce(h.managed_current,false))
+          AND (a.target_session IS NULL OR a.target_session<=?)
+          AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
+            OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<?)))
+      ), ranked AS (
+        SELECT *,row_number() OVER(PARTITION BY workload ORDER BY attempted_at ASC NULLS FIRST,priority DESC,raw_dates DESC,id) position
+        FROM candidates
+      )
+      SELECT id,instrument_key FROM ranked
+      ORDER BY CASE WHEN workload=0 AND position<=4 THEN 0
+                    WHEN workload=1 AND position<=5 THEN 1
+                    WHEN workload=2 AND position<=1 THEN 2 ELSE 3 END,
+        position,workload LIMIT 10
+      """,end,floor,end,exchange,end,end);
+    for(var row:rows){
+      if(OperatorFeedCooldown.blocked(jdbc))return;
+      long id=((Number)row.get("id")).longValue();UUID claim=UUID.randomUUID();
+      if(claimAttempt(id,end,claim)==0)continue;
+      try{
+        if(requestGapMs>0)Thread.sleep(Math.max(1000,requestGapMs));
+        if(OperatorFeedCooldown.blocked(jdbc)){finishAttempt(id,claim,false,0,15);return;}
+        int written=stocks.discoveryAdjustedWindow(accessToken,(String)row.get("instrument_key"),exchange,id,claim,floor,end);
+        finishAttempt(id,claim,written>0,written,written>0?720:360);
+        if(written>0)OperatorFeedCooldown.recovered(jdbc);
+      }catch(InterruptedException ex){
+        Thread.currentThread().interrupt();finishAttempt(id,claim,false,0,15);return;
+      }catch(Exception ex){
         finishAttempt(id,claim,false,0,360);
         if(OperatorFeedCooldown.record(jdbc,ex))return;
       }
