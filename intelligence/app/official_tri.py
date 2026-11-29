@@ -4,7 +4,7 @@ No invented endpoint, session emulation, redirect following or price substitutio
 Each configured publisher URL must be verified and authorized by the operator.
 """
 from contextlib import closing
-from datetime import datetime,timedelta,timezone
+from datetime import date,datetime,timedelta,timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from pathlib import Path
@@ -130,6 +130,8 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
     connect=connect or nav_catalog._connect
     today=instant.astimezone(IST).date()
     try:links=manifest(path)
+    except FileNotFoundError:
+        return refresh_website(instant,connect=connect) if website_permitted() else False
     except (OSError,ValueError,TypeError,KeyError):return False
     if not links:return False
     with nav_catalog._LOCK,closing(connect()) as db,db:
@@ -171,7 +173,10 @@ def read(instant,*,path=PATH,connect=None):
     out["status"]="AWAITING_AUTHORIZED_SOURCE"
     connect=connect or nav_catalog._connect
     try:
-        links=manifest(path);out["configured_count"]=len(links)
+        try:links=manifest(path)
+        except FileNotFoundError:
+            return read_website(instant,connect=connect) if website_permitted() else out
+        out["configured_count"]=len(links)
         if not links:return out
         out["status"]="AWAITING_CURRENT_TRI"
         with nav_catalog._LOCK,closing(connect()) as db,db:
@@ -243,3 +248,151 @@ def combine(loaded,downloaded,operator_csv=None):
             source_provenance[name]=source["provenance"][name]
     return {**loaded,"indices":indices,"downloaded_tri_provenance":provenance,
         "operator_tri_provenance":local_provenance,"tri_conflicts":sorted(conflicts)}
+
+
+# Fixed publisher website route, not a supported documented API. The public
+# historical-data page exposes gross TRI; the JSON wire format is independently
+# reported. No browser impersonation, redirects, cookies, challenge bypass,
+# guessed CSV URLs or price-index fallback. Explicit separate opt-in required.
+WEBSITE="https://www.niftyindices.com/Backpage.aspx/getTotalReturnIndexString"
+WEBSITE_NAMES=tuple(local.SEGMENTS.values())
+WEBSITE_NOTICE="Authorized publisher website JSON, separate from configured direct CSV. Exact index/date/gross-TRI validation only; no historical fund benchmark-mandate certification."
+WEBSITE_EPOCH=date(2000,1,1)
+CHUNK_DAYS=360
+
+def website_permitted():
+    return permitted() and os.getenv("ATLAS_MF_TRI_WEBSITE_ENABLED","false").lower()=="true"
+
+def website_windows(today):
+    # Stable 360-day chunks, four preceding chunks plus current partial.
+    # Stop at yesterday; incomplete same-day publication cannot be admitted.
+    end=today-timedelta(days=1)
+    n=(end-WEBSITE_EPOCH).days//CHUNK_DAYS
+    return [(WEBSITE_EPOCH+timedelta(days=i*CHUNK_DAYS),
+             min(end,WEBSITE_EPOCH+timedelta(days=(i+1)*CHUNK_DAYS-1)))
+            for i in range(n-4,n+1)]
+
+def parse_website(raw,benchmark,start,end):
+    if benchmark not in WEBSITE_NAMES or not 0<=(end-start).days<CHUNK_DAYS or not 0<len(raw)<=MAX_BYTES:
+        raise ValueError("TRI_WEBSITE_SCOPE")
+    wrapper=json.loads(raw,object_pairs_hook=local.unique)
+    if not isinstance(wrapper,dict) or not isinstance(wrapper.get("d"),str):raise ValueError("TRI_WEBSITE_SCHEMA")
+    rows=json.loads(wrapper["d"],object_pairs_hook=local.unique)
+    if not isinstance(rows,list) or not 1<=len(rows)<=366:raise ValueError("TRI_WEBSITE_ROWS")
+    points={}
+    for row in rows:
+        if not isinstance(row,dict) or str(row.get("Index Name","")).strip().upper()!=benchmark.removesuffix(" TRI"):
+            raise ValueError("TRI_WEBSITE_IDENTITY")
+        day=datetime.strptime(row["Date"],"%d %b %Y").date()
+        value=row["TotalReturnsIndex"]
+        if not isinstance(value,str) or not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,8})?",value):
+            raise ValueError("TRI_WEBSITE_GROSS_VALUE")
+        value=float(value)
+        if not start<=day<=end or day in points or not local.num(value,.000001,1e12):
+            raise ValueError("TRI_WEBSITE_DATE_OR_VALUE")
+        points[day]=value
+    return [{"date":d.isoformat(),"tri":points[d]} for d in sorted(points)]
+
+def fetch_website(name,start,end):
+    if not website_permitted() or name not in WEBSITE_NAMES or not 0<=(end-start).days<CHUNK_DAYS:
+        raise ValueError("TRI_WEBSITE_NOT_AUTHORIZED")
+    index=name.removesuffix(" TRI")
+    inner="{'name':'"+index+"','startDate':'"+start.strftime("%d-%b-%Y")+"','endDate':'"+end.strftime("%d-%b-%Y")+"','indexName':'"+index+"'}"
+    body={"cinfo":inner}
+    raw=bytearray()
+    with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
+        with client.stream("POST",WEBSITE,json=body,headers={"Accept":"application/json","User-Agent":"ATLAS-Research/2.0","Referer":local.TRI_SOURCE,"X-Requested-With":"XMLHttpRequest"}) as response:
+            response.raise_for_status()
+            for part in response.iter_bytes():
+                raw.extend(part)
+                if len(raw)>MAX_BYTES:raise ValueError("TRI_WEBSITE_SIZE")
+    return bytes(raw)
+
+def website_table(db):
+    _table(db)
+    db.execute("""CREATE TABLE IF NOT EXISTS official_tri_website_chunks(
+        benchmark TEXT NOT NULL,start_date TEXT NOT NULL,end_date TEXT NOT NULL,
+        attempted_at TEXT NOT NULL,status TEXT NOT NULL,source_hash TEXT,observations TEXT,
+        PRIMARY KEY(benchmark,start_date))""")
+
+def refresh_website(instant,*,connect=None,loader=fetch_website):
+    if not website_permitted():return False
+    connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
+    windows=website_windows(today)
+    with nav_catalog._LOCK,closing(connect()) as db,db:
+        website_table(db);db.execute("BEGIN IMMEDIATE")
+        cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
+        if cooldown and datetime.fromisoformat(cooldown[0])>instant:return False
+        old={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
+        due=[]
+        for name in WEBSITE_NAMES:
+            for start,end in windows:
+                previous=old.get((name,start.isoformat()))
+                current=end==windows[-1][1]
+                period=timedelta(hours=6) if current or previous and previous["status"]!="AVAILABLE" else timedelta(days=30)
+                if previous is None or previous["attempted_at"]<=(instant-period).isoformat():
+                    due.append((previous["attempted_at"] if previous else "",name,start,end))
+        if not due:return True
+        _,name,start,end=min(due)
+        stamp=instant.isoformat()
+        db.execute("""INSERT INTO official_tri_website_chunks VALUES(?,?,?,?,'RUNNING',NULL,NULL)
+            ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,attempted_at=excluded.attempted_at,status='RUNNING'
+            """, (name,start.isoformat(),end.isoformat(),stamp))
+    points=None;digest=None;blocked=None
+    try:
+        raw=loader(name,start,end);points=parse_website(raw,name,start,end);digest=sha256(raw).hexdigest()
+    except (OSError,ValueError,TypeError,KeyError,UnicodeError,httpx.HTTPError,OverflowError) as error:
+        # A denied website or unrecognized schema is not permission to try a
+        # different transport. Back off the whole publisher route.
+        blocked=_retry_until(error,instant) or (instant+timedelta(hours=6)).isoformat()
+    with nav_catalog._LOCK,closing(connect()) as db,db:
+        website_table(db)
+        db.execute("""UPDATE official_tri_website_chunks SET status=?,source_hash=?,observations=?
+            WHERE benchmark=? AND start_date=? AND attempted_at=? AND status='RUNNING'""",
+            ("AVAILABLE" if points else "UNAVAILABLE",digest,json.dumps(points,allow_nan=False) if points else None,name,start.isoformat(),stamp))
+        db.execute("DELETE FROM official_tri_website_chunks WHERE start_date<?",(windows[0][0].isoformat(),))
+        if blocked:db.execute("""INSERT INTO official_tri_cooldown VALUES(1,?)
+            ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(blocked,))
+    return bool(read_website(instant,connect=connect)["indices"])
+
+def read_website(instant,*,connect=None):
+    out={"status":"DISABLED_OR_NOT_AUTHORIZED","indices":{},"provenance":{},"configured_count":0,
+         "last_good_count":0,"failed_count":0,"publisher_blocked_until":None,"notice":WEBSITE_NOTICE}
+    if not website_permitted():return out
+    out.update(status="AWAITING_CURRENT_TRI",configured_count=len(WEBSITE_NAMES))
+    connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date();windows=website_windows(today)
+    try:
+        with nav_catalog._LOCK,closing(connect()) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='official_tri_website_chunks'").fetchone():return out
+            rows={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
+            cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
+        if cooldown and datetime.fromisoformat(cooldown[0])>instant:out["publisher_blocked_until"]=cooldown[0]
+        out["failed_count"]=sum(any(rows.get((name,start.isoformat())) and rows[(name,start.isoformat())]["status"]=="UNAVAILABLE" for start,_ in windows) for name in WEBSITE_NAMES)
+        for name in WEBSITE_NAMES:
+            points={};hashes=[];stamps=[]
+            for start,end in windows:
+                r=rows.get((name,start.isoformat()))
+                if not r or r["status"]!="AVAILABLE" or not re.fullmatch(r"[a-f0-9]{64}",r["source_hash"] or ""):break
+                captured=datetime.fromisoformat(r["attempted_at"]);last=date.fromisoformat(r["end_date"])
+                current=end==windows[-1][1]
+                age=instant-captured
+                if captured.tzinfo is None or not timedelta(0)<=age<=(timedelta(hours=48) if current else timedelta(days=45)) or last>end or (last!=end and not current):break
+                values=json.loads(r["observations"])
+                if not isinstance(values,list) or not 1<=len(values)<=366:break
+                parsed={}
+                for item in values:
+                    d=local.day(item["date"]);v=item["tri"]
+                    if not start<=d<=last or d in parsed or d in points or not local.num(v,.000001,1e12):
+                        raise ValueError("TRI_WEBSITE_CACHE")
+                    parsed[d]=v
+                points.update(parsed);hashes.append(r["source_hash"]);stamps.append(captured)
+            if len(hashes)!=len(windows) or len(points)<157 or today-max(points)>timedelta(days=7):continue
+            out["indices"][name]=points
+            out["provenance"][name]={"status":"AUTHORIZED_WEBSITE_JSON","source_url":WEBSITE,
+                "source_sha256":sha256("|".join(hashes).encode()).hexdigest(),"retrieved_at":max(stamps).isoformat(),
+                "chunk_count":len(hashes)}
+        out["last_good_count"]=len(out["indices"])
+        if out["indices"]:out["status"]="CURRENT_TRI_AVAILABLE"
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error,OverflowError):
+        out.update(status="UNAVAILABLE",indices={},provenance={})
+    return out
