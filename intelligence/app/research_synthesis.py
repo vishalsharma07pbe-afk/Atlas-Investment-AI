@@ -166,7 +166,8 @@ def saved_fund_context(shortlist,records,category,today,*,website,local,tri,seco
         if (basis=="AMFI_WEBSITE_OPERATOR_CROSSWALK" and website and fresh("ter_date",7)) or (basis=="OPERATOR_OFFICIAL_EXPORT" and local and fresh("ter_date",90)):
             result.update({k:c[k] for k in ("ter_status","ter_basis","ter_date","ter_percent")})
     b=obj(c.get("benchmark_context"))
-    if ((local and b.get("basis")=="MATCHED_LOCAL_TRI_EXPORT") or (tri and b.get("basis")=="MATCHED_AUTHORIZED_DIRECT_TRI_CSV") or (tri and b.get("basis")=="MATCHED_AUTHORIZED_WEBSITE_TRI" and __import__("app.official_tri",fromlist=["website_permitted"]).website_permitted())) and all(num(b.get(k),lo,hi) for k,lo,hi in (("three_year_difference_pp",-1e6,1e6),("rolling_outperformance_percent",0,100),("active_volatility_percent",0,1e6))):
+    from . import official_tri
+    if ((local and b.get("basis")=="MATCHED_LOCAL_TRI_EXPORT") or (tri and b.get("basis")=="MATCHED_AUTHORIZED_DIRECT_TRI_CSV") or (tri and b.get("basis")=="MATCHED_AUTHORIZED_WEBSITE_TRI" and official_tri.website_permitted())) and all(num(b.get(k),lo,hi) for k,lo,hi in (("three_year_difference_pp",-1e6,1e6),("rolling_outperformance_percent",0,100),("active_volatility_percent",0,1e6))):
         result["benchmark_context"]={**{k:b[k] for k in ("basis","three_year_difference_pp","rolling_outperformance_percent","active_volatility_percent")},"benchmark":b.get("benchmark") if isinstance(b.get("benchmark"),str) and len(b["benchmark"])<=150 else None,"benchmark_scope":b.get("benchmark_scope") if b.get("benchmark_scope") in ("DISCLOSED_BENCHMARK","CATEGORY_PROXY_NOT_FUND_MANDATE") else None,"notice":"Matched historical TRI dates; historical mandate and future outperformance are not established."}
     m=obj(c.get("reported_metadata"))
     if secondary and m.get("basis")=="SECONDARY_REPORTED":
