@@ -4,6 +4,7 @@ from datetime import date,datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 import json
 from .market_client import backend_json
+from . import nse_listing_dates
 from .strategy_validation import replay, WINDOWS, attach_market_benchmark
 from .horizon_research import VERSION
 from .automatic_company_evidence import cached_action_reports, cached_action_events
@@ -69,6 +70,10 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
         return
     instant=instant or datetime.now(timezone.utc)
     today=instant.astimezone(IST).date()
+    # At most one permission-gated official CSV request per day; cached failure cooldown survives restarts.
+    if any(s.get("section")=="NSE" and s.get("status")=="READY" for s in snapshot["sections"]):
+        nse_listing_dates.refresh(connect,instant)
+    listing_capture=nse_listing_dates.read(connect,instant)
     for exchange in ("NSE","BSE"):
         if not any(s["section"]==exchange and s["status"]=="READY" for s in snapshot["sections"]):
             continue
@@ -157,6 +162,7 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                     audit["corporate_action_status"]=action
                     audit["notice"]="Full bounded replay input fingerprint, compared with the previous local capture only. No recorded crossing action does not verify adjustment completeness or point-in-time availability."
                     listing=listing_audit(selected,identity,manifest,today)
+                    listing=nse_listing_dates.corroborate(listing,selected,identity,manifest,today,listing_capture)
                     audit["listing_evidence"]=listing
                     if listing["status"] in ("LISTING_CONTEXT_CHANGED","LISTING_CONTEXT_CONTRADICTION"):
                         result={"status":listing["status"],"horizons":{},"listing_evidence":listing}
@@ -187,6 +193,11 @@ def refresh(snapshot,connect,loader=backend_json,instant=None):
                                 from . import fip_research
                                 fip=fip_research.replay(payload["candles"],today)
                                 if fip is not None:result["fip_replay"]=fip
+                            # Official listing recovery only enables descriptive price replay;
+                            # the strict matched bracket/FIP and candidate gates above remain unchanged.
+                            if audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"] in ("RECORDED_LISTING_DATES_CONSISTENT","OFFICIAL_NSE_LISTING_DATE_CONSISTENT"):
+                                if listing["status"]=="OFFICIAL_NSE_LISTING_DATE_CONSISTENT":
+                                    result["official_listing_context"]={"isin":identity["isin"],"symbol":identity["symbol"],**listing}
                                 from . import multi_strategy_replay
                                 result["multi_strategy_replay"]=multi_strategy_replay.replay(payload,benchmark,today)
                                 if result["multi_strategy_replay"].get("status")=="DESCRIPTIVE_REPLAY_ONLY":
@@ -287,10 +298,23 @@ def read(connect,instant=None,*,snapshot=None):
                 items.append({"exchange":row["exchange"],"symbol":row["symbol"],"as_of":payload["as_of"],**result})
         horizons[horizon]={"counts":counts,"observed_instruments":len(items),"items":items[:10],"calendar_withheld":calendar_withheld,"listing_withheld":listing_withheld}
     from . import multi_strategy_replay
-    multi=multi_strategy_replay.summarize((_payload(row) for row in rows),today)
+    # Do not publish recovered official listing replays after source consent is revoked
+    # or when the current exact listing evidence no longer corroborates the cached record.
+    listing_capture=nse_listing_dates.read(connect,instant)
+    replay_payloads=[]
+    for row in rows:
+        p=_payload(row);context=p.get("official_listing_context")
+        if context is not None:
+            if not isinstance(context,dict) or row["exchange"]!="NSE" or context.get("isin")!=p.get("isin") or context.get("symbol")!=row["symbol"]:continue
+            expected=(listing_capture.get("items") or {}).get(p.get("isin"))
+            if not isinstance(expected,dict) or expected.get("symbol")!=row["symbol"] or expected.get("listed_on")!=context.get("listed_on"):continue
+        replay_payloads.append(p)
+    multi=multi_strategy_replay.summarize(replay_payloads,today)
     from . import portfolio_channel_replay
-    # Bound the computation before reading raw local histories. No raw history is returned.
-    multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache((_payload(row) for row in rows[:48]),today)
+    # Limit only after filtering for actual eligible histories. Unavailable early
+    # registry IDs must not crowd every usable history out of shared-capital replay.
+    eligible=[p for p in replay_payloads if isinstance(p.get("_portfolio_channel_history"),list)]
+    multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(eligible[:48],today)
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
         "notice":"Bounded rotating current-registry sample alternating recent validated adjusted-history hints with general registry entries, not selected by current watch score. History availability selection bias remains. Delisted/suspended historical membership is not established; survivorship and selection bias remain. Per-instrument replay only; results are not independent or a portfolio backtest. Nifty 50 price-index comparison and signal-date trend cohorts require matching observed dates; Repeated fixed-rule test windows are descriptive; no prospective validation. No recommendation gate is lifted."}
