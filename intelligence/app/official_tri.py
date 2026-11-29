@@ -330,7 +330,7 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
                 previous=old.get((name,start.isoformat()))
                 current=end==windows[-1][1]
                 period=timedelta(hours=6) if current or previous and previous["status"]!="AVAILABLE" else timedelta(days=30)
-                if previous is None or previous["attempted_at"]<=(instant-period).isoformat():
+                if previous is None or (not current and previous["status"]=="AVAILABLE" and previous["end_date"]!=end.isoformat()) or previous["attempted_at"]<=(instant-period).isoformat():
                     due.append((previous["attempted_at"] if previous else "",name,start,end))
         if due:
             _,name,start,end=min(due)
