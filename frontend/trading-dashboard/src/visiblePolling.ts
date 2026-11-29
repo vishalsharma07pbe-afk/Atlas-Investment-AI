@@ -26,15 +26,16 @@ export function recoveringPolling(load:(signal:AbortSignal)=>Promise<boolean>,in
  const controller=new AbortController();
  let timer:number|undefined;
  let pending=false, failures=0;
+ const visible=()=>document.visibilityState!=="hidden";
  const clear=()=>{if(timer!==undefined){window.clearTimeout(timer);timer=undefined;}};
  async function run(){
-  if(controller.signal.aborted||pending||document.visibilityState==="hidden")return;
+  if(controller.signal.aborted||pending||!visible())return;
   clear();pending=true;
   let success=false;
   try{success=await load(controller.signal);}catch{/* A failed read is retried. */}
   finally{
    pending=false;
-   if(!controller.signal.aborted&&document.visibilityState!=="hidden"){
+   if(!controller.signal.aborted&&visible()){
     failures=success?0:Math.min(failures+1,8);
     timer=window.setTimeout(run,success?interval:Math.min(interval,retryInterval*2**(failures-1)));
    }
