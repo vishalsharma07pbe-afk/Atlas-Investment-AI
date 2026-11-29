@@ -75,7 +75,7 @@ public class DiscoveryHistoryScheduler {
       VALUES (?,now(),now()+interval '30 minutes','RUNNING',?,?)
       ON CONFLICT(instrument_id) DO UPDATE SET attempted_at=now(),
         next_attempt_at=now()+interval '30 minutes',status='RUNNING',
-        target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0
+        target_session=EXCLUDED.target_session,claim_token=EXCLUDED.claim_token,rows_written=0,adjusted_failure_code=NULL
       WHERE (discovery_history_attempts.target_session IS NULL
           OR discovery_history_attempts.target_session<=EXCLUDED.target_session)
         AND (discovery_history_attempts.next_attempt_at<=now()
@@ -109,6 +109,8 @@ public class DiscoveryHistoryScheduler {
   private static LocalDate localDate(Object raw){
     return raw instanceof java.sql.Date d?d.toLocalDate():raw instanceof LocalDate d?d:null;
   }
+
+  boolean adjustedEnabled(String exchange){return stocks.adjustedDiscoveryEnabled(exchange);}
 
   void refreshExchange(String exchange,LocalDate end){
     if(!Set.of("NSE","BSE").contains(exchange))throw new IllegalArgumentException("exchange");
