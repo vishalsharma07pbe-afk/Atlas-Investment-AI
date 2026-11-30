@@ -23,3 +23,12 @@ it("learns source-specific categories without leaking them to another source",()
  expect(activeEntries(next).map(e=>e.category)).toEqual(["Food","Food","Review"]);
  expect(importSanitized(next,packet([row(2,a),row(3,b)]))).toEqual(next);
 });
+
+it("withholds a learned category after a conflicting manual correction",()=>{
+ const a=id(10),base=approveNewSourceWallet(importSanitized(emptyLedger(),packet([row(1,a)])),a);
+ const learned=categorize(base,activeEntries(base)[0],"Food",true);
+ const corrected=categorize(learned,activeEntries(learned)[0],"Groceries",false);
+ const next=importSanitized(corrected,packet([row(2,a)]));
+ expect(activeEntries(next).map(e=>e.category)).toEqual(["Groceries","Review"]);
+ expect(summarize(next,"2025-01").expenses).toBe(20000);
+});

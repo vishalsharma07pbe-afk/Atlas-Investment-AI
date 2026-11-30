@@ -90,15 +90,24 @@ export function applySourceRules(l:Ledger,newIds:Set<string>):Ledger{
  const approved=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
  const assignments=new Map(l.walletState.assignments.map(a=>[a.entryId,a.legs]));
  const captures=new Map(l.captures.map(c=>[c.event.id,c]));
+ const rows=activeEntries(l),blocked=new Set<string>();
+ const key=(source:string,signer:string|null,method:Method,paise:number)=>[source,signer,method,paise].join("/");
+ const byPattern=new Map(rules.map(r=>[key(r.sourceAlias,r.signer,r.method,r.paise),r]));
+ for(const e of rows){
+  const c=captures.get(e.id),source=c?.evidence?.sourceAlias;if(!source||e.kind!=="Expense"||e.category==="Review"||e.expenseSplit)continue;
+  const k=key(source,c?.signer??null,e.method,e.paise),r=byPattern.get(k);
+  if(r&&r.category!==e.category)blocked.add(k);
+ }
  let next=l;
- for(const e of activeEntries(l)){
+ for(const e of rows){
   if(!newIds.has(e.id)||e.kind!=="Expense"||e.category!=="Review"||e.expenseSplit)continue;
   const c=captures.get(e.id),source=c?.evidence?.sourceAlias,wallet=source?approved.get(source):null;
   if(!source||!wallet||assignments.get(e.id)?.[0]!==wallet||c?.evidence?.transferAlias||l.operations.matches.some(m=>m.leftId===e.id||m.rightId===e.id))continue;
   const same=l.captures.filter(c=>c.evidence?.sourceAlias===source);
   if(same.some(x=>(x.signer??null)!==(c?.signer??null)))continue;
-  const rule=rules.find(r=>r.sourceAlias===source&&r.signer===(c?.signer??null)&&r.method===e.method&&r.paise===e.paise);
-  if(rule)next=correct(next,{id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category:rule.category});
+  if(c?.signer&&(c.confidence!=="Reported"||c.status!=="Confirmed"))continue;
+  const k=key(source,c?.signer??null,e.method,e.paise),rule=byPattern.get(k);
+  if(rule&&!blocked.has(k))next=correct(next,{id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category:rule.category});
  }
  return next;
 }

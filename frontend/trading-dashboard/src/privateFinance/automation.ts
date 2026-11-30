@@ -9,6 +9,9 @@ export function categorize(l:Ledger,e:Entry,category:Category,remember:boolean):
   const wallet=l.walletState.sourceBindings?.find(b=>b.sourceAlias===sourceAlias)?.walletId;
   if(!wallet||l.walletState.assignments.find(a=>a.entryId===e.id)?.legs[0]!==wallet||captured?.evidence?.transferAlias)throw Error("Approve the source and reconcile transfers before learning");
   const rules=l.operations.sourceRules??[],signer=captured?.signer??null;
+  if(signer&&(captured?.confidence!=="Reported"||captured.status!=="Confirmed"))throw Error("Wait for authenticated final observation");
+  const sourceCaptures=new Map(l.captures.filter(c=>c.evidence?.sourceAlias===sourceAlias&&(c.signer??null)===signer).map(c=>[c.event.id,c]));
+  if(activeEntries(next).some(r=>sourceCaptures.has(r.id)&&r.kind==="Expense"&&r.method===e.method&&r.paise===e.paise&&r.category!=="Review"&&r.category!==category))throw Error("Conflicting observed categories; classify manually");
   const prior=rules.find(r=>r.sourceAlias===sourceAlias&&r.signer===signer&&r.method===e.method&&r.paise===e.paise);
   if(prior&&prior.category!==category)throw Error("Conflicting source rule");if(prior)return next;
   return validate({...next,operations:{...next.operations,sourceRules:[...rules,{id:crypto.randomUUID(),sourceAlias,signer,method:e.method,paise:e.paise,category}]}});

@@ -75,7 +75,8 @@ export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<strin
   if(!validId(b.sourceAlias)||!validId(b.walletId)||!ids.has(b.walletId))throw Error("Invalid anonymous source binding");
   return {sourceAlias:b.sourceAlias,walletId:b.walletId};
  }),b=>b.sourceAlias):[];
- if(new Set(sourceBindings.map(b=>b.walletId)).size!==sourceBindings.length)throw Error("Choose distinct wallets for source approvals");
+ // Different explicitly approved exporter aliases may describe the same wallet.
+ // Each alias remains unique and all matching still requires explicit evidence.
  const isCard=(id:unknown):id is string=>validId(id)&&wallets.some(w=>w.id===id&&w.account==="card"&&(!w.sourceType||w.sourceType==="Credit card"||w.sourceType==="Unspecified credit"));
  const amount=(v:unknown,minimum=0):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=minimum&&v<=100000000000;
  const futureDate=(v:unknown):v is string=>typeof v==="string"&&/^20\d\d-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;

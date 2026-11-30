@@ -62,5 +62,5 @@ it("deduplicates distinct signed observations only with explicit correlation and
  expect(applyImport(undone,payload,signer)).toEqual(undone);
  const separate=approveNewSourceWallet(base,b);expect(separate.operations.matches).toHaveLength(0);
  const unsigned=approveNewSourceWallet(applyImport(emptyLedger(),payload),a);
- expect(approveSource(unsigned,b,unsigned.walletState.wallets[0].id).operations.matches).toHaveLength(0);
+ expect(()=>approveSource(unsigned,b,unsigned.walletState.wallets[0].id)).toThrow();
 });

@@ -65,6 +65,12 @@ export function sourceReview(l:Ledger){
 export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledger{
  const row=sourceReview(l).find(r=>r.alias===sourceAlias);
  if(!row||!row.eligible.some(w=>w.id===walletId)||row.walletId&&row.walletId!==walletId)throw Error("Invalid source approval; revoke old approval first");
+ const other=(l.walletState.sourceBindings??[]).filter(b=>b.walletId===walletId&&b.sourceAlias!==sourceAlias);
+ if(other.length){
+  const signed=l.captures.filter(c=>c.evidence?.sourceAlias===sourceAlias&&c.signer&&c.status==="Confirmed"&&c.confidence==="Reported"&&c.evidence.relation==="Duplicate observation");
+  const linked=signed.some(c=>l.captures.some(b=>other.some(o=>o.sourceAlias===b.evidence?.sourceAlias)&&b.status==="Confirmed"&&b.confidence==="Reported"&&b.signer===c.signer&&b.evidence?.transferAlias===c.evidence?.transferAlias&&b.evidence?.relation==="Duplicate observation"&&pair([c,b])?.[2]==="Duplicate"));
+  if(!linked)throw Error("Additional source for this wallet requires signed duplicate correlation");
+ }
  const sourceBindings=[...(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias),{sourceAlias,walletId}];
  return reconcileSourceEvidence(validate({...l,walletState:{...l.walletState,sourceBindings}}));
 }
