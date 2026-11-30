@@ -11,3 +11,6 @@ This is a living plan, not evidence of completion. Use docs/ATLAS_MASTER_SPECIFI
 
 ## Efficient execution loop
 Use status to select a high-impact incomplete slice. Check current code and tests first; no blanket reimplementation or repeated whole-repo scans. Reproduce with minimal diagnostics, implement related changes together, run affected focused tests, then relevant broader checks. Do not rerun unchanged expensive builds after unrelated documentation edits. Full regression before release; live checks only when conditions permit. Use deterministic tools for calculations. Keep output redacted and bounded. Record evidence once in matrix; status references it. A provider/data/market-time blocker is not permission to fabricate, nor a reason to stop unrelated tasks. Keep branch and commits cohesive; no unapproved merge.
+
+## Independent ATLAS 3.0 branch
+Use docs/ATLAS_3_PRIVATE_FINANCE.md and PF01–PF12. First implement strict local ingestion/accounting/visual workflows; then full reconciliation, wealth and deterministic financial models; official knowledge, tax/property/goal journeys; local AI; isolated packaging, privacy audits and launch acceptance. Do not merge this work into main without owner approval. Continue existing engine independently.

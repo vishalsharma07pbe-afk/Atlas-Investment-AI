@@ -4,6 +4,7 @@ export default defineConfig({
   plugins:[react()],
   build:{
     rollupOptions:{
+      input:{main:"index.html",privateFinance:"private-finance.html"},
       output:{
         manualChunks:{
           "react-vendor":["react","react-dom"],
