@@ -2,6 +2,7 @@ import {it,expect} from "vitest";
 import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
 import {approveSource,approveNewSourceWallet,revokeSource,undoSourceMatch} from "./sourceEvidence";
 import {walletBalances} from "./wallets";
+import {undoPartialTransfer} from "./partialTransfers";
 import {resolveCapture,parseSanitizedCsv,applyImport} from "./ingestion";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const a=id(11),b=id(12),t=id(13),wa=id(21),wb=id(22);
@@ -81,6 +82,8 @@ it("reconciles signed multi-receipt transfers without treating unsettled princip
  expect(complete.operations.matches).toHaveLength(2);
  expect(summarize(complete,"2025-01").moneyInTransit).toBe(0);
  expect(applyImport(complete,payload([later]),signer)).toEqual(complete);
+ const undone=undoPartialTransfer(complete,complete.operations.matches[1].id);
+ expect(applyImport(undone,payload([later]),signer)).toEqual(undone);
  expect(()=>applyImport(complete,payload([{...later,id:id(4)}]),signer)).toThrow();
  const unsigned=approveSource(approveSource(applyImport(setup(),payload([debit,credit])),a,wa),b,wb);
  expect(unsigned.operations.matches).toHaveLength(0);
