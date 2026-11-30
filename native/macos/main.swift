@@ -99,7 +99,7 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
            let h=url.host, h.hasSuffix(".gov.in") || h.hasSuffix(".org.in") {
             let alert=NSAlert();alert.messageText="Open public reference outside ATLAS?";alert.informativeText="Your browser will contact the public website. No private ledger data is included."
             alert.addButton(withTitle:"Open public website");alert.addButton(withTitle:"Cancel")
-            if alert.runModal()==.alertFirstButtonReturn{NSWorkspace.shared.open(url)}
+            if alert.runModal() == .alertFirstButtonReturn{NSWorkspace.shared.open(url)}
         }
         decisionHandler(.cancel)
     }
@@ -117,13 +117,13 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     func webView(_ webView:WKWebView,runJavaScriptConfirmPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping(Bool)->Void){
         guard trusted(frame) else{completionHandler(false);return}
-        let a=NSAlert();a.messageText="Confirm local action";a.informativeText=message;a.addButton(withTitle:"Confirm");a.addButton(withTitle:"Cancel");completionHandler(a.runModal()==.alertFirstButtonReturn)
+        let a=NSAlert();a.messageText="Confirm local action";a.informativeText=message;a.addButton(withTitle:"Confirm");a.addButton(withTitle:"Cancel");completionHandler(a.runModal() == .alertFirstButtonReturn)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
         if !authorized || web==nil{return .terminateNow}
         let a=NSAlert();a.messageText="Quit ATLAS?";a.informativeText="Finish encrypted saving or export a portable backup before quitting. Unsaved changes may be lost."
-        a.addButton(withTitle:"Quit");a.addButton(withTitle:"Cancel");return a.runModal()==.alertFirstButtonReturn ? .terminateNow:.terminateCancel
+        a.addButton(withTitle:"Quit");a.addButton(withTitle:"Cancel");return a.runModal() == .alertFirstButtonReturn ? .terminateNow:.terminateCancel
     }
     func applicationWillTerminate(_ notification:Notification){server?.stop();web?.configuration.userContentController.removeScriptMessageHandler(forName:"atlasVault",contentWorld:.page)}
 }

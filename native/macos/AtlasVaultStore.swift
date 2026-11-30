@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import CryptoKit
 import Security
 import Darwin
@@ -33,7 +34,8 @@ final class AtlasVaultStore {
               info.st_uid == getuid(), (info.st_mode & 0o077) == 0 else { throw VaultFailure.rejected }
         let fd = Darwin.open(root.appendingPathComponent(".lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw VaultFailure.rejected }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { Darwin.close(fd); throw VaultFailure.rejected }
+        var lockInfo = stat()
+        guard fstat(fd, &lockInfo) == 0, (lockInfo.st_mode & S_IFMT) == S_IFREG, lockInfo.st_uid == getuid(), (lockInfo.st_mode & 0o077) == 0, lockInfo.st_nlink == 1, flock(fd, LOCK_EX | LOCK_NB) == 0 else { Darwin.close(fd); throw VaultFailure.rejected }
         do {
             if let syntheticKey = syntheticKey { key = syntheticKey }
             else {
