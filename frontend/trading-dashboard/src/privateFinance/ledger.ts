@@ -27,6 +27,7 @@ import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
 import {validateReviewStamps,type ReviewStamp} from "./notifications";
 import {emptyWalletState,validateWalletState,routeEntry,type WalletState} from "./wallets";
 import {inventory} from "./investmentLots";
+import {validatePartialTransfers,remainingPending} from "./partialTransfers";
 import {validateSettlementLinks} from "./commitmentSettlement";
 import {validateCapitalLinks,type CapitalActivity} from "./capitalActivities";
 import {validateSourceMatches} from "./sourceEvidence";
@@ -113,7 +114,7 @@ export function validate(value:unknown):Ledger{
  validateSourceMatches(captures,operations.matches);
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
  const result:Ledger={version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets,goals:validateGoalLinks(validateGoals(l.goals),assets),operations};
- validateSettlementLinks(result);if(operations.lotBook)inventory(result);return result;
+ validateSettlementLinks(result);validatePartialTransfers(result,pending);if(operations.lotBook)inventory(result);return result;
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
@@ -150,7 +151,7 @@ export function activeEntries(l:Ledger):Entry[]{
  for(const s of l.operations.splits??[]){const e=byId.get(s.entryId);if(e){if(s.parts)e.expenseSplit=s.parts;else delete e.expenseSplit;}}
  for(const m of l.operations.matches){
   if(m.kind==="Refund"||m.kind==="Reimbursement"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund){refund.kind="Refund";refund.category=original.category;if(m.allocation)refund.expenseSplit=m.allocation;delete refund.incomeCategory;}}
-  if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";if(m.kind==="Transfer with fee")debit.transferFeePaise=debit.paise-credit.paise;if(m.kind==="Card settlement"){debit.cardSettlement=true;credit.cardSettlement=true;}debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
+  if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement"||m.kind==="Partial transfer"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";if(m.kind==="Transfer with fee")debit.transferFeePaise=debit.paise-credit.paise;if(m.kind==="Card settlement"){debit.cardSettlement=true;credit.cardSettlement=true;}debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
  }
  for(const r of l.operations.capitalActivities??[]){if(r.reversedOn!==null)continue;const e=byId.get(r.entryId);if(!e)continue;e.capitalActivity=r;e.category="Review";delete e.incomeCategory;e.kind=r.kind==="Investment contribution"?"Investment":r.kind==="Loan repayment"?"Debt payment":r.kind;}
  return active;
@@ -169,7 +170,7 @@ export function classifyIncome(l:Ledger,entryId:string,category:IncomeCategory):
 // an unexplained debit. The original source entry is retained for reconciliation.
 export function pendingTransferEntries(l:Ledger):Entry[]{
  const linked=new Set(l.operations.matches.filter(m=>m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement").map(m=>m.leftId));
- return activeEntries(l).filter(e=>e.kind==="Transfer out"&&!linked.has(e.id));
+ return activeEntries(l).filter(e=>e.kind==="Transfer out"&&!linked.has(e.id)).map(e=>({...e,paise:remainingPending(l,e.id,e.paise)})).filter(e=>e.paise>0);
 }
 export function markTransferPending(l:Ledger,entryId:string):Ledger{
  if(!activeEntries(l).some(e=>e.id===entryId&&isDebit(e.kind)&&!isCreditMethod(e.method)))throw Error("Choose an active non-credit debit");

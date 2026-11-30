@@ -216,3 +216,6 @@ Added reviewed reference versions and fixed public sources for AY 2026–27 spec
 
 ## P1 anonymous unit inventory
 Local anonymous per-instrument positions sit beneath one recorded asset total without creating duplicate wealth. Explicit contribution and redemption links record micro-unit quantities; chronological FIFO allocates exact paise cost, conserves residual rounding and rejects overselling, duplicate activity, conflicting basis and invalid dependent undo. Unknown redemption basis can be filled only from recorded acquisition units; no market/security identity or tax-basis certification is inferred. Existing aggregate stock/MF observation remains unchanged. Opening lots, corporate-action normalization and live provider lot ingestion remain open.
+
+## P0 partial transfer conservation
+Explicit confirmed pending debits can reconcile several actual unclassified credits in distinct locally owned wallet allocations within seven days. Each credit is unique, cumulative receipts cannot exceed principal, and only remaining principal is displayed in transit. No fee, ownership or income is inferred. Undo restores the unclassified receipt and remaining transit; removing the pending nature or conflicting links is rejected while installments remain. Synthetic conservation test included.
