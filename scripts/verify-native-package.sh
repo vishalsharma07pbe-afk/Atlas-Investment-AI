@@ -5,6 +5,10 @@ set -euo pipefail
 [[ $# == 3 ]] || { echo "Usage: verify-native-package.sh APP ZIP TRUSTED_SHA256 (set ATLAS_EXPECTED_TEAM_ID)" >&2; exit 2; }
 app="$1"; zip="$2"; expected="$3"
 team="${ATLAS_EXPECTED_TEAM_ID:?Supply independently trusted Developer ID Team ID}"
+commit="${ATLAS_EXPECTED_RELEASE_SHA:?Supply independently approved full commit SHA}"
+arch="${ATLAS_EXPECTED_ARCH:-arm64}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$root/scripts/native_package_manifest.py" verify "$app" "$commit" "$arch" developer-signed-preview
 [[ "$team" =~ ^[A-Z0-9]{10}$ && "$expected" =~ ^[a-f0-9]{64}$ && -d "$app" && ! -L "$app" && -f "$zip" && ! -L "$zip" ]] || exit 2
 actual="$(/usr/bin/shasum -a 256 "$zip" | /usr/bin/awk '{print $1}')"
 [[ "$actual" == "$expected" ]] || { echo "Archive checksum mismatch" >&2; exit 1; }

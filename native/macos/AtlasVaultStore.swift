@@ -77,13 +77,14 @@ final class AtlasVaultStore {
     }
     func read(_ id: String) throws -> String? {
         let url = try file(id)
+        let fd = Darwin.open(url.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0 { if errno == ENOENT { return nil }; throw VaultFailure.rejected }
+        let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer { try? handle.close() }
         var info = stat()
-        if lstat(url.path, &info) != 0 {
-            if errno == ENOENT { return nil }; throw VaultFailure.rejected
-        }
-        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
-              (info.st_mode & 0o077) == 0, info.st_size <= limit + 128, info.st_nlink == 1 else { throw VaultFailure.rejected }
-        let data = try Data(contentsOf: url)
+        guard fstat(fd,&info)==0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
+              (info.st_mode & 0o077) == 0, info.st_size >= 28, info.st_size <= limit + 128, info.st_nlink == 1 else { throw VaultFailure.rejected }
+        guard let data = try handle.read(upToCount:limit+129), data.count==Int(info.st_size), (try handle.read(upToCount:1) ?? Data()).isEmpty else { throw VaultFailure.rejected }
         let box = try AES.GCM.SealedBox(combined: data)
         let clear = try AES.GCM.open(box, using: key, authenticating: aad(id))
         guard let raw = String(data: clear, encoding: .utf8) else { throw VaultFailure.rejected }

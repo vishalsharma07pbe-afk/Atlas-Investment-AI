@@ -12,6 +12,10 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     private var store: AtlasVaultStore?
     private var authorized = false
     private var authenticating = false
+    private var authContext: LAContext?
+    private var generation = 0
+    private var sessionActive = true
+    private var serverReady = false
     private var observer: NSObjectProtocol?
     private var resumeObserver: NSObjectProtocol?
     private let root = Bundle.main.resourceURL!.appendingPathComponent("web")
@@ -24,8 +28,8 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         w.title="ATLAS · Private finance preview";w.minSize=NSSize(width:360,height:540);w.center();window=w
         w.sharingType = .none
         let center=NSWorkspace.shared.notificationCenter
-        observer=center.addObserver(forName:NSWorkspace.sessionDidResignActiveNotification,object:nil,queue:.main){[weak self]_ in self?.authorized=false;self?.window?.orderOut(nil)}
-        resumeObserver=center.addObserver(forName:NSWorkspace.sessionDidBecomeActiveNotification,object:nil,queue:.main){[weak self]_ in self?.authenticate()}
+        observer=center.addObserver(forName:NSWorkspace.sessionDidResignActiveNotification,object:nil,queue:.main){[weak self]_ in guard let self=self else{return};self.sessionActive=false;self.authorized=false;self.generation+=1;self.authContext?.invalidate();self.authContext=nil;self.authenticating=false;self.window?.orderOut(nil)}
+        resumeObserver=center.addObserver(forName:NSWorkspace.sessionDidBecomeActiveNotification,object:nil,queue:.main){[weak self]_ in self?.sessionActive=true;self?.authenticate()}
         authenticate()
     }
     private func fail() {
@@ -34,17 +38,20 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         a.runModal();NSApp.terminate(nil)
     }
     private func authenticate() {
-        guard !authenticating else{return}
+        guard !authenticating,sessionActive else{return}
         authenticating=true
-        let context=LAContext()
+        generation+=1
+        let attempt=generation,context=LAContext()
+        authContext=context
         var error:NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication,error:&error) else{authenticating=false;fail();return}
         context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Open the local ATLAS private finance preview"){[weak self] ok,_ in
             DispatchQueue.main.async{
-                guard let self=self else{return};self.authenticating=false
+                guard let self=self,self.generation==attempt,self.sessionActive else{return};self.authenticating=false;self.authContext=nil
                 guard ok else{self.fail();return}
                 self.authorized=true
                 if self.web != nil {self.window?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);return}
+                if self.server != nil {if self.serverReady {self.openWeb()};return}
                 self.start()
             }
         }
@@ -54,11 +61,11 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
             let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
             store=try AtlasVaultStore(root:support.appendingPathComponent("ATLAS-Native-Vault-v1",isDirectory:true))
             let s=try StaticServer(root:root);server=s
-            s.start{[weak self] ok in DispatchQueue.main.async{guard let self=self else{return};if ok {self.openWeb()}else{self.fail()}}}
+            s.start{[weak self] ok in DispatchQueue.main.async{guard let self=self else{return};if ok {self.serverReady=true;self.openWeb()}else{self.fail()}}}
         }catch{fail()}
     }
     private func openWeb(){
-        guard authorized,web==nil else{return}
+        guard authorized,sessionActive,serverReady,web==nil else{return}
         let config=WKWebViewConfiguration()
         // All finance persistence goes through the opaque envelope bridge.
         // Nonpersistent WebKit store keeps ordinary browser data ephemeral.
@@ -139,6 +146,14 @@ func selfTest() throws {
         do{try s.replace("default",expected:nil,next:raw);fatalError("CAS accepted")}catch{}
         do{_ = try AtlasVaultStore(root:root,syntheticKey:key);fatalError("Second instance accepted")}catch{}
         do{try s.replace("default",expected:raw,next:"{}");fatalError("Invalid envelope accepted")}catch{}
+        let other="00000000-0000-4000-8000-000000000001"
+        let target=root.appendingPathComponent(other+".sealed")
+        try FileManager.default.copyItem(at:root.appendingPathComponent("default.sealed"),to:target)
+        do{_ = try s.read(other);fatalError("Cross-profile ciphertext accepted")}catch{}
+        try FileManager.default.removeItem(at:target)
+        try FileManager.default.createSymbolicLink(at:target,withDestinationURL:root.appendingPathComponent("default.sealed"))
+        do{_ = try s.read(other);fatalError("Symlink accepted")}catch{}
+        try FileManager.default.removeItem(at:target)
     }
     do {
         let wrong=try AtlasVaultStore(root:root,syntheticKey:SymmetricKey(size:.bits256))
@@ -148,8 +163,8 @@ func selfTest() throws {
     guard try s.read("default")==raw else{throw VaultFailure.rejected}
     try s.replace("default",expected:raw,next:nil)
     guard try s.read("default")==nil else{throw VaultFailure.rejected}
-    _ = try StaticServer(root:Bundle.main.resourceURL!.appendingPathComponent("web"))
-    print("Native synthetic storage and static bundle self-test passed")
+    try syntheticHTTPProbe(root:Bundle.main.resourceURL!.appendingPathComponent("web"))
+    print("Native synthetic storage and loopback HTTP self-test passed")
 }
 umask(0o077)
 if CommandLine.arguments==[CommandLine.arguments[0],"--synthetic-self-test"] {

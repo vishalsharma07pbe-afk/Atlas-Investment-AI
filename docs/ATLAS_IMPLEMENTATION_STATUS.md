@@ -55,3 +55,5 @@ P3 module 20 follow-up: portable independent recovery key/export and non-mutatin
 
 ## P3 Module 21 — exact engineering acceptance and release gates
 Added exact SHA/event/workflow/job acceptance script, fail-closed independent signed 13-gate public release review contract, regression tests, release workflow manual-only with exact tagged main SHA, protected-environment opt-in, main CI including native, independent approval, digest receipts and existing image provenance/SBOM. No release triggered or enabled; actual independent evidence, signed notarized package, P0/P1 closure and authorized device validation remain outstanding. Exact original 13 checklist rows unavailable; mapped from blueprint. Latest CI pending. See ATLAS_3_RELEASE_READINESS.md.
+
+P3 follow-up: commit/architecture/asset-bound native package identity, developer-signed clean checkout and timestamp, real native loopback HTTP synthetic probe, symlink/cross-profile ciphertext rejection, screen-session authentication invalidation, and detached review signature tamper regression added. Latest CI pending; prior native and application/security checks at 14f4207 all passed.

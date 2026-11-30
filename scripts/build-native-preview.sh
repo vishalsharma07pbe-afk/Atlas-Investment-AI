@@ -4,6 +4,13 @@ set -euo pipefail
 umask 077
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS required" >&2; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd)"
+commit="$(git -C "$root" rev-parse HEAD)"
+identity="${ATLAS_NATIVE_SIGN_IDENTITY:--}"
+mode=synthetic-preview
+if [[ "$identity" != "-" ]]; then
+  [[ -z "$(git -C "$root" status --porcelain --untracked-files=normal)" ]] || { echo "Signed builds require clean checkout" >&2; exit 1; }
+  mode=developer-signed-preview
+fi
 out="${1:?Supply a NEW output directory outside the repository}"
 [[ ! -e "$out" ]] || { echo "Output already exists; refusing overwrite" >&2; exit 1; }
 mkdir -m 700 "$out"
@@ -17,8 +24,13 @@ cd "$root"
 cp native/macos/Info.plist "$app/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macosx13.0" native/macos/AtlasVaultStore.swift native/macos/StaticServer.swift native/macos/main.swift -o "$app/Contents/MacOS/ATLAS"
 # Ad-hoc signature is for engineering preview only, never consumer distribution.
-identity="${ATLAS_NATIVE_SIGN_IDENTITY:--}"
-codesign --force --sign "$identity" --options runtime --entitlements native/macos/Preview.entitlements "$app"
+python3 scripts/native_package_manifest.py write "$app" "$commit" "$(uname -m)" "$mode"
+if [[ "$identity" == "-" ]]; then
+  codesign --force --sign "$identity" --options runtime --entitlements native/macos/Preview.entitlements "$app"
+else
+  codesign --force --sign "$identity" --timestamp --options runtime --entitlements native/macos/Preview.entitlements "$app"
+fi
+python3 scripts/native_package_manifest.py verify "$app" "$commit" "$(uname -m)" "$mode"
 codesign --verify --strict --verbose=2 "$app"
 "$app/Contents/MacOS/ATLAS" --synthetic-self-test
 /usr/bin/ditto -c -k --keepParent "$app" "$out/atlas-native-preview.zip"
