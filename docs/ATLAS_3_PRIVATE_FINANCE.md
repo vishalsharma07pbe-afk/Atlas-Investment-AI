@@ -283,3 +283,6 @@ Cash-flow confirmation uses the same dated liquid-wallet reconciliation gate as 
 
 ## P0 owner-approved income learning
 The local encrypted ledger supports optional, revocable income classification rules trained explicitly from a typed signed confirmed receipt on an approved anonymous wallet. Rules match source alias, exporter signer, payment method and exact amount; new unclassified income receipts only are eligible. Conflicting known classifications, unsigned or locally resolved pending records, transfer correlation, mixed source types and revoked ownership suppress automation. The original receipt and postings are unchanged; only a typed append-only classification correction is added. Synthetic tests added; new CI pending.
+
+## P0 payment dispute lifecycle
+Local append-only dispute events mark actual activity as disputed, reviewed, or reversed with an existing validated full refund/transfer reversal. An open case preserves actual postings, blocks checked planning capacity and creates a priority notification. Acknowledgement is not resolution. Closing as reversed never creates money; dependent undo requires reopening first. No dispute is sent to any provider and no unsupported reversal is inferred. Strict synthetic tests added; actual provider dispute feeds and device acceptance remain outstanding.

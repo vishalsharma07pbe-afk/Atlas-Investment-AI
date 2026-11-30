@@ -1,6 +1,7 @@
 import {activeEntries,expenseParts,summarize,type Ledger} from "./ledger";
 import {liquidAvailability} from "./wallets";
 import {walletCoverage} from "./walletCoverage";
+import {openDisputes} from "./disputes";
 import {forecast,candidatePairs,transferCandidates} from "./operations";
 import {monthSeries,protection} from "./reports";
 import {sharedGoalPlan} from "./assetTerms";
@@ -14,7 +15,7 @@ export function integratedPlan(l:Ledger,now:string){
  // Recorded scenarios only. Three observed months and balance checks are
  // prerequisites, not proof of complete income or spending.
  const coverage=walletCoverage(l,now),checked=coverage.checked;
- const unsettled=s.unclassifiedCount>0||s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>expenseParts(e).some(p=>p.category==="Review"))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
+ const unsettled=openDisputes(l,now).length>0||s.unclassifiedCount>0||s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>expenseParts(e).some(p=>p.category==="Review"))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
  const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
  const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>Math.min(m.surplus,m.cashFlow-summarize(l,m.month).borrowed-summarize(l,m.month).redeemed)))):null;
  const liquidity=liquidAvailability(l,now),liquid=liquidity.available, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
