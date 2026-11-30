@@ -19,6 +19,21 @@ def html(declaration="Statement on impact of audit qualification"):
     return ("<table>"+"".join(row([k,v]) for k,v in meta.items())+"</table><table>"+"".join(row(["",*r]) for r in income)+"</table><table>"+"".join(row(r) for r in cash)+"</table><table>"+row(["Auditor's opinion","Qualified opinion"])+"</table>").encode()
 
 class FinancialFilingTests(unittest.TestCase):
+    def test_current_publisher_alias_and_unaudited_declaration(self):
+        current=URL.replace(".com/",".in/")
+        self.assertTrue(f.valid_url(current))
+        self.assertFalse(f.valid_url(current.replace(".in/",".in.example/")))
+        quarterly=html("Not applicable").replace(b">Audited<",b">Unaudited<")
+        self.assertEqual(f.parse(quarterly,ISIN,PERIOD,TODAY)["audit_opinion"],"NOT_ESTABLISHED")
+        with self.assertRaisesRegex(ValueError,"FINANCIAL_AUDIT_DECLARATION"):
+            f.parse(html("Not applicable"),ISIN,PERIOD,TODAY)
+    def test_blank_parent_attribution_preserves_consolidated_total(self):
+        payload=html().replace(b"<td>1,500</td><td>3,000</td>", b"<td></td><td></td>")
+        result=f.parse(payload,ISIN,PERIOD,TODAY)
+        self.assertIsNone(result["quarter"]["owners_profit"])
+        self.assertEqual(result["year_to_date"]["net_profit"],32)
+        with self.assertRaises(ValueError):
+            f.parse(payload.replace(b"<td>1,600</td><td>3,200</td>",b"<td></td><td></td>"),ISIN,PERIOD,TODAY)
     def test_consolidated_quarter_and_ytd_and_audit(self):
         e=f.parse(html(),ISIN,PERIOD,TODAY)
         self.assertEqual(e["quarter"]["revenue"],100)

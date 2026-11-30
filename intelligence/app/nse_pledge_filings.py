@@ -22,7 +22,8 @@ from .company_venues import collect
 from .automatic_company_evidence import identify_priority, identify_sample
 
 IST=ZoneInfo("Asia/Kolkata")
-INDEX="https://www.nseindia.com/api/corporate-share-holdings-master"
+INDEX="https://www.nseindia.in/api/corporate-share-holdings-master"
+ARCHIVE_HOSTS = {"nsearchives.nseindia.com", "nsearchives.nseindia.in"}
 SOURCE="https://www.nseindia.com/companies-listing/corporate-filings-shareholding-pattern"
 INTERVAL=900
 MAX_BYTES=5_000_000
@@ -39,7 +40,7 @@ def permitted():
 def archive_url(url):
     if not isinstance(url,str) or len(url)>300:return None
     p=urlsplit(url)
-    if p.scheme!="https" or p.netloc!="nsearchives.nseindia.com" or p.query or p.fragment:return None
+    if p.scheme!="https" or p.netloc not in ARCHIVE_HOSTS or p.query or p.fragment:return None
     if not re.fullmatch(r"/corporate/ixbrl/SHP_[A-Za-z0-9_]+_iXBRL_WEB\.html",p.path):return None
     return url
 

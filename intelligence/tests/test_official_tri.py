@@ -10,6 +10,14 @@ def csv_bytes():
     return ("IndexName,Date,Total Returns Index,Net Total Return Index\n"+"\n".join(
       f"Nifty 100,{(NOW.date()-timedelta(days=1,weeks=156-i)).isoformat()},{100+i},{90+i}" for i in range(157))).encode()
 class OfficialTRITest(unittest.TestCase):
+    def test_publisher_login_redirect_is_a_shared_access_hold(self):
+        import httpx
+        response=httpx.Response(302,headers={"Location":"/Sitefinity/Login?ReturnUrl=private"},
+                                request=httpx.Request("POST",t.WEBSITE))
+        with self.assertRaises(httpx.HTTPStatusError) as caught:
+            response.raise_for_status()
+        self.assertEqual(t.website_failure(caught.exception),"PUBLISHER_LOGIN_REQUIRED")
+        self.assertEqual(t._retry_until(caught.exception,NOW),(NOW+timedelta(hours=6)).isoformat())
     def test_gross_column_and_identity(self):
         result=t.parse(csv_bytes(),NAME,NOW.date())
         self.assertEqual(result[-1]["tri"],256)

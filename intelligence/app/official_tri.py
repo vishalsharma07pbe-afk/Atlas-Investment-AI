@@ -132,7 +132,8 @@ def _retry_until(error,instant):
     # Shared publisher cooldown: rotating to another index must not evade 429.
     # Honor a valid numeric or HTTP-date Retry-After; retain a six-hour floor.
     deadline=instant+timedelta(seconds=INTERVAL)
-    if not isinstance(error,httpx.HTTPStatusError) or error.response.status_code not in (401,403,429,503):
+    if not isinstance(error,httpx.HTTPStatusError) or (error.response.status_code not in (401,403,429,503)
+            and website_failure(error) != "PUBLISHER_LOGIN_REQUIRED"):
         return None
     value=error.response.headers.get("Retry-After","").strip()
     try:
@@ -351,12 +352,22 @@ def fetch_website(name,start,end):
                 if len(raw)>MAX_BYTES:raise ValueError("TRI_WEBSITE_SIZE")
     return bytes(raw)
 
-FAILURE_CODES = frozenset(("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED",
+FAILURE_CODES = frozenset(("ACCESS_DENIED","PUBLISHER_LOGIN_REQUIRED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED",
                            "TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID"))
 
 
 def website_failure(error):
     if isinstance(error,httpx.HTTPStatusError):
+        response = error.response
+        if response.is_redirect:
+            from urllib.parse import urljoin
+            try:
+                destination = urlsplit(urljoin(str(response.request.url), response.headers.get("location", "")))
+                if (destination.scheme == "https" and destination.netloc in ("niftyindices.com","www.niftyindices.com")
+                        and destination.path.rstrip("/").lower() == "/sitefinity/login"):
+                    return "PUBLISHER_LOGIN_REQUIRED"
+            except ValueError:
+                pass
         return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(error.response.status_code,"HTTP_REJECTED")
     if isinstance(error,httpx.TimeoutException):return "TRANSPORT_TIMEOUT"
     if isinstance(error,(OSError,httpx.HTTPError)):return "TRANSPORT_UNAVAILABLE"

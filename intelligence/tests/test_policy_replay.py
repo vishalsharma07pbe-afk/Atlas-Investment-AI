@@ -121,3 +121,42 @@ class PolicyReplayTests(TestCase):
         prices["F:"+FUND]["prior_turnover_on"] = inputs["sessions"][1]["date"]
         with self.assertRaisesRegex(ValueError,"TURNOVER_NOT_POINT_IN_TIME"):
             replay.replay(inputs,self.connect,FIRST+timedelta(days=6))
+
+    def test_closing_contribution_changes_wealth_and_controls_without_creating_return(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        def simulate():
+            return replay.replay(inputs,self.connect,FIRST+timedelta(days=6))["cost_sensitivity"][0]
+        original=simulate()
+        closing=inputs["sessions"][-1]
+        closing["closing_cash_flow"]={"scope":"PUBLIC_RESEARCH_SCENARIO","known_on":closing["date"],
+                                     "source_sha256":"e"*64,"amount":12000}
+        changed=simulate()
+        self.assertEqual(changed["full"],original["full"])
+        for key in ("ending_wealth","ending_cash_control","ending_tri_control"):
+            self.assertAlmostEqual(changed[key]-original[key],12000)
+        closing["closing_cash_flow"]["amount"]=-100000
+        with self.assertRaisesRegex(ValueError,"UNAVAILABLE_CAPITAL"):
+            simulate()
+
+    def test_reconciled_split_preserves_position_basis_barriers_and_tax(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        original=replay.replay(inputs,self.connect,FIRST+timedelta(days=6))["cost_sensitivity"][0]
+        target=inputs["sessions"][2]
+        key="S:"+STOCKS[0]
+        for session in inputs["sessions"][2:]:
+            for k in ("open","high","low","close"):
+                session["marks"][key][k]/=2
+        row=target["marks"][key]
+        row.update(discontinuity=True,share_action={"kind":"SPLIT","effective_on":target["date"],
+                   "known_on":FIRST.isoformat(),"source_sha256":"c"*64,"pre_shares":1,"post_shares":2})
+        adjusted=replay.replay(inputs,self.connect,FIRST+timedelta(days=6))["cost_sensitivity"][0]
+        self.assertEqual(adjusted["reconciled_position_actions"],1)
+        for k in ("full","ending_wealth","turnover","scenario_tax","sales"):
+            self.assertEqual(adjusted[k],original[k])
+        row["share_action"]["known_on"]=target["date"]
+        with self.assertRaisesRegex(ValueError,"UNRECONCILED_SHARE_ACTION"):
+            replay.replay(inputs,self.connect,FIRST+timedelta(days=6))

@@ -17,7 +17,7 @@ import os
 import re
 import stat
 import httpx
-from .nse_pledge_filings import Tables, fetch, complementary_available, filing_failure, record_filing_attempt
+from .nse_pledge_filings import ARCHIVE_HOSTS, Tables, fetch, complementary_available, filing_failure, record_filing_attempt
 from .replay_evidence import exact_isin
 from .automatic_company_evidence import identify_priority, identify_sample
 from .company_venues import collect
@@ -53,7 +53,7 @@ def index_permitted():
 def valid_url(url):
     if not isinstance(url,str) or len(url)>300:return False
     p=urlsplit(url)
-    return p.scheme=="https" and p.netloc=="nsearchives.nseindia.com" and not p.query and not p.fragment and bool(
+    return p.scheme=="https" and p.netloc in ARCHIVE_HOSTS and not p.query and not p.fragment and bool(
         re.fullmatch(r"/corporate/ixbrl/INTEGRATED_FILING_INDAS_[0-9]+_[0-9]{14}_iXBRL_WEB\.html",p.path))
 
 def fresh_period(day,today):
@@ -202,14 +202,18 @@ def parse(payload,isin,expected,today,*,annual=False):
     audit=field(table,AUDITED,2)
     if any(v not in ("Audited","Unaudited") for v in audit) or audit!=[m("Whether results are audited or unaudited for the quarter ended"),m("Whether results are audited or unaudited for the Year to date for current period ended/year ended")]:
         raise ValueError("FINANCIAL_AUDIT_SCOPE")
-    data={k:[number(v) for v in field(table,label,2)] for k,label in METRICS.items()}
+    # The consolidated total is required. Some issuers leave both parent
+    # attribution cells blank even when they report a reconciled total.
+    data={k:[None if k=="owners_profit" and v=="" else number(v)
+             for v in field(table,label,2)] for k,label in METRICS.items()}
     # Up to 2 lakhs per identity permits displayed rounding; never silently
     # fix a conflicting filing. Retain reported total and parent profit separately.
     for i in (0,1):
         if data["revenue"][i]<0 or abs(data["revenue"][i]+data["other_income"][i]-data["total_income"][i])>2 or abs(data["profit_before_tax"][i]-data["total_tax"][i]-data["continuing_profit"][i])>2:
             raise ValueError("FINANCIAL_RECONCILIATION")
     declaration=m(DECLARATION)
-    if declaration not in ("Declaration of unmodified opinion","Statement on impact of audit qualification",""):raise ValueError("FINANCIAL_AUDIT_DECLARATION")
+    if declaration not in ("Declaration of unmodified opinion","Statement on impact of audit qualification","") and not (
+            declaration=="Not applicable" and audit==["Unaudited"]*2):raise ValueError("FINANCIAL_AUDIT_DECLARATION")
     detail=[t for t in parser.tables if any(r and r[0]=="Auditor's opinion" for r in t)]
     opinion="NOT_ESTABLISHED"
     if declaration=="Statement on impact of audit qualification":
@@ -220,7 +224,7 @@ def parse(payload,isin,expected,today,*,annual=False):
     elif declaration=="Declaration of unmodified opinion":
         opinion="ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED" if audit==["Audited"]*2 else "DECLARATION_PRESENT_UNAUDITED_PERIOD"
     if len(detail)>1:raise ValueError("FINANCIAL_AUDIT_DETAIL_AMBIGUOUS")
-    def amounts(i):return {k:float(v[i]/100) for k,v in data.items()}
+    def amounts(i):return {k:float(v[i]/100) if v[i] is not None else None for k,v in data.items()}
     # Cash-flow table is optional; only exact financial YTD window and basis.
     cash=None
     cfo_label="Net cash flows from (used in) operating activities"

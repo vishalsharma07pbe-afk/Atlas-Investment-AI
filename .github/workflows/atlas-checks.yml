@@ -236,6 +236,8 @@ jobs:
 
   stack-http-contract:
     name: Full local stack HTTP integration
+    # Seed the image build from the completed test job for this POM revision.
+    needs: backend
     # Playwright 1.51 supports Ubuntu 24.04, not the newer ubuntu-latest runner.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -345,6 +347,7 @@ jobs:
 
   production-gateway-contract:
     name: Production image and gateway integration
+    needs: backend
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
