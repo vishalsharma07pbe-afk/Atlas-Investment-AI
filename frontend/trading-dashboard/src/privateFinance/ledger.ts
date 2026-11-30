@@ -143,7 +143,7 @@ export function activeEntries(l:Ledger):Entry[]{
  const byId=new Map(active.map(e=>[e.id,e]));
  for(const s of l.operations.splits??[]){const e=byId.get(s.entryId);if(e){if(s.parts)e.expenseSplit=s.parts;else delete e.expenseSplit;}}
  for(const m of l.operations.matches){
-  if(m.kind==="Refund"||m.kind==="Reimbursement"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund){refund.kind="Refund";refund.category=original.category;delete refund.incomeCategory;}}
+  if(m.kind==="Refund"||m.kind==="Reimbursement"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund){refund.kind="Refund";refund.category=original.category;if(m.allocation)refund.expenseSplit=m.allocation;delete refund.incomeCategory;}}
   if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";if(m.kind==="Transfer with fee")debit.transferFeePaise=debit.paise-credit.paise;if(m.kind==="Card settlement"){debit.cardSettlement=true;credit.cardSettlement=true;}debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
  }
  return active;
@@ -193,7 +193,7 @@ export function postings(e:Entry):[string,number][]{
  case "Cash withdrawal":return [["online",-p],["cash",p]];
  case "Cash deposit":return [["cash",-p],["online",p]];
  case "Income":return [[wallet,p],["income",-p]];
- case "Refund":return [[wallet,p],["expense:"+e.category,-p]];
+ case "Refund":return [[wallet,p],...(e.expenseSplit??[{category:e.category,paise:p}]).map(({category,paise}):[string,number]=>["expense:"+category,-paise])];
  case "Expense":return [[wallet,-p],...(e.expenseSplit??[{category:e.category,paise:p}]).map(({category,paise}):[string,number]=>["expense:"+category,paise])];
  case "Investment":return [[wallet,-p],["investment",p]];
  case "Debt payment":return [[wallet,-p],["debt-payment",p]];
@@ -207,6 +207,7 @@ export function expenseAmount(e:Entry,category?:Category):number{return expenseP
 export function setExpenseSplit(l:Ledger,entryId:string,parts:ExpensePart[]|null):Ledger{
  const raw=l.entries.find(e=>e.id===entryId),active=activeEntries(l).find(e=>e.id===entryId);
  if(!raw||raw.kind!=="Expense"||!active||active.kind!=="Expense"||parts===null&&!active.expenseSplit)throw Error("Choose an eligible expense");
+ if(l.operations.matches.some(m=>m.leftId===entryId&&(m.kind==="Refund"||m.kind==="Reimbursement")))throw Error("Undo linked refunds before changing split");
  const revision={id:crypto.randomUUID(),entryId,date:day(),parts};
  return validate({...l,operations:{...l.operations,splits:[...(l.operations.splits??[]),revision]}});
 }

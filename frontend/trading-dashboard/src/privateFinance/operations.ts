@@ -12,7 +12,7 @@ export type WalletKind=typeof walletTypes[number];
 export type Rule={id:string;method:Method;paise:number;category:Category};
 export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
-export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Reimbursement"|"Separate movements";origin?:"Approved source evidence"};
+export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Reimbursement"|"Separate movements";origin?:"Approved source evidence";allocation?:ExpensePart[]};
 export type SplitRevision={id:string;entryId:string;date:string;parts:ExpensePart[]|null};
 export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[]};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
@@ -57,7 +57,8 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
  const removed=new Set<string>(),pairs=new Set<string>(),refundTotals=new Map<string,number>();
  const matches=bounded(o.matches,5000,v=>{
   const hasOrigin=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"origin");
-  const m=record(v,["id","leftId","rightId","kind",...(hasOrigin?["origin"]:[])]);
+  const hasAllocation=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"allocation");
+  const m=record(v,["id","leftId","rightId","kind",...(hasOrigin?["origin"]:[]),...(hasAllocation?["allocation"]:[])]);
   if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Transfer reversal","Transfer with fee","Card settlement","Card settlement duplicate","Reimbursement","Separate movements"] as const))throw Error("Invalid match");
   if(hasOrigin&&(m.kind!=="Self transfer"||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
   const a=byId.get(m.leftId),b=byId.get(m.rightId);
@@ -80,7 +81,13 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
    if(a.kind!==b.kind||a.method!==b.method||a.paise!==b.paise||a.date!==b.date)throw Error("Payments do not have matching fields");
    if(m.kind==="Duplicate"&&(!voided.has(b.id)||voided.has(a.id)))throw Error("Duplicate resolution must preserve one active payment");
   }
-  return {id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind,...(hasOrigin?{origin:"Approved source evidence" as const}:{})};
+  let allocation:ExpensePart[]|undefined;
+  if(hasAllocation){
+   if(!["Refund","Reimbursement"].includes(m.kind)||!Array.isArray(m.allocation)||m.allocation.length<1||m.allocation.length>12)throw Error("Invalid refund allocation");
+   allocation=m.allocation.map(v=>{const p=record(v,["category","paise"]);if(!enumOf(p.category,categories)||p.category==="Review"||!money(p.paise))throw Error("Invalid refund allocation part");return {category:p.category,paise:p.paise};});
+   if(new Set(allocation.map(p=>p.category)).size!==allocation.length||allocation.reduce((n,p)=>n+p.paise,0)!==b.paise)throw Error("Allocation must equal refund");
+  }
+  return {id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind,...(hasOrigin?{origin:"Approved source evidence" as const}:{}),...(allocation?{allocation}:{})};
  });
  const transferIds=new Set<string>();
  for(const m of matches.filter(m=>m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement"||m.kind==="Card settlement duplicate"))for(const id of [m.leftId,m.rightId]){if(transferIds.has(id))throw Error("Movement already linked to a transfer");transferIds.add(id);}
@@ -97,7 +104,20 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   if(new Set(parts.map(p=>p.category)).size!==parts.length||parts.reduce((n,p)=>n+p.paise,0)!==original.paise)throw Error("Split must equal original expense");
   activeSplits.set(r.entryId,parts);return {id:r.id,entryId:r.entryId,date:r.date,parts};
  }):[];
- for(const id of activeSplits.keys())if(voided.has(id)||matches.some(m=>!["Different payments","Separate movements"].includes(m.kind)&&(m.leftId===id||m.rightId===id)))throw Error("Remove split before linking or voiding");
+ for(const id of activeSplits.keys())if(voided.has(id)||matches.some(m=>!["Different payments","Separate movements"].includes(m.kind)&&(m.leftId===id||m.rightId===id)&&!(m.leftId===id&&["Refund","Reimbursement"].includes(m.kind))))throw Error("Remove split before linking or voiding");
+ const allocated=new Map<string,Map<Category,number>>();
+ for(const m of matches.filter(m=>m.kind==="Refund"||m.kind==="Reimbursement")){
+  const split=activeSplits.get(m.leftId);
+  if(!split){if(m.allocation)throw Error("Allocation requires an active split");continue;}
+  if(!m.allocation)throw Error("Allocate refund across original categories");
+  const totals=allocated.get(m.leftId)??new Map<Category,number>();
+  for(const p of m.allocation){
+   const cap=split.find(s=>s.category===p.category)?.paise??0,total=(totals.get(p.category)??0)+p.paise;
+   if(total>cap)throw Error("Refund exceeds original category allocation");
+   totals.set(p.category,total);
+  }
+  allocated.set(m.leftId,totals);
+ }
  return {rules,checks,commitments,matches,...(hasSplits?{splits}:{}),...(hasDetails?{details:validateDetailRevisions(o.details,entries)}:{}),...(hasSourceRules?{sourceRules:validateSourceRules(o.sourceRules,methods)}:{})};
 }
 // Rules match exact amount + payment method only, and only when the user
