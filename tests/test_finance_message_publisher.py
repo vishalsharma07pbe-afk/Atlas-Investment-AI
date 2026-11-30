@@ -43,17 +43,18 @@ class FinanceMessagePublisherTest(unittest.TestCase):
         requests = []
         def fake(url, token):
             requests.append(url)
-            if "format=full" not in url:
-                return {"messages": [{"id": "m1"}, {"id": "m2"}]}
+            if "/messages/" not in url:
+                return {"messages": [{"id": "m1"}, {"id": "m2"}, {"id":"m3"}]}
             identity = url.split("/messages/")[1].split("?")[0]
             return {"id": identity, "labelIds": ["Label_42"], "payload": {
                 "mimeType": "text/plain" if identity == "m1" else "multipart/mixed",
-                "headers": [{"name": "From", "value": "Synthetic <test@example.test>"}, {"name": "Subject", "value": "Test payment"}],
+                "headers": [{"name": "From", "value": "Synthetic <test@example.test>" if identity != "m3" else "Other <other@example.test>"}, {"name": "Subject", "value": "Test payment"}],
                 "body": {"data": base64.urlsafe_b64encode(MESSAGE["body"].encode()).decode()},
             }}
         packet = collect({"gmail": {"folder": "Label_42", "rules": [RULE]}}, KEY, {"gmail": "test"}, fetch=fake, today=DAY)
         self.assertEqual(len(packet["entries"]), 1)
         self.assertIn("labelIds=Label_42", requests[0])
+        self.assertFalse(any("/messages/m3?format=full" in url for url in requests))
         with self.assertRaises(Rejected):
             list(gmail_messages("INBOX", "test", fake))
 
