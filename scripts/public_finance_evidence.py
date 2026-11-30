@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 CATALOG = Path(__file__).resolve().parents[1] / "frontend/trading-dashboard/src/privateFinance/officialSources.json"
-HOSTS = {"www.incometax.gov.in", "wm.incometaxindia.gov.in", "www.incometaxindia.gov.in",
+HOSTS = {"www.pib.gov.in", "www.incometax.gov.in", "wm.incometaxindia.gov.in", "www.incometaxindia.gov.in",
          "wmstatic-prd.incometaxindia.gov.in", "www.dicgc.org.in", "www.indiapost.gov.in",
          "www.rbi.org.in", "www.nsiindia.gov.in", "npstrust.org.in", "unifiedportal-emp.epfindia.gov.in",
          "investor.sebi.gov.in", "www.mohua.gov.in", "www.indiacode.nic.in"}

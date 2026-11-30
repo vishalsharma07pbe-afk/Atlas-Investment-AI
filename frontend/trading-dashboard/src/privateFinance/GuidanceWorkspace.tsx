@@ -1,4 +1,5 @@
 import {useState} from "react";
+import SchemePlanningWorkspace from "./SchemePlanningWorkspace";
 import {PpfReview} from "./StatutoryReviewWorkspace";
 import {PropertyDecisions} from "./DecisionScenarios";
 import {evidenceGate} from "./knowledgeGate";
@@ -68,7 +69,7 @@ export default function GuidanceWorkspace({ledger,show,onChange}:{ledger:Ledger;
  return <section className="pf-panel pf-wealth"><h2>Plan your next financial step</h2><small>{globalEvidence.allowed?"Public reference pack reviewed "+reviewedOn:"Reference pack has blocked sources; dependent outputs withheld."} · Review by {reviewBy}</small>
  <details><summary>Official information updates</summary><PublicEvidenceStatus ledger={ledger} onChange={onChange}/></details>
  <details><summary>Property comparison</summary><PropertyDecisions ledger={ledger} show={show}/></details>
- <TaxPreparation ledger={ledger} show={show} onChange={onChange}/><PpfReview ledger={ledger} show={show}/>
+ <TaxPreparation ledger={ledger} show={show} onChange={onChange}/><PpfReview ledger={ledger} show={show}/><SchemePlanningWorkspace ledger={ledger} show={show}/>
  <details><summary>Compare hypothetical tax and investment alternatives</summary><div className="pf-columns"><Tax ledger={ledger} show={show}/><Invest ledger={ledger} show={show}/></div></details><div className="pf-columns"><Calculators show={show}/><section className="pf-panel"><h2>Financial journeys</h2><label>What are you preparing?<select value={journey} onChange={e=>setJourney(e.target.value as JourneyKey)}>{journeyKeys.map(k=><option key={k}>{k}</option>)}</select></label><strong>{checked.length} / {j.steps.length} steps reviewed</strong><div className="pf-track" role="progressbar" aria-label="Journey progress" aria-valuemin={0} aria-valuemax={j.steps.length} aria-valuenow={checked.length}><i style={{width:checked.length/j.steps.length*100+"%"}}/></div>
  {j.steps.map(s=><div className="pf-journey-step" key={s.id}><label className="pf-inline"><input type="checkbox" checked={checked.includes(s.id)} disabled={!current} onChange={()=>toggle(s.id)}/><span>{s.text}<small>{s.type}</small></span></label><Source id={s.source}/></div>)}<small>{j.scope} Progress records user review, not verification of documents. External official links open in a new page; no private inputs are included.</small></section></div></section>;
 }

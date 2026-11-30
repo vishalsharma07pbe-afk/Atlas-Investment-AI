@@ -8,6 +8,8 @@ export const reviewedRules={
  propertyGain:{version:"ITA1961-AY2026-27-112-property-v1",from:"2025-04-01",through:"2026-03-31",sources:["propertyGains","oldTax"] as const},
  capitalCarry:{version:"ITA1961-AY2026-27-74-v1",from:"2025-04-01",through:"2026-03-31",sources:["capitalLosses","oldTax"] as const},
  returnRouting:{version:"ITA1961-AY2026-27-ITR-scope-v1",from:"2025-04-01",through:"2026-03-31",sources:["oldTax","itr","itrBusiness"] as const},
+ epfContributions:{version:"EPFO-capped-wages-2026-09-v1",from:"2014-09-01",through:null,sources:["epf","epfCeiling"] as const},
+ npsNormal:{version:"NPS-normal-exit-2026-11-v1",from:"2026-11-25",through:null,sources:["nps","npsNormalExit"] as const},
  depositCover:{version:"DICGC-5L-same-capacity-v1",from:"2020-02-04",through:null,sources:["dicgc"] as const}
 } as const;
 export type RuleId=keyof typeof reviewedRules;

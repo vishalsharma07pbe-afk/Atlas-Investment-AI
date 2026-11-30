@@ -118,5 +118,15 @@
     "publisher": "Income Tax Department",
     "title": "AY 2026–27 individual business/profession return guidance",
     "url": "https://www.incometax.gov.in/iec/foportal/help/individual-business-profession"
+  },
+  "epfCeiling": {
+    "publisher": "Ministry of Labour and Employment / PIB",
+    "title": "EPFO wage ceiling notification effective 17 September 2026",
+    "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2314111&lang=1&reg=3"
+  },
+  "npsNormalExit": {
+    "publisher": "NPS Trust",
+    "title": "Normal exit by sector and accumulated pension wealth",
+    "url": "https://npstrust.org.in/normal-exit"
   }
 }
