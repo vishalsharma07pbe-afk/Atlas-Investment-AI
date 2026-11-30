@@ -5,7 +5,7 @@ import CapitalActivityWorkspace from "./CapitalActivityWorkspace";
 import AssetDetails from "./AssetDetails";
 import RetirementPlan from "./RetirementPlan";
 import WealthTrend from "./WealthTrend";
-import PortfolioImport from "./PortfolioImport";
+import PortfolioImport from "./PortfolioImportView";
 import GoalLinks from "./GoalLinks";
 import {day,moneyInTransitAt,toPaise,type Ledger} from "./ledger";
 import {assetKinds,goalKinds,wealth,goalPlan,linkedGoalValue,depositScenario,validateAssets,validateGoals,type AssetKind,type GoalKind} from "./planning";
