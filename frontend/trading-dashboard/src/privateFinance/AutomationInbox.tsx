@@ -9,7 +9,7 @@ export default function AutomationInbox({ledger,show,onChange}:{ledger:Ledger;sh
  const prior=[...ledger.budgets].filter(b=>b.month<now.slice(0,7)).sort((a,b)=>b.month.localeCompare(a.month));
  const carry=prior.filter((b,i)=>prior.findIndex(x=>x.category===b.category)===i&&!s.budgets.some(x=>x.category===b.category));
  const pending=ledger.captures.filter(c=>c.status==="Pending").length;
- const actions=[...d.alerts.filter(a=>a.kind!=="Information").map(a=>({...a,target:a.label.includes("category")||a.label.includes("limits")||a.label.includes("spending pace")?"pf-money":"pf-intelligence"})),...(pending?[{label:"Pending payments",kind:"Review",count:pending,target:"pf-capture"}]:[])];
+ const actions=[...d.alerts.filter(a=>a.kind!=="Information").map(a=>({...a,target:a.label.includes("category")||a.label.includes("limits")||a.label.includes("spending pace")?"pf-money":a.label.includes("Asset maturity")||a.label.includes("asset values")||a.label.includes("Goal deadlines")?"pf-wealth":"pf-intelligence"})),...(pending?[{label:"Pending payments",kind:"Review",count:pending,target:"pf-capture"}]:[])];
  const go=(id:string)=>{const e=document.getElementById(id);if(e instanceof HTMLDetailsElement)e.open=true;e?.scrollIntoView?.({block:"start"});};
  return <section className="pf-panel pf-attention"><h2>Today · your next actions</h2>
  {actions.slice(0,5).map(a=><button key={a.label} type="button" className="pf-action" onClick={()=>go(a.target)}><span>{a.label}</span><strong>{a.count??"›"}</strong></button>)}

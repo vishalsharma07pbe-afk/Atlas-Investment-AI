@@ -1,0 +1,32 @@
+import {activeEntries,summarize,type Ledger} from "./ledger";
+import {forecast,latestChecks,candidatePairs} from "./operations";
+import {monthSeries,protection} from "./reports";
+import {sharedGoalPlan} from "./assetTerms";
+import {goalPlan} from "./planning";
+const days=(a:string,b:string)=>Math.round((Date.parse(b+"T00:00:00Z")-Date.parse(a+"T00:00:00Z"))/86400000);
+export function integratedPlan(l:Ledger,now:string){
+ const s=summarize(l,now.slice(0,7)),f=forecast(l,now,30),p=protection(l,now),active=activeEntries(l);
+ const months=monthSeries(l,now.slice(0,7),4).slice(0,3).map(m=>{
+  const x=summarize(l,m.month);return {...m,debt:x.debt,surplus:x.income-x.expenses-x.invested-x.debt};
+ });
+ // Recorded scenarios only. Three observed months and balance checks are
+ // prerequisites, not proof of complete income or spending.
+ const checks=latestChecks(l),checked=checks.every(c=>c.date===now&&c.difference===0);
+ const unsettled=l.captures.some(c=>c.status==="Pending")||active.some(e=>e.category==="Review"&&["Expense","Refund"].includes(e.kind))||candidatePairs(l,1).length>0;
+ const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
+ const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>m.surplus))):null;
+ const liquid=s.balances.cash+s.balances.online, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
+ const goalFunding=monthly===null?null:sharedGoalPlan(l.goals,now,monthly,Math.max(0,liquid));
+ const required=l.goals.map(g=>goalPlan(g,now)).filter(g=>g.remaining>0);
+ const reserveGoal=l.goals.filter(g=>g.kind==="Emergency savings").reduce((n,g)=>n+g.targetPaise,0);
+ // A conservative cash boundary, not investment advice: withhold without
+ // checked balances, expense history, an explicit reserve target and review.
+ const reserve=reserveGoal>0?Math.max(reserveGoal,p.monthlyEssential??0):null;
+ const nonEmergencyEarmarks=l.goals.filter(g=>g.kind!=="Emergency savings").reduce((a,g)=>a+g.savedPaise,0);
+ const cashBoundary=checked&&!unsettled&&observed&&reserve!==null&&f.overdue.length===0&&liquid>=0?Math.max(0,liquid-reserve-nonEmergencyEarmarks-f.outflow-Math.max(0,-s.balances.card)):null;
+ const maturities=l.assets.filter(a=>a.maturityOn!==null).map(a=>({id:a.id,kind:a.kind,date:a.maturityOn!,days:days(now,a.maturityOn!),value:a.valuePaise})).sort((a,b)=>a.date.localeCompare(b.date));
+ const stale=l.assets.filter(a=>days(a.valuedOn,now)>30);
+ const allocation=[{name:"Cash & online",value:Math.max(0,s.balances.cash)+Math.max(0,s.balances.online)},...Array.from(new Set(l.assets.filter(a=>a.kind!=="Other debt").map(a=>a.kind))).map(kind=>({name:kind,value:l.assets.filter(a=>a.kind===kind).reduce((a,b)=>a+b.valuePaise,0)}))].filter(a=>a.value>0).sort((a,b)=>b.value-a.value);
+ const total=allocation.reduce((a,b)=>a+b.value,0);
+ return {monthly,months,checked,unsettled,observed,liquid,earmarked,goalFunding,goalCount:required.length,reserve,cashBoundary,maturities,stale,allocation,total,cardDebt:Math.max(0,-s.balances.card)};
+}

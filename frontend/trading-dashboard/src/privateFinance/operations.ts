@@ -154,6 +154,10 @@ export function doctor(ledger:Ledger,now:string){
  if(projected)alerts.push({kind:"Attention",label:"Current spending pace may exceed limits",count:projected});
  if(f.overdue.length)alerts.push({kind:"Review",label:"Upcoming items are overdue for review",count:f.overdue.length});
  if(f.rows.length&&f.minimum<0)alerts.push({kind:"Attention",label:"Recorded cash flow scenario has a shortfall"});
+ const maturing=ledger.assets.filter(a=>a.maturityOn!==null&&days(now,a.maturityOn)<=30).length;
+ if(maturing)alerts.push({kind:"Review",label:"Asset maturity dates need review",count:maturing});
+ const stale=ledger.assets.filter(a=>days(a.valuedOn,now)>30).length;
+ if(stale)alerts.push({kind:"Information",label:"Recorded asset values are older than 30 days",count:stale});
  const goals=ledger.goals.map(g=>goalPlan(g,now)),unfunded=goals.filter(g=>g.remaining>0&&g.monthly===null).length;
  if(unfunded)alerts.push({kind:"Attention",label:"Goal deadlines need review",count:unfunded});
  return {alerts,goalMonthly:goals.reduce((a,g)=>a+(g.monthly??0),0),goalUnknown:unfunded,confirmed:f.confirmed};
