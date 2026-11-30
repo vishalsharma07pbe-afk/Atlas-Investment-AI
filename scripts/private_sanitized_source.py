@@ -95,7 +95,7 @@ def validate_packet(value, today=None):
         if transfer_alias is not None and (source_alias is None or type(transfer_alias) is not str or not UUID.fullmatch(transfer_alias) or transfer_alias in {source_alias, e["id"]} or kind not in {"Expense", "Income", "Unclassified debit", "Unclassified credit"} or e.get("relation") is None and method in {"Credit card", "Credit card UPI"} or e["category"] != "Review" or e.get("incomeCategory") not in {None, "Unclassified income"}):
             raise Rejected("Invalid transfer evidence")
         relation = e.get("relation")
-        if relation is not None and (not member(relation, {"Fee transfer", "Returned transfer", "Card repayment", "Split transfer"}) or source_alias is None or transfer_alias is None or kind not in {"Unclassified debit", "Unclassified credit"} or (relation == "Card repayment" and ((method in {"Credit card", "Credit card UPI"}) != (kind == "Unclassified credit"))) or (relation != "Card repayment" and method in {"Credit card", "Credit card UPI"})):
+        if relation is not None and (not member(relation, {"Fee transfer", "Returned transfer", "Card repayment", "Split transfer", "Duplicate observation"}) or source_alias is None or transfer_alias is None or kind not in {"Unclassified debit", "Unclassified credit"} or (relation == "Card repayment" and ((method in {"Credit card", "Credit card UPI"}) != (kind == "Unclassified credit"))) or (relation != "Card repayment" and method in {"Credit card", "Credit card UPI"})):
             raise Rejected("Invalid explicit movement relation")
         rows.append(dict(e))
     return rows

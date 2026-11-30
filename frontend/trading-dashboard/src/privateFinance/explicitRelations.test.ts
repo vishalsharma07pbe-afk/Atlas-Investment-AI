@@ -1,7 +1,7 @@
 import {it,expect} from "vitest";
 import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
 import {applyImport,resolveCapture} from "./ingestion";
-import {approveNewSourceWallet,undoSourceMatch} from "./sourceEvidence";
+import {approveSource,approveNewSourceWallet,undoSourceMatch} from "./sourceEvidence";
 import {cardOverview} from "./wallets";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),signer="a".repeat(64);
 const row=(n:number,kind:string,sourceAlias:string,relation:string,paise:number,method="Bank")=>({id:id(n),date:"2025-01-01",kind,method,paise,category:"Review",source:"Sanitized statement",status:"Confirmed",confidence:"Reported",incomeCategory:null,sourceAlias,transferAlias:id(99),relation});
@@ -46,4 +46,21 @@ it("waits for exporter-confirmed final evidence before linking a locally confirm
  expect(next.operations.matches[0].kind).toBe("Transfer with fee");
  expect(summarize(next,"2025-01")).toMatchObject({expenses:500,income:0,moneyInTransit:0});
  expect(applyImport(next,packet([credit]),signer)).toEqual(next);
+});
+
+it("deduplicates distinct signed observations only with explicit correlation and same approved wallet",()=>{
+ const a=id(10),b=id(11),first=row(1,"Unclassified debit",a,"Duplicate observation",10000),second={...row(2,"Unclassified debit",b,"Duplicate observation",10000),source:"Sanitized payment notice"};
+ const payload=packet([first,second]),base=approveNewSourceWallet(applyImport(emptyLedger(),payload,signer),a);
+ const wallet=base.walletState.wallets[0].id;
+ const next=approveSource(base,b,wallet);
+ expect(next.operations.matches[0]).toMatchObject({kind:"Duplicate",origin:"Approved source evidence"});
+ expect(summarize(next,"2025-01")).toMatchObject({unclassifiedCount:1,balances:{online:-10000}});
+ expect(applyImport(next,payload,signer)).toEqual(next);
+ const undone=undoSourceMatch(next,next.operations.matches[0].id);
+ expect(undone.operations.matches[0].kind).toBe("Different payments");
+ expect(summarize(undone,"2025-01").balances.online).toBe(-20000);
+ expect(applyImport(undone,payload,signer)).toEqual(undone);
+ const separate=approveNewSourceWallet(base,b);expect(separate.operations.matches).toHaveLength(0);
+ const unsigned=approveNewSourceWallet(applyImport(emptyLedger(),payload),a);
+ expect(approveSource(unsigned,b,unsigned.walletState.wallets[0].id).operations.matches).toHaveLength(0);
 });

@@ -179,7 +179,7 @@ export function undoDuplicate(l:Ledger,matchId:string):Ledger{
  const m=l.operations.matches.find(m=>m.id===matchId&&(m.kind==="Duplicate"||m.kind==="Card settlement duplicate"));
  if(!m)throw Error("Choose a recorded duplicate resolution");
  // Keep the reviewed pair and original correction in history. Both records now count.
- return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===matchId?{...x,kind:m.kind==="Duplicate"?"Different payments":"Rejected card duplicate"}:x)},corrections:[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Restore void",category:null}]});
+ return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===matchId?{id:x.id,leftId:x.leftId,rightId:x.rightId,kind:m.kind==="Duplicate"?"Different payments":"Rejected card duplicate"}:x)},corrections:[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Restore void",category:null}]});
 }
 export function confirmMovementNature(l:Ledger,entryId:string,confirmed=true):Ledger{
  const raw=l.entries.find(e=>e.id===entryId),active=activeEntries(l).find(e=>e.id===entryId);

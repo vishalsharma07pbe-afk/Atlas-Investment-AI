@@ -1,7 +1,7 @@
 // Only explicit owner-approved random aliases and exporter-reported correlation
 // tokens. No names, raw references, account numbers or network. A UUID is not
 // proof of ownership or authenticity; the user must approve the source first.
-import {activeEntries,day,isCreditMethod,isDebit,isReceipt,validate,type Ledger,type Correction} from "./ledger";
+import {activeEntries,undoDuplicate,day,isCreditMethod,isDebit,isReceipt,validate,type Ledger,type Correction} from "./ledger";
 import {walletLegs,walletSourceLabel} from "./wallets";
 import type {Capture} from "./ingestion";
 import type {Match} from "./operations";
@@ -11,9 +11,15 @@ function groups(captures:Capture[]){
  for(const c of captures){const key=c.evidence?.transferAlias;if(!key)continue;const list=result.get(key)??[];list.push(c);result.set(key,list);}
  return result;
 }
-type AutomaticKind="Self transfer"|"Transfer with fee"|"Transfer reversal"|"Card settlement";
+type AutomaticKind="Duplicate"|"Self transfer"|"Transfer with fee"|"Transfer reversal"|"Card settlement";
 function pair(rows:Capture[]):[Capture,Capture,AutomaticKind]|null{
  if(rows.length!==2||rows.some(c=>c.status!=="Confirmed"||!c.evidence))return null;
+ // A duplicate token is a signed exporter assertion, not a similarity guess.
+ if(rows.every(c=>c.evidence?.relation==="Duplicate observation")){
+  const [a,b]=[...rows].sort((a,b)=>a.event.id.localeCompare(b.event.id));
+  if(!a.signer||a.signer!==b.signer||a.source===b.source||a.event.kind!==b.event.kind||a.event.date!==b.event.date||a.event.method!==b.event.method||a.event.paise!==b.event.paise)return null;
+  return [a,b,"Duplicate"];
+ }
  const a=rows.find(c=>isDebit(c.event.kind)),b=rows.find(c=>isReceipt(c.event.kind));
  if(!a||!b||a.signer!==b.signer||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||a.evidence!.relation!==b.evidence!.relation)return null;
  const relation=a.evidence!.relation,same=a.evidence!.sourceAlias===b.evidence!.sourceAlias;
@@ -112,6 +118,11 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
   const [a,b,kind]=p;
   if(a.signer&&(a.confidence!=="Reported"||b.confidence!=="Reported"))continue;
   const ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
+  if(kind==="Duplicate"){
+   if(!aw||aw!==bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.kind!==credit.kind||debit.expenseSplit||credit.expenseSplit||l.corrections.some(c=>c.entryId===ai||c.entryId===bi))continue;
+   matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind,origin:"Approved source evidence"});
+   corrections.push({id:crypto.randomUUID(),entryId:bi,date:day(),action:"Void",category:null});reviewed.add(ai);reviewed.add(bi);continue;
+  }
   if(!aw||!bw||(kind==="Transfer reversal"?aw!==bw:aw===bw)||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
   if(kind!=="Self transfer"&&(debit.kind!=="Unclassified debit"&&debit.kind!=="Transfer out"||credit.kind!=="Unclassified credit"))continue;
   // Explicit user nature/category decisions take precedence over exporter hints.
@@ -126,5 +137,6 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
 export function undoSourceMatch(l:Ledger,id:string):Ledger{
  const m=l.operations.matches.find(x=>x.id===id&&x.origin==="Approved source evidence");
  if(!m)throw Error("Unknown automatic match");
+ if(m.kind==="Duplicate")return undoDuplicate(l,id);
  return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===id?{id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind==="Self transfer"?"Separate movements":"Rejected source match"}:x)}});
 }
