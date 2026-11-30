@@ -29,19 +29,20 @@ export function combinedReview(ledger:Ledger,portfolio:Source<PortfolioContext>,
  }];
 }
 export function combinedAnswers(request:AgentRequest,ledger:Ledger,portfolio:Source<PortfolioContext>,sips:Source<SipPlan[]>,now=day()):LocalAnswer[]{
- const projected=portfolioProjection(ledger,portfolio);
- // Tools relying on net worth, earmarked assets, or whole-finance capacity
- // cannot silently use a stale legacy portfolio aggregate.
- const dependent=request.kind!=="tools"||request.queries.some(q=>["wealth","goals","saving","health","reserve"].includes(q.tool));
- if(dependent&&!projected)return [{title:"Current portfolio evidence required",rows:[],note:"The existing portfolio is unavailable or stale. Update its recorded prices before relying on combined wealth, affordability or goal calculations. You can still review expenses, income and recorded transactions.",workspace:"review"}];
- const results=agentAnswers(request,projected??ledger,now);
- if(request.kind==="afford"||request.kind==="tools"&&request.queries.some(q=>q.tool==="saving")){
-  // Do not publish surplus as uncommitted when plans cannot be matched
-  // against the ledger's executed investment and recurring commitment records.
-  const sip=sipContext(sips);
-  if(!sip||sip.active.length) return results.map(a=>({...a,rows:a.rows.map(row=>row.label==="Purchase amount"?row:row.amount!==undefined?{label:row.label,text:"Needs SIP and cash-flow reconciliation"}:row),note:a.note+" Saved SIP commitments must be reconciled before using this capacity."}));
+ if(request.kind==="guidance"&&request.topic==="tax")return combinedTax(ledger,now);
+ const projected=portfolioProjection(ledger,portfolio),sip=sipContext(sips);
+ const missing:LocalAnswer={title:"Current portfolio evidence required",rows:[],note:"The existing portfolio is unavailable or stale. Update its recorded prices before relying on combined wealth, affordability or goal calculations. You can still review expenses, income and recorded transactions.",workspace:"review"};
+ const capacity=(answers:LocalAnswer[])=>!sip||sip.active.length?answers.map(a=>({...a,rows:a.rows.map(row=>row.label==="Purchase amount"?row:row.amount!==undefined?{label:row.label,text:"Needs SIP and cash-flow reconciliation"}:row),note:a.note+" Saved SIP commitments must be reconciled before using this capacity."})):answers;
+ if(request.kind==="tools"){
+  return request.queries.flatMap(q=>{
+   if(["wealth","goals","saving","health","reserve"].includes(q.tool)&&!projected)return [missing];
+   const result=agentAnswers({kind:"tools",queries:[q]},projected??ledger,now);
+   return q.tool==="saving"?capacity(result):result;
+  });
  }
- return results;
+ if(!projected)return [missing];
+ const result=agentAnswers(request,projected,now);
+ return request.kind==="afford"?capacity(result):result;
 }
 export function combinedTax(ledger:Ledger,now=day()):LocalAnswer[]{
  if(!ledger.taxFacts.length)return [{title:"Tax preparation",rows:[],note:"No confirmed annual tax facts. Review salary, interest, dividends, realized gains, deductions and tax credits before calculating tax.",workspace:"review",action:"pf-guidance"}];
