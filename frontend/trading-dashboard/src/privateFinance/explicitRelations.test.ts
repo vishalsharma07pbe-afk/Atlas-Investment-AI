@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
 import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
-import {applyImport} from "./ingestion";
+import {applyImport,resolveCapture} from "./ingestion";
 import {approveNewSourceWallet,undoSourceMatch} from "./sourceEvidence";
 import {cardOverview} from "./wallets";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),signer="a".repeat(64);
@@ -32,4 +32,18 @@ it("recognizes signed card repayment with separate approved bank and card source
  expect(cardOverview(l,"2025-01-02")[0].paise).toBe(10000);
  expect(()=>applyImport(l,packet([row(3,"Unclassified credit",b,"Card repayment",10000,"Credit card")]),signer)).toThrow();
  expect(()=>importSanitized(emptyLedger(),packet([{...row(2,"Unclassified credit",b,"Card repayment",10000,"Credit card"),relation:null}]))).toThrow();
+});
+
+it("waits for exporter-confirmed final evidence before linking a locally confirmed signed credit",()=>{
+ const a=id(10),b=id(11),debit=row(1,"Unclassified debit",a,"Fee transfer",100500),credit=row(2,"Unclassified credit",b,"Fee transfer",100000);
+ const l=approveNewSourceWallet(approveNewSourceWallet(applyImport(emptyLedger(),packet([debit,{...credit,status:"Pending"}]),signer),a),b);
+ const manual=resolveCapture(l,id(2),"Confirmed");
+ expect(manual.operations.matches).toHaveLength(0);
+ expect(manual.captures[1].confidence).toBe("User confirmed");
+ const next=applyImport(manual,packet([credit]),signer);
+ expect(next.captures[1].confidence).toBe("Reported");
+ expect(next.entries).toEqual(manual.entries);
+ expect(next.operations.matches[0].kind).toBe("Transfer with fee");
+ expect(summarize(next,"2025-01")).toMatchObject({expenses:500,income:0,moneyInTransit:0});
+ expect(applyImport(next,packet([credit]),signer)).toEqual(next);
 });

@@ -56,12 +56,18 @@ function fromRow(v:unknown,version=2,signer?:string):Capture{
 }
 function merge(l:Ledger,incoming:Capture[]):Ledger{
  if(incoming.length>10000)throw Error("Import batch too large");
- const map=new Map(l.captures.map(c=>[c.event.id,c])),posted=new Map(l.entries.map(e=>[e.id,e]));
+ const map=new Map(l.captures.map(c=>[c.event.id,c])),posted=new Map(l.entries.map(e=>[e.id,e])),promoted=new Set<string>();
  for(const c of incoming){
   const id=c.event.id,prior=map.get(id),existing=posted.get(id);
   if(prior){
    if(!same(prior.event,c.event)||prior.source!==c.source||JSON.stringify(prior.evidence)!==JSON.stringify(c.evidence)||prior.signer!==c.signer)throw Error("Conflicting event identity");
-   if(prior.status===c.status||c.status==="Pending"&&prior.status!=="Pending"){continue;} // Stale pending replay cannot reopen a final event.
+   if(prior.status===c.status){
+    // Only an independently authenticated final observation may upgrade local
+    // confirmation. Identical signed identity and immutable event were checked above.
+    if(c.status==="Confirmed"&&c.signer&&prior.confidence==="User confirmed"&&c.confidence==="Reported"){map.set(id,c);promoted.add(id);}
+    continue;
+   }
+   if(c.status==="Pending"&&prior.status!=="Pending")continue; // Never reopen a final event.
    if(prior.status!=="Pending"||c.status==="Pending")throw Error("Conflicting payment lifecycle");
   }else if(existing){
    // An older preview may already contain this same event. Never turn an
@@ -82,7 +88,7 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
   base={...base,walletState:{...base.walletState,assignments:base.walletState.assignments.filter(a=>!identified.has(a.entryId))}};
  }
  const newIds=new Set(ready.map(c=>c.event.id));
- return applyRecurringRules(applyIncomeRules(applySourceRules(reconcileSourceEvidence(validate({...base,captures:next})),newIds),newIds),newIds);
+ return applyRecurringRules(applyIncomeRules(applySourceRules(reconcileSourceEvidence(validate({...base,captures:next})),newIds),newIds),new Set([...newIds,...promoted]));
 }
 export function applyImport(l:Ledger,payload:unknown,signer?:string):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);

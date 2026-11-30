@@ -39,5 +39,9 @@ it("reconciles later exact occurrences without erasing older arrears, even in on
 it("does not treat a user-confirmed signed pending observation as exporter-confirmed recurrence",()=>{
  const l=baseline(),p=packet([{...row(2,"2025-02-15"),status:"Pending"}]);
  const next=applyImport(l,p,signer);
- expect(resolveCapture(next,id(2),"Confirmed").operations.settlements).toHaveLength(1);
+ const manual=resolveCapture(next,id(2),"Confirmed");
+ expect(manual.operations.settlements).toHaveLength(1);
+ const finalized=applyImport(manual,packet([row(2,"2025-02-15")]),signer);
+ expect(finalized.operations.settlements).toHaveLength(2);
+ expect(finalized.entries).toEqual(manual.entries);
 });

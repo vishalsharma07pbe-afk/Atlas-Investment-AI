@@ -96,8 +96,8 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
   if(s){
    const ai=s.a.event.id,aw=eligible.get(ai),debit=active.get(ai);
    const prior=matches.filter(m=>m.leftId===ai||m.rightId===ai);
-   if(!aw||!debit||!["Unclassified debit","Transfer out"].includes(debit.kind)||debit.expenseSplit||prior.some(m=>m.leftId!==ai||m.kind!=="Partial transfer"||m.origin!=="Approved source evidence"))continue;
-   const candidates=s.credits.filter(c=>{const bi=c.event.id,bw=eligible.get(bi),credit=active.get(bi);return !!bw&&bw!==aw&&credit?.kind==="Unclassified credit"&&!reviewed.has(bi)&&!l.corrections.some(x=>x.entryId===bi);});
+   if(s.a.confidence!=="Reported"||!aw||!debit||!["Unclassified debit","Transfer out"].includes(debit.kind)||debit.expenseSplit||prior.some(m=>m.leftId!==ai||m.kind!=="Partial transfer"||m.origin!=="Approved source evidence"))continue;
+   const candidates=s.credits.filter(c=>{const bi=c.event.id,bw=eligible.get(bi),credit=active.get(bi);return c.confidence==="Reported"&&!!bw&&bw!==aw&&credit?.kind==="Unclassified credit"&&!reviewed.has(bi)&&!l.corrections.some(x=>x.entryId===bi);});
    if(!candidates.length)continue;
    // Do not override a user correction or a manually linked partial transfer.
    if(debit.kind==="Unclassified debit"){
@@ -109,7 +109,9 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
    continue;
   }
   const p=pair(rows);if(!p)continue;
-  const [a,b,kind]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
+  const [a,b,kind]=p;
+  if(a.signer&&(a.confidence!=="Reported"||b.confidence!=="Reported"))continue;
+  const ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
   if(!aw||!bw||(kind==="Transfer reversal"?aw!==bw:aw===bw)||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
   if(kind!=="Self transfer"&&(debit.kind!=="Unclassified debit"&&debit.kind!=="Transfer out"||credit.kind!=="Unclassified credit"))continue;
   // Explicit user nature/category decisions take precedence over exporter hints.
