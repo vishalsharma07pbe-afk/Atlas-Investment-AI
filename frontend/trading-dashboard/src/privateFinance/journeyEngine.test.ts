@@ -23,7 +23,7 @@ it("requires external actions, refuses arbitrary N/A, gates reviews and withhold
  expect(()=>reviewJourneyStep(l,id,"choose","Completed externally",now)).toThrow();
  for(const st of template("banking").steps)l=reviewJourneyStep(l,id,st.id,st.kind==="External action"?"Completed externally":"Reviewed",now);
  expect(journeyStatus(l,l.operations.journeyCases![0],now)).toMatchObject({completed:5,finished:false});
- l=updateJourney(l,id,{reviewOn:now,eligibility:"Confirmed externally",archived:false});
+ l=updateJourney(l,id,{reviewOn:now,eligibility:"Confirmed externally",archived:false},false,now);
  expect(journeyStatus(l,l.operations.journeyCases![0],now).finished).toBe(true);
  expect(journeyStatus(l,l.operations.journeyCases![0],"2027-01-01").finished).toBe(false);
  const state={retrievedOn:now,hash:"a".repeat(64),records:sourceKeys.map(sourceId=>({sourceId,sha256:"b".repeat(64)})),changedSources:[]};
@@ -46,4 +46,17 @@ it("reminds on personal dates, revives acknowledgements on material change and s
  l=reviewJourneyStep(l,id,"choose","Reviewed",now);expect(unreadAlerts(l,now).some(x=>x.key===key)).toBe(true);
  l=updateJourney(l,id,{reviewOn:now,eligibility:"Unknown",archived:true});expect(journeyReminders(l,now)).toEqual([]);
  expect(removeJourney(l,id).entries).toEqual(l.entries);
+});
+
+it("does not silently carry eligibility confirmation across evidence changes or expiry",()=>{
+ let {l,id}=start();
+ l=updateJourney(l,id,{reviewOn:now,eligibility:"Not eligible",archived:false},false,now);
+ expect(journeyStatus(l,l.operations.journeyCases![0],now).notEligibleCurrent).toBe(true);
+ expect(journeyReminders(l,now)).toHaveLength(0);
+ const state={retrievedOn:now,hash:"b".repeat(64),records:sourceKeys.map(sourceId=>({sourceId,sha256:"c".repeat(64)})),changedSources:[]};
+ l=validate({...l,operations:{...l.operations,evidenceState:state}});
+ expect(journeyStatus(l,l.operations.journeyCases![0],now).eligibilityCurrent).toBe(false);
+ expect(journeyReminders(l,now)).toHaveLength(1);
+ l=updateJourney(l,id,{reviewOn:now,eligibility:"Not eligible",archived:false},true,now);
+ expect(journeyStatus(l,l.operations.journeyCases![0],now).notEligibleCurrent).toBe(true);
 });
