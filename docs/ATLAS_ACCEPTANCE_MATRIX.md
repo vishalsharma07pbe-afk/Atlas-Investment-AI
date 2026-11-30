@@ -70,4 +70,6 @@ See [ATLAS_3_RELEASE_READINESS.md](ATLAS_3_RELEASE_READINESS.md) for exact-commi
 | UF06 | Secure approved backend private computation, autonomous jobs with restart/revocation and no external private egress | Not implemented by opaque encrypted snapshot |
 | UF07 | Authorized email/SMS ingestion, source permissions, transient sanitization, replay and cross-source reconciliation | Existing sanitized import reusable; provider integrations/acceptance pending |
 | UF08 | Advanced general reasoning with validated tool calls, qualified cross-domain optimization and personalized tax lots | Partial typed tool review only; pending |
+| UF09 | V43 encrypted inbox owner isolation, recipient-bound format, revision conflicts, explicit revocation and integrated unlocked import | Code and API integration test added; CI/runtime pending. Actual provider authorization and least-privilege publisher access remain UF07 dependencies. |
+
 Voice deferred. Synthetic finance records only until new trust boundary and independent acceptance pass.
