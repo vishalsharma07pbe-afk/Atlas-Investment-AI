@@ -7,6 +7,7 @@ services:
       dockerfile: Dockerfile.private-finance
       args:
         VITE_ATLAS_PUBLIC_PACK_KEY: ${VITE_ATLAS_PUBLIC_PACK_KEY:-}
+        VITE_ATLAS_RULE_REVIEW_KEY: ${VITE_ATLAS_RULE_REVIEW_KEY:-}
     networks:
       - private_finance
     read_only: true

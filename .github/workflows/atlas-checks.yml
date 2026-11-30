@@ -27,6 +27,7 @@ jobs:
           cache-dependency-path: frontend/trading-dashboard/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: node --test ../../scripts/sign_independent_rule_review.test.mjs
       - run: npm run build
       - run: npm run build:private
 

@@ -8,6 +8,7 @@ services:
       args:
         ATLAS_PRIVATE_AI_MODE: "1"
         VITE_ATLAS_PUBLIC_PACK_KEY: ${VITE_ATLAS_PUBLIC_PACK_KEY:-}
+        VITE_ATLAS_RULE_REVIEW_KEY: ${VITE_ATLAS_RULE_REVIEW_KEY:-}
     networks: [private_ai]
     volumes:
       - ./frontend/trading-dashboard/nginx.private-finance-ai.conf:/etc/nginx/conf.d/default.conf:ro
