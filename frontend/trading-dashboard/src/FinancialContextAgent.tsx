@@ -23,20 +23,22 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
   return()=>{closed=true;controller.abort();window.clearInterval(timer);};
  },[active]);
  const p=portfolio.state==="ready"?portfolio.value:null,s=sipContext(sips);
- const showResearch=intent==="review"||intent==="investments"||request?.kind==="guidance"&&request.topic==="invest";
+ const showResearch=intent==="review"||intent==="investments"||intent==="tax"||request?.kind==="guidance"&&(request.topic==="invest"||request.topic==="tax");
  const holdingCount=p?.holdings.length??null;
+ const holdingIds=p?p.holdings.map(h=>h.id).sort((a,b)=>a-b).join(","):null;
  useEffect(()=>{
   setResearch(null);
-  if(!active||!showResearch||holdingCount===null)return;
+  if(!active||!showResearch||holdingIds===null)return;
+  const expected=holdingIds?holdingIds.split(",").map(Number):[];
   let closed=false,pending=false;const controller=new AbortController();
   async function load(){if(closed||pending)return;pending=true;try{
    const response=await fetch("/api/v1/portfolio/review",{signal:controller.signal,credentials:"same-origin",cache:"no-store",redirect:"error"});
    if(!response.ok)throw Error("Unavailable");const raw=await response.json();
-   if(!closed)setResearch(holdingCount===null?null:checkedResearchContext(raw,holdingCount));
+   if(!closed)setResearch(checkedResearchContext(raw,expected));
   }catch{if(!closed)setResearch(null);}finally{pending=false;}}
   void load();const interval=window.setInterval(()=>void load(),60000);
   return()=>{closed=true;controller.abort();window.clearInterval(interval);};
- },[active,showResearch,holdingCount]);
+ },[active,showResearch,holdingIds]);
  const showPortfolio=intent==="review"||intent==="investments"||intent==="tax"||showResearch;
  const showSip=intent==="review"||intent==="sip"||intent==="investments"||intent==="goals";
  function select(value:FinanceIntent){setIntent(value);setRequest(null);setNotice("");setInput("");}
@@ -49,7 +51,7 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
   {notice&&<p role="status">{notice}</p>}
   {(intent||request)&&<div className="atlas-context-response" aria-live="polite"><h3>{request?requestLabel(request):suggestions.find(([id])=>id===intent)?.[1]}</h3>
    {showPortfolio&&<section><h4>Existing ATLAS investments</h4>{p?<><dl><div><dt>Recorded positions</dt><dd>{p.holdings.length}</dd></div><div><dt>Recorded invested amount</dt><dd>{format(p.costPaise)}</dd></div><div><dt>Recorded portfolio value</dt><dd>{format(p.marketPaise)}</dd></div><div><dt>Unrealized P&amp;L (not taxable realized gains)</dt><dd>{format(p.unrealizedPaise)}</dd></div></dl>{p.freshness!=="dated"&&<p>Some valuations are stale or undated. Do not treat this as live value.</p>}{p.unpriced>0&&<p>{p.unpriced} positions lack a valuation. Total market value is withheld.</p>}{p.allocation&&<p>Equity {format(p.allocation.equity)} · Mutual funds {format(p.allocation.fund)}</p>}{intent==="investments"&&<details><summary>Recorded holdings</summary><ul>{p.holdings.map(h=><li key={h.id}>{h.symbol} · {format(h.market_value===null?null:Math.round(h.market_value*100))}</li>)}</ul></details>}</>:<p>{portfolio.state==="loading"?"Loading existing portfolio…":"Portfolio unavailable or inconsistent. No totals inferred."}</p>}</section>}
-   {showResearch&&<section><h4>Existing Portfolio Doctor research</h4>{research&&holdingCount===research.holdingCount&&Date.now()-Date.parse(research.generatedAt)<=300000?<><dl><div><dt>Holdings requiring attention</dt><dd>{research.attentionCount}</dd></div><div><dt>Holdings with evidence gaps</dt><dd>{research.dataGapCount}</dd></div><div><dt>Reassessment candidates</dt><dd>{research.reassessCount??"Unavailable"}</dd></div></dl><p>Opportunity qualification: {research.opportunityStatus?.toLowerCase().replace(/_/g," ")??"Not available"}. As of {new Date(research.generatedAt).toLocaleString("en-IN")}. These are existing research findings, not new trade instructions.</p></>:<p>Current research evidence unavailable or still loading; no recommendation is inferred.</p>}</section>}
+   {showResearch&&<section><h4>Existing Portfolio Doctor research</h4>{research&&holdingCount===research.holdingCount&&holdingIds===research.holdingIds&&Date.now()-Date.parse(research.generatedAt)<=300000?<><dl><div><dt>Holdings requiring attention</dt><dd>{research.attentionCount}</dd></div><div><dt>Holdings with evidence gaps</dt><dd>{research.dataGapCount}</dd></div><div><dt>Reassessment candidates</dt><dd>{research.reassessCount??"Unavailable"}</dd></div></dl><p>Opportunity qualification: {research.opportunityStatus?.toLowerCase().replace(/_/g," ")??"Not available"}. As of {new Date(research.generatedAt).toLocaleString("en-IN")}. These are existing research findings, not new trade instructions.</p><p>Journal evidence: {research.journalReconciled===null?"Unavailable":research.journalReconciled+" of "+research.holdingCount+" current holdings provisionally reconciled"}. This is not verified taxable capital gains.</p></>:<p>Current research evidence unavailable or still loading; no recommendation is inferred.</p>}</section>}
    {showSip&&<section><h4>Saved SIP commitments</h4>{s?<><dl><div><dt>Active plans</dt><dd>{s.active.length}</dd></div><div><dt>Planned monthly contribution</dt><dd>{format(s.monthlyPaise)}</dd></div><div><dt>Earliest saved installment</dt><dd>{s.next??"None recorded"}</dd></div></dl><p>Saved plans are not proof of executed payments; they are not added to current wealth.</p>{intent==="sip"&&<details><summary>Active SIP plans</summary><ul>{s.active.map(plan=><li key={plan.id}>{plan.scheme_name} · {format(Math.round(plan.monthly_amount*100))}/month</li>)}</ul></details>}</>:<p>{sips.state==="loading"?"Loading saved SIPs…":"Saved SIPs unavailable. Monthly commitments unknown."}</p>}</section>}
    {intent==="tax"&&<p>Tax liability requires confirmed annual income, realized transaction lots, applicable rule versions and tax credits. Current unrealized P&amp;L cannot establish liability. The existing tax preparation tools remain available below.</p>}
    {answers.map((a,i)=><section key={i}><h4>{a.title}</h4><dl>{a.rows.map((row,j)=><div key={j}><dt>{row.label}</dt><dd>{row.amount===undefined?row.text:format(row.amount)}</dd></div>)}</dl><p>{a.note}</p>{onOpen&&<button type="button" onClick={()=>onOpen(a.action??(a.workspace==="wealth"?"pf-wealth":a.workspace==="money"?"pf-money":"pf-intelligence"))}>Explore details</button>}</section>)}
