@@ -289,3 +289,6 @@ Local append-only dispute events mark actual activity as disputed, reviewed, or 
 
 ## P0 encrypted inbox concurrent merge and content freshness
 Both local file pollers compare SHA-256 content digests. The encrypted inbox checks the current recipient after decryption and merges synchronously against the parent vault's latest unlocked ledger, rather than replacing a captured component-state snapshot. Recipient creation also uses the current vault. Consent and permission revocation invalidate outstanding reads. Synthetic tests cover same-size content changes, current-ledger merging and wrong-vault rejection. No new source permissions or egress.
+
+### Opt-in local financial improvement observations
+Financial Doctor now supports an encrypted, owner-controlled automatic observation preference. While the vault is unlocked and visible, it records the current day if absent and refreshes that day's observation after ledger changes. Disabled by default; disabling preserves existing observations. Missing dates are never backfilled and incomplete balance or dispute evidence still withholds capacity comparisons. Manual recording remains available. No network calls or additional source permissions are introduced.

@@ -19,7 +19,22 @@ export function recordHealth(l:Ledger,now=day()){
  if(now!==day())throw Error("Only today's review may be recorded");
  const h=financialHealth(l,now),point:HealthPoint={date:now,checked:h.checked,unsettled:h.unsettled,monthly:h.checked&&!h.unsettled?h.monthly:null,cashBoundary:h.checked&&!h.unsettled?h.cashBoundary:null,debt:h.loanDebt+h.cardDebt,unclassified:h.unclassified,priorityActions:h.actions.filter(a=>a.priority===1).length};
  const prior=l.operations.healthHistory??[];
+ if(prior.some(p=>p.date===now&&JSON.stringify(p)===JSON.stringify(point)))return l;
  return validate({...l,operations:{...l.operations,healthHistory:[...prior.filter(p=>p.date!==now),point].sort((a,b)=>a.date.localeCompare(b.date)).slice(-3660)}});
+}
+export function readHealthAuto(raw:unknown):boolean{
+ if(typeof raw!=="boolean")throw Error("Invalid automatic health observation preference");
+ return raw;
+}
+export function recordHealthIfEnabled(l:Ledger):Ledger{
+ return l.operations.healthAuto===true?recordHealth(l):l;
+}
+export function recordDailyHealthIfDue(l:Ledger):Ledger{
+ return l.operations.healthAuto===true&&!l.operations.healthHistory?.some(p=>p.date===day())?recordHealth(l):l;
+}
+export function setHealthAuto(l:Ledger,enabled:boolean):Ledger{
+ const next=validate({...l,operations:{...l.operations,healthAuto:readHealthAuto(enabled)}});
+ return recordHealthIfEnabled(next);
 }
 export function healthProgress(l:Ledger,now:string,days=90){
  if(!validDate(now)||![30,90,365].includes(days))throw Error("Invalid health history range");
