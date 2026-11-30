@@ -14,7 +14,7 @@ import urllib.request
 ORIGIN = "http://127.0.0.1:5182"
 MODEL_URL = "http://local-model:11434/api/chat"
 TOOLS = ["spending","income","wealth","goals","upcoming","reserve","review","budget","saving","debt","calendar","investment","unsupported"]
-CATEGORIES = ["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other",None]
+CATEGORIES = ["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities",None]
 MAX_RESPONSE = 32768
 SCHEMA = {"type":"object","properties":{"tool":{"enum":TOOLS},"month":{"type":"string"},
           "category":{"enum":CATEGORIES}},"required":["tool","month","category"],"additionalProperties":False}

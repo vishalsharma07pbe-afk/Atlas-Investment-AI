@@ -1,7 +1,8 @@
 // Private finance domain: no network, free-text identities or provider credentials.
-export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Review"] as const;
+export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities","Review"] as const;
 export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment","Wallet transfer"] as const;
-export const methods=["Cash","UPI","Debit card","Credit card","Bank"] as const;
+export const methods=["Cash","UPI","Debit card","Credit card","Bank","NEFT","RTGS","IMPS","Net banking","Cheque","Wallet payment","Prepaid card","Bank auto debit","Credit card UPI"] as const;
+export function isCreditMethod(method:string){return method==="Credit card"||method==="Credit card UPI";}
 export type Category=typeof categories[number];
 // Transfer legs are derived from confirmed local links; never accepted from imports.
 export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in";
@@ -55,7 +56,7 @@ export function entry(value:unknown):Entry{
  if(["Cash withdrawal","Cash deposit","Opening cash","Opening online"].includes(e.kind)&&e.method!=="Cash")throw Error("Use the cash movement type");
  if(e.kind==="Wallet transfer"&&e.method!=="Cash"&&e.method!=="Bank")throw Error("Use a local wallet transfer");
  if(e.kind==="Opening card debt"&&e.method!=="Credit card")throw Error("Opening card debt requires credit card");
- if(e.method==="Credit card"&&!["Expense","Refund","Opening card debt"].includes(e.kind))throw Error("Unsupported card movement");
+ if(isCreditMethod(e.method)&&!["Expense","Refund","Opening card debt"].includes(e.kind))throw Error("Unsupported card movement");
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
@@ -117,7 +118,7 @@ export function resolveMatch(l:Ledger,m:import("./operations").Match):Ledger{
 // Each record maps to equal and opposite entries. Opening balances and transfers
 // do not affect income or spending. Investment outflow is not a market valuation.
 export function postings(e:Entry):[string,number][]{
- const p=e.paise, wallet=e.method==="Cash"?"cash":e.method==="Credit card"?"card":"online";
+ const p=e.paise, wallet=e.method==="Cash"?"cash":isCreditMethod(e.method)?"card":"online";
  switch(e.kind){
  case "Wallet transfer":return [[wallet,-p],[wallet,p]];
  case "Transfer out":return [[wallet,-p],["transfer-clearing",p]];

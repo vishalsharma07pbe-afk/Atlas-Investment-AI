@@ -1,5 +1,5 @@
 // Private financial operations: no names, free text, network or provider access.
-import {activeEntries,categories,day,methods,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
+import {activeEntries,categories,day,methods,isCreditMethod,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -59,7 +59,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   const key=[a.id,b.id].sort().join("/");
   if(pairs.has(key))throw Error("Already reviewed");pairs.add(key);
   if(m.kind==="Self transfer"||m.kind==="Separate movements"){
-   if(a.kind!=="Expense"||b.kind!=="Income"||a.method==="Credit card"||b.method==="Credit card"||a.date!==b.date||a.paise!==b.paise)throw Error("Invalid transfer candidate");
+   if(a.kind!=="Expense"||b.kind!=="Income"||isCreditMethod(a.method)||isCreditMethod(b.method)||a.date!==b.date||a.paise!==b.paise)throw Error("Invalid transfer candidate");
    if(m.kind==="Self transfer"&&(voided.has(a.id)||voided.has(b.id)))throw Error("Transfer requires two active movements");
   }else if(m.kind==="Refund"){
    if(voided.has(a.id)||voided.has(b.id)||a.kind!=="Expense"||b.kind!=="Refund"||a.date>b.date||a.method!==b.method)throw Error("Invalid refund link");
@@ -104,7 +104,7 @@ export function transferCandidates(ledger:Ledger,limit=40):[Entry,Entry][]{
  const excluded=new Set(ledger.operations.matches.filter(m=>m.kind==="Refund"||m.kind==="Duplicate").flatMap(m=>[m.leftId,m.rightId]));
  const credits=new Map<string,Entry[]>(),debits:Entry[]=[],out:[Entry,Entry][]=[];
  for(const e of activeEntries(ledger)){
-  if(e.method==="Credit card"||excluded.has(e.id))continue;
+  if(isCreditMethod(e.method)||excluded.has(e.id))continue;
   if(e.kind==="Expense")debits.push(e);
   if(e.kind==="Income"){const k=e.date+"/"+e.paise;const rows=credits.get(k)??[];rows.push(e);credits.set(k,rows);}
  }

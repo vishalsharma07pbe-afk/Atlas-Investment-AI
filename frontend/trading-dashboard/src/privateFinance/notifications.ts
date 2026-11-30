@@ -9,7 +9,7 @@ export type ReviewStamp={key:string;revision:string};
 export type LocalAlert=ReviewStamp&{label:string;detail:string;target:string;priority:number;date:string};
 const uid="[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
 const datePattern="20\\d\\d-\\d\\d-\\d\\d",monthPattern="20\\d\\d-\\d\\d";
-const keyPattern=new RegExp("^(?:(?:category|pending|unusual):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|cashflow:"+monthPattern+"|evidence:review)$");
+const keyPattern=new RegExp("^(?:(?:category|pending|unusual):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|cashflow:"+monthPattern+"|evidence:review)$");
 const revisionPattern=/^[0-9:.\-]{1,80}$/;
 export function validateReviewStamps(v:unknown):ReviewStamp[]{
  if(!Array.isArray(v)||v.length>2000)throw Error("Invalid notification history");

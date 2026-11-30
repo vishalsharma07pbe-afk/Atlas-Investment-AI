@@ -1,6 +1,6 @@
 import {activeEntries,day,type Category,type Ledger} from "./ledger";
 export const cadences=["Weekly","Monthly","Salary cycle","Annual"] as const;
-export const budgetScopes=["All spending","Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other"] as const;
+export const budgetScopes=["All spending","Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities"] as const;
 type Cadence=typeof cadences[number];
 export type BudgetPlan={id:string;scope:"All spending"|Exclude<Category,"Review">;cadence:Cadence;startsOn:string;paise:number;nearBps:number;carryUnused:boolean};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;

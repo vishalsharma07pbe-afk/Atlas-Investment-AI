@@ -25,8 +25,8 @@ SUFFIX = ".atlas-payments.json"
 FIELDS = {"id", "date", "paise", "kind", "method", "category", "source", "status", "confidence"}
 KINDS = {"Expense", "Income", "Refund", "Cash withdrawal", "Cash deposit", "Opening cash",
          "Opening online", "Opening card debt", "Investment", "Debt payment", "Credit card payment"}
-METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank"}
-CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Review"}
+METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank", "NEFT", "RTGS", "IMPS", "Net banking", "Cheque", "Wallet payment", "Prepaid card", "Bank auto debit", "Credit card UPI"}
+CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Transport", "Fitness", "Entertainment", "Subscriptions", "Insurance", "Financial fees", "Taxes", "Gifts", "Donations", "Personal care", "Family support", "Professional", "Pets", "Utilities", "Review"}
 SOURCES = {"Sanitized statement", "Sanitized payment notice", "Sanitized receipt", "Sanitized manual export", "Earlier sanitized import"}
 STATES = {"Confirmed", "Pending", "Failed"}
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -82,7 +82,7 @@ def validate_packet(value, today=None):
             raise Rejected("Invalid wallet movement")
         if kind == "Opening card debt" and method != "Credit card":
             raise Rejected("Invalid card opening")
-        if method == "Credit card" and kind not in {"Expense", "Refund", "Opening card debt"}:
+        if method in {"Credit card", "Credit card UPI"} and kind not in {"Expense", "Refund", "Opening card debt"}:
             raise Rejected("Invalid card movement")
         rows.append(dict(e))
     return rows

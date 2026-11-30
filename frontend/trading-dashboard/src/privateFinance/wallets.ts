@@ -3,7 +3,16 @@
 import {activeEntries,day,postings,entry,validate,methods,type Ledger,type Entry,type Method} from "./ledger";
 export const accounts=["cash","online","card"] as const;
 export type Account=typeof accounts[number];
-export type Wallet={id:string;account:Account};
+// Source type is optional for older anonymous wallets; no institution or identifier is stored.
+export const sourceTypesByAccount={
+ cash:["Physical cash"],
+ online:["Unspecified online","Bank account","Digital wallet","Prepaid balance","Broker cash"],
+ card:["Unspecified credit","Credit card","Credit line","Overdraft","Pay later"]
+} as const;
+export type WalletSourceType=typeof sourceTypesByAccount[Account][number];
+export type Wallet={id:string;account:Account;sourceType?:WalletSourceType};
+export function walletSourceLabel(wallet:Wallet):WalletSourceType{return wallet.sourceType??sourceTypesByAccount[wallet.account][0];}
+function sourceTypeFor(a:Account,v:unknown):v is WalletSourceType{return typeof v==="string"&&(sourceTypesByAccount[a] as readonly string[]).includes(v);}
 type Assignment={entryId:string;legs:(string|null)[]};
 type Route={method:Method;account:Account;walletId:string};
 type Check={walletId:string;date:string;paise:number};
@@ -19,7 +28,13 @@ export const emptyWalletState=():WalletState=>({wallets:[],assignments:[],routes
 export function walletLegs(e:Entry):[Account,number][]{return postings(e).filter((p):p is [Account,number]=>account(p[0]));}
 export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<string>){
  const v=exact(raw,["wallets","assignments","routes","checks"]);
- const wallets=unique(list(v.wallets,100).map(x=>{const a=exact(x,["id","account"]);if(!validId(a.id)||!account(a.account))throw Error("Invalid wallet");return {id:a.id,account:a.account};}),x=>x.id);
+ const wallets=unique(list(v.wallets,100).map((x):Wallet=>{
+  const typed=!!x&&typeof x==="object"&&Object.prototype.hasOwnProperty.call(x,"sourceType");
+  const a=exact(x,typed?["id","account","sourceType"]:["id","account"]);
+  if(!validId(a.id)||!account(a.account))throw Error("Invalid wallet");
+  if(typed){if(!sourceTypeFor(a.account,a.sourceType))throw Error("Invalid funding source type");return {id:a.id,account:a.account,sourceType:a.sourceType};}
+  return {id:a.id,account:a.account};
+ }),x=>x.id);
  const ids=new Map(wallets.map(w=>[w.id,w.account])),byId=new Map(entries.map(e=>[e.id,e]));
  const assignments=unique(list(v.assignments,10000).map(x=>{
   const a=exact(x,["entryId","legs"]);if(!validId(a.entryId)||!byId.has(a.entryId)||!Array.isArray(a.legs))throw Error("Invalid wallet assignment");
