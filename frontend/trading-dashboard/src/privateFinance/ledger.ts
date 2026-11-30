@@ -10,8 +10,9 @@ export type Budget={month:string;category:Category;paise:number};
 export type Correction={id:string;entryId:string;date:string;action:"Category"|"Void";category:Category|null};
 import {validateAssets,validateGoals,type Asset,type Goal} from "./planning";
 import {emptyOperations,validateOperations,ruleCategory,type Operations} from "./operations";
-export type Ledger={version:2;operations:Operations;entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
-export const emptyLedger=():Ledger=>({version:2,operations:emptyOperations(),entries:[],budgets:[],corrections:[],assets:[],goals:[]});
+import {validateProgress,type JourneyProgress} from "./knowledge";
+export type Ledger={version:3;operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
+export const emptyLedger=():Ledger=>({version:3,operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
 const MAX=100000000000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -49,9 +50,9 @@ export function entry(value:unknown):Entry{
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
- const legacy=isObject(value)&&value.version===1;
- const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:["version","entries","budgets","corrections","assets","goals","operations"]);
- if((l.version!==1&&l.version!==2)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
+ const legacy=isObject(value)&&value.version===1,prior=isObject(value)&&value.version===2;
+ const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:prior?["version","entries","budgets","corrections","assets","goals","operations"]:["version","entries","budgets","corrections","assets","goals","operations","journeys"]);
+ if((l.version!==1&&l.version!==2&&l.version!==3)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
  const entries=l.entries.map(entry);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
 
@@ -72,7 +73,7 @@ export function validate(value:unknown):Ledger{
   seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
  });
  if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
- return {version:2,entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoals(l.goals),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
+ return {version:3,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoals(l.goals),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  const envelope=exact(payload,["schema_version","currency","entries"]);

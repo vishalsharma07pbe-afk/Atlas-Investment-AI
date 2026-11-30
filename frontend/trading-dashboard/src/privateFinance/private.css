@@ -2,3 +2,5 @@
 .pf-number{font-size:1.3rem;font-weight:650}.pf-goal{display:grid;gap:7px;padding:8px 0}.pf-actions{display:flex;gap:8px}.pf-panel details{margin-top:8px}.pf-panel summary{cursor:pointer;font-weight:600;margin-bottom:10px}.pf-wealth{margin-top:14px}
 
 .pf-fieldset{border:0;padding:0;margin:0;min-width:0}.pf-fieldset:disabled{opacity:.75}.pf-panel input[type=checkbox]{width:auto;vertical-align:middle}
+
+.pf-inline{display:flex;align-items:flex-start;gap:8px}.pf-inline input{flex:none;margin:3px 0}.pf-journey-step{display:grid;gap:5px;border-bottom:1px solid #dce4ee;padding:8px 0}.pf-journey-step small{display:block}.pf-journey-step a,.pf-results a{font-size:.8rem;overflow-wrap:anywhere}.pf-results{display:grid;gap:2px}.pf-panel .pf-panel{box-shadow:none}

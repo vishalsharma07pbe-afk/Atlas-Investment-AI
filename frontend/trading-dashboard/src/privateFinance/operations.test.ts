@@ -6,9 +6,9 @@ const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 function e(n:number,kind:Entry["kind"],paise:number,category:Entry["category"]="Review"):Entry{return {id:id(n),date,kind,paise,method:"Cash",category};}
 describe("private money workflows",()=>{
  it("migrates existing preview vault without losing records",()=>{
-  const l=emptyLedger();const {operations,...prior}=l;expect(operations.rules).toEqual([]);
+  const l=emptyLedger();const {operations,journeys,...prior}=l;expect(operations.rules).toEqual([]);expect(journeys).toEqual([]);
   const migrated=validate({...prior,version:1});
-  expect(migrated).toEqual(l);
+  expect(migrated).toEqual(l);expect(validate({...prior,version:2,operations})).toEqual(l);
  });
  it("matches exact approved rule on new expenses without mutating original",()=>{
   const l=validate({...emptyLedger(),operations:{...emptyLedger().operations,rules:[{id:id(5),method:"Cash",paise:1500,category:"Food"}]}});

@@ -112,6 +112,7 @@ export function upcoming(ledger:Ledger,now:string,horizon:number){
  if(!validDay(now)||!Number.isInteger(horizon)||horizon<1||horizon>90)throw Error("Invalid horizon");
  const end=addDays(now,horizon),rows:{id:string;kind:CommitmentKind;date:string;paise:number;inflow:boolean}[]=[];
  for(const c of ledger.operations.commitments){
+  if(c.nextOn<now)continue;
   // Overdue items are listed separately; never silently shift or book them.
   for(let i=0;i<4;i++){
    const date=i===0?c.nextOn:occurrence(c.nextOn,i,c.repeat);
