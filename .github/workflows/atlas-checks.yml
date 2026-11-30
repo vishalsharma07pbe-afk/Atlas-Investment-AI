@@ -102,13 +102,21 @@ jobs:
       - name: Install pinned local inbox crypto dependency
         run: python3 -m pip install -r scripts/requirements-private-source.txt
       - name: Verify strict local payment adapter
-        run: python3 -m unittest tests.test_private_sanitized_source tests.test_private_source_agent tests.test_private_encrypted_inbox tests.test_public_finance_evidence tests.test_private_local_router tests.test_release_readiness -v
+        run: python3 -m unittest tests.test_private_sanitized_source tests.test_private_source_agent tests.test_private_encrypted_inbox tests.test_finance_message_publisher tests.test_public_finance_evidence tests.test_private_local_router tests.test_release_readiness -v
       - name: Validate optional local-model Compose contract
         env:
           ATLAS_LOCAL_MODEL: synthetic-test
           ATLAS_LOCAL_MODEL_IMAGE: example.invalid/approved-model@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           ATLAS_LOCAL_MODEL_DIR: ./scripts
         run: docker compose -f docker-compose.private-finance-ai.yml config --quiet
+      - name: Validate integrated finance model Compose contract
+        env:
+          POSTGRES_PASSWORD: ci-placeholder-not-a-secret
+          ATLAS_LOCAL_MODEL: synthetic-test
+          ATLAS_LOCAL_MODEL_IMAGE: example.invalid/approved-model@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          ATLAS_LOCAL_MODEL_DIR: ./scripts
+          ATLAS_FINANCE_ROUTER_TOKEN: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        run: docker compose -f docker-compose.yml -f docker-compose.finance-agent-model.yml config --quiet
       - name: Validate production Compose without real credentials
         env:
           ATLAS_IMAGE_NAMESPACE: example
