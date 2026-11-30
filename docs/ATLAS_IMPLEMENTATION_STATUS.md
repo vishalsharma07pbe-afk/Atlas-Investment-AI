@@ -62,3 +62,5 @@ P3 integration follow-up: exact static official-reference allowlist and local re
 
 ## Master checklist reconciliation — P0/P1 gap repair
 P3 baseline 56cda50 passed all 16 workflow jobs. Recurring reconciliation now handles independent exact due dates even if an older occurrence is unpaid; requires exporter-confirmed signed observations rather than locally confirmed pending ones. Shared unresolved-financial-review gate is used for emergency coverage and investment planning. Regression tests added; CI pending. No personal inputs or provider authorization changed.
+
+P0 accounting repair: card repayment duplicate undo now atomically restores the original unclassified credit with a retained rejected-pair marker and immutable correction history, preserving review requirements and replay safety. UI and accounting regression added; CI pending.

@@ -82,3 +82,17 @@ it("checks posting conservation and replay across generated valid amounts and re
   expect(addEntries(l,rows)).toEqual(l);
  }
 });
+
+it("reverses a duplicate card settlement without silently classifying the restored credit",()=>{
+ const rows=[e(1,"Opening online",10000,"Bank"),e(2,"Expense",4000,"Credit card","Food"),e(3,"Credit card payment",4000,"Bank"),e(4,"Unclassified credit",4000,"Credit card")];
+ const l=addEntries(emptyLedger(),rows),matchId=e(5,"Income",1).id;
+ const duplicate=resolveMatch(l,{id:matchId,leftId:rows[2].id,rightId:rows[3].id,kind:"Card settlement duplicate"});
+ expect(summarize(duplicate,"2025-01").balances.card).toBe(0);
+ const restored=undoDuplicate(duplicate,matchId);
+ expect(restored.operations.matches[0].kind).toBe("Rejected card duplicate");
+ expect(summarize(restored,"2025-01")).toMatchObject({expenses:4000,income:0,unclassifiedCount:1,balances:{card:4000}});
+ expect(restored.corrections.map(c=>c.action)).toEqual(["Void","Restore void"]);
+ expect(addEntries(restored,rows)).toEqual(restored);
+ expect(validate(restored)).toEqual(restored);
+ expect(()=>undoDuplicate(restored,matchId)).toThrow();
+});
