@@ -38,7 +38,7 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
   const id=c.event.id,prior=map.get(id),existing=posted.get(id);
   if(prior){
    if(!same(prior.event,c.event)||prior.source!==c.source)throw Error("Conflicting event identity");
-   if(prior.status===c.status){continue;} // Exact replay is harmless.
+   if(prior.status===c.status||c.status==="Pending"&&prior.status!=="Pending"){continue;} // Stale pending replay cannot reopen a final event.
    if(prior.status!=="Pending"||c.status==="Pending")throw Error("Conflicting payment lifecycle");
   }else if(existing){
    // An older preview may already contain this same event. Never turn an

@@ -18,3 +18,20 @@ it("requires explicit preview acknowledgment, records an unknown cash expense an
  expect(screen.getByText("Payments to review · 0")).toBeTruthy();
  expect(screen.getByText("Changes not exported yet.",{exact:false})).toBeTruthy();
 });
+
+it("opens a contextual workspace and masks the whole private view",()=>{
+ vi.stubGlobal("isSecureContext",true);
+ render(<PrivateFinance/>);
+ fireEvent.click(screen.getByRole("button",{name:"Open test workspace"}));
+ fireEvent.click(screen.getByRole("button",{name:"Start a new vault"}));
+ const workspace=document.getElementById("pf-guidance") as HTMLDetailsElement;
+ expect(workspace.open).toBe(false);
+ fireEvent.click(screen.getByRole("button",{name:/Plan & compare/}));
+ expect(workspace.open).toBe(true);
+ fireEvent.click(screen.getByRole("button",{name:"Hide amounts"}));
+ expect(document.querySelector("fieldset")?.hidden).toBe(true);
+ expect(screen.getByText("Private details hidden")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Show amounts"}));
+ expect(document.querySelector("fieldset")?.hidden).toBe(false);
+ expect(workspace.open).toBe(true);
+});
