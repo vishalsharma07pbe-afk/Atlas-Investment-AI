@@ -8,7 +8,7 @@ export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;ma
 export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string};
 const MAX=100000000000;
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const localDay=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const localDay=()=>{const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());return ["year","month","day"].map(t=>parts.find(p=>p.type===t)?.value).join("-");};
 function date(v:unknown):v is string{
  if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;
  const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.valueOf())&&d.toISOString().slice(0,10)===v;

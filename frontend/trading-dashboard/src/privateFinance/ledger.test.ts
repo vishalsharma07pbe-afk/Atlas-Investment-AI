@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {activeEntries,addEntries,correct,emptyLedger,postings,summarize,toPaise,validate,type Entry} from "./ledger";
+import {activeEntries,addEntries,correct,importSanitized,emptyLedger,postings,summarize,toPaise,validate,type Entry} from "./ledger";
 const date="2025-01-01";
 function e(n:number,kind:Entry["kind"],paise:number,method:Entry["method"]="Cash",category:Entry["category"]="Review"):Entry{return {id:"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),date,kind,paise,method,category};}
 describe("private ledger",()=>{
@@ -18,6 +18,11 @@ describe("private ledger",()=>{
   const l=validate({...addEntries(emptyLedger(),rows),budgets:[{month:"2025-01",category:"Food",paise:12000}]});
   const s=summarize(l,"2025-01");
   expect(s.balances).toEqual({cash:37000,online:80000,card:0});expect(s.expenses).toBe(13000);expect(s.income).toBe(50000);expect(s.invested).toBe(20000);expect(s.budgets[0].status).toBe("Over limit");
+ });
+ it("requires a versioned INR sanitized envelope and rejects raw source data",()=>{
+  const row=e(1,"Expense",100);
+  expect(importSanitized(emptyLedger(),{schema_version:1,currency:"INR",entries:[row]}).entries).toEqual([row]);
+  for(const input of [[row],{schema_version:2,currency:"INR",entries:[row]},{schema_version:1,currency:"USD",entries:[row]},{schema_version:1,currency:"INR",entries:[row],email:"private"},{schema_version:1,currency:"INR",entries:[{...row,account_number:"private"}]}])expect(()=>importSanitized(emptyLedger(),input)).toThrow();
  });
  it("separates card charges from repayment and keeps imported records immutable",()=>{
   const rows=[e(1,"Opening online",100000),e(2,"Expense",20000,"Credit card","Review"),e(3,"Credit card payment",20000,"Bank")];

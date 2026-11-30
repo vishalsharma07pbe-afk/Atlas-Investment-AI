@@ -72,6 +72,11 @@ export function validate(value:unknown):Ledger{
  if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
  return {version:1,entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoals(l.goals)};
 }
+export function importSanitized(l:Ledger,payload:unknown):Ledger{
+ const envelope=exact(payload,["schema_version","currency","entries"]);
+ if(envelope.schema_version!==1||envelope.currency!=="INR"||!Array.isArray(envelope.entries))throw Error("Unsupported sanitized import");
+ return addEntries(l,envelope.entries);
+}
 export function addEntries(l:Ledger,items:unknown[]):Ledger{
  if(items.length>1000)throw Error("Import limit exceeded");
  const byId=new Map(l.entries.map(e=>[e.id,e]));

@@ -1,7 +1,8 @@
 import {defineConfig} from "vite";
 import react from "@vitejs/plugin-react";
 export default defineConfig({
-  plugins:[react()],
+  // Private workspace has no dev refresh runtime; its CSP deliberately forbids sockets and inline scripts.
+  plugins:[react({exclude:/\/privateFinance\//})],
   build:{
     rollupOptions:{
       input:{main:"index.html",privateFinance:"private-finance.html"},
