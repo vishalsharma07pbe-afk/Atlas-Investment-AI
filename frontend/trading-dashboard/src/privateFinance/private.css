@@ -11,3 +11,5 @@
 .pf-intents{display:flex;flex-wrap:wrap;gap:8px}.pf-intent{font-size:.8rem;border-radius:999px;padding:8px 12px;background:transparent;color:inherit;border:1px solid #8396ae}.pf-intent[aria-pressed=true]{background:#174d91;color:white}.pf-answer{display:grid;gap:8px}.pf-answer h3{margin:12px 0 4px}.pf-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}.pf-calendar-day{border:1px solid #8396ae;border-radius:6px;padding:8px 2px;text-align:center;font-size:.8rem}
 
 .pf-attention{margin:14px 0}.pf-action{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;background:transparent;color:inherit;border:1px solid #8396ae}.pf-attention .pf-review button{font-size:.83rem}.pf-context details>summary{cursor:pointer;font-size:.85rem}
+
+.pf-local-status{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:.85rem;margin:8px 0 14px}.pf-local-status button{font-size:.8rem;padding:7px 10px}
