@@ -735,4 +735,31 @@ class AuthIsolationIntegrationTest {
       """,Integer.class,other,goal));
   }
 
+
+  @Test void financialSnapshotIsOwnerScopedEncryptedAndRevisionChecked()throws Exception{
+    String a=create("finance-a-"+UUID.randomUUID()+"@example.test"),b=create("finance-b-"+UUID.randomUUID()+"@example.test");
+    String path="/api/v1/finance/snapshot";
+    String envelope=mapper.writeValueAsString(Map.of("version",1,
+      "salt",java.util.Base64.getEncoder().encodeToString(new byte[16]),
+      "iv",java.util.Base64.getEncoder().encodeToString(new byte[12]),
+      "ciphertext",java.util.Base64.getEncoder().encodeToString(new byte[32])));
+    String first=mapper.writeValueAsString(Map.of("revision",0,"envelope",envelope));
+    mvc.perform(get(path)).andExpect(status().isUnauthorized());
+    mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isUnauthorized());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(0));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(first))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1)).andExpect(jsonPath("$.envelope").value(envelope));
+    mvc.perform(get(path).header("Authorization",b)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(0))
+      .andExpect(jsonPath("$.envelope").doesNotExist());
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isConflict());
+    String raw=mapper.writeValueAsString(Map.of("revision",1,"envelope","{\"otp\":\"123456\"}"));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(raw)).andExpect(status().isBadRequest());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.envelope").value(envelope));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"envelope\":null}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isConflict());
+    mvc.perform(put(path).header("Authorization",b).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isOk());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2))
+      .andExpect(jsonPath("$.envelope").doesNotExist());
+  }
 }
