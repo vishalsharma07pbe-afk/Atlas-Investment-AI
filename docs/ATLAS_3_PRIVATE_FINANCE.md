@@ -190,3 +190,14 @@ Latest observed per-card statements now feed the local calendar, notifications a
 
 ## Investment and loan activity reconciliation
 Explicit local capital links bind existing eligible money movements to typed anonymous recorded assets or liabilities. Investment contributions, redemption proceeds and loan disbursements are separate from ordinary income/spending; repayment principal is separated from interest/fees (actual expense). Optional reported cost basis produces a recorded realized result, not a tax determination; unknown basis is counted separately. Confirm an already-reflected dated asset observation, or explicitly update a non-provider-observed balance at the transaction date; debt changes only by principal. Conflicting reconciliations, duplicate allocation, newer-observation overwrite, invalid principal and removal of active linked assets are rejected. Undo retains a reversed activity record and restores a prior updated balance only if no subsequent observation or link conflicts. Existing portfolio valuation and external research integration remain unchanged. Lot-level acquisition cost, asset quantity and statutory taxation, automated lender feeds and independent accounting acceptance remain open.
+
+## Native macOS sanitized-source collector
+An opt-in unprivileged launchd installer schedules the existing strict local collector at login and a 30–3600 second interval, independent of browser availability. It installs only the known worker files and a per-user LaunchAgent, checks owner-only input/output directories, prevents replacing an existing agent, and suppresses raw process logs. A separate owner-only generic status file records only timestamp and update/unchanged/rejected state. Uninstall stops scheduling and retains all financial files. The collector aggregates already-sanitized inputs; the output is still a local sanitized file, NOT encrypted-vault background ingestion or a verified provider integration. Actual launchctl startup and permission acceptance require macOS testing. No sudo or cloud access.
+
+Example setup (synthetic records only; replace paths with already-created, owner-only directories):
+
+```sh
+python3 scripts/private_source_agent.py install --source-dir "$HOME/atlas-sanitized-in" --output "$HOME/atlas-sanitized-out/combined.atlas-payments.json" --interval 60 --confirm-presanitized
+python3 scripts/private_source_agent.py status
+python3 scripts/private_source_agent.py uninstall
+```
