@@ -63,7 +63,7 @@ export function financeIntent(raw:string):FinanceIntent|null{
  return null;
 }
 
-export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null;journalStatus:string|null;journalReconciled:number|null;holdingIds:string};
+export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null;journalStatus:string|null;journalReconciled:number|null;realized:RealizedJournal|null;holdingIds:string};
 export function checkedResearchContext(raw:unknown,expectedIds:readonly number[],now=new Date()):ResearchContext|null{
  if(!raw||typeof raw!=="object")return null;
  const p=raw as Record<string,unknown>,expected=expectedIds.length,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=expected;
@@ -77,5 +77,25 @@ export function checkedResearchContext(raw:unknown,expectedIds:readonly number[]
  const status=opportunities?.status;
  const lots=p.journal_lot_reconciliation&&typeof p.journal_lot_reconciliation==="object"?p.journal_lot_reconciliation as Record<string,unknown>:null;
  const lotStatus=lots?.status;
- return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null,journalStatus:typeof lotStatus==="string"&&/^[A-Z_]{1,80}$/.test(lotStatus)?lotStatus:null,journalReconciled:lots&&count(lots.reconciled_count)?lots.reconciled_count:null,holdingIds};
+ return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null,journalStatus:typeof lotStatus==="string"&&/^[A-Z_]{1,80}$/.test(lotStatus)?lotStatus:null,journalReconciled:lots&&count(lots.reconciled_count)?lots.reconciled_count:null,realized:checkedRealizedJournal(lots?.realized_journal,now),holdingIds};
+}
+
+export type RealizedPeriod={year:number;lotCount:number;costPaise:number|null;proceedsPaise:number|null;gainsPaise:number|null;lossesPaise:number|null;netPaise:number|null};
+export type RealizedJournal={status:"PROVISIONAL_RECORDED_JOURNAL"|"PARTIAL_RECORDED_JOURNAL"|"NO_RECONCILED_JOURNAL";covered:number;recorded:number;closed:number;periods:RealizedPeriod[]};
+export function checkedRealizedJournal(raw:unknown,now=new Date()):RealizedJournal|null{
+ if(!raw||typeof raw!=="object")return null;
+ const x=raw as Record<string,unknown>,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=5000;
+ if(x.status!=="PROVISIONAL_RECORDED_JOURNAL"&&x.status!=="PARTIAL_RECORDED_JOURNAL"&&x.status!=="NO_RECONCILED_JOURNAL"||!count(x.covered_identities)||!count(x.recorded_identities)||!count(x.closed_identities)||x.closed_identities>x.covered_identities||x.covered_identities>x.recorded_identities||!Array.isArray(x.periods)||x.periods.length!==2)return null;
+ if(x.status!==(x.covered_identities===0?"NO_RECONCILED_JOURNAL":x.covered_identities===x.recorded_identities?"PROVISIONAL_RECORDED_JOURNAL":"PARTIAL_RECORDED_JOURNAL"))return null;
+ const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).formatToParts(now);
+ const year=Number(date.find(p=>p.type==="year")?.value)-(Number(date.find(p=>p.type==="month")?.value)<4?1:0);
+ const periods:RealizedPeriod[]=[];
+ for(const [index,v] of x.periods.entries()){
+  if(!v||typeof v!=="object"||v.year!==year-1+index||!count(v.lot_count))return null;
+  const cost=money(v.cost),proceeds=money(v.proceeds),gains=money(v.gains),losses=money(v.losses),net=money(v.net,true);
+  if(v.lot_count===0){if([v.cost,v.proceeds,v.gains,v.losses,v.net].some(n=>n!==null))return null;}
+  else if(!x.covered_identities||cost===null||proceeds===null||gains===null||losses===null||net===null||Math.abs(proceeds-cost-net)>1||Math.abs(gains-losses-net)>1)return null;
+  periods.push({year:v.year,lotCount:v.lot_count,costPaise:cost,proceedsPaise:proceeds,gainsPaise:gains,lossesPaise:losses,netPaise:net});
+ }
+ return {status:x.status,covered:x.covered_identities,recorded:x.recorded_identities,closed:x.closed_identities,periods};
 }
