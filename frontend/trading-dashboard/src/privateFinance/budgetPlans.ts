@@ -1,6 +1,6 @@
-import {activeEntries,categories,day,type Category,type Ledger} from "./ledger";
+import {activeEntries,day,type Category,type Ledger} from "./ledger";
 export const cadences=["Weekly","Monthly","Salary cycle","Annual"] as const;
-export const budgetScopes=["All spending",...categories.filter(c=>c!=="Review")] as const;
+export const budgetScopes=["All spending","Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other"] as const;
 type Cadence=typeof cadences[number];
 export type BudgetPlan={id:string;scope:"All spending"|Exclude<Category,"Review">;cadence:Cadence;startsOn:string;paise:number;nearBps:number;carryUnused:boolean};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -38,9 +38,9 @@ export function budgetStatus(l:Ledger,now:string){
   const current=periodFor(p,now);if(!current)return [];
   const prior=periodFor(p,iso(ms(current.start)-DAY));
   // One preceding period only; no infinite accumulation or unrecorded cash.
-  const rollover=p.carryUnused&&prior?Math.max(0,p.paise-Math.max(0,spending(p,prior.start,prior.end))):0;
+  const rollover=p.carryUnused&&prior&&entries.some(e=>e.date>=prior.start&&e.date<prior.end&&["Expense","Refund"].includes(e.kind))?Math.max(0,p.paise-Math.max(0,spending(p,prior.start,prior.end))):0;
   const limit=p.paise+rollover,spent=spending(p,current.start,current.end),duration=(ms(current.end)-ms(current.start))/DAY,elapsed=(ms(now)-ms(current.start))/DAY+1;
   const projected=elapsed>=Math.min(7,Math.ceil(duration/2))&&spent>=0?Math.ceil(spent*duration/elapsed):null;
-  return [{...p,...current,rollover,limit,spent,remaining:limit-spent,projected,status:spent>limit?"Over limit":spent*10000>=limit*p.nearBps?"Near limit":"On track"}];
+  return [{...p,...current,rollover,limit,spent,remaining:limit-spent,projected,status:spent>limit?"Over limit":BigInt(spent)*10000n>=BigInt(limit)*BigInt(p.nearBps)?"Near limit":"On track"}];
  });
 }
