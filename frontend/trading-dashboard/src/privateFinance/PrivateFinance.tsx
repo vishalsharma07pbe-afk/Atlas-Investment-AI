@@ -20,6 +20,8 @@ import {browserStore,startAutoSave,resumeAutoSave,type AutoSession} from "./loca
 import {idleAction,PRIVATE_IDLE_MS} from "./idlePolicy";
 import {isWorkspace,workspaceTitles,type Workspace} from "./workspace";
 import {recordWealth} from "./wealthHistory";
+import PublicValuations from "./PublicValuations";
+import {applyMetalQuotes} from "./publicPack";
 import "./private.css";
 
 export default function PrivateFinance(){
@@ -90,6 +92,7 @@ export default function PrivateFinance(){
  </section>}
  <section className="pf-workspace" id="pf-capture" hidden={workspace!=="pf-capture"}><AutoSource paused={busy||hidden} onApply={(raw,format)=>{const l=currentLedger.current;if(!l)throw Error("Vault locked");const next=mergeSource(l,raw,format);if(next.changed)commit(next.ledger);}}/>{workspace==="pf-capture"&&<CaptureReview ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>}</section>
  {workspace==="pf-intelligence"&&<section className="pf-workspace pf-open-workspace" id="pf-intelligence"><MoneyIntelligence ledger={ledger} month={month} show={show} onChange={next=>commit(validate(next))}/></section>}
+ <section hidden={workspace!=="pf-wealth"}><PublicValuations paused={busy||hidden} onApply={pack=>{const l=currentLedger.current;if(!l)throw Error("Vault locked");const next=applyMetalQuotes(l,pack);if(next.changed)commit(next.ledger);return next.changed;}}/></section>
  {workspace==="pf-wealth"&&<section className="pf-workspace pf-open-workspace" id="pf-wealth"><WealthPlan ledger={ledger} balances={summarize(ledger,month).balances} show={show} onChange={next=>commit(validate(next))}/></section>}
  {workspace==="pf-protection"&&<section className="pf-workspace pf-open-workspace" id="pf-protection"><ProtectionWorkspace ledger={ledger} show={show} onChange={next=>commit(validate(next))}/></section>}
  {workspace==="pf-invest"&&<DecisionWorkspace ledger={ledger} show={show}/>}

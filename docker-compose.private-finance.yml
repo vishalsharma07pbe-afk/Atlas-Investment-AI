@@ -5,6 +5,8 @@ services:
     build:
       context: ./frontend/trading-dashboard
       dockerfile: Dockerfile.private-finance
+      args:
+        VITE_ATLAS_PUBLIC_PACK_KEY: ${VITE_ATLAS_PUBLIC_PACK_KEY:-}
     networks:
       - private_finance
     read_only: true

@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {day,toPaise,type Ledger} from "./ledger";
 import {integratedPlan} from "./integratedPlan";
 import {compareAllocations,goalAlternatives,scenarioKinds,type Alternative,type ScenarioKind} from "./decisionEngine";
@@ -11,6 +11,7 @@ export default function DecisionWorkspace({ledger,show}:{ledger:Ledger;show:(n:n
  const [rows,setRows]=useState<Draft[]>([fresh("Cash reserve"),fresh("Fixed income")]),[result,setResult]=useState<ReturnType<typeof compareAllocations>|null>(null),[error,setError]=useState("");
  const goal=goalAlternatives(ledger,day(),stress*100);
  const cap=p.cashBoundary===null?manual:p.cashBoundary/100+"";
+ useEffect(()=>setResult(null),[cap]);
  function edit(i:number,patch:Partial<Draft>){setRows(old=>old.map((r,j)=>j===i?{...r,...patch}:r));setResult(null);}
  function run(){try{
   if(!cap||!months||!liquid||!loss||!inflation||rows.some(r=>!r.lock||!r.cap||!r.rate||!r.adverse||!r.exit))throw Error();
@@ -32,6 +33,6 @@ export default function DecisionWorkspace({ledger,show}:{ledger:Ledger;show:(n:n
  {([["lock","Months until accessible"],["cap","Maximum allocation (₹)"],["rate","Annual net return assumption (%)"],["adverse","Adverse total return over period (%) · zero or negative"],["exit","Exit cost (%)"]] as const).map(([key,label])=><label key={key}>{label}<input required inputMode="decimal" value={r[key]} onChange={e=>edit(i,{[key]:e.target.value})}/></label>)}</div><label className="pf-inline"><input type="checkbox" checked={r.confirmed} onChange={e=>edit(i,{confirmed:e.target.checked})}/> Eligibility and entered allocation limit confirmed for this scenario</label>{rows.length>1&&<button type="button" onClick={()=>{setRows(x=>x.filter((_,j)=>i!==j));setResult(null);}}>Remove</button>}</details>)}
  {rows.length<4&&<button type="button" onClick={()=>{setRows(x=>[...x,fresh(scenarioKinds.find(k=>!x.some(r=>r.kind===k))??"Gold")]);setResult(null);}}>Add alternative</button>}<button>Compare feasible allocations</button></form>
  {result&&<><strong>{result.feasible?result.feasible+" modeled allocations meet entered constraints":"No allocation found on the 5% grid"}</strong>{result.excluded.length>0&&<small>Excluded: {result.excluded.join(", ")}</small>}
- {result.choices.map(({label,row})=><section key={label} className="pf-panel"><h3>{label}</h3>{row.allocations.map(a=><div key={a.kind} className="pf-bar-row"><span>{a.kind}</span><strong>{show(a.paise)}</strong><div className="pf-track"><i style={{width:a.paise/Number(zero(cap))*100+"%"}}/></div></div>)}<div className="pf-review"><span>Modeled net value in today's money</span><strong>{show(row.real)}</strong></div><div className="pf-review"><span>Adverse modeled loss</span><strong>{show(row.loss)}</strong></div><div className="pf-review"><span>Accessible in adverse scenario</span><strong>{show(row.liquid)}</strong></div></section>)}</>}
+ {result.choices.map(({label,row})=><section key={label} className="pf-panel"><h3>{label}</h3>{row.allocations.map(a=><div key={a.kind} className="pf-bar-row"><span>{a.kind}</span><strong>{show(a.paise)}</strong><div className="pf-track"><i style={{width:a.paise/Math.max(1,row.allocations.reduce((s,x)=>s+x.paise,0))*100+"%"}}/></div></div>)}<div className="pf-review"><span>Modeled net value in today's money</span><strong>{show(row.real)}</strong></div><div className="pf-review"><span>Adverse modeled loss</span><strong>{show(row.loss)}</strong></div><div className="pf-review"><span>Accessible in adverse scenario</span><strong>{show(row.liquid)}</strong></div></section>)}</>}
  {error&&<p role="alert">{error}</p>}<small>Compares a bounded 5% allocation grid, no leverage. Annual returns are nominal rates compounded monthly; user enters net return after recurring fees/tax and a separate exit deduction. Adverse input is total-period loss, not a probability or worst-case bound. No guarantee, automatic transaction or live recommendation.</small></section></div>;
 }
