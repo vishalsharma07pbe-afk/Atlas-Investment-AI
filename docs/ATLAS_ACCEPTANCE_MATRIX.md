@@ -58,3 +58,16 @@ PF01–PF12 are additional mandatory requirements tracked in [ATLAS_3_PRIVATE_FI
 
 ## ATLAS 3 final release controls
 See [ATLAS_3_RELEASE_READINESS.md](ATLAS_3_RELEASE_READINESS.md) for exact-commit engineering gate and 13 independent external review gates. No existing UNVERIFIED row is promoted merely by adding automation. Actual authorized device, legal, source and security acceptance remain required.
+
+## Unified finance migration acceptance (PR #315)
+| Gate | Required evidence | State |
+|---|---|---|
+| UF01 | Existing portfolio, SIP and owner research fetched directly, no manual file dependency or duplicate wealth | Code and synthetic tests added; CI/runtime unverified |
+| UF02 | V42 owner snapshot, authentication, strict envelope shape, no-store, compare-and-swap, stale revision and erase isolation | Code and PostgreSQL integration test added; CI/runtime unverified |
+| UF03 | Legacy encrypted backup migration retains complete validated ledger, preserves original, reopens after save, no profile overwrite | Code added; synthetic create/reopen smoke added; actual legacy backup round trip remains to be verified |
+| UF04 | Existing finance workflows reachable in same app, no separate service required, responsive and accessible, legacy fallback retained | Code and browser fixture added; actual browser/device acceptance pending |
+| UF05 | Combined recorded finance and tax/goal/expense analysis, no duplicate portfolio or planned SIPs, missing/stale evidence withheld | Deterministic code/tests added; qualification and end-to-end evidence pending |
+| UF06 | Secure approved backend private computation, autonomous jobs with restart/revocation and no external private egress | Not implemented by opaque encrypted snapshot |
+| UF07 | Authorized email/SMS ingestion, source permissions, transient sanitization, replay and cross-source reconciliation | Existing sanitized import reusable; provider integrations/acceptance pending |
+| UF08 | Advanced general reasoning with validated tool calls, qualified cross-domain optimization and personalized tax lots | Partial typed tool review only; pending |
+Voice deferred. Synthetic finance records only until new trust boundary and independent acceptance pass.
