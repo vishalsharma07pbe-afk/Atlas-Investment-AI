@@ -9,8 +9,9 @@ export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;ca
 export type Budget={month:string;category:Category;paise:number};
 export type Correction={id:string;entryId:string;date:string;action:"Category"|"Void";category:Category|null};
 import {validateAssets,validateGoals,type Asset,type Goal} from "./planning";
-export type Ledger={version:1;entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
-export const emptyLedger=():Ledger=>({version:1,entries:[],budgets:[],corrections:[],assets:[],goals:[]});
+import {emptyOperations,validateOperations,ruleCategory,type Operations} from "./operations";
+export type Ledger={version:2;operations:Operations;entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
+export const emptyLedger=():Ledger=>({version:2,operations:emptyOperations(),entries:[],budgets:[],corrections:[],assets:[],goals:[]});
 const MAX=100000000000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -48,8 +49,9 @@ export function entry(value:unknown):Entry{
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
- const l=exact(value,["version","entries","budgets","corrections","assets","goals"]);
- if(l.version!==1||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
+ const legacy=isObject(value)&&value.version===1;
+ const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:["version","entries","budgets","corrections","assets","goals","operations"]);
+ if((l.version!==1&&l.version!==2)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
  const entries=l.entries.map(entry);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
 
@@ -70,7 +72,7 @@ export function validate(value:unknown):Ledger{
   seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
  });
  if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
- return {version:1,entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoals(l.goals)};
+ return {version:2,entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoals(l.goals),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  const envelope=exact(payload,["schema_version","currency","entries"]);
@@ -79,20 +81,28 @@ export function importSanitized(l:Ledger,payload:unknown):Ledger{
 }
 export function addEntries(l:Ledger,items:unknown[]):Ledger{
  if(items.length>1000)throw Error("Import limit exceeded");
- const byId=new Map(l.entries.map(e=>[e.id,e]));
+ const byId=new Map(l.entries.map(e=>[e.id,e])),corrections=[...l.corrections];
  for(const raw of items){
   const e=entry(raw),prior=byId.get(e.id);
   if(prior&&JSON.stringify(prior)!==JSON.stringify(e))throw Error("Payment ID conflict");
+  if(!prior){const category=ruleCategory(e,l.operations.rules);if(category!==e.category)corrections.push({id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});}
   byId.set(e.id,e);
  }
- return validate({...l,entries:[...byId.values()]});
+ return validate({...l,entries:[...byId.values()],corrections});
 }
 export function activeEntries(l:Ledger):Entry[]{
  const choices=new Map<string,Category>(),voided=new Set<string>();
  for(const c of l.corrections){if(c.action==="Void")voided.add(c.entryId);else if(c.category!==null)choices.set(c.entryId,c.category);}
- return l.entries.filter(e=>!voided.has(e.id)).map(e=>({...e,category:choices.get(e.id)??e.category}));
+ const active=l.entries.filter(e=>!voided.has(e.id)).map(e=>({...e,category:choices.get(e.id)??e.category}));
+ const byId=new Map(active.map(e=>[e.id,e]));
+ for(const m of l.operations.matches){if(m.kind==="Refund"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund)refund.category=original.category;}}
+ return active;
 }
 export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
+export function resolveMatch(l:Ledger,m:import("./operations").Match):Ledger{
+ const corrections=m.kind==="Duplicate"?[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Void",category:null}]:l.corrections;
+ return validate({...l,corrections,operations:{...l.operations,matches:[...l.operations.matches,m]}});
+}
 // Each record maps to equal and opposite entries. Opening balances and transfers
 // do not affect income or spending. Investment outflow is not a market valuation.
 export function postings(e:Entry):[string,number][]{
