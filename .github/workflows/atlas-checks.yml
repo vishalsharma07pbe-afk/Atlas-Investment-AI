@@ -141,6 +141,33 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.private-finance.yml down
 
+  private-local-model-contract:
+    name: Private local model synthetic integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ATLAS_LOCAL_MODEL: synthetic-test
+      ATLAS_LOCAL_MODEL_IMAGE: python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+      ATLAS_LOCAL_MODEL_DIR: ./tests/fixtures/private-model
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated synthetic model preview
+        run: |
+          docker pull "$ATLAS_LOCAL_MODEL_IMAGE"
+          docker compose -f docker-compose.private-finance-ai.yml -f docker-compose.private-finance-ai.ci.yml up -d --build
+      - name: Verify typed route and network restrictions
+        run: |
+          python3 scripts/private_model_smoke.py
+          for service in private-finance private-router local-model; do
+            container=$(docker compose -f docker-compose.private-finance-ai.yml -f docker-compose.private-finance-ai.ci.yml ps -q "$service")
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
+            test "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$container" | xargs docker network inspect -f '{{.Internal}}')" = true
+          done
+      - name: Clean up synthetic model
+        if: always()
+        run: docker compose -f docker-compose.private-finance-ai.yml -f docker-compose.private-finance-ai.ci.yml down
+
   ai-bridge-integration:
     name: Real Spring-to-Python AI security integration
     runs-on: ubuntu-latest

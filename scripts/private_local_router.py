@@ -10,7 +10,6 @@ import re
 import secrets
 import time
 import urllib.request
-from zoneinfo import ZoneInfo
 
 ORIGIN = "http://127.0.0.1:5182"
 MODEL_URL = "http://local-model:11434/api/chat"
@@ -23,7 +22,7 @@ SESSIONS = {}
 
 
 def month_now():
-    return dt.datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m")
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=5,minutes=30))).strftime("%Y-%m")
 
 
 def valid_question(value):
@@ -157,5 +156,10 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
 
+class QuietServer(HTTPServer):
+    def handle_error(self,request,client_address):
+        pass  # Do not retain request details or tracebacks.
+
+
 if __name__=="__main__":
-    HTTPServer(("0.0.0.0",8090),Handler).serve_forever()
+    QuietServer(("0.0.0.0",8090),Handler).serve_forever()

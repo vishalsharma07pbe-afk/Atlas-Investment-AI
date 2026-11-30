@@ -19,8 +19,8 @@ services:
     pids_limit: 64
   private-router:
     build:
-      context: .
-      dockerfile: scripts/Dockerfile.private-router
+      context: ./scripts
+      dockerfile: Dockerfile.private-router
     environment:
       ATLAS_LOCAL_MODEL: ${ATLAS_LOCAL_MODEL:?Configure an installed local model}
     networks: [private_ai]

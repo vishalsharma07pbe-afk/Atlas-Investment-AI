@@ -31,3 +31,17 @@ class TestLocalRouter(unittest.TestCase):
         self.assertTrue(consume_session(token,101))
         self.assertFalse(consume_session(token,400))
         SESSIONS.clear()
+
+    def test_launcher_requires_pinned_image_and_existing_model_only_storage(self):
+        import tempfile
+        from pathlib import Path
+        from scripts.start_private_model_preview import validate_config
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            (p/"blobs").mkdir()
+            (p/"manifests").mkdir()
+            good={"ATLAS_LOCAL_MODEL_IMAGE":"example.invalid/model@sha256:"+"a"*64,"ATLAS_LOCAL_MODEL":"local:test","ATLAS_LOCAL_MODEL_DIR":tmp}
+            self.assertEqual(validate_config(good),good["ATLAS_LOCAL_MODEL_IMAGE"])
+            for patch in [{"ATLAS_LOCAL_MODEL_IMAGE":"model:latest"},{"ATLAS_LOCAL_MODEL_DIR":"relative"},{"ATLAS_LOCAL_MODEL":"http://external.example"}]:
+                with self.assertRaises(ValueError):
+                    validate_config({**good,**patch})
