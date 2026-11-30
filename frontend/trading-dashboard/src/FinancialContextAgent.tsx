@@ -49,10 +49,10 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
  function ask(){const plan=financePlan(input,day(),request);setInput("");if(!plan){setNotice("I could not safely map every part of that question to a supported financial tool. Try a review, an expense question, tax, or goal planning.");return;}if(!ledger&&plan.some(s=>s.kind==="tool")){setNotice("Unlock your financial records to use those calculations.");return;}setSteps(plan);setNotice("");}
  const month=day().slice(0,7);
  const rawAnswers=ledger?steps.flatMap(s=>{
-  if(s.kind==="tool")return combinedAnswers(s.request,ledger,portfolio,sips);
+  if(s.kind==="tool")return combinedAnswers(s.request,ledger,portfolio,sips,day(),currentResearch?.realized??null);
   switch(s.intent){
    case "review":return [...combinedReview(ledger,portfolio,sips),...combinedAnswers({kind:"tools",queries:[{tool:"health",month,category:null}]},ledger,portfolio,sips)];
-   case "tax":return combinedTax(ledger);
+   case "tax":return combinedTax(ledger,day(),currentResearch?.realized??null);
    case "expenses":return combinedAnswers({kind:"tools",queries:[{tool:"spending",month,category:null},{tool:"comparison",month,category:null}]},ledger,portfolio,sips);
    case "goals":return combinedAnswers({kind:"tools",queries:[{tool:"goals",month,category:null},{tool:"saving",month,category:null}]},ledger,portfolio,sips);
    case "investments":return combinedReview(ledger,portfolio,sips);
