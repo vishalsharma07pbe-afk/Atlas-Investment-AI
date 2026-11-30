@@ -8,7 +8,7 @@ export function checkedRoute(v:unknown,now=day()):Query|null{
  if(v===null)return null;
  if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!=="category,month,tool")throw Error("Invalid route");
  const q=v as Record<string,unknown>;
- if(!tools.includes(q.tool as Query["tool"])||typeof q.month!=="string"||!/^20\d\d-(0[1-9]|1[0-2])$/.test(q.month)||q.month>now.slice(0,7)||q.category!==null&&(q.tool!=="spending"||!categories.includes(q.category as typeof categories[number])||q.category==="Review"))throw Error("Invalid route");
+ if(typeof q.tool!=="string"||!(tools as readonly string[]).includes(q.tool)||typeof q.month!=="string"||!/^20\d\d-(0[1-9]|1[0-2])$/.test(q.month)||q.month>now.slice(0,7)||q.category!==null&&(q.tool!=="spending"||!categories.includes(q.category as typeof categories[number])||q.category==="Review"))throw Error("Invalid route");
  return {tool:q.tool as Query["tool"],month:q.month,category:q.category as Query["category"]};
 }
 export async function modelRoute(question:string,signal:AbortSignal):Promise<Query|null>{

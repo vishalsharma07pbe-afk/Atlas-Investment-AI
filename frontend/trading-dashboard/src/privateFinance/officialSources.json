@@ -93,5 +93,20 @@
     "publisher": "India Code",
     "title": "Real Estate (Regulation and Development) Act 2016",
     "url": "https://www.indiacode.nic.in/indiacode/handle/123456789/2158?view_type=browse"
+  },
+  "capitalGains": {
+    "publisher": "Income Tax Department",
+    "title": "Capital gains on sale of shares and specified securities",
+    "url": "https://www.incometaxindia.gov.in/en/sale-of-shares"
+  },
+  "capitalLosses": {
+    "publisher": "Income Tax Department",
+    "title": "Set-off and carry-forward of losses",
+    "url": "https://www.incometaxindia.gov.in/w/set-off-and-carry-forward-of-losses-under-the-income-tax-law%E2%80%8B"
+  },
+  "ppfScheme": {
+    "publisher": "National Savings Institute",
+    "title": "Public Provident Fund Scheme 2019, paragraphs 4, 11 and 12",
+    "url": "https://www.nsiindia.gov.in/writereaddata/SchemeRules/PublicProvidentFundSchemeRule.pdf"
   }
 }
