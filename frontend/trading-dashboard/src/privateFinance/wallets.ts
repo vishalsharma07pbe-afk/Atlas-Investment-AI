@@ -67,13 +67,13 @@ export function assignWallet(l:Ledger,entryId:string,legs:(string|null)[]){
  if(!activeEntries(l).some(e=>e.id===entryId))throw Error("Choose active activity");
  return validate({...l,walletState:{...l.walletState,assignments:[...l.walletState.assignments.filter(a=>a.entryId!==entryId),{entryId,legs}]}});
 }
-export function walletOpening(l:Ledger,walletId:string,paise:number,date:string,id=crypto.randomUUID()){
+export function walletOpening(l:Ledger,walletId:string,paise:number,date:string,id:string=crypto.randomUUID()){
  const w=l.walletState.wallets.find(a=>a.id===walletId);
  if(!w)throw Error("Unknown wallet");
  const e=entry({id,date,paise,kind:w.account==="cash"?"Opening cash":w.account==="online"?"Opening online":"Opening card debt",method:w.account==="card"?"Credit card":"Cash",category:"Review"});
  return validate({...l,entries:[...l.entries,e],walletState:{...l.walletState,assignments:[...l.walletState.assignments,{entryId:id,legs:[walletId]}]}});
 }
-export function walletTransfer(l:Ledger,from:string,to:string,paise:number,date:string,id=crypto.randomUUID()){
+export function walletTransfer(l:Ledger,from:string,to:string,paise:number,date:string,id:string=crypto.randomUUID()){
  const a=l.walletState.wallets.find(w=>w.id===from),b=l.walletState.wallets.find(w=>w.id===to);
  if(!a||!b||a.account!==b.account||a.account==="card"||from===to)throw Error("Choose two cash or two online wallets");
  const e=entry({id,date,paise,kind:"Wallet transfer",method:a.account==="cash"?"Cash":"Bank",category:"Review"});
