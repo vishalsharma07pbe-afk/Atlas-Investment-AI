@@ -34,6 +34,68 @@ final class PortfolioJournalLots {
   private static BigDecimal amount(Map<String,Object> row,String field){
     return row.get(field) instanceof BigDecimal v&&Double.isFinite(v.doubleValue())?v:null;
   }
+  record RealizedLot(LocalDate acquired,LocalDate sold,BigDecimal quantity,BigDecimal cost,BigDecimal proceeds){}
+  record Replay(String status,Deque<Lot> lots,List<RealizedLot> realized){}
+  private static Replay replay(List<Map<String,Object>> history,LocalDate today){
+    Deque<Lot> lots=new ArrayDeque<>();
+    List<RealizedLot> realized=new ArrayList<>();
+    String status=null;
+    Map<LocalDate,Set<String>> types=new HashMap<>();Set<String> refs=new HashSet<>();
+    for(var t:history){
+      LocalDate d=day(t.get("transaction_date"));String type=String.valueOf(t.get("transaction_type"));
+      BigDecimal q=amount(t,"quantity"),p=amount(t,"unit_price"),cash=amount(t,"cash_amount");
+      if(d==null||d.isAfter(today)||d.isBefore(LocalDate.of(1970,1,1))||
+         !Set.of("BUY","SELL").contains(type)||q==null||q.signum()<=0||p==null||p.signum()<=0||
+         cash==null||cash.signum()<=0||q.multiply(p).subtract(cash).abs().compareTo(new BigDecimal("0.01"))>0){
+        status="INVALID_OR_UNRECONCILED_TRADE";break;
+      }
+      if(!types.computeIfAbsent(d,x->new HashSet<>()).add(type)&&"BUY".equals(type)){status="AMBIGUOUS_SAME_DAY_ACQUISITIONS";break;}
+      if(types.get(d).size()>1){status="AMBIGUOUS_SAME_DAY_TRADES";break;}
+      if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!refs.add(ref)){status="DUPLICATE_SOURCE_REFERENCE";break;}
+    }
+    if(status==null){
+      for(var t:history.stream().sorted(Comparator.comparing(x->day(x.get("transaction_date")))).toList()){
+        BigDecimal q=amount(t,"quantity"),p=amount(t,"unit_price");LocalDate date=day(t.get("transaction_date"));
+        if("BUY".equals(t.get("transaction_type")))lots.addLast(new Lot(date,q,p));
+        else{
+          while(q.signum()>0&&!lots.isEmpty()){
+            Lot first=lots.removeFirst();BigDecimal consumed=q.min(first.quantity());
+            realized.add(new RealizedLot(first.acquired(),date,consumed,consumed.multiply(first.unitPrice()),consumed.multiply(p)));
+            q=q.subtract(consumed);BigDecimal left=first.quantity().subtract(consumed);
+            if(left.signum()>0)lots.addFirst(new Lot(first.acquired(),left,first.unitPrice()));
+          }
+          if(q.signum()>0){status="SALE_EXCEEDS_RECORDED_ACQUISITIONS";break;}
+        }
+      }
+    }
+    return new Replay(status,lots,status==null?realized:List.of());
+  }
+  private static int fiscalYear(LocalDate d){return d.getYear()-(d.getMonthValue()<4?1:0);}
+  private static Map<String,Object> realizedDigest(Map<String,List<RealizedLot>> covered,Set<String> allKeys,Set<String> closed,LocalDate today){
+    // Deliberately report separately by FY; never classify statutory sections or
+    // merge with manually reported redemptions, which may be the same sales.
+    List<Map<String,Object>> periods=new ArrayList<>();
+    for(int year=fiscalYear(today)-1;year<=fiscalYear(today);year++){
+      final int fy=year;
+      var rows=covered.values().stream().flatMap(Collection::stream).filter(l->fiscalYear(l.sold())==fy).toList();
+      var cost=rows.stream().map(RealizedLot::cost).reduce(BigDecimal.ZERO,BigDecimal::add);
+      var proceeds=rows.stream().map(RealizedLot::proceeds).reduce(BigDecimal.ZERO,BigDecimal::add);
+      var gains=rows.stream().map(l->l.proceeds().subtract(l.cost()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO,BigDecimal::add);
+      var losses=rows.stream().map(l->l.cost().subtract(l.proceeds()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO,BigDecimal::add);
+      Map<String,Object> row=new LinkedHashMap<>();
+      row.put("year",year);row.put("lot_count",rows.size());
+      // No zero-gain conclusion from absent/incomplete records.
+      row.put("cost",rows.isEmpty()?null:cost.setScale(2,RoundingMode.HALF_UP));
+      row.put("proceeds",rows.isEmpty()?null:proceeds.setScale(2,RoundingMode.HALF_UP));
+      row.put("gains",rows.isEmpty()?null:gains.setScale(2,RoundingMode.HALF_UP));
+      row.put("losses",rows.isEmpty()?null:losses.setScale(2,RoundingMode.HALF_UP));
+      row.put("net",rows.isEmpty()?null:proceeds.subtract(cost).setScale(2,RoundingMode.HALF_UP));
+      periods.add(row);
+    }
+    return Map.of("status",covered.isEmpty()?"NO_RECONCILED_JOURNAL":covered.size()==allKeys.size()?"PROVISIONAL_RECORDED_JOURNAL":"PARTIAL_RECORDED_JOURNAL",
+      "covered_identities",covered.size(),"recorded_identities",allKeys.size(),"closed_identities",closed.size(),"periods",periods,
+      "notice","Recorded FIFO gross results only; excludes charges, adjustments, statutory basis and eligibility. No completeness or tax certification. Do not add to separately recorded redemption totals.");
+  }
   static Map<String,Object> assess(List<Map<String,Object>> holdings,List<Map<String,Object>> trades,LocalDate today){
     var out=new LinkedHashMap<String,Object>();
     out.put("notice","Provisional FIFO reconstruction from recorded journal entries. Equity ISIN takes precedence when supported by the holding registry. Scheme code and legacy symbol records are also supported. Mixed exact and legacy identities, same-day mixed trades, duplicate references, and quantity or cost mismatches require reconciliation. Broker lots and tax amounts require additional evidence.");
@@ -47,6 +109,10 @@ final class PortfolioJournalLots {
       symbolCounts.merge(key(row),1L,Long::sum);
     }
     List<Holding> results=new ArrayList<>();
+    Map<String,List<RealizedLot>> covered=new HashMap<>();Set<String> closed=new HashSet<>();
+    Set<String> globallyDuplicated=new HashSet<>(),seenReferences=new HashSet<>();
+    for(var t:trades)if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!seenReferences.add(ref))globallyDuplicated.add(ref);
+    Set<String> usedKeys=new HashSet<>();
     for(var h:holdings){
       String symbol=String.valueOf(h.get("symbol")),asset=String.valueOf(h.get("asset_type"));
       BigDecimal quantity=amount(h,"quantity"),cost=amount(h,"invested");
@@ -60,43 +126,8 @@ final class PortfolioJournalLots {
           !Set.of("EQUITY","MUTUAL_FUND").contains(asset))status="AMBIGUOUS_RECORDED_HOLDING";
       else if(!legacy.isEmpty() && (!exact.isEmpty() || symbolCounts.get(symbolKey)!=1L))status="AMBIGUOUS_JOURNAL_IDENTITY";
       else if(history.isEmpty())status="NO_RECORDED_TRADES";
-      Deque<Lot> lots=new ArrayDeque<>();
-      Map<LocalDate,Set<String>> types=new HashMap<>();
-      Set<String> refs=new HashSet<>();
-      if(status==null)for(var t:history){
-        LocalDate d=day(t.get("transaction_date"));
-        String type=String.valueOf(t.get("transaction_type"));
-        BigDecimal q=amount(t,"quantity"),p=amount(t,"unit_price"),cash=amount(t,"cash_amount");
-        if(d==null||d.isAfter(today)||d.isBefore(LocalDate.of(1970,1,1))||
-          !Set.of("BUY","SELL").contains(type)||q==null||q.signum()<=0||p==null||p.signum()<=0||
-          cash==null||cash.signum()<=0||q.multiply(p).subtract(cash).abs().compareTo(new BigDecimal("0.01"))>0){
-          status="INVALID_OR_UNRECONCILED_TRADE";break;
-        }
-        // Multiple same-day purchases are also ambiguous if prices differ and
-        // any later sale may consume only part of that day's acquisitions.
-        if(!types.computeIfAbsent(d,x->new HashSet<>()).add(type)&&"BUY".equals(type)){
-          status="AMBIGUOUS_SAME_DAY_ACQUISITIONS";break;
-        }
-        if(types.get(d).size()>1){status="AMBIGUOUS_SAME_DAY_TRADES";break;}
-        if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!refs.add(ref)){
-          status="DUPLICATE_SOURCE_REFERENCE";break;
-        }
-      }
-      if(status==null){
-        var ordered=history.stream().sorted(Comparator.comparing(t->day(t.get("transaction_date")))).toList();
-        for(var t:ordered){
-          BigDecimal q=amount(t,"quantity"),p=amount(t,"unit_price");
-          if("BUY".equals(t.get("transaction_type")))lots.addLast(new Lot(day(t.get("transaction_date")),q,p));
-          else{
-            while(q.signum()>0&&!lots.isEmpty()){
-              Lot first=lots.removeFirst();BigDecimal consumed=q.min(first.quantity());
-              q=q.subtract(consumed);BigDecimal left=first.quantity().subtract(consumed);
-              if(left.signum()>0)lots.addFirst(new Lot(first.acquired(),left,first.unitPrice()));
-            }
-            if(q.signum()>0){status="SALE_EXCEEDS_RECORDED_ACQUISITIONS";break;}
-          }
-        }
-      }
+      Replay replay=status==null?replay(history,today):new Replay(status,new ArrayDeque<>(),List.of());
+      status=replay.status();Deque<Lot> lots=replay.lots();
       BigDecimal journalQuantity=null,journalCost=null;List<OpenLot> visible=List.of();
       if(status==null){
         journalQuantity=lots.stream().map(Lot::quantity).reduce(BigDecimal.ZERO,BigDecimal::add);
@@ -109,8 +140,29 @@ final class PortfolioJournalLots {
           visible=lots.stream().map(l->new OpenLot(l.acquired().toString(),l.quantity(),l.unitPrice(),ChronoUnit.DAYS.between(l.acquired(),today))).toList();
         }
       }
+      // Mark both exact and legacy aliases as occupied, even if ambiguous.
+      usedKeys.add(k);usedKeys.add(symbolKey);
+      if("PROVISIONAL_JOURNAL_RECONCILED".equals(status)&&history.stream().noneMatch(t->globallyDuplicated.contains(t.get("source_reference"))))
+        covered.put(exact.isEmpty()?symbolKey:k,replay.realized());
       results.add(new Holding(symbol,asset,status,quantity,journalQuantity,journalCost,cost,visible));
     }
+    // A completely sold-out exact journal identity can contribute even when
+    // no current holding row exists. Never treat an unrecognized symbol-only
+    // history or an unexplained remaining quantity as a closed position.
+    // Legacy equity symbols could alias canonical ISINs; if any unmatched
+    // equity symbol exists, withhold closed equity groups rather than sum both.
+    boolean unknownEquityAlias=byKey.keySet().stream().anyMatch(k->k.startsWith("EQUITY:")&&!k.matches("EQUITY:INE[A-Z0-9]{9}")&&!covered.containsKey(k));
+    boolean unresolvedEquityHolding=holdings.stream().anyMatch(h->"EQUITY".equals(h.get("asset_type"))&&holdingKey(h).equals(key(h))&&!holdingKey(h).matches("EQUITY:INE[A-Z0-9]{9}"));
+    boolean unknownFundAlias=byKey.keySet().stream().anyMatch(k->k.startsWith("MUTUAL_FUND:")&&!k.matches("MUTUAL_FUND:[1-9][0-9]{5,8}"));
+    for(var e:byKey.entrySet()){
+      String k=e.getKey();
+      if(usedKeys.contains(k)||!(k.matches("EQUITY:INE[A-Z0-9]{9}")&&!unknownEquityAlias&&!unresolvedEquityHolding||k.matches("MUTUAL_FUND:[1-9][0-9]{5,8}")&&!unknownFundAlias)||e.getValue().stream().anyMatch(t->globallyDuplicated.contains(t.get("source_reference"))))continue;
+      Replay replay=replay(e.getValue(),today);
+      if(replay.status()==null&&replay.lots().isEmpty()&&!replay.realized().isEmpty()){
+        covered.put(k,replay.realized());closed.add(k);
+      }
+    }
+    out.put("realized_journal",realizedDigest(covered,byKey.keySet(),closed,today));
     long count=results.stream().filter(h->"PROVISIONAL_JOURNAL_RECONCILED".equals(h.status())).count();
     out.put("status",results.isEmpty()?"NO_HOLDINGS":count==0?"NO_RECONCILED_HOLDINGS":count==results.size()?"PROVISIONAL_JOURNAL_RECONCILED":"PARTIAL_JOURNAL_RECONCILIATION");
     out.put("reconciled_count",count);out.put("holdings",results);return out;
