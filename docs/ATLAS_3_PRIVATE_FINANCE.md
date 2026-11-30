@@ -50,3 +50,6 @@ Production gateway smoke now asserts the private document's no-network CSP, no-r
 
 ## Wealth terms and goal funding
 Optional typed asset terms are strictly validated by asset class and retain backward compatibility for earlier previews. FD and RD maturity scenarios and metal resale estimates remain separate from dated recorded asset values. Shared goal funding evaluates the cumulative amount needed by each deadline with no investment growth and checks the user's declared independently earmarked savings; it does not allocate capital to instruments or certify affordability. Actual product terms, live price rights, full asset lots and integration remain outstanding.
+
+## Automation-first workflow
+The home action inbox surfaces actual category, pending payment, reconciliation and budget alerts. Review can explicitly remember exact amount/method without retaining identities. Three equal typed observations spaced 26–34 days produce a possible monthly commitment; user confirmation creates a forecast commitment, never a posted payment. Reuse prior category budgets in one explicit action. Raw email, provider ingestion, durable unattended jobs and calibrated classification remain disabled/pending. Recurrence dismissal is session-only.
