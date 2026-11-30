@@ -1,7 +1,8 @@
 import {termDeposit} from "./calculators";
 import {effectiveGoals,goalPlan} from "./planning";
 import {integratedPlan} from "./integratedPlan";
-import {evidenceCurrent,researchPaths} from "./knowledge";
+import {evidenceGate} from "./knowledgeGate";
+import {researchPaths} from "./knowledge";
 import type {Ledger} from "./ledger";
 const MAX=100000000000;
 const int=(v:number,min=0,max=MAX)=>{if(!Number.isSafeInteger(v)||v<min||v>max)throw Error("Unsupported assumption");return v;};
@@ -69,7 +70,8 @@ export function prioritizedGoals(l:Ledger,now:string,monthly:number,priorities:s
 export function suitabilityReview(l:Ledger,now:string,input:{months:number;risk:"Capital protection"|"Balanced"|"Growth";maxLoss:number;nearTerm:number;retirement:boolean;ppfEligible:boolean;confirmed:boolean}){
  int(input.months,1,600);int(input.maxLoss);int(input.nearTerm);
  const p=integratedPlan(l,now),reasons:string[]=[];
- if(!evidenceCurrent(now))reasons.push("Reviewed public rules expired or unavailable");
+ const evidence=evidenceGate(l,["dicgc","gsec","risk","savings","nps","epf"],now);
+ if(!evidence.allowed)reasons.push(evidence.reason);
  if(!input.confirmed)reasons.push("Confirm horizon, liquidity and loss capacity");
  if(p.cashBoundary===null)reasons.push("Recorded reserves, debts, coverage or commitments are unresolved");
  if(p.cashBoundary!==null&&p.cashBoundary<=input.nearTerm)reasons.push("No capital remains after additional near-term needs");

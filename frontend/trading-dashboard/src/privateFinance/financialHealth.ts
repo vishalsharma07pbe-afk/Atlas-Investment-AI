@@ -7,7 +7,8 @@ import {cardOverview} from "./wallets";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 import {taxReceiptReview} from "./taxPreparation";
-import {evidenceCurrent,taxPeriods} from "./knowledge";
+import {evidenceGate} from "./knowledgeGate";
+import {sourceKeys,taxPeriods} from "./knowledge";
 export type HealthAction={code:string;priority:1|2|3;label:string;reason:string;target:string;amount?:number};
 const dateShift=(d:string,n:number)=>new Date(Date.parse(d+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
 export function observedWindow(l:Ledger,start:string,end:string){
@@ -53,7 +54,7 @@ export function financialHealth(l:Ledger,now:string){
  if(p.stale.length)add({code:"valuation",priority:2,label:"Refresh dated asset observations",reason:p.stale.length+" recorded assets have values older than 30 days.",target:"pf-wealth"});
  const largest=p.allocation[0],concentration=largest&&p.total>0?Math.round(largest.value/p.total*10000):null;
  if(concentration!==null&&concentration>=6000&&largest.name!=="Cash & online")add({code:"concentration",priority:3,label:"Review recorded asset-class concentration",reason:"One recorded asset class represents at least 60% of positive recorded assets; not security-level diversification.",target:"pf-wealth"});
- if(!evidenceCurrent(now))add({code:"rules",priority:2,label:"Refresh reviewed public rules",reason:"Current tax and scheme rule review window is unavailable.",target:"pf-guidance"});
+ if(!evidenceGate(l,sourceKeys,now).allowed)add({code:"rules",priority:2,label:"Refresh reviewed public rules",reason:evidenceGate(l,sourceKeys,now).reason,target:"pf-guidance"});
  const taxPeriod=now<"2026-04-01"?taxPeriods[0]:taxPeriods[1],tax=taxReceiptReview(l,taxPeriod);
  if(tax.count&&!l.taxFacts.some(t=>t.period===taxPeriod&&t.confirmed))add({code:"tax",priority:3,label:"Prepare verified tax totals",reason:"Recorded receipts do not determine taxable income; independently confirm annual facts.",target:"pf-guidance"});
  return {actions:actions.sort((a,b)=>a.priority-b.priority||a.code.localeCompare(b.code)),incomeFloor,incomeAverage,savingsRate,monthly:p.monthly,cashBoundary:p.cashBoundary,checked:p.checked,unsettled:p.unsettled,observed,checkedWallets:checks.filter(c=>c.date===now&&c.difference===0).length,concentration,largest:largest?.name??null,loanDebt:loans.debt,cardDebt:p.cardDebt,unclassified:s.unclassifiedCount,comparison:spendingComparison(l,now,30)};

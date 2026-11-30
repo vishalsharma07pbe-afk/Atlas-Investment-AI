@@ -4,7 +4,8 @@ import {activeEntries,expenseParts,pendingTransferEntries,summarize,type Ledger}
 import {budgetStatus} from "./budgetPlans";
 import {candidatePairs,transferCandidates,forecast,latestChecks} from "./operations";
 import {financialCalendar,spendingInsights} from "./financialInsights";
-import {evidenceCurrent} from "./knowledge";
+import {sourceKeys} from "./knowledge";
+import {evidenceGate} from "./knowledgeGate";
 export type ReviewStamp={key:string;revision:string};
 export type LocalAlert=ReviewStamp&{label:string;detail:string;target:string;priority:number;date:string};
 const uid="[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
@@ -40,7 +41,7 @@ export function localAlerts(l:Ledger,now:string){
  for(const e of spendingInsights(l,now).unusual)push("unusual:"+e.id,e.date+":"+e.paise+":"+e.typical,"Unusual recorded spending",e.category+" · "+e.date,"pf-calendar",2,e.date);
  const f=forecast(l,now,30);
  if(f.rows.length&&f.minimum<0)push("cashflow:"+month,String(f.minimum),"Upcoming money may fall short","30-day recorded scenario","pf-intelligence",1);
- if(!evidenceCurrent(now))push("evidence:review","1","Official guidance needs review","Expired or unavailable reviewed rules","pf-guidance",3);
+ if(!evidenceGate(l,sourceKeys,now).allowed)push("evidence:review",(l.operations.evidenceState?.retrievedOn??"1")+":"+(l.operations.evidenceState?.changedSources.length??0),"Official guidance needs review",evidenceGate(l,sourceKeys,now).reason,"pf-guidance",3);
  const unique=new Map(rows.map(a=>[a.key,a]));
  return [...unique.values()].sort((a,b)=>a.priority-b.priority||a.date.localeCompare(b.date)||a.key.localeCompare(b.key)).slice(0,500);
 }
