@@ -31,3 +31,12 @@ it("authenticates separate document encryption and shared aggregate envelopes; r
  expect(await openPrivate("family-summary",shared,pass)).toEqual(snap);
  expect(()=>readPrivateEnvelope(shared,"documents")).toThrow();
 },30000);
+
+it("invalidates old consent after material household assumptions change, without treating expired contributions as a complete plan",()=>{
+ const l=saveFamilyPlan(emptyLedger(),p);
+ expect(()=>saveFamilyPlan(l,{...p,monthlyTarget:p.monthlyTarget+1})).toThrow();
+ expect(saveFamilyPlan(l,{...p,monthlyTarget:p.monthlyTarget+1,members:[]}).operations.familyPlans![0].members).toEqual([]);
+ const stale={...p,members:[{...p.members[0],consentOn:"2025-01-01"}]};
+ expect(familyPlanSummary(stale).plannedGap).toBeNull();
+ expect(()=>createFamilySnapshot(stale,{owner:false,expected:true,consent:true})).toThrow();
+});

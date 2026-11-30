@@ -27,14 +27,17 @@ export function validateFamilyLinks(l:Ledger){
  const goals=new Set(l.goals.map(g=>g.id)),links=(l.operations.familyPlans??[]).flatMap(p=>p.goalId?[p.goalId]:[]);
  if(links.some(id=>!goals.has(id))||new Set(links).size!==links.length)throw Error("Resolve linked family plan before changing goal");
 }
-export function saveFamilyPlan(l:Ledger,p:FamilyPlan){return validate({...l,operations:{...l.operations,familyPlans:[...(l.operations.familyPlans??[]).filter(r=>r.id!==p.id),p]}});}
+export function saveFamilyPlan(l:Ledger,p:FamilyPlan){
+ const prior=l.operations.familyPlans?.find(x=>x.id===p.id);
+ if(prior&&(prior.purpose!==p.purpose||prior.goalId!==p.goalId||prior.monthlyTarget!==p.monthlyTarget||prior.ownerContribution!==p.ownerContribution)&&p.members.length)throw Error("Changed assumptions require renewed participant consent");
+ return validate({...l,operations:{...l.operations,familyPlans:[...(l.operations.familyPlans??[]).filter(r=>r.id!==p.id),p]}});}
 export function removeFamilyPlan(l:Ledger,id:string){return validate({...l,operations:{...l.operations,familyPlans:(l.operations.familyPlans??[]).filter(p=>p.id!==id)}});}
 export function familyPlanSummary(p:FamilyPlan,now=day()){
  const age=(d:string)=>(Date.parse(now)-Date.parse(d))/86400000;
  const current=age(p.reviewedOn)>=0&&age(p.reviewedOn)<=30;
  const valid=p.members.filter(m=>age(m.consentOn)>=0&&age(m.consentOn)<=30);
  const expected=valid.reduce((n,m)=>n+m.monthlyContribution,0);
- return {current,expected,staleMembers:p.members.length-valid.length,ownerGap:Math.max(0,p.monthlyTarget-p.ownerContribution),plannedGap:current?Math.max(0,p.monthlyTarget-p.ownerContribution-expected):null};
+ return {current,expected,staleMembers:p.members.length-valid.length,ownerGap:Math.max(0,p.monthlyTarget-p.ownerContribution),plannedGap:current&&valid.length===p.members.length?Math.max(0,p.monthlyTarget-p.ownerContribution-expected):null};
 }
 // Shared snapshot is a selected aggregate only: no ledger, member aliases,
 // account values, goals' saved balances, transaction IDs or household history.
@@ -47,5 +50,5 @@ export function readFamilySnapshot(v:unknown):FamilySnapshot{
 export function createFamilySnapshot(p:FamilyPlan,options:{owner:boolean;expected:boolean;consent:boolean},now=day()):FamilySnapshot{
  const s=familyPlanSummary(p,now);
  if(!options.consent||!s.current||options.expected&&s.staleMembers)throw Error("Current review and sharing consent required");
- return readFamilySnapshot({version:1,asOf:now,purpose:p.purpose,monthlyTarget:p.monthlyTarget,ownerContribution:options.owner?p.ownerContribution:null,expectedContribution:options.expected?s.expected:null});
+ return readFamilySnapshot({version:1,asOf:now,purpose:p.purpose,monthlyTarget:p.monthlyTarget,ownerContribution:options.owner?p.ownerContribution:null,expectedContribution:options.expected?privateAmount(s.expected):null});
 }
