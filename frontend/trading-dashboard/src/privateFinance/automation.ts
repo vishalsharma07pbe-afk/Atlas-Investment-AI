@@ -4,6 +4,15 @@ export function categorize(l:Ledger,e:Entry,category:Category,remember:boolean):
  if(category==="Review")throw Error("Choose a category");
  const next=correct(l,{id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});
  if(!remember||e.kind!=="Expense")return next;
+ const captured=l.captures.find(c=>c.event.id===e.id),sourceAlias=captured?.evidence?.sourceAlias;
+ if(sourceAlias){
+  const wallet=l.walletState.sourceBindings?.find(b=>b.sourceAlias===sourceAlias)?.walletId;
+  if(!wallet||l.walletState.assignments.find(a=>a.entryId===e.id)?.legs[0]!==wallet||captured?.evidence?.transferAlias)throw Error("Approve the source and reconcile transfers before learning");
+  const rules=l.operations.sourceRules??[],signer=captured?.signer??null;
+  const prior=rules.find(r=>r.sourceAlias===sourceAlias&&r.signer===signer&&r.method===e.method&&r.paise===e.paise);
+  if(prior&&prior.category!==category)throw Error("Conflicting source rule");if(prior)return next;
+  return validate({...next,operations:{...next.operations,sourceRules:[...rules,{id:crypto.randomUUID(),sourceAlias,signer,method:e.method,paise:e.paise,category}]}});
+ }
  const existing=l.operations.rules.find(r=>r.method===e.method&&r.paise===e.paise);
  if(existing&&existing.category!==category)throw Error("Conflicting rule; review existing rule first");
  if(existing)return next;

@@ -1,5 +1,6 @@
 // Private financial operations: no names, free text, network or provider access.
 import {activeEntries,categories,day,methods,isCreditMethod,isDebit,isReceipt,isUnclassified,expenseParts,pendingTransferEntries,postings,summarize,type Category,type ExpensePart,type Entry,type Ledger,type Method} from "./ledger";
+import {validateDetailRevisions,validateSourceRules,type DetailRevision,type SourceRule} from "./classification";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -13,7 +14,7 @@ export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
 export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Reimbursement"|"Separate movements";origin?:"Approved source evidence"};
 export type SplitRevision={id:string;entryId:string;date:string;parts:ExpensePart[]|null};
-export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[]};
+export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[]};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
 function record(v:unknown,fields:string[]):Record<string,unknown>{
  if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==fields.length||fields.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected private fields");
@@ -34,7 +35,8 @@ function bounded<T extends {id:string}>(v:unknown,limit:number,read:(raw:unknown
 }
 export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string>):Operations{
  const hasSplits=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"splits");
- const o=record(raw,["rules","checks","commitments","matches",...(hasSplits?["splits"]:[])]),byId=new Map(entries.map(e=>[e.id,e]));
+ const hasDetails=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"details"),hasSourceRules=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sourceRules");
+ const o=record(raw,["rules","checks","commitments","matches",...(hasSplits?["splits"]:[]),...(hasDetails?["details"]:[]),...(hasSourceRules?["sourceRules"]:[])]),byId=new Map(entries.map(e=>[e.id,e]));
  const rules=bounded(o.rules,200,v=>{
   const r=record(v,["id","method","paise","category"]);
   if(!id(r.id)||!enumOf(r.method,methods)||!money(r.paise)||!enumOf(r.category,categories)||r.category==="Review")throw Error("Invalid category rule");
@@ -96,7 +98,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   activeSplits.set(r.entryId,parts);return {id:r.id,entryId:r.entryId,date:r.date,parts};
  }):[];
  for(const id of activeSplits.keys())if(voided.has(id)||matches.some(m=>!["Different payments","Separate movements"].includes(m.kind)&&(m.leftId===id||m.rightId===id)))throw Error("Remove split before linking or voiding");
- return {rules,checks,commitments,matches,...(hasSplits?{splits}:{})};
+ return {rules,checks,commitments,matches,...(hasSplits?{splits}:{}),...(hasDetails?{details:validateDetailRevisions(o.details,entries)}:{}),...(hasSourceRules?{sourceRules:validateSourceRules(o.sourceRules,methods)}:{})};
 }
 // Rules match exact amount + payment method only, and only when the user
 // explicitly chooses to enable one. Never infer merchant identity.

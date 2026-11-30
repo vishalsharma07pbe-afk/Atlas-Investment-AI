@@ -2,6 +2,7 @@
 // Sources must supply already-sanitized fields with a random stable event ID.
 import {addEntries,entry,isCreditMethod,validate,type Entry,type Ledger} from "./ledger";
 import {reconcileSourceEvidence} from "./sourceEvidence";
+import {applySourceRules} from "./classification";
 export const captureSources=["Sanitized statement","Sanitized payment notice","Sanitized receipt","Sanitized manual export","Earlier sanitized import"] as const;
 export const captureStates=["Confirmed","Pending","Failed"] as const;
 export type CaptureSource=typeof captureSources[number];
@@ -68,12 +69,12 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
  const transitioning=new Set(ready.map(c=>c.event.id));
  let base={...l,captures:l.captures.filter(c=>!transitioning.has(c.event.id))};
  if(ready.length){
-  for(let i=0;i<ready.length;i+=1000)base=addEntries(base,ready.slice(i,i+1000).map(c=>c.event));
-  // Never route an identified source using a method-only fallback. Approval is separate.
   const identified=new Set(ready.filter(c=>c.evidence).map(c=>c.event.id));
+  for(let i=0;i<ready.length;i+=1000)base=addEntries(base,ready.slice(i,i+1000).map(c=>c.event),identified);
+  // Never route an identified source using a method-only fallback. Approval is separate.
   base={...base,walletState:{...base.walletState,assignments:base.walletState.assignments.filter(a=>!identified.has(a.entryId))}};
  }
- return reconcileSourceEvidence(validate({...base,captures:next}));
+ return applySourceRules(reconcileSourceEvidence(validate({...base,captures:next})),new Set(ready.map(c=>c.event.id)));
 }
 export function applyImport(l:Ledger,payload:unknown,signer?:string):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);

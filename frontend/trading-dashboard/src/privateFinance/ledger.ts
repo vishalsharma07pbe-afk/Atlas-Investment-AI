@@ -112,13 +112,13 @@ export function validate(value:unknown):Ledger{
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
 }
-export function addEntries(l:Ledger,items:unknown[]):Ledger{
+export function addEntries(l:Ledger,items:unknown[],skipGenericRules=new Set<string>()):Ledger{
  if(items.length>1000)throw Error("Import limit exceeded");
  const byId=new Map(l.entries.map(e=>[e.id,e])),corrections=[...l.corrections],assignments=[...l.walletState.assignments];
  for(const raw of items){
   const e=entry(raw),prior=byId.get(e.id);
   if(prior&&JSON.stringify(prior)!==JSON.stringify(e))throw Error("Payment ID conflict");
-  if(!prior){const routed=routeEntry(l.walletState,e);if(routed)assignments.push(routed);const category=ruleCategory(e,l.operations.rules);if(category!==e.category)corrections.push({id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});}
+  if(!prior){const routed=routeEntry(l.walletState,e);if(routed)assignments.push(routed);const category=skipGenericRules.has(e.id)?e.category:ruleCategory(e,l.operations.rules);if(category!==e.category)corrections.push({id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});}
   byId.set(e.id,e);
  }
  return validate({...l,entries:[...byId.values()],corrections,walletState:{...l.walletState,assignments}});
