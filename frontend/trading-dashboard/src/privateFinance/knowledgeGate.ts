@@ -6,7 +6,7 @@ import {verifySignedPublicPayload,configuredPublicKey} from "./publicPack";
 import {reviewedOn,reviewBy} from "./knowledge";
 export const configuredReviewerKey=import.meta.env.VITE_ATLAS_RULE_REVIEW_KEY as string|undefined;
 // Bump on ANY change to executable knowledge, source catalog, or reviewed scope.
-export const ruleBundleVersion="ATLAS-PRIVATE-RULES-2026-11-30-v1";
+export const ruleBundleVersion="ATLAS-PRIVATE-RULES-2026-11-30-v2";
 type Approval={bundle:string;reviewedOn:string;expiresOn:string;indexHash:string;manifestHash:string;reviewerKeyHash:string};
 type Row={sourceId:SourceKey;sha256:string|null};
 export type EvidenceState={retrievedOn:string;hash:string;records:Row[];changedSources:SourceKey[];approval?:Approval};

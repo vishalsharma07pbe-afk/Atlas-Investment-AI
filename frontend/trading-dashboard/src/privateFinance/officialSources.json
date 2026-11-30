@@ -128,5 +128,15 @@
     "publisher": "NPS Trust",
     "title": "Normal exit by sector and accumulated pension wealth",
     "url": "https://npstrust.org.in/normal-exit"
+  },
+  "propertyRegistration": {
+    "publisher": "Department of Land Resources / NGDRS",
+    "title": "Official state and UT registration department directory",
+    "url": "https://ngdrs.gov.in/NGDRS_Website/state_ut_links.php"
+  },
+  "propertyValuation": {
+    "publisher": "Department of Land Resources / NGDRS",
+    "title": "Official state property valuation rate lookup",
+    "url": "https://ngdrs.gov.in/NGDRS_Website/valuation.php?lang=en"
   }
 }

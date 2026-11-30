@@ -4,12 +4,13 @@ import {day,validate,type Ledger} from "./ledger";
 import type {Asset} from "./planning";
 import {loanScenario} from "./calculators";
 import {integratedPlan} from "./integratedPlan";
+import {sources} from "./knowledge";
 import {evidenceGate} from "./knowledgeGate";
 export const jurisdictions=["Andaman and Nicobar Islands","Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chandigarh","Chhattisgarh","Dadra and Nagar Haveli and Daman and Diu","Delhi","Goa","Gujarat","Haryana","Himachal Pradesh","Jammu and Kashmir","Jharkhand","Karnataka","Kerala","Ladakh","Lakshadweep","Madhya Pradesh","Maharashtra","Manipur","Meghalaya","Mizoram","Nagaland","Odisha","Puducherry","Punjab","Rajasthan","Sikkim","Tamil Nadu","Telangana","Tripura","Uttar Pradesh","Uttarakhand","West Bengal"] as const;
 export const propertyTypes=["Ready home","Under-construction home","Resale home","Land","Commercial"] as const;
 export const reviewKeys=["State duties and fees","RERA applicability and registration","Title chain and seller authority","Encumbrance and mortgage release","Land use and sanctioned plans","Occupancy or completion certificate","Agreement and payment terms","Local dues and tax","Conveyance and registration","Independent legal review"] as const;
 export const reviewStates=["Not reviewed","Reviewed externally","Not applicable — confirmed externally","Issue found"] as const;
-export const propertySources={registration:"https://ngdrs.gov.in/NGDRS_Website/state_ut_links.php",valuation:"https://ngdrs.gov.in/NGDRS_Website/valuation.php?lang=en",rera:"https://www.mohua.gov.in/documents/acts-and-policies/rera-YDM4EzMtQWa"} as const;
+export const propertySources={registration:sources.propertyRegistration.url,valuation:sources.propertyValuation.url,rera:sources.property.url,tax:sources.propertyGains.url} as const;
 export type CostQuote={on:string;duty:number;registration:number;legal:number;tax:number;other:number};
 export type PropertyCase={id:string;jurisdiction:typeof jurisdictions[number];type:typeof propertyTypes[number];assetId:string|null;mortgageId:string|null;price:number;quote:CostQuote|null;reviews:{key:typeof reviewKeys[number];state:typeof reviewStates[number];on:string}[]};
 const MAX=100000000000;
@@ -39,7 +40,7 @@ export function savePropertyCase(l:Ledger,row:PropertyCase){const previous=(l.op
  return validate({...l,operations:{...l.operations,propertyCases:[...(l.operations.propertyCases??[]).filter(r=>r.id!==row.id),row]}});}
 export function removePropertyCase(l:Ledger,id:string){return validate({...l,operations:{...l.operations,propertyCases:(l.operations.propertyCases??[]).filter(r=>r.id!==id)}});}
 export function propertyReview(l:Ledger,r:PropertyCase,now=day()){
- const gate=evidenceGate(l,["property","reraAct"],now),age=(on:string)=>(Date.parse(now)-Date.parse(on))/86400000;
+ const gate=evidenceGate(l,["property","reraAct","propertyRegistration","propertyValuation"],now),age=(on:string)=>(Date.parse(now)-Date.parse(on))/86400000;
  const quoteCurrent=r.quote!==null&&age(r.quote.on)>=0&&age(r.quote.on)<=30;
  const issues=r.reviews.filter(x=>x.state==="Issue found").length;
  const reviewed=r.reviews.filter(x=>x.state==="Reviewed externally"||x.state==="Not applicable — confirmed externally").filter(x=>age(x.on)>=0&&age(x.on)<=30).length;
@@ -58,7 +59,7 @@ export function propertyFunding(l:Ledger,r:PropertyCase,down:number,offer:Offer,
  int(down,0,r.price);int(maintenance);int(offer.fees);int(offer.rate,0,3800);int(offer.months,1,480);
  const review=propertyReview(l,r,now),plan=integratedPlan(l,now),principal=r.price-down;
  const emi=principal?loanScenario(principal,offer.rate,offer.months).emi:0,stress=principal?loanScenario(principal,offer.rate+200,offer.months).emi:0;
- const upfront=review.costs===null?null:down+review.costs+offer.fees;
+ const upfront=review.costs===null?null:down+review.costs+(principal?offer.fees:0);
  return {upfront,emi,stress,monthlyCost:emi+maintenance,stressMonthly:stress+maintenance,cashGap:upfront===null||plan.cashBoundary===null?null:Math.max(0,upfront-plan.cashBoundary),monthlyGap:plan.monthly===null?null:Math.max(0,stress+maintenance-plan.monthly)};
 }
 export function propertyExit(x:{purchase:number;acquisition:number;improvements:number;sale:number;saleFees:number;taxAllowance:number|null;mortgage:number;annualRent:number;vacancyBps:number;annualMaintenance:number;annualOtherCosts:number;annualDebtPayments:number}){

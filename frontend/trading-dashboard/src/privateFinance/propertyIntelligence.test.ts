@@ -39,3 +39,13 @@ it("keeps sale cash, operating yield and economic gain separate; unknown tax is 
  expect(propertyExit({...x,taxAllowance:100000}).netSaleCashAfterAllowance).toBe(5800000);
  expect(()=>propertyExit({...x,vacancyBps:10001})).toThrow();
 });
+
+it("withholds readiness when mandatory state evidence is unavailable",()=>{
+ const l=savePropertyCase(base(),row);
+ const next=validate({...l,operations:{...l.operations,evidenceState:{retrievedOn:today,hash:"a".repeat(64),records:[],changedSources:[]}}});
+ expect(propertyReview(next,row).readyForProfessionalReview).toBe(false);
+ expect(propertyReview(next,row).gate.allowed).toBe(false);
+ // An externally entered cost remains an assumption, not a verified statutory rule.
+ expect(propertyReview(next,row).costs).toBe(140000);
+ expect(propertyFunding(l,row,row.price,{rate:800,months:120,fees:1000},0).upfront).toBe(row.price+140000);
+});
