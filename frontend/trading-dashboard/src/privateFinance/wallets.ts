@@ -16,7 +16,8 @@ function sourceTypeFor(a:Account,v:unknown):v is WalletSourceType{return typeof 
 type Assignment={entryId:string;legs:(string|null)[]};
 type Route={method:Method;account:Account;walletId:string};
 type Check={walletId:string;date:string;paise:number};
-export type WalletState={wallets:Wallet[];assignments:Assignment[];routes:Route[];checks:Check[]};
+export type SourceBinding={sourceAlias:string;walletId:string};
+export type WalletState={wallets:Wallet[];assignments:Assignment[];routes:Route[];checks:Check[];sourceBindings?:SourceBinding[]};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const validId=(v:unknown):v is string=>typeof v==="string"&&UUID.test(v);
 function date(v:unknown):v is string{if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(+d)&&d.toISOString().slice(0,10)===v&&v<=day();}
@@ -27,7 +28,8 @@ function account(v:unknown):v is Account{return accounts.includes(v as Account);
 export const emptyWalletState=():WalletState=>({wallets:[],assignments:[],routes:[],checks:[]});
 export function walletLegs(e:Entry):[Account,number][]{return postings(e).filter((p):p is [Account,number]=>account(p[0]));}
 export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<string>){
- const v=exact(raw,["wallets","assignments","routes","checks"]);
+ const hasBindings=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sourceBindings");
+ const v=exact(raw,["wallets","assignments","routes","checks",...(hasBindings?["sourceBindings"]:[])]);
  const wallets=unique(list(v.wallets,100).map((x):Wallet=>{
   const typed=!!x&&typeof x==="object"&&Object.prototype.hasOwnProperty.call(x,"sourceType");
   const a=exact(x,typed?["id","account","sourceType"]:["id","account"]);
@@ -63,7 +65,13 @@ export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<strin
   const opened=entries.filter(e=>e.kind===kind&&!voided.has(e.id)).map(e=>assigned.get(e.id)?.[0]??null);
   if(new Set(opened).size!==opened.length||opened.length>1&&opened.includes(null))throw Error("Resolve pooled opening before adding another wallet opening");
  }
- return {wallets,assignments,routes,checks};
+ const sourceBindings=hasBindings?unique(list(v.sourceBindings,100).map(x=>{
+  const b=exact(x,["sourceAlias","walletId"]);
+  if(!validId(b.sourceAlias)||!validId(b.walletId)||!ids.has(b.walletId))throw Error("Invalid anonymous source binding");
+  return {sourceAlias:b.sourceAlias,walletId:b.walletId};
+ }),b=>b.sourceAlias):[];
+ if(new Set(sourceBindings.map(b=>b.walletId)).size!==sourceBindings.length)throw Error("Choose distinct wallets for source approvals");
+ return {wallets,assignments,routes,checks,...(hasBindings?{sourceBindings}:{})};
 }
 export function routeEntry(state:WalletState,e:Entry):Assignment|null{
  const legs=walletLegs(e).map(([a])=>state.routes.find(r=>r.method===e.method&&r.account===a)?.walletId??null);

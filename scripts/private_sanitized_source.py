@@ -53,13 +53,13 @@ def member(v, choices):
 def validate_packet(value, today=None):
     today = today or dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
     if (type(value) is not dict or set(value) != {"schema_version", "currency", "entries"}
-            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3}
+            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3, 4}
             or value["currency"] != "INR" or type(value["entries"]) is not list
             or len(value["entries"]) > MAX_ROWS):
         raise Rejected("Unsupported payment packet")
     rows = []
     for e in value["entries"]:
-        if type(e) is not dict or set(e) != (FIELDS | {"incomeCategory"} if value["schema_version"] == 3 else FIELDS):
+        if type(e) is not dict or set(e) != (FIELDS | ({"incomeCategory"} if value["schema_version"] >= 3 else set()) | ({"sourceAlias", "transferAlias"} if value["schema_version"] == 4 else set())):
             raise Rejected("Unexpected payment fields")
         if type(e["id"]) is not str or not UUID.fullmatch(e["id"]):
             raise Rejected("Invalid event ID")
@@ -87,6 +87,11 @@ def validate_packet(value, today=None):
             raise Rejected("Invalid card opening")
         if method in {"Credit card", "Credit card UPI"} and kind not in {"Expense", "Refund", "Opening card debt"}:
             raise Rejected("Invalid card movement")
+        source_alias, transfer_alias = e.get("sourceAlias"), e.get("transferAlias")
+        if source_alias is not None and (type(source_alias) is not str or not UUID.fullmatch(source_alias) or source_alias == e["id"] or kind not in {"Expense", "Income", "Refund"}):
+            raise Rejected("Invalid anonymous source")
+        if transfer_alias is not None and (source_alias is None or type(transfer_alias) is not str or not UUID.fullmatch(transfer_alias) or transfer_alias in {source_alias, e["id"]} or kind not in {"Expense", "Income"} or method in {"Credit card", "Credit card UPI"} or e["category"] != "Review" or e.get("incomeCategory") not in {None, "Unclassified income"}):
+            raise Rejected("Invalid transfer evidence")
         rows.append(dict(e))
     return rows
 
@@ -118,7 +123,7 @@ def merge_rows(existing, incoming):
     for row in [*existing, *incoming]:
         prior = merged.get(row["id"])
         if prior:
-            if any(prior[k] != row[k] for k in FIELDS - {"status", "confidence"}) or prior.get("incomeCategory") != row.get("incomeCategory"):
+            if any(prior[k] != row[k] for k in FIELDS - {"status", "confidence"}) or any(prior.get(k) != row.get(k) for k in ("incomeCategory", "sourceAlias", "transferAlias")):
                 raise Rejected("Conflicting event identity")
             if prior["status"] == row["status"] or row["status"] == "Pending":
                 continue
@@ -151,9 +156,11 @@ def synchronize(source, output):
         for path in paths:
             incoming = read_packet(path)
             rows = merge_rows(rows, incoming)
-        version = 3 if any("incomeCategory" in row for row in rows) else 2
-        if version == 3:
+        version = 4 if any("sourceAlias" in row for row in rows) else 3 if any("incomeCategory" in row for row in rows) else 2
+        if version >= 3:
             rows = [{**row, "incomeCategory": row.get("incomeCategory")} for row in rows]
+        if version == 4:
+            rows = [{**row, "sourceAlias": row.get("sourceAlias"), "transferAlias": row.get("transferAlias")} for row in rows]
         if rows == prior and os.path.lexists(output):
             return False
         payload = json.dumps({"schema_version": version, "currency": "INR", "entries": rows},

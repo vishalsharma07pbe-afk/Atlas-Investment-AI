@@ -1,21 +1,32 @@
 // Strict-mode payment import. No raw statement, receipt or email parser.
 // Sources must supply already-sanitized fields with a random stable event ID.
-import {addEntries,entry,validate,type Entry,type Ledger} from "./ledger";
+import {addEntries,entry,isCreditMethod,validate,type Entry,type Ledger} from "./ledger";
+import {reconcileSourceEvidence} from "./sourceEvidence";
 export const captureSources=["Sanitized statement","Sanitized payment notice","Sanitized receipt","Sanitized manual export","Earlier sanitized import"] as const;
 export const captureStates=["Confirmed","Pending","Failed"] as const;
 export type CaptureSource=typeof captureSources[number];
 export type CaptureState=typeof captureStates[number];
-export type Capture={event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed"};
+export type SourceEvidence={sourceAlias:string;transferAlias:string|null};
+export type Capture={event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed";evidence?:SourceEvidence};
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+function alias(v:unknown):v is string{return typeof v==="string"&&UUID.test(v);}
 function exact(v:unknown,keys:string[]):Record<string,unknown>{
  if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected import fields");
  return v as Record<string,unknown>;
 }
 function member<T extends string>(v:unknown,list:readonly T[]):v is T{return typeof v==="string"&&list.includes(v as T);}
 function capture(v:unknown):Capture{
- const c=exact(v,["event","source","status","confidence"]);
+ const hasEvidence=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"evidence");
+ const c=exact(v,["event","source","status","confidence",...(hasEvidence?["evidence"]:[])]);
  if(!member(c.source,captureSources)||!member(c.status,captureStates)||!member(c.confidence,["Reported","User confirmed"] as const))throw Error("Invalid source or payment status");
  const event=entry(c.event);if(event.kind==="Wallet transfer")throw Error("Wallet transfers require local allocation");
- return {event,source:c.source,status:c.status,confidence:c.confidence};
+ let evidence:SourceEvidence|undefined;
+ if(hasEvidence){
+  const e=exact(c.evidence,["sourceAlias","transferAlias"]);
+  if(!alias(e.sourceAlias)||e.sourceAlias===event.id||!["Expense","Income","Refund"].includes(event.kind)||e.transferAlias!==null&&(!alias(e.transferAlias)||e.transferAlias===e.sourceAlias||e.transferAlias===event.id||isCreditMethod(event.method)||!["Expense","Income"].includes(event.kind)||event.category!=="Review"||event.incomeCategory!==undefined&&event.incomeCategory!=="Unclassified income"))throw Error("Invalid anonymous source evidence");
+  evidence={sourceAlias:e.sourceAlias,transferAlias:e.transferAlias};
+ }
+ return {event,source:c.source,status:c.status,confidence:c.confidence,...(evidence?{evidence}:{})};
 }
 function same(a:Entry,b:Entry){return JSON.stringify(a)===JSON.stringify(b);}
 export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
@@ -28,9 +39,10 @@ export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
  });
 }
 function fromRow(v:unknown,version=2):Capture{
- const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version===3?["incomeCategory"]:[])]);
- const {source,status,confidence,incomeCategory,...event}=r;
- return capture({event:{...event,...(version===3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence});
+ const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version>=3?["incomeCategory"]:[]),...(version===4?["sourceAlias","transferAlias"]:[])]);
+ const {source,status,confidence,incomeCategory,sourceAlias,transferAlias,...event}=r;
+ if(version===4&&sourceAlias===null&&transferAlias!==null)throw Error("Transfer evidence requires an anonymous source");
+ return capture({event:{...event,...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version===4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias}}:{})});
 }
 function merge(l:Ledger,incoming:Capture[]):Ledger{
  if(incoming.length>1000)throw Error("Import batch too large");
@@ -38,7 +50,7 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
  for(const c of incoming){
   const id=c.event.id,prior=map.get(id),existing=posted.get(id);
   if(prior){
-   if(!same(prior.event,c.event)||prior.source!==c.source)throw Error("Conflicting event identity");
+   if(!same(prior.event,c.event)||prior.source!==c.source||JSON.stringify(prior.evidence)!==JSON.stringify(c.evidence))throw Error("Conflicting event identity");
    if(prior.status===c.status||c.status==="Pending"&&prior.status!=="Pending"){continue;} // Stale pending replay cannot reopen a final event.
    if(prior.status!=="Pending"||c.status==="Pending")throw Error("Conflicting payment lifecycle");
   }else if(existing){
@@ -53,14 +65,19 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
  // Temporarily exclude transitioning captures while posting the canonical event.
  const transitioning=new Set(ready.map(c=>c.event.id));
  let base={...l,captures:l.captures.filter(c=>!transitioning.has(c.event.id))};
- if(ready.length)base=addEntries(base,ready.map(c=>c.event));
- return validate({...base,captures:next});
+ if(ready.length){
+  base=addEntries(base,ready.map(c=>c.event));
+  // Never route an identified source using a method-only fallback. Approval is separate.
+  const identified=new Set(ready.filter(c=>c.evidence).map(c=>c.event.id));
+  base={...base,walletState:{...base.walletState,assignments:base.walletState.assignments.filter(a=>!identified.has(a.entryId))}};
+ }
+ return reconcileSourceEvidence(validate({...base,captures:next}));
 }
 export function applyImport(l:Ledger,payload:unknown):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);
  if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>1000)throw Error("Unsupported import envelope");
  if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:exact(v,["id","date","paise","kind","method","category"]),source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported"})));
- if(e.schema_version!==2&&e.schema_version!==3)throw Error("Unsupported import version");
+ if(e.schema_version!==2&&e.schema_version!==3&&e.schema_version!==4)throw Error("Unsupported import version");
  const version=e.schema_version;
  return merge(l,e.entries.map(v=>fromRow(v,version)));
 }
@@ -70,12 +87,12 @@ const columns=["id","date","paise","kind","method","category","source","status",
 export function parseSanitizedCsv(raw:string){
  if(raw.length>1000000||raw.includes("\u0000"))throw Error("Unsupported CSV");
  const lines=raw.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n").trimEnd().split("\n");
- const v3Columns=[...columns,"incomeCategory"],version=lines[0]===v3Columns.join(",")?3:2,header=version===3?v3Columns:columns;
+ const v3Columns=[...columns,"incomeCategory"],v4Columns=[...v3Columns,"sourceAlias","transferAlias"],version=lines[0]===v4Columns.join(",")?4:lines[0]===v3Columns.join(",")?3:2,header=version===4?v4Columns:version===3?v3Columns:columns;
  if(lines.length<2||lines.length>1001||lines[0]!==header.join(","))throw Error("Use the exact sanitized CSV header");
  const entries=lines.slice(1).map(line=>{
   const values=line.split(",");
   if(values.length!==header.length||!/^[0-9]{1,12}$/.test(values[2]))throw Error("Invalid sanitized row");
-  const row=Object.fromEntries(header.map((key,i)=>[key,i===2?Number(values[i]):key==="incomeCategory"&&values[i]===""?null:values[i]]));
+  const row=Object.fromEntries(header.map((key,i)=>[key,i===2?Number(values[i]):["incomeCategory","sourceAlias","transferAlias"].includes(key)&&values[i]===""?null:values[i]]));
   fromRow(row,version);return row;
  });
  return {schema_version:version,currency:"INR",entries};

@@ -11,7 +11,7 @@ export type WalletKind=typeof walletTypes[number];
 export type Rule={id:string;method:Method;paise:number;category:Category};
 export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
-export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Separate movements"};
+export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Separate movements";origin?:"Approved source evidence"};
 export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[]};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
 function record(v:unknown,fields:string[]):Record<string,unknown>{
@@ -52,8 +52,10 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
  });
  const removed=new Set<string>(),pairs=new Set<string>(),refundTotals=new Map<string,number>();
  const matches=bounded(o.matches,5000,v=>{
-  const m=record(v,["id","leftId","rightId","kind"]);
+  const hasOrigin=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"origin");
+  const m=record(v,["id","leftId","rightId","kind",...(hasOrigin?["origin"]:[])]);
   if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Separate movements"] as const))throw Error("Invalid match");
+  if(hasOrigin&&(m.kind!=="Self transfer"||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
   const a=byId.get(m.leftId),b=byId.get(m.rightId);
   if(!a||!b)throw Error("Missing match target");
   const key=[a.id,b.id].sort().join("/");
@@ -72,7 +74,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
    if(a.kind!==b.kind||a.method!==b.method||a.paise!==b.paise||a.date!==b.date)throw Error("Payments do not have matching fields");
    if(m.kind==="Duplicate"&&(!voided.has(b.id)||voided.has(a.id)))throw Error("Duplicate resolution must preserve one active payment");
   }
-  return {id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind};
+  return {id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind,...(hasOrigin?{origin:"Approved source evidence" as const}:{})};
  });
  const transferIds=new Set<string>();
  for(const m of matches.filter(m=>m.kind==="Self transfer"))for(const id of [m.leftId,m.rightId]){if(transferIds.has(id))throw Error("Movement already linked to a transfer");transferIds.add(id);}

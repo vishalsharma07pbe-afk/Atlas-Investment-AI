@@ -69,3 +69,14 @@ class TestStrictSource(unittest.TestCase):
             self.assertEqual(merged["schema_version"],3)
             self.assertEqual([e["incomeCategory"] for e in merged["entries"]],[None,"Salary"])
             self.assertFalse(synchronize(source,target))
+
+    def test_version_four_anonymous_evidence(self):
+        a = "00000000-0000-4000-8000-000000000010"
+        t = "00000000-0000-4000-8000-000000000011"
+        row = {**ROW, "category":"Review", "incomeCategory":None, "sourceAlias":a, "transferAlias":t}
+        def v4(r):
+            return {"schema_version":4,"currency":"INR","entries":[r]}
+        self.assertEqual(validate_packet(v4(row))[0], row)
+        for bad in [{**row,"sourceAlias":"account123"}, {**row,"sourceAlias":None}, {**row,"transferAlias":a}, {**row,"method":"Credit card UPI"}, {**row,"category":"Food"}, {**row,"receiver":"private"}]:
+            with self.assertRaises(Rejected):
+                validate_packet(v4(bad))

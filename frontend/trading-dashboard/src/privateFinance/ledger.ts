@@ -22,6 +22,7 @@ import {validateBudgetPlans,type BudgetPlan} from "./budgetPlans";
 import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
 import {validateReviewStamps,type ReviewStamp} from "./notifications";
 import {emptyWalletState,validateWalletState,routeEntry,type WalletState} from "./wallets";
+import {validateSourceMatches} from "./sourceEvidence";
 export type Ledger={version:10;walletState:WalletState;notificationReviews:ReviewStamp[];taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
 export const emptyLedger=():Ledger=>({version:10,walletState:emptyWalletState(),notificationReviews:[],taxFacts:[],budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
 const MAX=100000000000;
@@ -93,8 +94,10 @@ export function validate(value:unknown):Ledger{
  });
  const operations=legacy?emptyOperations():validateOperations(l.operations,entries,voided);
  if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
+ const captures=legacy||prior||v3?[]:validateCaptures(l.captures,entries);
+ validateSourceMatches(captures,operations.matches);
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
- return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations};
+ return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);

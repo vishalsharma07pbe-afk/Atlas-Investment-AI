@@ -1,0 +1,80 @@
+// Only explicit owner-approved random aliases and exporter-reported correlation
+// tokens. No names, raw references, account numbers or network. A UUID is not
+// proof of ownership or authenticity; the user must approve the source first.
+import {activeEntries,isCreditMethod,validate,type Ledger} from "./ledger";
+import {walletLegs,walletSourceLabel} from "./wallets";
+import type {Capture} from "./ingestion";
+import type {Match} from "./operations";
+const gap=(a:string,b:string)=>(Date.parse(b+"T00:00:00Z")-Date.parse(a+"T00:00:00Z"))/86400000;
+function groups(captures:Capture[]){
+ const result=new Map<string,Capture[]>();
+ for(const c of captures){const key=c.evidence?.transferAlias;if(!key)continue;const list=result.get(key)??[];list.push(c);result.set(key,list);}
+ return result;
+}
+function pair(rows:Capture[]):[Capture,Capture]|null{
+ if(rows.length!==2||rows.some(c=>c.status!=="Confirmed"||!c.evidence))return null;
+ const a=rows.find(c=>c.event.kind==="Expense"),b=rows.find(c=>c.event.kind==="Income");
+ if(!a||!b||a.evidence!.sourceAlias===b.evidence!.sourceAlias||a.event.paise!==b.event.paise||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||isCreditMethod(b.event.method))return null;
+ return [a,b];
+}
+export function validateSourceMatches(captures:Capture[],matches:Match[]){
+ const byId=new Map(captures.map(c=>[c.event.id,c])),g=groups(captures);
+ for(const m of matches.filter(m=>m.origin==="Approved source evidence")){
+  const a=byId.get(m.leftId),key=a?.evidence?.transferAlias,p=key?pair(g.get(key)??[]):null;
+  if(!p||p[0].event.id!==m.leftId||p[1].event.id!==m.rightId)throw Error("Conflicting source evidence; undo automatic match before importing");
+ }
+}
+export function sourceReview(l:Ledger){
+ const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
+ const grouped=new Map<string,Capture[]>();
+ for(const c of l.captures){const a=c.evidence?.sourceAlias;if(!a)continue;const rows=grouped.get(a)??[];rows.push(c);grouped.set(a,rows);}
+ return [...grouped].map(([alias,rows])=>{
+  const accountKinds=new Set(rows.flatMap(c=>walletLegs(c.event).map(([a])=>a)));
+  const account=accountKinds.size===1?[...accountKinds][0]:null;
+  const walletId=bindings.get(alias)??null;
+  return {alias,account,walletId,count:rows.length,last:rows.map(c=>c.event.date).sort().at(-1)??"",eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
+ });
+}
+export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledger{
+ const row=sourceReview(l).find(r=>r.alias===sourceAlias);
+ if(!row||!row.eligible.some(w=>w.id===walletId)||row.walletId&&row.walletId!==walletId)throw Error("Invalid source approval; revoke old approval first");
+ const sourceBindings=[...(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias),{sourceAlias,walletId}];
+ return reconcileSourceEvidence(validate({...l,walletState:{...l.walletState,sourceBindings}}));
+}
+export function revokeSource(l:Ledger,sourceAlias:string):Ledger{
+ return validate({...l,walletState:{...l.walletState,sourceBindings:(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias)}});
+}
+// Batch in one validated ledger write. Never overwrite existing manual allocations.
+export function reconcileSourceEvidence(l:Ledger):Ledger{
+ const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
+ if(!bindings.size)return l;
+ const wallets=new Map(l.walletState.wallets.map(w=>[w.id,w])),active=new Map(activeEntries(l).map(e=>[e.id,e])),assignments=new Map(l.walletState.assignments.map(a=>[a.entryId,a]));
+ const eligible=new Map<string,string>();
+ for(const c of l.captures){
+  if(c.status!=="Confirmed"||!c.evidence||!active.has(c.event.id))continue;
+  const walletId=bindings.get(c.evidence.sourceAlias),w=walletId?wallets.get(walletId):null,legs=walletLegs(c.event);
+  if(!walletId||!w||legs.length!==1||legs[0][0]!==w.account)continue;
+  const prior=assignments.get(c.event.id);
+  if(prior&&prior.legs[0]!==null&&prior.legs[0]!==walletId)continue;
+  eligible.set(c.event.id,walletId);
+  if(!prior||prior.legs[0]===null)assignments.set(c.event.id,{entryId:c.event.id,legs:[walletId]});
+ }
+ const matches=[...l.operations.matches];
+ // Any prior decision involving either leg prevents an automatic override.
+ const reviewed=new Set(matches.flatMap(m=>[m.leftId,m.rightId]));
+ for(const rows of groups(l.captures).values()){
+  const p=pair(rows);if(!p)continue;
+  const [a,b]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
+  if(!aw||!bw||aw===bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||!["Expense","Transfer out"].includes(debit.kind)||credit.kind!=="Income"||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
+  matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind:"Self transfer",origin:"Approved source evidence"});
+  reviewed.add(ai);reviewed.add(bi);
+ }
+ return validate({...l,walletState:{...l.walletState,assignments:[...assignments.values()]},operations:{...l.operations,matches}});
+}
+// A rejected automatic classification stays rejected even if a file is replayed.
+export function undoSourceMatch(l:Ledger,id:string):Ledger{
+ const m=l.operations.matches.find(x=>x.id===id&&x.origin==="Approved source evidence");
+ if(!m)throw Error("Unknown automatic match");
+ const {origin,...previous}=m;
+ return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===id?{...previous,kind:"Separate movements"}:x)}});
+}

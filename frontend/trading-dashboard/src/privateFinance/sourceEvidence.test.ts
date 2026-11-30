@@ -1,0 +1,45 @@
+import {it,expect} from "vitest";
+import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
+import {approveSource,revokeSource,undoSourceMatch} from "./sourceEvidence";
+import {walletBalances} from "./wallets";
+import {resolveCapture,parseSanitizedCsv} from "./ingestion";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const a=id(11),b=id(12),t=id(13),wa=id(21),wb=id(22);
+const row=(n:number,kind:"Expense"|"Income",sourceAlias:string,transferAlias:string|null=t)=>({id:id(n),date:"2025-01-01",paise:100000,kind,method:"UPI",category:"Review",source:"Sanitized statement",status:"Confirmed",confidence:"Reported",incomeCategory:null,sourceAlias,transferAlias});
+const packet=(entries:unknown[])=>({schema_version:4,currency:"INR",entries});
+function setup(){const l=emptyLedger();return validate({...l,walletState:{...l.walletState,wallets:[{id:wa,account:"online"},{id:wb,account:"online"}]}});}
+it("requires both source approvals and explicit correlation; preserves original records and replay",()=>{
+ const payload=packet([row(1,"Expense",a),row(2,"Income",b)]);
+ const base=importSanitized(setup(),payload);
+ expect(summarize(base,"2025-01")).toMatchObject({income:100000,expenses:100000});
+ const one=approveSource(base,a,wa);expect(one.operations.matches).toHaveLength(0);
+ const both=approveSource(one,b,wb);
+ expect(both.operations.matches[0]).toMatchObject({kind:"Self transfer",origin:"Approved source evidence"});
+ expect(both.entries).toEqual(base.entries);
+ expect(summarize(both,"2025-01")).toMatchObject({income:0,expenses:0,moneyInTransit:0});
+ expect(walletBalances(both).wallets.map(w=>w.paise)).toEqual([-100000,100000]);
+ expect(importSanitized(both,payload)).toEqual(both);
+ expect(validate(both)).toEqual(both);
+ expect(()=>importSanitized(both,packet([row(3,"Income",b)]))).toThrow();
+ const undone=undoSourceMatch(both,both.operations.matches[0].id);
+ expect(importSanitized(undone,payload).operations.matches[0].kind).toBe("Separate movements");
+ expect(summarize(undone,"2025-01")).toMatchObject({income:100000,expenses:100000});
+});
+it("does not pair equal amounts without correlation, handles pending completion and revocation",()=>{
+ const payload=packet([row(1,"Expense",a,null),row(2,"Income",b,null)]);
+ const l=approveSource(approveSource(importSanitized(setup(),payload),a,wa),b,wb);
+ expect(l.operations.matches).toHaveLength(0);
+ const debit=row(3,"Expense",a),credit={...row(4,"Income",b),status:"Pending"};
+ const pending=importSanitized(l,packet([debit,credit]));
+ expect(pending.operations.matches).toHaveLength(0);
+ expect(resolveCapture(pending,id(4),"Confirmed").operations.matches).toHaveLength(1);
+ expect(resolveCapture(revokeSource(pending,b),id(4),"Confirmed").operations.matches).toHaveLength(0);
+ expect(()=>importSanitized(l,packet([{...row(1,"Expense",a,null),sourceAlias:b}]))).toThrow();
+});
+it("rejects invalid aliases and preserves strict v4 CSV and legacy import boundaries",()=>{
+ const r=row(1,"Expense",a);
+ for(const bad of [{...r,sourceAlias:"account 123"},{...r,sourceAlias:null},{...r,transferAlias:a},{...r,receiver:"private"},{...r,method:"Credit card UPI"},{...r,category:"Food"}])expect(()=>importSanitized(setup(),packet([bad]))).toThrow();
+ const header="id,date,paise,kind,method,category,source,status,confidence,incomeCategory,sourceAlias,transferAlias";
+ expect(importSanitized(setup(),parseSanitizedCsv(header+"\n"+Object.values(r).map(v=>v??"").join(","))).captures[0].evidence).toEqual({sourceAlias:a,transferAlias:t});
+ expect(()=>importSanitized(setup(),{...packet([r]),schema_version:3})).toThrow();
+});
