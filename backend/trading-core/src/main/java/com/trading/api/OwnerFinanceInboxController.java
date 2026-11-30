@@ -73,10 +73,8 @@ public class OwnerFinanceInboxController {
       :db.update("UPDATE owner_financial_inboxes SET revision=revision+1,public_spki=?,recipient_hash=?,updated_at=clock_timestamp() WHERE user_id=? AND revision=? AND (recipient_hash IS NULL OR recipient_hash=?)",pub,hash,owner,expected,hash);
     if(changed!=1)throw conflict();return response(owner);
   }
-  @PutMapping("/snapshot") @Transactional
-  public ResponseEntity<Map<String,Object>> publish(@RequestBody JsonNode body){
-    UUID owner=AuthSecurity.currentUser();long expected=revision(body,"envelope");
-    JsonNode n=body.path("envelope");
+  private record EncryptedSnapshot(String raw,String hash){}
+  private EncryptedSnapshot checkedSnapshot(JsonNode n){
     if(!n.isTextual()||n.asText().length()>8000000)throw invalid();
     String raw=n.asText(),hash;
     try{
@@ -88,13 +86,82 @@ public class OwnerFinanceInboxController {
       int size=bytes(e.path("ciphertext"),6666700).length;
       if(size<16||size>5000016)throw invalid();hash=e.path("recipient").asText();
     }catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw invalid();}
-    int changed=db.update("UPDATE owner_financial_inboxes SET revision=revision+1,envelope=?,updated_at=clock_timestamp() WHERE user_id=? AND revision=? AND recipient_hash=?",raw,owner,expected,hash);
-    if(changed!=1)throw conflict();return response(owner);
+    return new EncryptedSnapshot(raw,hash);
+  }
+  private void writeSnapshot(UUID owner,long expected,EncryptedSnapshot snapshot){
+    int changed=db.update("UPDATE owner_financial_inboxes SET revision=revision+1,envelope=?,updated_at=clock_timestamp() WHERE user_id=? AND revision=? AND recipient_hash=?",snapshot.raw(),owner,expected,snapshot.hash());
+    if(changed!=1)throw conflict();
+  }
+  @PutMapping("/snapshot") @Transactional
+  public ResponseEntity<Map<String,Object>> publish(@RequestBody JsonNode body){
+    UUID owner=AuthSecurity.currentUser();long expected=revision(body,"envelope");
+    writeSnapshot(owner,expected,checkedSnapshot(body.path("envelope")));return response(owner);
   }
   @DeleteMapping("/recipient") @Transactional
   public ResponseEntity<Map<String,Object>> revoke(@RequestParam long revision){
     UUID owner=AuthSecurity.currentUser();if(revision<1||revision>=MAX_REVISION)throw invalid();
     int changed=db.update("UPDATE owner_financial_inboxes SET revision=revision+1,public_spki=NULL,recipient_hash=NULL,envelope=NULL,updated_at=clock_timestamp() WHERE user_id=? AND revision=? AND recipient_hash IS NOT NULL",owner,revision);
-    if(changed!=1)throw conflict();return response(owner);
+    if(changed!=1)throw conflict();
+    db.update("DELETE FROM owner_finance_publishers WHERE user_id=?",owner);
+    return response(owner);
+  }
+
+  private static ResponseStatusException unauthorizedPublisher(){return new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid or expired publisher");}
+  private static String tokenHash(String token){
+    if(token==null||!token.matches("[A-Za-z0-9_-]{43}"))throw unauthorizedPublisher();
+    try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));}
+    catch(java.security.GeneralSecurityException ex){throw new IllegalStateException("Publisher unavailable");}
+  }
+  private Map<String,Object> lockRecipient(UUID owner){
+    var rows=db.queryForList("SELECT revision,public_spki,recipient_hash FROM owner_financial_inboxes WHERE user_id=? FOR UPDATE",owner);
+    if(rows.isEmpty()||rows.getFirst().get("recipient_hash")==null)throw conflict();
+    return rows.getFirst();
+  }
+  @PostMapping("/publisher") @Transactional
+  public ResponseEntity<Map<String,Object>> issuePublisher(){
+    UUID owner=AuthSecurity.currentUser();var inbox=lockRecipient(owner);
+    byte[] secret=new byte[32];new java.security.SecureRandom().nextBytes(secret);
+    String token=Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+    java.util.Arrays.fill(secret,(byte)0);
+    var expires=java.time.Instant.now().plus(java.time.Duration.ofDays(30));
+    db.update("""
+      INSERT INTO owner_finance_publishers(user_id,token_hash,recipient_hash,expires_at)
+      VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+      token_hash=EXCLUDED.token_hash,recipient_hash=EXCLUDED.recipient_hash,expires_at=EXCLUDED.expires_at
+      """,owner,tokenHash(token),inbox.get("recipient_hash"),java.sql.Timestamp.from(expires));
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("token",token,"expiresAt",expires.toString()));
+  }
+  @DeleteMapping("/publisher") @Transactional
+  public ResponseEntity<Void> revokePublisher(){
+    UUID owner=AuthSecurity.currentUser();
+    // Use the same lock order as registration and publication.
+    db.queryForList("SELECT revision FROM owner_financial_inboxes WHERE user_id=? FOR UPDATE",owner);
+    db.update("DELETE FROM owner_finance_publishers WHERE user_id=?",owner);
+    return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+  }
+  private record Publisher(UUID owner,Map<String,Object> inbox){}
+  private Publisher publisher(String token){
+    String hash=tokenHash(token);
+    var owners=db.queryForList("SELECT user_id FROM owner_finance_publishers WHERE token_hash=? AND expires_at>now()",UUID.class,hash);
+    if(owners.size()!=1)throw unauthorizedPublisher();
+    UUID owner=owners.getFirst();
+    Map<String,Object> inbox;
+    try{inbox=lockRecipient(owner);}catch(ResponseStatusException ex){throw unauthorizedPublisher();}
+    // Recheck after obtaining the inbox lock: concurrent rotation or revocation
+    // must not authorize an in-flight stale credential.
+    Integer count=db.queryForObject("SELECT count(*) FROM owner_finance_publishers WHERE user_id=? AND token_hash=? AND recipient_hash=? AND expires_at>now()",Integer.class,owner,hash,inbox.get("recipient_hash"));
+    if(count==null||count!=1)throw unauthorizedPublisher();
+    return new Publisher(owner,inbox);
+  }
+  @GetMapping("/publisher/recipient") @Transactional
+  public ResponseEntity<Map<String,Object>> publisherRecipient(@RequestHeader(value="X-Atlas-Inbox-Publisher",required=false) String token){
+    var p=publisher(token);var i=p.inbox();
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("revision",i.get("revision"),"publicSpki",i.get("public_spki"),"recipient",i.get("recipient_hash")));
+  }
+  @PutMapping("/publisher/snapshot") @Transactional
+  public ResponseEntity<Map<String,Object>> publisherSnapshot(@RequestHeader(value="X-Atlas-Inbox-Publisher",required=false) String token,@RequestBody JsonNode body){
+    var p=publisher(token);long expected=revision(body,"envelope");
+    writeSnapshot(p.owner(),expected,checkedSnapshot(body.path("envelope")));
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("revision",expected+1));
   }
 }
