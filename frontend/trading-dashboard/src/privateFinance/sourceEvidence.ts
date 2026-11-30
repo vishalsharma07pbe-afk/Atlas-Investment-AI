@@ -1,7 +1,7 @@
 // Only explicit owner-approved random aliases and exporter-reported correlation
 // tokens. No names, raw references, account numbers or network. A UUID is not
 // proof of ownership or authenticity; the user must approve the source first.
-import {activeEntries,isCreditMethod,isDebit,isReceipt,validate,type Ledger} from "./ledger";
+import {activeEntries,day,isCreditMethod,isDebit,isReceipt,validate,type Ledger,type Correction} from "./ledger";
 import {walletLegs,walletSourceLabel} from "./wallets";
 import type {Capture} from "./ingestion";
 import type {Match} from "./operations";
@@ -25,10 +25,22 @@ function pair(rows:Capture[]):[Capture,Capture,AutomaticKind]|null{
  if(relation==="Card repayment"&&!same&&isCreditMethod(b.event.method)&&a.event.paise===b.event.paise)return [a,b,"Card settlement"];
  return null;
 }
+// One signed debit, one or more explicitly correlated receipts. Pending
+// observations may become confirmed later but never contribute to clearing.
+function split(rows:Capture[]){
+ if(rows.length<2||rows.length>51||rows.some(c=>c.evidence?.relation!=="Split transfer"||!c.signer||c.signer!==rows[0].signer||isCreditMethod(c.event.method)))return null;
+ const debits=rows.filter(c=>c.event.kind==="Unclassified debit"),credits=rows.filter(c=>c.event.kind==="Unclassified credit");
+ if(debits.length!==1||credits.length!==rows.length-1)return null;
+ const a=debits[0];
+ if(a.status!=="Confirmed"||credits.some(c=>c.evidence!.sourceAlias===a.evidence!.sourceAlias||gap(a.event.date,c.event.date)<0||gap(a.event.date,c.event.date)>7)||credits.reduce((n,c)=>n+c.event.paise,0)>a.event.paise)return null;
+ return {a,credits:credits.filter(c=>c.status==="Confirmed")};
+}
 export function validateSourceMatches(captures:Capture[],matches:Match[]){
  const byId=new Map(captures.map(c=>[c.event.id,c])),g=groups(captures);
  for(const m of matches.filter(m=>m.origin==="Approved source evidence")){
-  const a=byId.get(m.leftId),key=a?.evidence?.transferAlias,p=key?pair(g.get(key)??[]):null;
+  const a=byId.get(m.leftId),key=a?.evidence?.transferAlias;
+  if(m.kind==="Partial transfer"){const s=key?split(g.get(key)??[]):null;if(!s||s.a.event.id!==m.leftId||!s.credits.some(c=>c.event.id===m.rightId))throw Error("Conflicting split transfer evidence");continue;}
+  const p=key?pair(g.get(key)??[]):null;
   if(!p||p[0].event.id!==m.leftId||p[1].event.id!==m.rightId||p[2]!==m.kind)throw Error("Conflicting source evidence; undo automatic match before importing");
  }
 }
@@ -76,10 +88,26 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
   eligible.set(c.event.id,walletId);
   if(!prior||prior.legs[0]===null)assignments.set(c.event.id,{entryId:c.event.id,legs:[walletId]});
  }
- const matches=[...l.operations.matches];
+ const matches=[...l.operations.matches],corrections:Correction[]=[...l.corrections];
  // Any prior decision involving either leg prevents an automatic override.
  const reviewed=new Set(matches.flatMap(m=>[m.leftId,m.rightId]));
  for(const rows of groups(l.captures).values()){
+  const s=split(rows);
+  if(s){
+   const ai=s.a.event.id,aw=eligible.get(ai),debit=active.get(ai);
+   const prior=matches.filter(m=>m.leftId===ai||m.rightId===ai);
+   if(!aw||!debit||!["Unclassified debit","Transfer out"].includes(debit.kind)||debit.expenseSplit||prior.some(m=>m.leftId!==ai||m.kind!=="Partial transfer"||m.origin!=="Approved source evidence"))continue;
+   const candidates=s.credits.filter(c=>{const bi=c.event.id,bw=eligible.get(bi),credit=active.get(bi);return !!bw&&bw!==aw&&credit?.kind==="Unclassified credit"&&!reviewed.has(bi);});
+   if(!candidates.length)continue;
+   // Do not override a user correction or a manually linked partial transfer.
+   if(debit.kind==="Unclassified debit"){
+    if(l.corrections.some(c=>c.entryId===ai))continue;
+    corrections.push({id:crypto.randomUUID(),entryId:ai,date:day(),action:"Transfer pending",category:null});
+   }
+   for(const c of candidates){if(l.corrections.some(x=>x.entryId===c.event.id))continue;matches.push({id:crypto.randomUUID(),leftId:ai,rightId:c.event.id,kind:"Partial transfer",origin:"Approved source evidence"});reviewed.add(c.event.id);}
+   reviewed.add(ai);
+   continue;
+  }
   const p=pair(rows);if(!p)continue;
   const [a,b,kind]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
   if(!aw||!bw||(kind==="Transfer reversal"?aw!==bw:aw===bw)||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
@@ -87,7 +115,7 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
   matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind,origin:"Approved source evidence"});
   reviewed.add(ai);reviewed.add(bi);
  }
- return validate({...l,walletState:{...l.walletState,assignments:[...assignments.values()]},operations:{...l.operations,matches}});
+ return validate({...l,corrections,walletState:{...l.walletState,assignments:[...assignments.values()]},operations:{...l.operations,matches}});
 }
 // A rejected automatic classification stays rejected even if a file is replayed.
 export function undoSourceMatch(l:Ledger,id:string):Ledger{

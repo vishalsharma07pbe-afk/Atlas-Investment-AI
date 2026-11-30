@@ -2,7 +2,7 @@ import {it,expect} from "vitest";
 import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
 import {approveSource,approveNewSourceWallet,revokeSource,undoSourceMatch} from "./sourceEvidence";
 import {walletBalances} from "./wallets";
-import {resolveCapture,parseSanitizedCsv} from "./ingestion";
+import {resolveCapture,parseSanitizedCsv,applyImport} from "./ingestion";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const a=id(11),b=id(12),t=id(13),wa=id(21),wb=id(22);
 const row=(n:number,kind:"Expense"|"Income",sourceAlias:string,transferAlias:string|null=t)=>({id:id(n),date:"2025-01-01",paise:100000,kind,method:"UPI",category:"Review",source:"Sanitized statement",status:"Confirmed",confidence:"Reported",incomeCategory:null,sourceAlias,transferAlias});
@@ -66,4 +66,22 @@ it("creates an anonymous wallet and approves its source in a single explicit act
  expect(both.operations.matches).toHaveLength(1);
  expect(summarize(both,"2025-01")).toMatchObject({income:0,expenses:0});
  expect(walletBalances(both).wallets.map(w=>w.paise)).toEqual([-100000,100000]);
+});
+
+it("reconciles signed multi-receipt transfers without treating unsettled principal as spending",()=>{
+ const signer="a".repeat(64);
+ const debit={...row(1,"Expense",a),kind:"Unclassified debit",relation:"Split transfer"};
+ const credit={...row(2,"Income",b),kind:"Unclassified credit",paise:40000,relation:"Split transfer"};
+ const later={...row(3,"Income",b),kind:"Unclassified credit",paise:60000,relation:"Split transfer"};
+ const payload=(entries:unknown[])=>({schema_version:6,currency:"INR",entries});
+ const l=approveSource(approveSource(applyImport(setup(),payload([debit,credit]),signer),a,wa),b,wb);
+ expect(l.operations.matches).toHaveLength(1);
+ expect(summarize(l,"2025-01")).toMatchObject({income:0,expenses:0,moneyInTransit:60000});
+ const complete=applyImport(l,payload([later]),signer);
+ expect(complete.operations.matches).toHaveLength(2);
+ expect(summarize(complete,"2025-01").moneyInTransit).toBe(0);
+ expect(applyImport(complete,payload([later]),signer)).toEqual(complete);
+ expect(()=>applyImport(complete,payload([{...later,id:id(4)}]),signer)).toThrow();
+ const unsigned=approveSource(approveSource(applyImport(setup(),payload([debit,credit])),a,wa),b,wb);
+ expect(unsigned.operations.matches).toHaveLength(0);
 });

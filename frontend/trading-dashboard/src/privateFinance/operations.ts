@@ -81,7 +81,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   const hasAllocation=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"allocation");
   const m=record(v,["id","leftId","rightId","kind",...(hasOrigin?["origin"]:[]),...(hasAllocation?["allocation"]:[])]);
   if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Transfer reversal","Transfer with fee","Card settlement","Card settlement duplicate","Partial transfer","Reimbursement","Separate movements","Rejected source match"] as const))throw Error("Invalid match");
-  if(hasOrigin&&(!["Self transfer","Transfer with fee","Transfer reversal","Card settlement"].includes(m.kind)||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
+  if(hasOrigin&&(!["Self transfer","Transfer with fee","Transfer reversal","Card settlement","Partial transfer"].includes(m.kind)||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
   const a=byId.get(m.leftId),b=byId.get(m.rightId);
   if(!a||!b)throw Error("Missing match target");
   const key=[a.id,b.id].sort().join("/");
