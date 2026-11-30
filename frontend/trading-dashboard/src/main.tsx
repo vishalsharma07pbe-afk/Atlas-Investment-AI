@@ -11,6 +11,7 @@ import PortfolioSummary from "./PortfolioSummary";
 import {portfolioPacket} from "./portfolioSnapshot";
 import PortfolioPublisher from "./PortfolioPublisher";
 import FinanceMode from "./FinanceMode";
+import {portfolioContext} from "./financialContext";
 import AutonomousOverview from "./AutonomousOverview";
 import {AuthGate,type AuthIdentity} from "./AuthGate";
 import StockExplorer from "./StockExplorer";
@@ -355,7 +356,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         <footer>ATLAS · Local-first investment research · Not financial advice · No automated trading</footer>
       </main>
     </div>
-    <FinanceMode key={identity.id} theme={appearance.theme} connections={<><small>Optional local aggregate transfer. No private records are returned to research.</small><button className="secondary" type="button" disabled={!portfolioPacket(holdings,analysis)} onClick={()=>{const p=portfolioPacket(holdings,analysis);if(!p||!confirm("Export only the recorded total and oldest price date? Use synthetic holdings for the private preview."))return;const url=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="atlas-portfolio-summary.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export portfolio summary</button><PortfolioPublisher packet={portfolioPacket(holdings,analysis)}/></>}/>
+    <FinanceMode key={identity.id} theme={appearance.theme} portfolio={identity.id==="preview"?undefined:portfolioContext(holdings,analysis,!!portfolioLoadError)} connections={<><small>Optional local aggregate transfer. No private records are returned to research.</small><button className="secondary" type="button" disabled={!portfolioPacket(holdings,analysis)} onClick={()=>{const p=portfolioPacket(holdings,analysis);if(!p||!confirm("Export only the recorded total and oldest price date? Use synthetic holdings for the private preview."))return;const url=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="atlas-portfolio-summary.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export portfolio summary</button><PortfolioPublisher packet={portfolioPacket(holdings,analysis)}/></>}/>
   </div>;
 }
 
