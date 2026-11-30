@@ -138,5 +138,45 @@
     "publisher": "Department of Land Resources / NGDRS",
     "title": "Official state property valuation rate lookup",
     "url": "https://ngdrs.gov.in/NGDRS_Website/valuation.php?lang=en"
+  },
+  "bankingComplaints": {
+    "publisher": "Reserve Bank of India",
+    "title": "Official complaint routes",
+    "url": "https://www.rbi.org.in/Scripts/Complaints.aspx"
+  },
+  "bankOmbudsman": {
+    "publisher": "Reserve Bank of India",
+    "title": "Integrated Ombudsman Scheme 2026 FAQs",
+    "url": "https://www.rbi.org.in/Scripts/FAQView.aspx?Id=153"
+  },
+  "loanKfs": {
+    "publisher": "Reserve Bank of India",
+    "title": "Key Facts Statement for loans and advances",
+    "url": "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12663&Mode="
+  },
+  "insuranceGrievance": {
+    "publisher": "IRDAI",
+    "title": "Bima Bharosa policyholder grievance process",
+    "url": "https://bimabharosa.irdai.gov.in/Home/OurProcess"
+  },
+  "insuranceConsumer": {
+    "publisher": "IRDAI",
+    "title": "Bima Bharosa policyholder information",
+    "url": "https://bimabharosa.irdai.gov.in/Home/AboutUs"
+  },
+  "securitiesNomination": {
+    "publisher": "SEBI Investor",
+    "title": "Nomination for demat and mutual fund holdings",
+    "url": "https://investor.sebi.gov.in/market-nomination.html"
+  },
+  "succession": {
+    "publisher": "India Code",
+    "title": "Indian Succession Act 1925 — applicability requires legal review",
+    "url": "https://www.indiacode.nic.in/indiacode/handle/123456789/2385?view_type=browse"
+  },
+  "cyberFraud": {
+    "publisher": "Ministry of Home Affairs / I4C",
+    "title": "National cybercrime reporting information and helpline",
+    "url": "https://cybercrime.gov.in/webform/Crime_NodalGrivanceList.aspx"
   }
 }

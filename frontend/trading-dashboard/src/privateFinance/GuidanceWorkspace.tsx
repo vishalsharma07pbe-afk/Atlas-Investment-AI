@@ -7,7 +7,7 @@ import {evidenceGate} from "./knowledgeGate";
 import PublicEvidenceStatus from "./PublicEvidenceStatus";
 import TaxPreparation from "./TaxPreparation";
 import {day,toPaise,validate,type Ledger} from "./ledger";
-import {compareTax,depositProtection,journeys,journeyKeys,sourceKeys,reviewedOn,reviewBy,researchPaths,sources,taxAges,taxPeriods,taxSources,type JourneyKey,type SourceKey,type TaxAge,type TaxPeriod} from "./knowledge";
+import {compareTax,depositProtection,sourceKeys,reviewedOn,reviewBy,researchPaths,sources,taxAges,taxPeriods,taxSources,type SourceKey,type TaxAge,type TaxPeriod} from "./knowledge";
 import {loanScenario,metalScenario,propertyScenario,retirementScenario,termDeposit} from "./calculators";
 const zero=(v:string)=>/^0(?:\.0{1,2})?$/.test(v)?0:toPaise(v);
 function bps(v:string){if(!/^\d{1,3}(\.\d{1,2})?$/.test(v))throw Error("Invalid percentage");return Math.round(Number(v)*100);}
@@ -62,15 +62,11 @@ function Calculators({show}:{show:(n:number)=>string}){
  }catch{setError("Check all amounts, rates and periods. Unsupported or incomplete inputs produce no estimate.");}}
  return <section className="pf-panel"><h2>Plan a decision</h2><label>What do you want to calculate?<select value={tool} onChange={e=>{setTool(e.target.value as Tool);setValues({});setResult(null);setError("");setNote("");}}>{tools.map(t=><option key={t}>{t}</option>)}</select></label><form onSubmit={e=>{e.preventDefault();run();}}>{specs[tool].map(([key,label])=><label key={key}>{label}<input inputMode="decimal" required value={v(key)} onChange={e=>{setValues(x=>({...x,[key]:e.target.value}));setResult(null);setNote("");}}/></label>)}<button>Calculate</button></form>{result&&<Results rows={result} show={show}/>}<small>{note||"Enter your own assumptions. These calculations do not initiate financial activity."}</small>{error&&<p role="alert">{error}</p>}</section>;
 }
-export default function GuidanceWorkspace({ledger,show,onChange}:{ledger:Ledger;show:(n:number)=>string;onChange:(next:Ledger)=>void}){
- const [journey,setJourney]=useState<JourneyKey>("ITR preparation");
+export default function GuidanceWorkspace({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(next:Ledger)=>void;onOpen:(id:string)=>void}){
  const globalEvidence=evidenceGate(ledger,sourceKeys,day());
- const j=journeys[journey],checked=ledger.journeys.find(p=>p.journey===journey)?.checked??[],current=evidenceGate(ledger,j.steps.map(s=>s.source),day()).allowed;
- function toggle(id:string){const next=checked.includes(id)?checked.filter(x=>x!==id):[...checked,id];onChange(validate({...ledger,journeys:[...ledger.journeys.filter(p=>p.journey!==journey),{journey,version:j.version,checked:next}]}));}
  return <section className="pf-panel pf-wealth"><h2>Plan your next financial step</h2><small>{globalEvidence.allowed?"Public reference pack reviewed "+reviewedOn:"Reference pack has blocked sources; dependent outputs withheld."} · Review by {reviewBy}</small>
  <details><summary>Official information updates</summary><PublicEvidenceStatus ledger={ledger} onChange={onChange}/></details>
  <details><summary>Property intelligence</summary><PropertyWorkspace ledger={ledger} show={show} onChange={onChange}/><PropertyDecisions ledger={ledger} show={show}/></details>
  <TaxPreparation ledger={ledger} show={show} onChange={onChange}/><PpfReview ledger={ledger} show={show}/><SchemePlanningWorkspace ledger={ledger} show={show}/>
- <details><summary>Compare hypothetical tax and investment alternatives</summary><div className="pf-columns"><Tax ledger={ledger} show={show}/><Invest ledger={ledger} show={show}/></div></details><div className="pf-columns"><Calculators show={show}/><section className="pf-panel"><h2>Financial journeys</h2><label>What are you preparing?<select value={journey} onChange={e=>setJourney(e.target.value as JourneyKey)}>{journeyKeys.map(k=><option key={k}>{k}</option>)}</select></label><strong>{checked.length} / {j.steps.length} steps reviewed</strong><div className="pf-track" role="progressbar" aria-label="Journey progress" aria-valuemin={0} aria-valuemax={j.steps.length} aria-valuenow={checked.length}><i style={{width:checked.length/j.steps.length*100+"%"}}/></div>
- {j.steps.map(s=><div className="pf-journey-step" key={s.id}><label className="pf-inline"><input type="checkbox" checked={checked.includes(s.id)} disabled={!current} onChange={()=>toggle(s.id)}/><span>{s.text}<small>{s.type}</small></span></label><Source id={s.source}/></div>)}<small>{j.scope} Progress records user review, not verification of documents. External official links open in a new page; no private inputs are included.</small></section></div></section>;
+ <details><summary>Compare hypothetical tax and investment alternatives</summary><div className="pf-columns"><Tax ledger={ledger} show={show}/><Invest ledger={ledger} show={show}/></div></details><div className="pf-columns"><Calculators show={show}/><section className="pf-panel"><h2>Financial journeys</h2><p>Resume a saved financial checklist, or start a new guided case.</p><button type="button" onClick={()=>onOpen("pf-journeys")}>Open financial journeys</button></section></div></section>;
 }

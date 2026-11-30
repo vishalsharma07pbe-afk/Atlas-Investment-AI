@@ -1,6 +1,7 @@
 // Local notification inbox. Acknowledgement does not resolve a financial issue.
 // Only predefined codes, locally generated IDs and numeric revisions persist.
 import {activeEntries,expenseParts,pendingTransferEntries,summarize,type Ledger} from "./ledger";
+import {journeyReminders} from "./journeyEngine";
 import {goalFundingBudgets} from "./goalEarmarks";
 import {openDisputes} from "./disputes";
 import {sharedExpenseOverview} from "./sharedExpenses";
@@ -13,7 +14,7 @@ export type ReviewStamp={key:string;revision:string};
 export type LocalAlert=ReviewStamp&{label:string;detail:string;target:string;priority:number;date:string};
 const uid="[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
 const datePattern="20\\d\\d-\\d\\d-\\d\\d",monthPattern="20\\d\\d-\\d\\d";
-const keyPattern=new RegExp("^(?:(?:category|pending|unusual|transit|nature|dispute|shared):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|card/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|goalbudget:"+uid+":"+monthPattern+"|cashflow:"+monthPattern+"|evidence:review)$");
+const keyPattern=new RegExp("^(?:(?:category|pending|unusual|transit|nature|dispute|shared):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|card/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal|journey)/"+uid+")|goalbudget:"+uid+":"+monthPattern+"|cashflow:"+monthPattern+"|evidence:review)$");
 const revisionPattern=/^[0-9:.\-]{1,80}$/;
 export function validateReviewStamps(v:unknown):ReviewStamp[]{
  if(!Array.isArray(v)||v.length>2000)throw Error("Invalid notification history");
@@ -47,7 +48,8 @@ export function localAlerts(l:Ledger,now:string){
  for(const b of s.budgets)if(b.status!=="On track")push("budget:"+month+":"+b.category,(b.status==="Over limit"?"2":"1")+":"+b.paise,b.category+" spending limit",b.status,"pf-money",b.status==="Over limit"?1:3);
  for(const b of budgetStatus(l,now)){const status=b.status==="Over limit"?2:b.status==="Near limit"?1:b.projected!==null&&b.projected>b.limit?3:0;if(status)push("recurring:"+b.id+":"+b.start,status+":"+b.limit,budgetLabel(b)+" spending limit",status===3?"May exceed limit":b.status,"pf-money",status===2?1:3);}
  for(const b of goalFundingBudgets(l,now))if(Number(now.slice(8))>=25&&b.remaining>0)push("goalbudget:"+b.id+":"+b.month,b.target+":"+b.funded,"Review monthly goal funding",b.kind+" · remaining target","pf-wealth",3);
- for(const c of financialCalendar(l,now,7))push("calendar:"+c.key,c.date+":"+(c.date<now?2:c.date===now?1:0)+":"+(c.amount??-1),c.label,c.date+" · "+(c.date<now?"Overdue review":c.type),c.target,c.date<=now?1:3,c.date);
+ for(const c of financialCalendar(l,now,7).filter(c=>c.type!=="Journey review"))push("calendar:"+c.key,c.date+":"+(c.date<now?2:c.date===now?1:0)+":"+(c.amount??-1),c.label,c.date+" · "+(c.date<now?"Overdue review":c.type),c.target,c.date<=now?1:3,c.date);
+ for(const j of journeyReminders(l,now,7))push("calendar:journey/"+j.id,j.date+":"+(j.date<now?2:j.date===now?1:0)+":"+j.revision,j.title,j.date+" · "+(j.date<now?"Overdue review":"Personal review reminder"),"pf-journeys",j.date<=now?1:3,j.date);
  for(const e of spendingInsights(l,now).unusual)push("unusual:"+e.id,e.date+":"+e.paise+":"+e.typical,"Unusual recorded spending",e.category+" · "+e.date,"pf-calendar",2,e.date);
  const f=forecast(l,now,30);
  if(f.rows.length&&f.minimum<0)push("cashflow:"+month,String(f.minimum),"Upcoming money may fall short","30-day recorded scenario","pf-intelligence",1);

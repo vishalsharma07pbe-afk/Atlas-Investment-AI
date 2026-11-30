@@ -43,6 +43,7 @@ export default function MoneyCommandCenter({ledger,show,onOpen}:{ledger:Ledger;s
   {title:"Loans & protection",value:null,caption:"Insurance · repayment",symbol:"◇",target:"pf-protection"},
   {title:"Calendar & reports",value:null,caption:"Upcoming dates · spending insights",symbol:"▦",target:"pf-calendar"},
   {title:"Ask ATLAS",value:null,caption:"Private answers & spending calendar",symbol:"✦",target:"pf-ask"},
+  {title:"Financial journeys",value:ledger.operations.journeyCases?.filter(c=>!c.archived).length??0,caption:"Guided next steps · resume",symbol:"✓",target:"pf-journeys"},
   {title:"Family finance",value:null,caption:"Shared plans · protected documents",symbol:"◇",target:"pf-family"},
   {title:"Your private file",value:null,caption:"Encrypted backup and import",symbol:"▣",target:"pf-vault"},
  ].map(card=><button key={card.target} type="button" className="pf-quick-card" onClick={()=>go(card.target)}><span className="pf-quick-icon" aria-hidden="true">{card.symbol}</span><strong>{card.title}</strong><small>{card.value!==null?card.value+" · ":""}{card.caption}</small><span className="pf-quick-arrow" aria-hidden="true">›</span></button>)}

@@ -1,10 +1,11 @@
 import {activeEntries,categories,expenseParts,summarize,type Ledger,type Category} from "./ledger";
+import {journeyReminders} from "./journeyEngine";
 import {upcoming} from "./operations";
 import {commitmentProgress} from "./commitmentSettlement";
 import {effectiveGoals,goalPlan} from "./planning";
 import {protectionOverview} from "./protection";
 import {cardOverview} from "./wallets";
-export type CalendarRow={key:string;date:string;label:string;amount:number|null;type:"Expected income"|"Expected payment"|"Maturity"|"Insurance"|"Loan"|"Goal"|"Card statement";target:string};
+export type CalendarRow={key:string;date:string;label:string;amount:number|null;type:"Expected income"|"Expected payment"|"Maturity"|"Insurance"|"Loan"|"Goal"|"Card statement"|"Journey review";target:string};
 export function financialCalendar(l:Ledger,now:string,horizon=30){
  const end=new Date(Date.parse(now+"T00:00:00Z")+horizon*86400000).toISOString().slice(0,10);
  const rows:CalendarRow[]=upcoming(l,now,horizon).map(x=>({key:"commitment/"+x.id+"/"+x.date,date:x.date,label:x.kind,amount:x.paise,type:x.inflow?"Expected income":"Expected payment",target:"pf-intelligence"}));
@@ -15,6 +16,7 @@ export function financialCalendar(l:Ledger,now:string,horizon=30){
  for(const a of p.loans)if(a.terms&&a.terms.nextDue<=end)rows.push({key:"loan/"+a.id,date:a.terms.nextDue,label:a.terms.kind+" loan",amount:a.scenario?.emi??null,type:"Loan",target:"pf-protection"});
  for(const c of cardOverview(l,now))if(c.statement&&c.statement.dueOn<=end&&(c.statementRemaining===null||c.statementRemaining>0))rows.push({key:"card/"+c.id+"/"+c.statement.asOf,date:c.statement.dueOn,label:c.statementRemaining===null?"Card statement needs reconciliation":"Card statement payment",amount:c.statementRemaining,type:"Card statement",target:"pf-money"});
  for(const goal of effectiveGoals(l.goals,l.assets))if(goal.targetOn<=end&&goalPlan(goal,now).remaining>0)rows.push({key:"goal/"+goal.id,date:goal.targetOn,label:goal.kind,amount:goalPlan(goal,now).remaining,type:"Goal",target:"pf-wealth"});
+ for(const j of journeyReminders(l,now,horizon))rows.push({key:"journey/"+j.id,date:j.date,label:j.title,amount:null,type:"Journey review",target:"pf-journeys"});
  return rows.sort((a,b)=>a.date.localeCompare(b.date)||a.key.localeCompare(b.key));
 }
 function earlierMonths(now:string,n:number){return Array.from({length:n},(_,i)=>new Date(Date.UTC(Number(now.slice(0,4)),Number(now.slice(5,7))-2-i,1)).toISOString().slice(0,7));}
