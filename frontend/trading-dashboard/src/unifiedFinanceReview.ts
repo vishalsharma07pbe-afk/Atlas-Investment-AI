@@ -1,9 +1,10 @@
 import {activeEntries,day,summarize,type Ledger} from "./privateFinance/ledger";
 import {wealth,type Asset} from "./privateFinance/planning";
+import {integratedPlan} from "./privateFinance/integratedPlan";
 import {agentAnswers,type AgentRequest} from "./privateFinance/financialAgent";
 import {taxReview} from "./privateFinance/taxPreparation";
 import type {LocalAnswer} from "./privateFinance/localQuestions";
-import {sipContext,type PortfolioContext,type SipPlan,type Source} from "./financialContext";
+import {sipContext,type PortfolioContext,type SipPlan,type Source,type RealizedJournal} from "./financialContext";
 
 const virtualId="00000000-0000-4000-8000-000000000000";
 // A read-only projection only: replace (never add to) the old portfolio
@@ -28,8 +29,8 @@ export function combinedReview(ledger:Ledger,portfolio:Source<PortfolioContext>,
   note:"Includes existing ATLAS portfolio once, other dated assets and recorded balances. Source coverage is incomplete until reconciled. SIP plans may overlap recorded investment outflows and are not subtracted twice.",workspace:"review",action:"pf-intelligence"
  }];
 }
-export function combinedAnswers(request:AgentRequest,ledger:Ledger,portfolio:Source<PortfolioContext>,sips:Source<SipPlan[]>,now=day()):LocalAnswer[]{
- if(request.kind==="guidance"&&request.topic==="tax")return combinedTax(ledger,now);
+export function combinedAnswers(request:AgentRequest,ledger:Ledger,portfolio:Source<PortfolioContext>,sips:Source<SipPlan[]>,now=day(),journal:RealizedJournal|null=null):LocalAnswer[]{
+ if(request.kind==="guidance"&&request.topic==="tax")return combinedTax(ledger,now,journal);
  const projected=portfolioProjection(ledger,portfolio),sip=sipContext(sips);
  const missing:LocalAnswer={title:"Current portfolio evidence required",rows:[],note:"The existing portfolio is unavailable or stale. Update its recorded prices before relying on combined wealth, affordability or goal calculations. You can still review expenses, income and recorded transactions.",workspace:"review"};
  const capacity=(answers:LocalAnswer[])=>!sip||sip.active.length?answers.map(a=>({...a,rows:a.rows.map(row=>row.label==="Purchase amount"?row:row.amount!==undefined?{label:row.label,text:"Needs SIP and cash-flow reconciliation"}:row),note:a.note+" Saved SIP commitments must be reconciled before using this capacity."})):answers;
@@ -37,17 +38,33 @@ export function combinedAnswers(request:AgentRequest,ledger:Ledger,portfolio:Sou
   return request.queries.flatMap(q=>{
    if(["wealth","goals","saving","health","reserve"].includes(q.tool)&&!projected)return [missing];
    const result=agentAnswers({kind:"tools",queries:[q]},projected??ledger,now);
-   return q.tool==="saving"?capacity(result):result;
+   return q.tool==="saving"?[...capacity(result),...commitmentScenario(projected??ledger,sips,now)]:result;
   });
  }
  if(!projected)return [missing];
  const result=agentAnswers(request,projected,now);
  return request.kind==="afford"?capacity(result):result;
 }
-export function combinedTax(ledger:Ledger,now=day()):LocalAnswer[]{
+// The scenario treats every saved SIP as additional to the historical
+// net cash flow. It is conservative and may reserve the same SIP twice;
+// it is not the user's actual disposable or recommended investment amount.
+export function commitmentScenario(ledger:Ledger,sips:Source<SipPlan[]>,now=day()):LocalAnswer[]{
+ const p=integratedPlan(ledger,now),sip=sipContext(sips);
+ if(!sip||p.uncommittedMonthly===null||p.reserve===null||!p.checked||p.unsettled||!p.earmarksCovered)return [];
+ if(p.liquid<p.reserve||p.cardDebt>0||ledger.assets.some(a=>a.kind==="Other debt"&&a.valuePaise>0))return [];
+ const after=p.uncommittedMonthly-sip.monthlyPaise;
+ return [{title:"Goal and SIP stress scenario",rows:[{label:"Historical uncommitted monthly capacity after recorded goals",amount:p.uncommittedMonthly},{label:"All saved SIPs treated as additional commitments",amount:sip.monthlyPaise},{label:after>=0?"Modeled monthly buffer":"Modeled monthly shortfall",amount:Math.abs(after)}],
+ note:"Conservative what-if only: existing SIPs may already be included in observed outflows or commitments. This deliberately assumes every SIP is incremental, not a verified free-cash or investment recommendation. Reconcile before allocating money.",workspace:"review",action:"pf-invest"}];
+}
+export function combinedTax(ledger:Ledger,now=day(),journal:RealizedJournal|null=null):LocalAnswer[]{
  if(!ledger.taxFacts.length)return [{title:"Tax preparation",rows:[],note:"No confirmed annual tax facts. Review salary, interest, dividends, realized gains, deductions and tax credits before calculating tax.",workspace:"review",action:"pf-guidance"}];
  return ledger.taxFacts.map<LocalAnswer>(f=>{
   const t=taxReview(ledger,f,now);
-  return {title:"Tax preparation · "+f.period,rows:[{label:"Recorded income receipts (not taxable income)",amount:t.receipts.recorded},...(t.estimate?[{label:"Old regime estimated tax",amount:t.estimate.old.tax},{label:"New regime estimated tax",amount:t.estimate.modern.tax},{label:"Remaining under lower estimate",amount:t.estimate.lower==="Old"?t.estimate.old.remaining:t.estimate.modern.remaining}]:[])],note:t.estimate?"Scoped ordinary-income estimate · "+t.estimate.ruleVersion+". Realized special-rate gains and filing eligibility require separate review.":t.reason,workspace:"review",action:"pf-guidance"};
+  const fy=Number(t.receipts.start.slice(0,4)),sales=journal?.periods.find(p=>p.year===fy);
+  const saleEvidence=!!sales&&sales.lotCount>0;
+  // A sale can have special-rate income even if the journal net is zero.
+  // Preserve the saved tax facts; do not silently certify an ordinary-only scope.
+  const estimate=saleEvidence?null:t.estimate;
+  return {title:"Tax preparation · "+f.period,rows:[{label:"Recorded income receipts (not taxable income)",amount:t.receipts.recorded},...(estimate?[{label:"Old regime ordinary-income scenario",amount:estimate.old.tax},{label:"New regime ordinary-income scenario",amount:estimate.modern.tax},{label:"Remaining ordinary-income scenario after entered credits",amount:estimate.lower==="Old"?estimate.old.remaining:estimate.modern.remaining}]:[])],note:saleEvidence?"Recorded investment sales exist in this period. The ordinary-only estimate is withheld until taxable gains, losses, statutory basis and applicable sections are reviewed.":estimate?"Scoped ordinary-income scenario · "+estimate.ruleVersion+". This is not verified total tax payable; complete investment-sale and filing eligibility review separately.":t.reason,workspace:"review",action:"pf-guidance"};
  });
 }
