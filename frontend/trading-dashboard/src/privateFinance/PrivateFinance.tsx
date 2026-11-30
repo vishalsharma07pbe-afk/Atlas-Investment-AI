@@ -82,7 +82,7 @@ export default function PrivateFinance(){
  <FinancialOverview ledger={ledger} show={show} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>
  </>}
  {workspace==="pf-calendar"&&<FinancialInsights ledger={ledger} show={show} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>}
- {workspace==="pf-ask"&&<PrivateAnswers ledger={ledger} show={show} onOpen={openWorkspace}/>}
+ {workspace==="pf-ask"&&<PrivateAnswers ledger={ledger} show={show} onOpen={openWorkspace} paused={hidden||busy}/>}
  {workspace==="pf-money"&&<section id="pf-money" className="pf-context"><h2 tabIndex={-1}>Money activity</h2><BudgetWorkspace ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>
  {(()=>{const s=summarize(ledger,month),active=activeEntries(ledger);return <>
  <label className="pf-month">Month<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label>

@@ -1,0 +1,33 @@
+from io import BytesIO
+import json
+import unittest
+from scripts.private_local_router import classify, valid_question, validate_route, allowed_headers, MODEL_URL, new_session, consume_session, SESSIONS
+
+class Response(BytesIO):
+    status=200
+    def geturl(self):
+        return MODEL_URL
+
+class TestLocalRouter(unittest.TestCase):
+    def test_only_question_and_fixed_model_route(self):
+        def model(req,timeout):
+            self.assertEqual(req.full_url,MODEL_URL)
+            p=json.loads(req.data)
+            self.assertEqual(p["messages"][1]["content"],"What did I spend?")
+            self.assertFalse(p["stream"])
+            return Response(json.dumps({"message":{"content":json.dumps({"tool":"spending","month":"2025-01","category":None})}}).encode())
+        self.assertEqual(classify("What did I spend?","2025-01","test-model",model)["tool"],"spending")
+        self.assertFalse(valid_question("send 123456789@example.com"))
+        for value in [{"tool":"execute","month":"2025-01","category":None},{"tool":"spending","month":"2025-02","category":None},
+                      {"tool":"spending","month":"2025-01","category":None,"url":"private"}]:
+            with self.assertRaises(ValueError):
+                validate_route(value,"2025-01")
+    def test_origin_and_ephemeral_session(self):
+        good={"Origin":"http://127.0.0.1:5182","Sec-Fetch-Site":"same-origin","X-Atlas-Local-Request":"1","Content-Type":"application/json"}
+        self.assertTrue(allowed_headers(good))
+        self.assertFalse(allowed_headers({**good,"Origin":"https://untrusted.example"}))
+        SESSIONS.clear()
+        token=new_session(100)
+        self.assertTrue(consume_session(token,101))
+        self.assertFalse(consume_session(token,400))
+        SESSIONS.clear()

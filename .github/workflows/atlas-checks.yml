@@ -96,7 +96,13 @@ jobs:
       - name: Test production operations safeguards
         run: python3 -m unittest tests.test_p3_operations -v
       - name: Verify strict local payment adapter
-        run: python3 -m unittest tests.test_private_sanitized_source tests.test_public_finance_evidence -v
+        run: python3 -m unittest tests.test_private_sanitized_source tests.test_public_finance_evidence tests.test_private_local_router -v
+      - name: Validate optional local-model Compose contract
+        env:
+          ATLAS_LOCAL_MODEL: synthetic-test
+          ATLAS_LOCAL_MODEL_IMAGE: example.invalid/approved-model@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          ATLAS_LOCAL_MODEL_DIR: ./scripts
+        run: docker compose -f docker-compose.private-finance-ai.yml config --quiet
       - name: Validate production Compose without real credentials
         env:
           ATLAS_IMAGE_NAMESPACE: example

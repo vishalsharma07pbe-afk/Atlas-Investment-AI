@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci
 COPY . .
 ARG VITE_ATLAS_PUBLIC_PACK_KEY=""
+ARG ATLAS_PRIVATE_AI_MODE="0"
 RUN npm run build:private
 FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
 COPY nginx.private-finance.conf /etc/nginx/conf.d/default.conf
