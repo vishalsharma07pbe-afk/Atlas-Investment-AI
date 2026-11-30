@@ -1,0 +1,21 @@
+import {it,expect} from "vitest";
+import {emptyLedger,addEntries,validate,summarize} from "./ledger";
+import {linkCapitalActivity} from "./capitalActivities";
+import {addPosition,addOpeningLot,addUnitAdjustment,linkUnits,inventory,undoInventoryRecord} from "./investmentLots";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+it("preserves opening basis through a pure split and sale without adding cash or value",()=>{
+ let l=addEntries(emptyLedger(),[{id:id(1),date:"2025-03-01",kind:"Unclassified credit",method:"Bank",paise:9000,category:"Review"}]);
+ l=validate({...l,assets:[{id:id(2),kind:"Existing stocks & funds (total)",valuePaise:20000,valuedOn:"2025-04-01",maturityOn:null}]});
+ l=linkCapitalActivity(l,{entryId:id(1),assetId:id(2),kind:"Investment redemption",principalPaise:null,interestPaise:0,feePaise:0,observedValue:null});
+ l=addPosition(l,id(2),"Equity");const p=l.operations.lotBook!.positions[0].id;
+ l=addOpeningLot(l,{positionId:p,acquiredOn:"2024-01-01",unitsMicros:10000000,costPaise:10000});
+ l=addUnitAdjustment(l,{positionId:p,effectiveOn:"2025-02-01",numerator:2,denominator:1});
+ expect(inventory(l)[0]).toMatchObject({remainingUnits:20000000,remainingCost:10000});
+ l=linkUnits(l,p,l.operations.capitalActivities![0].id,8000000);
+ expect(inventory(l)[0]).toMatchObject({remainingUnits:12000000,remainingCost:6000,knownGain:5000});
+ expect(summarize(l,"2025-03")).toMatchObject({income:0,invested:0,realizedResult:5000});
+ expect(l.assets[0].valuePaise).toBe(20000);
+ expect(()=>undoInventoryRecord(l,l.operations.lotBook!.adjustments![0].id)).toThrow();
+ expect(()=>addUnitAdjustment(l,{positionId:p,effectiveOn:"2025-03-01",numerator:3,denominator:2})).toThrow();
+ expect(validate(l)).toEqual(l);
+});

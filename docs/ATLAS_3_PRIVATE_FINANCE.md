@@ -219,3 +219,6 @@ Local anonymous per-instrument positions sit beneath one recorded asset total wi
 
 ## P0 partial transfer conservation
 Explicit confirmed pending debits can reconcile several actual unclassified credits in distinct locally owned wallet allocations within seven days. Each credit is unique, cumulative receipts cannot exceed principal, and only remaining principal is displayed in transit. No fee, ownership or income is inferred. Undo restores the unclassified receipt and remaining transit; removing the pending nature or conflicting links is rejected while installments remain. Synthetic conservation test included.
+
+## P1 pre-ledger opening lots and pure split/consolidation
+Typed opening acquisition records (date, original units, confirmed cost) do not post new cash activity or valuation. Pure confirmed unit ratios apply chronologically to eligible lots, preserving cost and rejecting same-day ambiguity, fractional micro-unit entitlements, inconsistent basis or dependent undo. Bonus, mergers, demergers, fractional cash and verified provider corporate actions require separate evidence; no assumption of complete tax basis.
