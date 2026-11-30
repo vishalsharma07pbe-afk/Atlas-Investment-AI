@@ -30,3 +30,18 @@ export function portfolioPacket(holdings:Holding[],analysis:Analysis|null,now=ne
  if(Math.abs(paise-Math.round(analysis.pricedMarketValue*100))>holdings.length||!Number.isSafeInteger(paise)||paise>MAX)return null;
  return validatePortfolioPacket({schema_version:1,currency:"INR",kind:"ATLAS recorded portfolio",valued_on:indiaDay(new Date(oldest)),paise},now);
 }
+
+export type PortfolioObservation={schema_version:2;currency:"INR";observed_at:string;valuation:PortfolioPacket|null};
+export function portfolioObservation(packet:PortfolioPacket|null,now=new Date()):PortfolioObservation{
+ let valuation:PortfolioPacket|null=null;
+ if(packet)try{valuation=validatePortfolioPacket(packet,now);}catch{/* stale source is unavailable, not zero */}
+ return {schema_version:2,currency:"INR",observed_at:now.toISOString(),valuation};
+}
+export function validatePortfolioObservation(raw:unknown,now=new Date()):PortfolioObservation{
+ if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).sort().join(",")!=="currency,observed_at,schema_version,valuation")throw Error("Invalid local portfolio observation");
+ const p=raw as Record<string,unknown>;
+ if(p.schema_version!==2||p.currency!=="INR"||typeof p.observed_at!=="string")throw Error("Invalid local portfolio observation");
+ const t=new Date(p.observed_at);
+ if(!Number.isFinite(+t)||t.toISOString()!==p.observed_at||+t>+now+5000||+t<+now-600000)throw Error("Portfolio source is stale");
+ return {schema_version:2,currency:"INR",observed_at:p.observed_at,valuation:p.valuation===null?null:validatePortfolioPacket(p.valuation,now)};
+}
