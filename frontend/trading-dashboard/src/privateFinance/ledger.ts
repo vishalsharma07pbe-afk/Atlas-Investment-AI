@@ -9,7 +9,7 @@ export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in";
 export type Method=typeof methods[number];
 export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category};
 export type Budget={month:string;category:Category;paise:number};
-export type Correction={id:string;entryId:string;date:string;action:"Category"|"Void";category:Category|null};
+export type Correction={id:string;entryId:string;date:string;action:"Category"|"Void"|"Transfer pending"|"Restore transfer";category:Category|null};
 import {validateAssets,validateGoals,validateGoalLinks,type Asset,type Goal} from "./planning";
 import {emptyOperations,validateOperations,ruleCategory,type Operations} from "./operations";
 import {validateProgress,type JourneyProgress} from "./knowledge";
@@ -72,18 +72,24 @@ export function validate(value:unknown):Ledger{
   return {month:b.month,category:b.category,paise:b.paise};
  });
  if(new Set(budgets.map(b=>b.month+"/"+b.category)).size!==budgets.length)throw Error("Duplicate budget");
- const targets=new Map(entries.map(e=>[e.id,e])),seen=new Set<string>(),voided=new Set<string>();
+ const targets=new Map(entries.map(e=>[e.id,e])),seen=new Set<string>(),voided=new Set<string>(),pending=new Set<string>();
  const corrections:Correction[]=l.corrections.map(raw=>{
   const c=exact(raw,["id","entryId","date","action","category"]);
-  if(typeof c.id!=="string"||!UUID.test(c.id)||seen.has(c.id)||typeof c.entryId!=="string"||!validDate(c.date)||!oneOf(c.action,["Category","Void"] as const))throw Error("Invalid correction");
+  if(typeof c.id!=="string"||!UUID.test(c.id)||seen.has(c.id)||typeof c.entryId!=="string"||!validDate(c.date)||!oneOf(c.action,["Category","Void","Transfer pending","Restore transfer"] as const))throw Error("Invalid correction");
   const target=targets.get(c.entryId);
   if(!target||voided.has(target.id)||c.date<target.date)throw Error("Invalid correction target");
-  if(c.action==="Void"){if(c.category!==null)throw Error("Invalid void");voided.add(target.id);}
-  else if(!["Expense","Refund"].includes(target.kind)||!oneOf(c.category,categories))throw Error("Invalid category change");
+  if(c.action==="Void"){if(c.category!==null||pending.has(target.id))throw Error("Restore pending transfer before voiding");voided.add(target.id);}
+  else if(c.action==="Transfer pending"||c.action==="Restore transfer"){
+   if(target.kind!=="Expense"||isCreditMethod(target.method)||c.category!==null||(c.action==="Transfer pending")===pending.has(target.id))throw Error("Invalid pending transfer correction");
+   if(c.action==="Transfer pending")pending.add(target.id);else pending.delete(target.id);
+  }
+  else if(pending.has(target.id)||!["Expense","Refund"].includes(target.kind)||!oneOf(c.category,categories))throw Error("Invalid category change");
   seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
  });
+ const operations=legacy?emptyOperations():validateOperations(l.operations,entries,voided);
+ if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
- return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
+ return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
@@ -100,9 +106,14 @@ export function addEntries(l:Ledger,items:unknown[]):Ledger{
  return validate({...l,entries:[...byId.values()],corrections,walletState:{...l.walletState,assignments}});
 }
 export function activeEntries(l:Ledger):Entry[]{
- const choices=new Map<string,Category>(),voided=new Set<string>();
- for(const c of l.corrections){if(c.action==="Void")voided.add(c.entryId);else if(c.category!==null)choices.set(c.entryId,c.category);}
- const active=l.entries.filter(e=>!voided.has(e.id)).map(e=>({...e,category:choices.get(e.id)??e.category}));
+ const choices=new Map<string,Category>(),voided=new Set<string>(),pending=new Set<string>();
+ for(const c of l.corrections){
+  if(c.action==="Void")voided.add(c.entryId);
+  else if(c.action==="Transfer pending")pending.add(c.entryId);
+  else if(c.action==="Restore transfer")pending.delete(c.entryId);
+  else if(c.category!==null)choices.set(c.entryId,c.category);
+ }
+ const active:Entry[]=l.entries.filter(e=>!voided.has(e.id)).map(e=>pending.has(e.id)?{...e,kind:"Transfer out",category:"Review"}:{...e,category:choices.get(e.id)??e.category});
  const byId=new Map(active.map(e=>[e.id,e]));
  for(const m of l.operations.matches){
   if(m.kind==="Refund"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund)refund.category=original.category;}
@@ -111,6 +122,20 @@ export function activeEntries(l:Ledger):Entry[]{
  return active;
 }
 export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
+// User-confirmed pending transfers are recorded receivables, never inferred from
+// an unexplained debit. The original source entry is retained for reconciliation.
+export function pendingTransferEntries(l:Ledger):Entry[]{
+ const linked=new Set(l.operations.matches.filter(m=>m.kind==="Self transfer").map(m=>m.leftId));
+ return activeEntries(l).filter(e=>e.kind==="Transfer out"&&!linked.has(e.id));
+}
+export function markTransferPending(l:Ledger,entryId:string):Ledger{
+ if(!activeEntries(l).some(e=>e.id===entryId&&e.kind==="Expense"&&!isCreditMethod(e.method)))throw Error("Choose an active non-credit debit");
+ return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Transfer pending",category:null});
+}
+export function restorePendingTransfer(l:Ledger,entryId:string):Ledger{
+ if(!pendingTransferEntries(l).some(e=>e.id===entryId))throw Error("Choose an unmatched pending transfer");
+ return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Restore transfer",category:null});
+}
 export function resolveMatch(l:Ledger,m:import("./operations").Match):Ledger{
  const corrections=m.kind==="Duplicate"?[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Void",category:null}]:l.corrections;
  return validate({...l,corrections,operations:{...l.operations,matches:[...l.operations.matches,m]}});
@@ -136,12 +161,16 @@ export function postings(e:Entry):[string,number][]{
  case "Debt payment":return [[wallet,-p],["debt-payment",p]];
  }
 }
+export function moneyInTransitAt(l:Ledger,asOf=day()):number{
+ return activeEntries(l).filter(e=>e.date<=asOf).reduce((total,e)=>total+postings(e).filter(([account])=>account==="transfer-clearing").reduce((n,[,p])=>n+p,0),0);
+}
 export function summarize(l:Ledger,month:string){
  const balances={cash:0,online:0,card:0};
  const spending:Record<Category,number>=Object.fromEntries(categories.map(c=>[c,0])) as Record<Category,number>;
- let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0;
+ let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0,moneyInTransit=0;
  for(const e of activeEntries(l)){
   for(const [account,p] of postings(e)){if(account==="cash"||account==="online"||account==="card")balances[account]+=p;
+   if(account==="transfer-clearing")moneyInTransit+=p;
    if(e.date.startsWith(month+"-")&&(account==="cash"||account==="online")&&!e.kind.startsWith("Opening"))cashFlow+=p;}
   if(!e.date.startsWith(month+"-"))continue;
   if(e.kind==="Income")income+=e.paise;
@@ -151,6 +180,6 @@ export function summarize(l:Ledger,month:string){
   if(e.kind==="Credit card payment")cardPaid+=e.paise;
  }
  const expenses=Object.values(spending).reduce((a,b)=>a+b,0);
- return {balances,spending,income,expenses,invested,debt,review,cardPaid,cashFlow,surplus:income-expenses-invested-debt,
+ return {balances,spending,income,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,surplus:income-expenses-invested-debt,
   budgets:l.budgets.filter(b=>b.month===month).map(b=>({...b,spent:spending[b.category],status:spending[b.category]>b.paise?"Over limit":spending[b.category]>=b.paise*.9?"Near limit":"On track"}))};
 }

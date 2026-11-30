@@ -1,0 +1,35 @@
+import {it,expect} from "vitest";
+import {activeEntries,addEntries,emptyLedger,markTransferPending,moneyInTransitAt,pendingTransferEntries,resolveMatch,restorePendingTransfer,summarize,validate,type Entry} from "./ledger";
+import {transferCandidates} from "./operations";
+import {wealth} from "./planning";
+import {localAlerts} from "./notifications";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const event=(n:number,kind:Entry["kind"],date:string,method:Entry["method"]="Bank"):Entry=>({id:id(n),kind,date,method,paise:100000,category:"Review"});
+it("keeps explicit one-sided transfers out of spending and out of liquid money",()=>{
+ const base=addEntries(emptyLedger(),[event(1,"Income","2025-01-01"),event(2,"Expense","2025-01-31")]);
+ const pending=markTransferPending(base,id(2));
+ expect(pending.entries).toEqual(base.entries);
+ expect(pendingTransferEntries(pending)).toHaveLength(1);
+ expect(summarize(pending,"2025-01")).toMatchObject({income:100000,expenses:0,moneyInTransit:100000,balances:{cash:0,online:0,card:0}});
+ expect(wealth(pending.assets,summarize(pending,"2025-01").balances,moneyInTransitAt(pending)).recordedNet).toBe(100000);
+ expect(localAlerts(pending,"2025-02-01").some(a=>a.key==="transit:"+id(2))).toBe(true);
+ expect(()=>markTransferPending(pending,id(2))).toThrow();
+ expect(summarize(restorePendingTransfer(pending,id(2)),"2025-01")).toMatchObject({expenses:100000,moneyInTransit:0});
+ const credit=event(3,"Income","2025-02-02");
+ const added=addEntries(pending,[credit]);
+ expect(transferCandidates(added).map(([a,b])=>[a.id,b.id])).toEqual([[id(2),id(3)]]);
+ const done=resolveMatch(added,{id:id(4),leftId:id(2),rightId:id(3),kind:"Self transfer"});
+ expect(activeEntries(done).map(e=>e.kind)).toEqual(["Income","Transfer out","Transfer in"]);
+ expect(moneyInTransitAt(done,"2025-02-01")).toBe(100000);
+ expect(moneyInTransitAt(done,"2025-02-02")).toBe(0);
+ expect(summarize(done,"2025-02")).toMatchObject({income:0,expenses:0,moneyInTransit:0,balances:{online:100000}});
+ expect(pendingTransferEntries(done)).toHaveLength(0);
+ expect(()=>restorePendingTransfer(done,id(2))).toThrow();
+ expect(validate(done)).toEqual(done);
+});
+it("never treats credit card debits or credits outside the bounded window as transfers",()=>{
+ const base=addEntries(emptyLedger(),[event(1,"Expense","2025-01-01"),event(2,"Income","2025-01-09"),event(3,"Expense","2025-01-09","Credit card UPI")]);
+ expect(transferCandidates(base)).toHaveLength(0);
+ expect(()=>markTransferPending(base,id(3))).toThrow();
+ expect(()=>resolveMatch(base,{id:id(4),leftId:id(1),rightId:id(2),kind:"Self transfer"})).toThrow();
+});

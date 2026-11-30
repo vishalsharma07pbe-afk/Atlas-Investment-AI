@@ -1,5 +1,5 @@
 // Private financial operations: no names, free text, network or provider access.
-import {activeEntries,categories,day,methods,isCreditMethod,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
+import {activeEntries,categories,day,methods,isCreditMethod,pendingTransferEntries,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -59,7 +59,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   const key=[a.id,b.id].sort().join("/");
   if(pairs.has(key))throw Error("Already reviewed");pairs.add(key);
   if(m.kind==="Self transfer"||m.kind==="Separate movements"){
-   if(a.kind!=="Expense"||b.kind!=="Income"||isCreditMethod(a.method)||isCreditMethod(b.method)||a.date!==b.date||a.paise!==b.paise)throw Error("Invalid transfer candidate");
+   if(a.kind!=="Expense"||b.kind!=="Income"||isCreditMethod(a.method)||isCreditMethod(b.method)||!validTransferDates(a.date,b.date)||a.paise!==b.paise)throw Error("Invalid transfer candidate");
    if(m.kind==="Self transfer"&&(voided.has(a.id)||voided.has(b.id)))throw Error("Transfer requires two active movements");
   }else if(m.kind==="Refund"){
    if(voided.has(a.id)||voided.has(b.id)||a.kind!=="Expense"||b.kind!=="Refund"||a.date>b.date||a.method!==b.method)throw Error("Invalid refund link");
@@ -96,19 +96,21 @@ export function candidatePairs(ledger:Ledger,limit=40):[Entry,Entry][]{
  }
  return out;
 }
+const TRANSFER_WINDOW_DAYS=7;
+function validTransferDates(debit:string,credit:string){const d=days(debit,credit);return d>=0&&d<=TRANSFER_WINDOW_DAYS;}
 // Amount and calendar date are only candidate evidence, never ownership proof.
 // Use bounded grouping and preserve both original source records and their IDs.
 export function transferCandidates(ledger:Ledger,limit=40):[Entry,Entry][]{
  if(!Number.isInteger(limit)||limit<1||limit>1000)throw Error("Invalid candidate limit");
  const known=new Set(ledger.operations.matches.map(m=>[m.leftId,m.rightId].sort().join("/")));
- const excluded=new Set(ledger.operations.matches.filter(m=>m.kind==="Refund"||m.kind==="Duplicate").flatMap(m=>[m.leftId,m.rightId]));
+ const excluded=new Set(ledger.operations.matches.filter(m=>m.kind==="Refund"||m.kind==="Duplicate"||m.kind==="Self transfer").flatMap(m=>[m.leftId,m.rightId]));
  const credits=new Map<string,Entry[]>(),debits:Entry[]=[],out:[Entry,Entry][]=[];
  for(const e of activeEntries(ledger)){
   if(isCreditMethod(e.method)||excluded.has(e.id))continue;
-  if(e.kind==="Expense")debits.push(e);
+  if(e.kind==="Expense"||e.kind==="Transfer out")debits.push(e);
   if(e.kind==="Income"){const k=e.date+"/"+e.paise;const rows=credits.get(k)??[];rows.push(e);credits.set(k,rows);}
  }
- for(const a of debits)for(const b of credits.get(a.date+"/"+a.paise)??[]){
+ for(const a of debits)for(let offset=0;offset<=TRANSFER_WINDOW_DAYS;offset++)for(const b of credits.get(addDays(a.date,offset)+"/"+a.paise)??[]){
   if(!known.has([a.id,b.id].sort().join("/"))){out.push([a,b]);if(out.length>=limit)return out;}
  }
  return out;
@@ -172,6 +174,7 @@ export function doctor(ledger:Ledger,now:string){
  if(review)alerts.push({kind:"Review",label:"Payments need a category",count:review});
  const pairs=candidatePairs(ledger);if(pairs.length)alerts.push({kind:"Review",label:"Possible duplicate payments",count:pairs.length});
  const transfers=transferCandidates(ledger);if(transfers.length)alerts.push({kind:"Review",label:"Possible self-transfers need confirmation",count:transfers.length});
+ const transit=pendingTransferEntries(ledger);if(transit.length)alerts.push({kind:"Attention",label:"Money in transit needs confirmation",count:transit.length});
  const gaps=checks.filter(c=>c.difference!==null&&c.difference!==0).length;
  if(gaps)alerts.push({kind:"Attention",label:"Recorded balances need matching",count:gaps});
  if(checks.some(c=>c.date===null||days(c.date,now)>7))alerts.push({kind:"Information",label:"Confirm your current money and card balance"});

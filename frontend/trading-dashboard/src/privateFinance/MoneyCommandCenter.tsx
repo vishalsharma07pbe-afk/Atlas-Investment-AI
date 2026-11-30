@@ -16,7 +16,7 @@ export function recentMoney(ledger:Ledger,now:string){
  });
 }
 export default function MoneyCommandCenter({ledger,show,onOpen}:{ledger:Ledger;show:(n:number)=>string;onOpen:(id:string)=>void}){
- const now=day(),s=summarize(ledger,now.slice(0,7)),w=wealth(ledger.assets,s.balances),d=doctor(ledger,now),months=recentMoney(ledger,now);
+ const now=day(),s=summarize(ledger,now.slice(0,7)),w=wealth(ledger.assets,s.balances,s.moneyInTransit),d=doctor(ledger,now),months=recentMoney(ledger,now);
  const pending=ledger.captures.filter(c=>c.status==="Pending").length;
  const active=activeEntries(ledger),hasRecords=active.length>0||ledger.assets.length>0;
  const scale=Math.max(1,...months.flatMap(m=>[m.income,Math.abs(m.spent)]));
@@ -25,6 +25,7 @@ export default function MoneyCommandCenter({ledger,show,onOpen}:{ledger:Ledger;s
  <div className="pf-hero">
   <div className="pf-hero-top"><div><small>Recorded wealth</small><strong className="pf-hero-value">{hasRecords?show(w.recordedNet):"—"}</strong><small>{hasRecords?"Partial · recorded values, not a verified net worth":"Add your first balance or asset"}</small></div><span className="pf-private-status">▣ Local preview</span></div>
   <div className="pf-hero-summary">{[["Money in",s.income],["Money spent",s.expenses],["Invested",s.invested],["Cash flow",s.cashFlow]].map(([label,value])=><div key={label}><small>{label}</small><strong>{active.some(e=>e.date.startsWith(now.slice(0,7)+"-"))?show(Number(value)):"—"}</strong></div>)}</div>
+  {s.moneyInTransit>0&&<div className="pf-review"><span>Money in transit · not spendable</span><strong>{show(s.moneyInTransit)}</strong></div>}
   <div className="pf-hero-chart" aria-label="Six months of recorded income and spending">
    <div className="pf-chart-heading"><strong>Money in &amp; out</strong><span><i className="pf-key-in"/> In <i className="pf-key-out"/> Spent</span></div>
    <div className="pf-chart-bars">{months.map(m=><div key={m.month} className="pf-chart-month"><div className="pf-chart-pair" aria-label={m.observations?m.month+": income "+show(m.income)+", net spending "+show(m.spent):m.month+": no activity recorded"}>{m.observations?<><i className="pf-key-in" style={{height:m.income/scale*100+"%"}}/><i className="pf-key-out" style={{height:Math.abs(m.spent)/scale*100+"%"}}/></>:<span className="pf-chart-missing">—</span>}</div><small>{new Intl.DateTimeFormat("en",{month:"short",timeZone:"UTC"}).format(new Date(m.month+"-01T00:00:00Z"))}</small></div>)}</div>

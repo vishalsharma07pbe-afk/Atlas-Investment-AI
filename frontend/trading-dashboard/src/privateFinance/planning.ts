@@ -59,12 +59,12 @@ export function validateGoals(raw:unknown):Goal[]{
   goalTarget(goal);return goal;
  }));
 }
-export function wealth(assets:Asset[],balances:{cash:number;online:number;card:number}){
+export function wealth(assets:Asset[],balances:{cash:number;online:number;card:number},moneyInTransit=0){
  const byKind:Partial<Record<AssetKind,number>>={};
  for(const a of assets)byKind[a.kind]=(byKind[a.kind]??0)+a.valuePaise;
  const otherDebt=byKind["Other debt"]??0;
  const noncash=assets.filter(a=>a.kind!=="Other debt").reduce((s,a)=>s+a.valuePaise,0);
- return {byKind,noncash,otherDebt,recordedNet:balances.cash+balances.online+balances.card+noncash-otherDebt,oldest:assets.map(a=>a.valuedOn).sort()[0]??null};
+ return {byKind,noncash,otherDebt,recordedNet:balances.cash+balances.online+balances.card+noncash+moneyInTransit-otherDebt,oldest:assets.map(a=>a.valuedOn).sort()[0]??null};
 }
 // Price basis is saved, not reset every time a dashboard is opened.
 // Use whole months rounded up for a conservative modeled future price.

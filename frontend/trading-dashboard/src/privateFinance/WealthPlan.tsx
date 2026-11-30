@@ -4,7 +4,7 @@ import RetirementPlan from "./RetirementPlan";
 import WealthTrend from "./WealthTrend";
 import PortfolioImport from "./PortfolioImport";
 import GoalLinks from "./GoalLinks";
-import {day,toPaise,type Ledger} from "./ledger";
+import {day,moneyInTransitAt,toPaise,type Ledger} from "./ledger";
 import {assetKinds,goalKinds,wealth,goalPlan,linkedGoalValue,depositScenario,validateAssets,validateGoals,type AssetKind,type GoalKind} from "./planning";
 
 export default function WealthPlan({ledger,balances,show,onChange}:{ledger:Ledger;balances:{cash:number;online:number;card:number};show:(n:number)=>string;onChange:(next:Ledger)=>void}){
@@ -12,14 +12,14 @@ export default function WealthPlan({ledger,balances,show,onChange}:{ledger:Ledge
  const [goalKind,setGoalKind]=useState<GoalKind>("Emergency savings"),[target,setTarget]=useState(""),[saved,setSaved]=useState(""),[targetOn,setTargetOn]=useState(""),[goalEdit,setGoalEdit]=useState<string|null>(null);
  const [inflation,setInflation]=useState(""),[priceBasis,setPriceBasis]=useState(day());
  const [principal,setPrincipal]=useState(""),[monthly,setMonthly]=useState(""),[rate,setRate]=useState(""),[months,setMonths]=useState("12"),[error,setError]=useState("");
- const w=wealth(ledger.assets,balances);
+ const transit=moneyInTransitAt(ledger),w=wealth(ledger.assets,balances,transit);
  const optionalMoney=(v:string)=>v===""||v==="0"?0:toPaise(v);
  let scenario:ReturnType<typeof depositScenario>|null=null;
  try{if(rate!==""&&/^\d{1,2}(\.\d{1,2})?$/.test(rate)&&(principal!==""||monthly!=="")){const bp=rate.split(".");scenario=depositScenario(optionalMoney(principal),optionalMoney(monthly),Number(bp[0])*100+Number((bp[1]??"").padEnd(2,"0")),Number(months));}}catch{/* invalid scenario is withheld */}
  const showMaturity=["Fixed deposit","Recurring deposit","Bonds outside portfolio","PPF"].includes(assetKind);
  return <>
  <section className="pf-panel pf-wealth"><h2>My wealth · recorded values</h2><strong>{show(w.recordedNet)}</strong><small>Not complete net worth. Includes recorded cash, online money, card debt and assets; prices are not live.</small>
- <div className="pf-grid"><div><small>Other assets</small><div className="pf-number">{show(w.noncash)}</div></div><div><small>Other debt</small><div className="pf-number">{show(w.otherDebt)}</div></div></div>
+ <div className="pf-grid">{transit>0&&<div><small>Money in transit (not spendable)</small><div className="pf-number">{show(transit)}</div></div>}<div><small>Other assets</small><div className="pf-number">{show(w.noncash)}</div></div><div><small>Other debt</small><div className="pf-number">{show(w.otherDebt)}</div></div></div>
  {ledger.assets.map(a=><div className="pf-review" key={a.id}><span>{a.kind}<small>Value on {a.valuedOn}{a.valuationEvidence?" · signed reference":""}{a.maturityOn?" · Matures "+a.maturityOn:""}</small></span><strong>{show(a.valuePaise)}</strong><button type="button" onClick={()=>{setAssetEdit(a.id);setAssetKind(a.kind);setAssetValue(String(a.valuePaise/100));setValuedOn(a.valuedOn);setMaturity(a.maturityOn??"");}}>Update</button><button type="button" onClick={()=>{if(ledger.goals.some(g=>g.links?.some(l=>l.assetId===a.id))){setError("Unlink this asset from goals before removing it.");return;}if(confirm("Remove this recorded value?"))onChange({...ledger,assets:ledger.assets.filter(x=>x.id!==a.id)});}}>Remove</button></div>)}
  <details><summary>{assetEdit?"Update asset value":"Add an asset or debt"}</summary><form onSubmit={e=>{e.preventDefault();try{const a={id:assetEdit??crypto.randomUUID(),kind:assetKind,valuePaise:optionalMoney(assetValue),valuedOn,maturityOn:showMaturity&&maturity?maturity:null,...(assetEdit?{terms:ledger.assets.find(x=>x.id===assetEdit&&x.kind===assetKind)?.terms??null,loanTerms:ledger.assets.find(x=>x.id===assetEdit&&x.kind===assetKind)?.loanTerms??null}:{})};onChange({...ledger,assets:validateAssets([...ledger.assets.filter(x=>x.id!==a.id),a])});setAssetValue("");setAssetEdit(null);setMaturity("");setError("");}catch{setError("Check the asset value, date or duplicate portfolio total.");}}}><label>Type<select value={assetKind} onChange={e=>setAssetKind(e.target.value as AssetKind)}>{assetKinds.map(k=><option key={k}>{k}</option>)}</select></label><label>Current recorded value (₹)<input inputMode="decimal" required value={assetValue} onChange={e=>setAssetValue(e.target.value)}/></label><label>Value date<input type="date" required max={day()} value={valuedOn} onChange={e=>setValuedOn(e.target.value)}/></label>{showMaturity&&<label>Maturity date (optional)<input type="date" value={maturity} onChange={e=>setMaturity(e.target.value)}/></label>}<small>Include existing stocks, funds and investment ETFs once in the portfolio total. Do not add cash already in the ledger.</small><button>Save value</button>{assetEdit&&<button type="button" onClick={()=>{setAssetEdit(null);setAssetValue("");setMaturity("");}}>Cancel update</button>}</form></details>
  </section>

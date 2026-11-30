@@ -12,7 +12,7 @@ export function integratedPlan(l:Ledger,now:string){
  // Recorded scenarios only. Three observed months and balance checks are
  // prerequisites, not proof of complete income or spending.
  const checks=latestChecks(l),checked=checks.every(c=>c.date===now&&c.difference===0);
- const unsettled=l.captures.some(c=>c.status==="Pending")||active.some(e=>e.category==="Review"&&["Expense","Refund"].includes(e.kind))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
+ const unsettled=s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>e.category==="Review"&&["Expense","Refund"].includes(e.kind))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
  const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
  const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>m.surplus))):null;
  const liquid=s.balances.cash+s.balances.online, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
@@ -27,7 +27,7 @@ export function integratedPlan(l:Ledger,now:string){
  const cashBoundary=checked&&!unsettled&&!l.assets.some(a=>a.kind==="Other debt"&&a.valuePaise>0)&&observed&&reserve!==null&&f.overdue.length===0&&liquid>=0?Math.max(0,liquid-reserve-nonEmergencyEarmarks-f.outflow-Math.max(0,-s.balances.card)):null;
  const maturities=l.assets.filter(a=>a.maturityOn!==null).map(a=>({id:a.id,kind:a.kind,date:a.maturityOn!,days:days(now,a.maturityOn!),value:a.valuePaise})).sort((a,b)=>a.date.localeCompare(b.date));
  const stale=l.assets.filter(a=>days(a.valuedOn,now)>30);
- const allocation=[{name:"Cash & online",value:Math.max(0,s.balances.cash)+Math.max(0,s.balances.online)},...Array.from(new Set(l.assets.filter(a=>a.kind!=="Other debt").map(a=>a.kind))).map(kind=>({name:kind,value:l.assets.filter(a=>a.kind===kind).reduce((a,b)=>a+b.valuePaise,0)}))].filter(a=>a.value>0).sort((a,b)=>b.value-a.value);
+ const allocation=[{name:"Cash & online",value:Math.max(0,s.balances.cash)+Math.max(0,s.balances.online)},{name:"Money in transit",value:s.moneyInTransit},...Array.from(new Set(l.assets.filter(a=>a.kind!=="Other debt").map(a=>a.kind))).map(kind=>({name:kind,value:l.assets.filter(a=>a.kind===kind).reduce((a,b)=>a+b.valuePaise,0)}))].filter(a=>a.value>0).sort((a,b)=>b.value-a.value);
  const total=allocation.reduce((a,b)=>a+b.value,0);
  return {monthly,months,checked,unsettled,observed,liquid,earmarked,goalFunding,goalCount:required.length,reserve,cashBoundary,maturities,stale,allocation,total,cardDebt:Math.max(0,-s.balances.card)};
 }

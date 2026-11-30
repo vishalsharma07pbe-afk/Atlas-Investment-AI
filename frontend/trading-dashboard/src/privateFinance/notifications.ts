@@ -1,6 +1,6 @@
 // Local notification inbox. Acknowledgement does not resolve a financial issue.
 // Only predefined codes, locally generated IDs and numeric revisions persist.
-import {activeEntries,summarize,type Ledger} from "./ledger";
+import {activeEntries,pendingTransferEntries,summarize,type Ledger} from "./ledger";
 import {budgetStatus} from "./budgetPlans";
 import {candidatePairs,transferCandidates,forecast,latestChecks} from "./operations";
 import {financialCalendar,spendingInsights} from "./financialInsights";
@@ -9,7 +9,7 @@ export type ReviewStamp={key:string;revision:string};
 export type LocalAlert=ReviewStamp&{label:string;detail:string;target:string;priority:number;date:string};
 const uid="[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
 const datePattern="20\\d\\d-\\d\\d-\\d\\d",monthPattern="20\\d\\d-\\d\\d";
-const keyPattern=new RegExp("^(?:(?:category|pending|unusual):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|cashflow:"+monthPattern+"|evidence:review)$");
+const keyPattern=new RegExp("^(?:(?:category|pending|unusual|transit):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|cashflow:"+monthPattern+"|evidence:review)$");
 const revisionPattern=/^[0-9:.\-]{1,80}$/;
 export function validateReviewStamps(v:unknown):ReviewStamp[]{
  if(!Array.isArray(v)||v.length>2000)throw Error("Invalid notification history");
@@ -31,6 +31,7 @@ export function localAlerts(l:Ledger,now:string){
  for(const c of l.captures.filter(c=>c.status==="Pending"))push("pending:"+c.event.id,c.event.date+":"+c.event.paise,"Pending payment to check",c.event.date,"pf-capture",2,c.event.date);
  for(const [a,b] of candidatePairs(l,40))push("duplicate:"+[a.id,b.id].sort().join(":"),a.date+":"+a.paise,"Possible duplicate payment",a.date,"pf-intelligence",2,a.date);
  for(const [a,b] of transferCandidates(l,40))push("transfer:"+a.id+":"+b.id,a.date+":"+a.paise,"Possible self-transfer",a.date,"pf-intelligence",2,a.date);
+ for(const e of pendingTransferEntries(l))push("transit:"+e.id,e.date+":"+e.paise,"Money in transit needs confirmation",e.date,"pf-intelligence",1,e.date);
  for(const c of latestChecks(l))if(c.difference!==null&&c.difference!==0)push("balance:"+c.wallet,c.date+":"+c.difference,"Balance needs matching",c.wallet,"pf-intelligence",1,c.date!);
  for(const b of s.budgets)if(b.status!=="On track")push("budget:"+month+":"+b.category,(b.status==="Over limit"?"2":"1")+":"+b.paise,b.category+" spending limit",b.status,"pf-money",b.status==="Over limit"?1:3);
  for(const b of budgetStatus(l,now)){const status=b.status==="Over limit"?2:b.status==="Near limit"?1:b.projected!==null&&b.projected>b.limit?3:0;if(status)push("recurring:"+b.id+":"+b.start,status+":"+b.limit,b.scope+" spending limit",status===3?"May exceed limit":b.status,"pf-money",status===2?1:3);}

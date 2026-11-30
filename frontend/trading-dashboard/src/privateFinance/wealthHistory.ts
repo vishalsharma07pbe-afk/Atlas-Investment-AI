@@ -18,10 +18,10 @@ export function validateHistory(v:unknown):WealthPoint[]{
 export function recordWealth(l:Ledger,now=day()):Ledger{
  if(now!==day())throw Error("Only today's observation can be captured");
  if(!activeEntries(l).length&&!l.assets.length)return l;
- const b=summarize(l,now.slice(0,7)).balances,w=wealth(l.assets,b);
+ const s=summarize(l,now.slice(0,7)),b=s.balances,w=wealth(l.assets,b,s.moneyInTransit);
  // Credit card refunds can leave a positive balance. Preserve it as a recorded
  // positive credit, not a negative liability or extra investment.
- const p:WealthPoint={date:now,cash:b.cash+b.online+Math.max(0,b.card),assets:w.noncash,liabilities:w.otherDebt+Math.max(0,-b.card),net:w.recordedNet,oldestAssetDate:w.oldest};
+ const p:WealthPoint={date:now,cash:b.cash+b.online+Math.max(0,b.card),assets:w.noncash+s.moneyInTransit,liabilities:w.otherDebt+Math.max(0,-b.card),net:w.recordedNet,oldestAssetDate:w.oldest};
  const prior=l.wealthHistory.find(x=>x.date===now);
  if(prior&&JSON.stringify(prior)===JSON.stringify(p))return l;
  const history=[...l.wealthHistory.filter(x=>x.date!==now),p].sort((a,b)=>a.date.localeCompare(b.date)).slice(-3660);
