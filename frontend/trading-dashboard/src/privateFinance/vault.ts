@@ -2,7 +2,7 @@ import {validate,type Ledger} from "./ledger";
 const ITERATIONS=600000;
 const encoder=new TextEncoder(),decoder=new TextDecoder("utf-8",{fatal:true});
 const b64=(v:Uint8Array)=>btoa(Array.from(v,b=>String.fromCharCode(b)).join(""));
-const bytes=(v:string)=>Uint8Array.from(atob(v),c=>c.charCodeAt(0));
+const bytes=(v:string)=>{if(!v.length||v.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(v))throw Error("Invalid vault encoding");return Uint8Array.from(atob(v),c=>c.charCodeAt(0));};
 const aad=encoder.encode("ATLAS private finance vault v1");
 async function key(password:string,salt:Uint8Array){
  if(password.length<12||password.length>256)throw Error("Use a passphrase of at least 12 characters");
