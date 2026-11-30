@@ -37,6 +37,7 @@ export default function MoneyCommandCenter({ledger,show,onOpen}:{ledger:Ledger;s
   {title:"Payment coverage",value:pending,caption:"Pending payments",symbol:"◉",target:"pf-capture"},
   {title:"What needs attention",value:d.alerts.length,caption:"Recorded checks",symbol:"!",target:"pf-intelligence"},
   {title:"My wealth & goals",value:ledger.goals.length,caption:"Goals recorded",symbol:"◇",target:"pf-wealth"},
+  {title:"Invest smarter",value:null,caption:"Goal scenarios · compare allocations",symbol:"↗",target:"pf-invest"},
   {title:"Plan & compare",value:null,caption:"Tax, property, investments",symbol:"↗",target:"pf-guidance"},
   {title:"Loans & protection",value:null,caption:"Insurance · repayment",symbol:"◇",target:"pf-protection"},
   {title:"Calendar & reports",value:null,caption:"Upcoming dates · spending insights",symbol:"▦",target:"pf-calendar"},
