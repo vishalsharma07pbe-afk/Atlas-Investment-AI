@@ -56,4 +56,27 @@ class PortfolioJournalLotsTest {
     a.put("cash_amount",n("110"));
     assertEquals("INVALID_OR_UNRECONCILED_TRADE",result(holding("1","100"),List.of(a)).status());
   }
+
+  @Test void reportsClosedExactIdentityAndSeparateFiscalYearsWithoutInventingTax(){
+    var buy=trade("BUY",400,"4","100");buy.put("symbol","INE002A01018");
+    var sell=trade("SELL",10,"4","140");sell.put("symbol","INE002A01018");
+    var report=PortfolioJournalLots.assess(List.of(),List.of(buy,sell),TODAY);
+    var realized=(Map<?,?>)report.get("realized_journal");
+    assertEquals("PROVISIONAL_RECORDED_JOURNAL",realized.get("status"));
+    assertEquals(1,realized.get("closed_identities"));
+    var periods=(List<?>)realized.get("periods");
+    var current=(Map<?,?>)periods.get(1);
+    assertEquals(2026,current.get("year"));
+    assertEquals(0,n("160.00").compareTo((BigDecimal)current.get("net")));
+    assertNull(((Map<?,?>)periods.getFirst()).get("net"));
+  }
+  @Test void withholdsClosedLotsWhenIdentityOrAcquisitionEvidenceIsAmbiguous(){
+    var buy=trade("BUY",400,"4","100");buy.put("symbol","INE002A01018");
+    var sell=trade("SELL",10,"4","140");sell.put("symbol","INE002A01018");
+    var alias=trade("BUY",30,"1","200");
+    var result=(Map<?,?>)PortfolioJournalLots.assess(List.of(),List.of(buy,sell,alias),TODAY).get("realized_journal");
+    assertEquals(0,result.get("covered_identities"));
+    var incomplete=(Map<?,?>)PortfolioJournalLots.assess(List.of(),List.of(sell),TODAY).get("realized_journal");
+    assertEquals("NO_RECONCILED_JOURNAL",incomplete.get("status"));
+  }
 }
