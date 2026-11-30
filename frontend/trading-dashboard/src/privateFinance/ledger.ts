@@ -7,12 +7,12 @@ export type Category=typeof categories[number];
 export const incomeCategories=["Salary","Bonus","Business income","Freelance income","Interest income","Dividend income","Rental income","Pension income","Government benefits","Gift received","Royalty income","Other income","Unclassified income"] as const;
 export type IncomeCategory=typeof incomeCategories[number];
 // Transfer legs are derived from confirmed local links; never accepted from imports.
-export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in";
+export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in"|"Investment redemption"|"Loan disbursement";
 export type Method=typeof methods[number];
 export function isUnclassified(kind:Kind){return kind==="Unclassified debit"||kind==="Unclassified credit";}
 export function isDebit(kind:Kind){return kind==="Expense"||kind==="Unclassified debit";}
 export function isReceipt(kind:Kind){return kind==="Income"||kind==="Unclassified credit";}
-export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category;incomeCategory?:IncomeCategory;expenseSplit?:ExpensePart[];transferFeePaise?:number;cardSettlement?:true};
+export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category;incomeCategory?:IncomeCategory;expenseSplit?:ExpensePart[];transferFeePaise?:number;cardSettlement?:true;capitalActivity?:CapitalActivity};
 export type ExpensePart={category:Category;paise:number};
 export type Budget={month:string;category:Category;paise:number};
 export type Correction={id:string;entryId:string;date:string;action:"Category"|"Income category"|"Void"|"Transfer pending"|"Restore transfer"|"Confirm nature"|"Restore nature";category:Category|IncomeCategory|null};
@@ -26,6 +26,7 @@ import {validateBudgetPlans,type BudgetPlan} from "./budgetPlans";
 import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
 import {validateReviewStamps,type ReviewStamp} from "./notifications";
 import {emptyWalletState,validateWalletState,routeEntry,type WalletState} from "./wallets";
+import {validateCapitalLinks,type CapitalActivity} from "./capitalActivities";
 import {validateSourceMatches} from "./sourceEvidence";
 export type Ledger={version:10;walletState:WalletState;notificationReviews:ReviewStamp[];taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
 export const emptyLedger=():Ledger=>({version:10,walletState:emptyWalletState(),notificationReviews:[],taxFacts:[],budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
@@ -104,10 +105,12 @@ export function validate(value:unknown):Ledger{
  const splitIds=new Set((operations.splits??[]).reduce((m,s)=>{if(s.parts===null)m.delete(s.entryId);else m.set(s.entryId,s);return m;},new Map<string,NonNullable<Operations["splits"]>[number]>()).keys());
  if([...splitIds].some(id=>pending.has(id)))throw Error("Remove active split before transfer");
  if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Reimbursement"||m.kind==="Duplicate"||m.kind==="Card settlement duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
+ const assets=validateAssets(l.assets);
+ validateCapitalLinks(operations.capitalActivities??[],assets,operations.matches,voided,pending,splitIds);
  const captures=legacy||prior||v3?[]:validateCaptures(l.captures,entries);
  validateSourceMatches(captures,operations.matches);
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
- return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations};
+ return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets,goals:validateGoalLinks(validateGoals(l.goals),assets),operations};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
@@ -146,6 +149,7 @@ export function activeEntries(l:Ledger):Entry[]{
   if(m.kind==="Refund"||m.kind==="Reimbursement"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund){refund.kind="Refund";refund.category=original.category;if(m.allocation)refund.expenseSplit=m.allocation;delete refund.incomeCategory;}}
   if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";if(m.kind==="Transfer with fee")debit.transferFeePaise=debit.paise-credit.paise;if(m.kind==="Card settlement"){debit.cardSettlement=true;credit.cardSettlement=true;}debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
  }
+ for(const r of l.operations.capitalActivities??[]){if(r.reversedOn!==null)continue;const e=byId.get(r.entryId);if(!e)continue;e.capitalActivity=r;e.category="Review";delete e.incomeCategory;e.kind=r.kind==="Investment contribution"?"Investment":r.kind==="Loan repayment"?"Debt payment":r.kind;}
  return active;
 }
 export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
@@ -196,7 +200,9 @@ export function postings(e:Entry):[string,number][]{
  case "Refund":return [[wallet,p],...(e.expenseSplit??[{category:e.category,paise:p}]).map(({category,paise}):[string,number]=>["expense:"+category,-paise])];
  case "Expense":return [[wallet,-p],...(e.expenseSplit??[{category:e.category,paise:p}]).map(({category,paise}):[string,number]=>["expense:"+category,paise])];
  case "Investment":return [[wallet,-p],["investment",p]];
- case "Debt payment":return [[wallet,-p],["debt-payment",p]];
+ case "Investment redemption":{const basis=e.capitalActivity?.principalPaise??null;return basis===null?[[wallet,p],["investment-redemption",-p]]:[[wallet,p],["investment",-basis],["realized-result",basis-p]];}
+ case "Loan disbursement":return [[wallet,p],["loan-liability",-p]];
+ case "Debt payment":{const r=e.capitalActivity;if(!r)return [[wallet,-p],["debt-payment",p]];return [[wallet,-p],["debt-payment",r.principalPaise??0],["expense:Financial fees",r.interestPaise+r.feePaise]].filter((x):x is [string,number]=>typeof x[0]==="string"&&typeof x[1]==="number"&&x[1]!==0);}
  }
 }
 // Every expense report uses the same accounting projection, not raw entry type.
@@ -218,7 +224,7 @@ export function summarize(l:Ledger,month:string){
  const balances={cash:0,online:0,card:0};
  const spending:Record<Category,number>=Object.fromEntries(categories.map(c=>[c,0])) as Record<Category,number>;
  const incomeBreakdown=Object.fromEntries(incomeCategories.map(c=>[c,0])) as Record<IncomeCategory,number>;
- let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0,moneyInTransit=0,unclassifiedDebit=0,unclassifiedCredit=0,unclassifiedCount=0;
+ let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0,moneyInTransit=0,unclassifiedDebit=0,unclassifiedCredit=0,unclassifiedCount=0,redeemed=0,realizedResult=0,unknownRedemptionBasis=0,borrowed=0,loanInterest=0,loanFees=0;
  for(const e of activeEntries(l)){
   for(const [account,p] of postings(e)){if(account==="cash"||account==="online"||account==="card")balances[account]+=p;
    if(account==="transfer-clearing")moneyInTransit+=p;
@@ -230,10 +236,12 @@ export function summarize(l:Ledger,month:string){
   if(e.kind==="Income"){income+=e.paise;incomeBreakdown[e.incomeCategory??"Unclassified income"]+=e.paise;}
   const parts=expenseParts(e);for(const part of parts)spending[part.category]+=part.paise;if(parts.some(p=>p.category==="Review"))review++;
   if(e.kind==="Investment")invested+=e.paise;
-  if(e.kind==="Debt payment")debt+=e.paise;
+  if(e.kind==="Investment redemption"){redeemed+=e.paise;if(e.capitalActivity?.principalPaise===null)unknownRedemptionBasis++;else realizedResult+=e.paise-(e.capitalActivity?.principalPaise??0);}
+  if(e.kind==="Loan disbursement")borrowed+=e.paise;
+  if(e.kind==="Debt payment"){debt+=e.capitalActivity?e.capitalActivity.principalPaise??0:e.paise;loanInterest+=e.capitalActivity?.interestPaise??0;loanFees+=e.capitalActivity?.feePaise??0;}
   if(e.kind==="Credit card payment"||e.kind==="Transfer in"&&e.cardSettlement)cardPaid+=e.paise;
  }
  const expenses=Object.values(spending).reduce((a,b)=>a+b,0);
- return {balances,spending,income,incomeBreakdown,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,unclassifiedDebit,unclassifiedCredit,unclassifiedCount,surplus:income-expenses-invested-debt,
+ return {balances,spending,income,incomeBreakdown,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,redeemed,realizedResult,unknownRedemptionBasis,borrowed,loanInterest,loanFees,unclassifiedDebit,unclassifiedCredit,unclassifiedCount,surplus:income-expenses-invested-debt,
   budgets:l.budgets.filter(b=>b.month===month).map(b=>({...b,spent:spending[b.category],status:spending[b.category]>b.paise?"Over limit":spending[b.category]>=b.paise*.9?"Near limit":"On track"}))};
 }
