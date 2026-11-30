@@ -28,6 +28,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npm run build:private
 
   intelligence:
     name: Python unit tests
@@ -105,6 +106,24 @@ jobs:
           ATLAS_VAULT_MASTER_KEY: Y2ktcGxhY2Vob2xkZXIta2V5LW11c3QtYmUtcm90YXRlZA==
           INTERNAL_SERVICE_TOKEN: ci-placeholder-internal-token-at-least-32-chars
         run: docker compose -f docker-compose.production.yml config --quiet
+
+  private-finance-compartment:
+    name: Private finance isolated preview integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start private compartment
+        run: docker compose -f docker-compose.private-finance.yml up -d --build
+      - name: Verify isolated static route and forbidden routes
+        run: |
+          python3 scripts/private_finance_smoke.py
+          container=$(docker compose -f docker-compose.private-finance.yml ps -q private-finance)
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+          test "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$container" | xargs docker network inspect -f '{{.Internal}}')" = true
+      - name: Clean up disposable container
+        if: always()
+        run: docker compose -f docker-compose.private-finance.yml down
 
   ai-bridge-integration:
     name: Real Spring-to-Python AI security integration

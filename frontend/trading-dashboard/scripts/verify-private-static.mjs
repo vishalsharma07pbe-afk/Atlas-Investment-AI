@@ -1,0 +1,12 @@
+import {readFile,readdir} from "node:fs/promises";
+import {join} from "node:path";
+const root="dist-private",names=await readdir(root);
+if(names.sort().join(",")!=="assets,private-finance.html")throw Error("Unexpected private build contents");
+const html=await readFile(join(root,"private-finance.html"),"utf8");
+if(!html.includes("connect-src 'none'")||!html.includes('name="atlas-private-compartment"')||!html.includes('content="isolated"'))throw Error("Missing document controls");
+const assets=await readdir(join(root,"assets"));
+if(!assets.length||assets.some(a=>!/^[-A-Za-z0-9_]+\.(js|css)$/.test(a)))throw Error("Unexpected private assets");
+for(const match of html.matchAll(/(?:src|href)="([^"]+)"/g)){
+ const path=match[1];if(!path.startsWith("/assets/")||!assets.includes(path.slice(8)))throw Error("Unexpected private dependency");
+}
+console.log("Private build includes only its own entry and local code/style assets.");

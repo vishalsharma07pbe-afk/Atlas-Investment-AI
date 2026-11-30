@@ -1,0 +1,23 @@
+# Private compartment of ATLAS, synthetic preview only.
+services:
+  private-finance:
+    build:
+      context: ./frontend/trading-dashboard
+      dockerfile: Dockerfile.private-finance
+    ports:
+      - "127.0.0.1:5181:8080"
+    networks:
+      - private_finance
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    mem_limit: 128m
+    pids_limit: 64
+networks:
+  private_finance:
+    internal: true
