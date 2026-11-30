@@ -1,10 +1,10 @@
 import {useState} from "react";
 import {day,validate,type Ledger} from "./ledger";
 import {annualActivity,financialCalendar,spendingInsights} from "./financialInsights";
-export default function FinancialInsights({ledger,show,onChange}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void}){
+export default function FinancialInsights({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void;onOpen:(id:string)=>void}){
  const now=day(),[horizon,setHorizon]=useState(30),[year,setYear]=useState(Number(now.slice(0,4)));
  const rows=financialCalendar(ledger,now,horizon),insights=spendingInsights(ledger,now),annual=annualActivity(ledger,year);
- const go=(id:string)=>{const e=document.getElementById(id);if(e instanceof HTMLDetailsElement)e.open=true;e?.scrollIntoView?.({block:"start"});};
+ const go=onOpen;
  const scale=Math.max(1,...annual.months.flatMap(m=>[m.income,Math.abs(m.expenses)]));
  return <section className="pf-overview" id="pf-calendar">
  <div className="pf-columns"><section className="pf-panel"><h2>Money calendar</h2><div className="pf-category-chips">{[30,60,90].map(n=><button type="button" key={n} aria-pressed={horizon===n} onClick={()=>setHorizon(n)}>{n} days</button>)}</div>

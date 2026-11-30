@@ -2,9 +2,9 @@ import {useState} from "react";
 import {addEntries,categories,day,toPaise,type Category,type Ledger} from "./ledger";
 import {integratedPlan} from "./integratedPlan";
 const colors=["#3b82c4","#16a394","#d6a343","#986bc5","#de718e","#7498a0","#8b9e48","#a37860"];
-export default function FinancialOverview({ledger,show,onChange}:{ledger:Ledger;show:(n:number)=>string;onChange:(next:Ledger)=>void}){
+export default function FinancialOverview({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(next:Ledger)=>void;onOpen:(id:string)=>void}){
  const now=day(),p=integratedPlan(ledger,now),[cash,setCash]=useState(false),[amount,setAmount]=useState(""),[category,setCategory]=useState<Category>("Review"),[error,setError]=useState("");
- const go=(id:string)=>{const e=document.getElementById(id);if(e instanceof HTMLDetailsElement)e.open=true;e?.scrollIntoView?.({block:"start"});};
+ const go=onOpen;
  const top=p.allocation.slice(0,7),rest=p.allocation.slice(7).reduce((s,a)=>s+a.value,0),rows=rest?[...top,{name:"Other recorded assets",value:rest}]:top;
  let angle=0;const segments=rows.map((a,i)=>{const start=angle;angle+=a.value/Math.max(1,p.total)*100;return {...a,color:colors[i],start,end:angle};});
  const due=p.maturities.filter(a=>a.days<=30);

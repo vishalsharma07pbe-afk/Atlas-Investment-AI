@@ -15,17 +15,12 @@ export function recentMoney(ledger:Ledger,now:string){
   return {month,income,spent,observations:records.length};
  });
 }
-export default function MoneyCommandCenter({ledger,show}:{ledger:Ledger;show:(n:number)=>string}){
+export default function MoneyCommandCenter({ledger,show,onOpen}:{ledger:Ledger;show:(n:number)=>string;onOpen:(id:string)=>void}){
  const now=day(),s=summarize(ledger,now.slice(0,7)),w=wealth(ledger.assets,s.balances),d=doctor(ledger,now),months=recentMoney(ledger,now);
  const pending=ledger.captures.filter(c=>c.status==="Pending").length;
  const active=activeEntries(ledger),hasRecords=active.length>0||ledger.assets.length>0;
  const scale=Math.max(1,...months.flatMap(m=>[m.income,Math.abs(m.spent)]));
- const go=(id:string)=>{
-  const target=document.getElementById(id);
-  if(target instanceof HTMLDetailsElement)target.open=true;
-  target?.scrollIntoView?.({block:"start"});
-  target?.querySelector<HTMLElement>("summary,h2,button")?.focus({preventScroll:true});
- };
+ const go=onOpen;
  return <section className="pf-command" aria-label="Financial command center">
  <div className="pf-hero">
   <div className="pf-hero-top"><div><small>Recorded wealth</small><strong className="pf-hero-value">{hasRecords?show(w.recordedNet):"—"}</strong><small>{hasRecords?"Partial · recorded values, not a verified net worth":"Add your first balance or asset"}</small></div><span className="pf-private-status">▣ Local preview</span></div>
@@ -44,6 +39,8 @@ export default function MoneyCommandCenter({ledger,show}:{ledger:Ledger;show:(n:
   {title:"My wealth & goals",value:ledger.goals.length,caption:"Goals recorded",symbol:"◇",target:"pf-wealth"},
   {title:"Plan & compare",value:null,caption:"Tax, property, investments",symbol:"↗",target:"pf-guidance"},
   {title:"Loans & protection",value:null,caption:"Insurance · repayment",symbol:"◇",target:"pf-protection"},
+  {title:"Calendar & reports",value:null,caption:"Upcoming dates · spending insights",symbol:"▦",target:"pf-calendar"},
+  {title:"Ask ATLAS",value:null,caption:"Private answers & spending calendar",symbol:"✦",target:"pf-ask"},
   {title:"Your private file",value:null,caption:"Encrypted backup and import",symbol:"▣",target:"pf-vault"},
  ].map(card=><button key={card.target} type="button" className="pf-quick-card" onClick={()=>go(card.target)}><span className="pf-quick-icon" aria-hidden="true">{card.symbol}</span><strong>{card.title}</strong><small>{card.value!==null?card.value+" · ":""}{card.caption}</small><span className="pf-quick-arrow" aria-hidden="true">›</span></button>)}
  </div>

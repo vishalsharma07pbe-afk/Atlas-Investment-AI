@@ -83,3 +83,8 @@ Saved auto-session locks after five minutes of no pointer/key activity. Unsaved,
 
 ## Automatic calendar and spending insights
 Unified 30/60/90-day calendar derives dates from commitments, maturities, policies, loans and unfunded goal deadlines, including overdue records; no aggregate of potentially overlapping obligations or assumed payout. Unusual spending uses at least six distinct prior dates of same category/method over 90 days and a 2x plus INR 500 threshold. Three observed classified months provide optional median-based missing-category limits, accepted explicitly; annual report distinguishes missing months. These are local recorded-data heuristics, not fraud detection or proof of complete spending. Added domain tests; CI and browser acceptance pending.
+
+## Focused visual workspaces
+Home presents visual summaries, action inbox, quick cash and contextual navigation. Opening a workflow displays only that workspace with a return-to-home action; secondary forms do not render on the command center. Automatic payment file source remains mounted while navigating, but hidden and paused when the whole private workspace is masked or busy. This reduces clutter and repeated calculations; real browser/device usability and approved final visual acceptance are still required.
+
+The calendar and annual reporting module has its own focused workspace and remains integrated with action navigation.

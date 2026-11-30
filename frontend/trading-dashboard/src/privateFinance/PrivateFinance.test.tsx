@@ -10,12 +10,15 @@ it("requires explicit preview acknowledgment, records an unknown cash expense an
  expect(screen.queryByText("Start a new vault")).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:"Open test workspace"}));
  fireEvent.click(screen.getByRole("button",{name:"Start a new vault"}));
+ fireEvent.click(screen.getByRole("button",{name:/Money activity/}));
  expect(screen.getByText("Payments to review · 0")).toBeTruthy();
  fireEvent.change(screen.getByLabelText("Amount (₹)",{exact:true}),{target:{value:"150.25"}});
  fireEvent.click(screen.getByRole("button",{name:"Save activity"}));
  expect(screen.getByText("Payments to review · 1")).toBeTruthy();
  fireEvent.change(screen.getByLabelText("Confirm category"),{target:{value:"Food"}});
  expect(screen.getByText("Payments to review · 0")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:/Financial home/}));
+ fireEvent.click(screen.getByRole("button",{name:/Your private file/}));
  expect(screen.getByText("Changes not exported yet.",{exact:false})).toBeTruthy();
 });
 
@@ -24,14 +27,28 @@ it("opens a contextual workspace and masks the whole private view",()=>{
  render(<PrivateFinance/>);
  fireEvent.click(screen.getByRole("button",{name:"Open test workspace"}));
  fireEvent.click(screen.getByRole("button",{name:"Start a new vault"}));
- const workspace=document.getElementById("pf-guidance") as HTMLDetailsElement;
- expect(workspace.open).toBe(false);
+ expect(document.getElementById("pf-guidance")).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:/Plan & compare/}));
- expect(workspace.open).toBe(true);
+ expect(document.getElementById("pf-guidance")).not.toBeNull();
  fireEvent.click(screen.getByRole("button",{name:"Hide amounts"}));
  expect(document.querySelector("fieldset")?.hidden).toBe(true);
  expect(screen.getByText("Private details hidden")).toBeTruthy();
  fireEvent.click(screen.getByRole("button",{name:"Show amounts"}));
  expect(document.querySelector("fieldset")?.hidden).toBe(false);
- expect(workspace.open).toBe(true);
+ expect(document.getElementById("pf-guidance")).not.toBeNull();
+});
+
+it("keeps automatic source mounted while only the requested workflow is visible",()=>{
+ vi.stubGlobal("isSecureContext",true);
+ render(<PrivateFinance/>);
+ fireEvent.click(screen.getByRole("button",{name:"Open test workspace"}));
+ fireEvent.click(screen.getByRole("button",{name:"Start a new vault"}));
+ expect(document.getElementById("pf-money")).toBeNull();
+ const source=document.getElementById("pf-capture");
+ expect(source?.hidden).toBe(true);
+ fireEvent.click(screen.getByRole("button",{name:/Payment coverage/}));
+ expect(document.getElementById("pf-capture")).toBe(source);
+ expect(source?.hidden).toBe(false);
+ fireEvent.click(screen.getByRole("button",{name:/Financial home/}));
+ expect(source?.hidden).toBe(true);
 });

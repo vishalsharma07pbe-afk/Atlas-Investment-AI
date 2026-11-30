@@ -2,7 +2,7 @@ import {useState} from "react";
 import {day,summarize,validate,type Ledger} from "./ledger";
 import {doctor} from "./operations";
 import {recurringCandidates} from "./automation";
-export default function AutomationInbox({ledger,show,onChange}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void}){
+export default function AutomationInbox({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void;onOpen:(id:string)=>void}){
  const now=day(),s=summarize(ledger,now.slice(0,7)),d=doctor(ledger,now);
  const [dismissed,setDismissed]=useState<string[]>([]);
  const candidates=recurringCandidates(ledger,now).filter(c=>!dismissed.includes(c.key));
@@ -10,7 +10,7 @@ export default function AutomationInbox({ledger,show,onChange}:{ledger:Ledger;sh
  const carry=prior.filter((b,i)=>prior.findIndex(x=>x.category===b.category)===i&&!s.budgets.some(x=>x.category===b.category));
  const pending=ledger.captures.filter(c=>c.status==="Pending").length;
  const actions=[...d.alerts.filter(a=>a.kind!=="Information").map(a=>({...a,target:a.label.includes("Insurance")||a.label.includes("Loan payments")?"pf-protection":a.label.includes("category")||a.label.includes("limits")||a.label.includes("spending pace")?"pf-money":a.label.includes("Asset maturity")||a.label.includes("asset values")||a.label.includes("Goal deadlines")?"pf-wealth":"pf-intelligence"})),...(pending?[{label:"Pending payments",kind:"Review",count:pending,target:"pf-capture"}]:[])];
- const go=(id:string)=>{const e=document.getElementById(id);if(e instanceof HTMLDetailsElement)e.open=true;e?.scrollIntoView?.({block:"start"});};
+ const go=onOpen;
  return <section className="pf-panel pf-attention"><h2>Today · your next actions</h2>
  {actions.slice(0,5).map(a=><button key={a.label} type="button" className="pf-action" onClick={()=>go(a.target)}><span>{a.label}</span><strong>{a.count??"›"}</strong></button>)}
  {!actions.length&&<small>No urgent action found in the recorded data.</small>}
