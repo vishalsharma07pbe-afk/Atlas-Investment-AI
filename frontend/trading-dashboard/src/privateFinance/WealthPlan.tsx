@@ -1,4 +1,5 @@
 import {useState} from "react";
+import InvestmentLotsWorkspace from "./InvestmentLotsWorkspace";
 import CapitalActivityWorkspace from "./CapitalActivityWorkspace";
 import AssetDetails from "./AssetDetails";
 import RetirementPlan from "./RetirementPlan";
@@ -19,7 +20,7 @@ export default function WealthPlan({ledger,balances,show,onChange}:{ledger:Ledge
  try{if(rate!==""&&/^\d{1,2}(\.\d{1,2})?$/.test(rate)&&(principal!==""||monthly!=="")){const bp=rate.split(".");scenario=depositScenario(optionalMoney(principal),optionalMoney(monthly),Number(bp[0])*100+Number((bp[1]??"").padEnd(2,"0")),Number(months));}}catch{/* invalid scenario is withheld */}
  const showMaturity=["Fixed deposit","Recurring deposit","Bonds outside portfolio","PPF"].includes(assetKind);
  return <>
- <CapitalActivityWorkspace ledger={ledger} show={show} onChange={onChange}/>
+ <CapitalActivityWorkspace ledger={ledger} show={show} onChange={onChange}/><InvestmentLotsWorkspace ledger={ledger} show={show} onChange={onChange}/>
  <section className="pf-panel pf-wealth"><h2>My wealth · recorded values</h2><strong>{show(w.recordedNet)}</strong><small>Not complete net worth. Includes recorded cash, online money, card debt and assets; prices are not live.</small>
  <div className="pf-grid">{transit>0&&<div><small>Money in transit (not spendable)</small><div className="pf-number">{show(transit)}</div></div>}<div><small>Other assets</small><div className="pf-number">{show(w.noncash)}</div></div><div><small>Other debt</small><div className="pf-number">{show(w.otherDebt)}</div></div></div>
  {ledger.assets.map(a=><div className="pf-review" key={a.id}><span>{a.kind}<small>Value on {a.valuedOn}{a.valuationEvidence?" · signed reference":""}{a.maturityOn?" · Matures "+a.maturityOn:""}</small></span><strong>{show(a.valuePaise)}</strong><button type="button" onClick={()=>{setAssetEdit(a.id);setAssetKind(a.kind);setAssetValue(String(a.valuePaise/100));setValuedOn(a.valuedOn);setMaturity(a.maturityOn??"");}}>Update</button><button type="button" onClick={()=>{if(ledger.operations.capitalActivities?.some(r=>r.assetId===a.id&&r.reversedOn===null)){setError("Undo linked capital activities before removing this asset.");return;}if(ledger.goals.some(g=>g.links?.some(l=>l.assetId===a.id))){setError("Unlink this asset from goals before removing it.");return;}if(confirm("Remove this recorded value?"))onChange({...ledger,assets:ledger.assets.filter(x=>x.id!==a.id)});}}>Remove</button></div>)}
