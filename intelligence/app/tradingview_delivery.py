@@ -7,6 +7,7 @@ credentials, private portfolio information or trading operations enter this queu
 import calendar
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
@@ -83,8 +84,14 @@ class Queue:
                 INSERT OR IGNORE INTO throttle VALUES(1,0);
             """)
 
+    @contextmanager
     def connect(self):
-        return sqlite3.connect(self.path, timeout=2)
+        db = sqlite3.connect(self.path, timeout=2)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def enqueue(self, report, today, expected_session):
         symbols = strict_symbols(report, today, expected_session)
@@ -164,7 +171,7 @@ class Queue:
             updated = db.execute("UPDATE item SET state=?,due=? WHERE day=? AND rank=? AND state='IN_FLIGHT' AND attempts=?",
                                  (state, now + delay, day, rank, attempts)).rowcount
             if updated:
-                db.execute("UPDATE throttle SET due=MAX(?,due-300+?) WHERE id=1", (now + delay, delay))
+                db.execute("UPDATE throttle SET due=? WHERE id=1", (now + delay,))
                 # Authorization rejection pauses all outstanding work in the batch.
                 if status == "DENIED":
                     db.execute("UPDATE item SET state='BLOCKED' WHERE day=? AND state='PENDING'", (day,))
