@@ -41,6 +41,24 @@ class EncryptedInboxTest(unittest.TestCase):
             clear = AESGCM(key).decrypt(base64.b64decode(e["nonce"]),
                 base64.b64decode(e["ciphertext"]), (DOMAIN+":"+e["recipient"]).encode())
             self.assertEqual(json.loads(clear), packet)
+            # Rotate only ciphertext; old generation is decryptable with the
+            # same owner key and failed writes never replace the active output.
+            for n in range(4):
+                batch.write_text(json.dumps({**packet,"entries":[{**row,"paise":123457+n}]}))
+                self.assertTrue(synchronize_encrypted(source,target,recipient))
+            folder = out / (target.name + ".checkpoints")
+            self.assertEqual(len(list(folder.iterdir())),3)
+            self.assertEqual(folder.stat().st_mode & 0o777,0o700)
+            for file in folder.iterdir():
+                self.assertEqual(file.stat().st_mode & 0o777,0o600)
+                self.assertNotIn(b"Sanitized statement",file.read_bytes())
+            sealed=target.read_bytes()
+            slot=folder / ("previous-1"+target.name[target.name.index(".atlas-encrypted-payments.json"):])
+            slot.write_text("{}")
+            with self.assertRaises(Rejected):
+                synchronize_encrypted(source,target,recipient)
+            self.assertEqual(target.read_bytes(),sealed)
+            self.assertTrue(batch.exists())
             batch.write_text(json.dumps({**packet,"entries":[{**row,"accountNumber":"forbidden"}]}))
             with self.assertRaises(Rejected):
                 synchronize_encrypted(source, target, recipient)

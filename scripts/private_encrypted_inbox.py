@@ -64,6 +64,61 @@ def encrypt_snapshot(payload, key, recipient):
                        "ciphertext": encode(ciphertext)}, separators=(",", ":")).encode()
 
 
+def read_sealed(path, recipient):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > MAX_COLLECTION_BYTES * 2):
+            raise Rejected("Unsafe encrypted checkpoint")
+        raw = stream.read(MAX_COLLECTION_BYTES * 2 + 1)
+    if len(raw) > MAX_COLLECTION_BYTES * 2:
+        raise Rejected("Encrypted checkpoint too large")
+    value = json.loads(raw)
+    if (type(value) is not dict or set(value) != {"type", "version", "recipient", "nonce", "wrappedKey", "ciphertext"}
+            or value["type"] != DOMAIN or type(value["version"]) is not int or value["version"] != 1 or value["recipient"] != recipient):
+        raise Rejected("Encrypted checkpoint recipient or format mismatch")
+    for name, size in (("nonce", 12), ("wrappedKey", 384), ("ciphertext", None)):
+        encoded = value[name]
+        if type(encoded) is not str:
+            raise Rejected("Invalid encrypted checkpoint")
+        decoded = base64.b64decode(encoded, validate=True)
+        if base64.b64encode(decoded).decode("ascii") != encoded or (size is not None and len(decoded) != size) or (name == "ciphertext" and len(decoded) < 16):
+            raise Rejected("Invalid encrypted checkpoint")
+    return raw
+
+
+def write_sealed(path, raw):
+    fd, temp = tempfile.mkstemp(prefix=".atlas-encrypted-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+
+
+def archive_previous(output, recipient, previous):
+    # Only encrypted copies, fixed owner-only filenames and bounded slots.
+    # Validate all slots before writing; never overwrite an unrelated file.
+    folder = output.parent / (output.name + ".checkpoints")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    private_directory(folder)
+    slots = [folder / ("previous-" + str(n) + ENCRYPTED_SUFFIX) for n in range(1, 4)]
+    old = [read_sealed(slot, recipient) if os.path.lexists(slot) else None for slot in slots]
+    for slot, raw in zip(reversed(slots), reversed([previous, *old[:2]])):
+        if raw is not None:
+            write_sealed(slot, raw)
+
+
 def synchronize_encrypted(source, output, recipient_file):
     source, output, recipient_file = map(Path, (source, output, recipient_file))
     private_directory(source)
@@ -94,28 +149,13 @@ def synchronize_encrypted(source, output, recipient_file):
         payload = json.dumps(packet, separators=(",", ":"), sort_keys=True).encode()
         if len(payload) > (MAX_COLLECTION_BYTES if version in {5, 6} else MAX_BYTES):
             raise Rejected("Output too large")
-        if os.path.lexists(output):
-            info = output.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
-                raise Rejected("Unsafe encrypted output")
-            # Never silently replace a snapshot for a different recipient.
-            fd = os.open(output, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as stream:
-                prior = json.loads(stream.read(MAX_COLLECTION_BYTES * 2 + 1))
-            if type(prior) is not dict or prior.get("type") != DOMAIN or prior.get("recipient") != recipient:
-                raise Rejected("Existing output belongs to a different recipient")
+        previous = read_sealed(output, recipient) if os.path.lexists(output) else None
         sealed = encrypt_snapshot(payload, key, recipient)
-        fd, temp = tempfile.mkstemp(prefix=".atlas-encrypted-", dir=output.parent)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(sealed)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, output)
-            os.fsync(lock)
-        finally:
-            if os.path.lexists(temp):
-                os.unlink(temp)
+        # Preserve the preceding encrypted generation before replacing the
+        # active snapshot. A failed archive leaves the active output untouched.
+        if previous is not None:
+            archive_previous(output, recipient, previous)
+        write_sealed(output, sealed)
         return True
     finally:
         os.close(lock)
