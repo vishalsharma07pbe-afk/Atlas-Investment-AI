@@ -80,3 +80,6 @@ Ledger v5 preserves earlier v1–v4 records and adds strictly typed insurance am
 
 ## Local vault lifecycle
 Saved auto-session locks after five minutes of no pointer/key activity. Unsaved, busy or file-only sessions hide the interface rather than silently discard data; hiding is not cryptographic locking. Explicit deletion of the saved browser ciphertext uses the current session's serialized compare-and-swap, closes that session and prevents stale writes or deletion of another changed vault. Independent encrypted exports and browser/OS remnants are not erased. This is a preview control, not OS secure erasure or biometric identity verification.
+
+## Automatic calendar and spending insights
+Unified 30/60/90-day calendar derives dates from commitments, maturities, policies, loans and unfunded goal deadlines, including overdue records; no aggregate of potentially overlapping obligations or assumed payout. Unusual spending uses at least six distinct prior dates of same category/method over 90 days and a 2x plus INR 500 threshold. Three observed classified months provide optional median-based missing-category limits, accepted explicitly; annual report distinguishes missing months. These are local recorded-data heuristics, not fraud detection or proof of complete spending. Added domain tests; CI and browser acceptance pending.

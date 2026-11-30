@@ -7,6 +7,7 @@ import GuidanceWorkspace from "./GuidanceWorkspace";
 import CaptureReview from "./CaptureReview";
 import MoneyCommandCenter from "./MoneyCommandCenter";
 import FinancialOverview from "./FinancialOverview";
+import FinancialInsights from "./FinancialInsights";
 import PrivateAnswers from "./PrivateAnswers";
 import AutomationInbox from "./AutomationInbox";
 import {categorize} from "./automation";
@@ -67,6 +68,7 @@ export default function PrivateFinance(){
  <div className="pf-local-status" role="status">{autoState==="saved"?"Encrypted locally · saved":autoState==="saving"?"Saving encrypted changes…":autoState==="error"?"Saving stopped · export a backup":"Automatic saving is off"}{autoState==="off"&&<button type="button" onClick={()=>{const e=document.getElementById("pf-vault");if(e instanceof HTMLDetailsElement)e.open=true;e?.scrollIntoView?.({block:"start"});}}>Set up saving</button>}</div>
  <AutomationInbox ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>
  <FinancialOverview ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>
+ <FinancialInsights ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>
  <details className="pf-workspace"><summary>Ask ATLAS &amp; spending calendar</summary><PrivateAnswers ledger={ledger} show={show}/></details>
  <section id="pf-money" className="pf-context"><h2 tabIndex={-1}>Money activity</h2>
  {(()=>{const s=summarize(ledger,month),active=activeEntries(ledger);return <>
