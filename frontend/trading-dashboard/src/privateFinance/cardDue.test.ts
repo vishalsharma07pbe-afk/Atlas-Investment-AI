@@ -1,0 +1,25 @@
+import {it,expect} from "vitest";
+import {addEntries,emptyLedger,validate} from "./ledger";
+import {assignWallet,cardOverview,walletOpening,reconcileCardPayment} from "./wallets";
+import {financialCalendar} from "./financialInsights";
+import {unreadAlerts,acknowledgeAlerts} from "./notifications";
+import {doctor} from "./operations";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),card=id(1),now="2025-01-15";
+it("integrates card due dates, payment progress and unresolved coverage without inventing payable amounts",()=>{
+ let l=emptyLedger();l=validate({...l,walletState:{...l.walletState,wallets:[{id:card,account:"card",sourceType:"Credit card"}],cardTerms:[{walletId:card,limitPaise:100000,billingDay:1}],cardStatements:[{walletId:card,asOf:"2025-01-01",dueOn:"2025-01-20",balancePaise:30000,minimumPaise:5000}]}});
+ l=walletOpening(l,card,30000,"2025-01-01",id(2));
+ const key="calendar:card/"+card+"/2025-01-01";
+ expect(financialCalendar(l,now,7)).toContainEqual(expect.objectContaining({key:key.slice(9),amount:30000,type:"Card statement"}));
+ expect(unreadAlerts(l,now).some(a=>a.key===key)).toBe(true);
+ l=validate({...l,notificationReviews:acknowledgeAlerts(l,now,[key])});
+ expect(unreadAlerts(l,now).some(a=>a.key===key)).toBe(false);
+ expect(doctor(l,now).alerts.some(a=>a.label.includes("Card statement"))).toBe(true);
+ l=addEntries(l,[{id:id(3),date:"2025-01-10",paise:30000,kind:"Unclassified debit",method:"Bank",category:"Review"},{id:id(4),date:"2025-01-10",paise:30000,kind:"Unclassified credit",method:"Credit card",category:"Review"}]);
+ l=assignWallet(l,id(4),[card]);
+ expect(cardOverview(l,now)[0].statementRemaining).toBeNull();
+ expect(financialCalendar(l,now,7).find(r=>r.type==="Card statement")?.amount).toBeNull();
+ expect(unreadAlerts(l,now).some(a=>a.key===key)).toBe(true);
+ l=reconcileCardPayment(l,id(3),id(4),card);
+ expect(cardOverview(l,now)[0].statementRemaining).toBe(0);
+ expect(financialCalendar(l,now,7).some(r=>r.type==="Card statement")).toBe(false);
+});

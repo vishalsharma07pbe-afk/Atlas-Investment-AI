@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
 import {addEntries,emptyLedger,validate,summarize,postings,importSanitized} from "./ledger";
-import {walletOpening,walletTransfer,walletBalances,walletReview,assignWallet} from "./wallets";
+import {walletOpening,walletTransfer,walletBalances,walletReview,walletCheckHistory,assignWallet} from "./wallets";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const date="2025-04-01";
 function setup(){const l=emptyLedger();return validate({...l,walletState:{...l.walletState,wallets:[{id:id(1),account:"online"},{id:id(2),account:"online"},{id:id(3),account:"card"}]}});}
@@ -27,4 +27,18 @@ it("routes new activity only and keeps old pooled activity visible until explici
  expect(()=>validate({...l,walletState:{...l.walletState,wallets:[{...l.walletState.wallets[0],name:"private"}]}})).toThrow();
  l=validate({...l,walletState:{...l.walletState,checks:[{walletId:id(1),date,paise:100000}]}});
  expect(walletReview(l)[0].difference).toBe(0);
+});
+
+it("reprojects dated wallet checks after reassignment without adding postings",()=>{
+ let l=walletOpening(setup(),id(1),100000,date,id(4));
+ l=walletOpening(l,id(2),50000,date,id(5));
+ l=walletTransfer(l,id(1),id(2),20000,"2025-04-02",id(6));
+ l=validate({...l,walletState:{...l.walletState,checks:[{walletId:id(1),date,paise:100000},{walletId:id(1),date:"2025-04-02",paise:80000}]}});
+ expect(walletCheckHistory(l,id(1),"2025-04-02").map(x=>x.difference)).toEqual([0,0]);
+ const debit={id:id(7),date:"2025-04-02",kind:"Expense",method:"UPI",paise:1000,category:"Food"} as const;
+ l=addEntries(l,[debit]);
+ l=assignWallet(l,id(7),[id(2)]);
+ const next=assignWallet(l,id(7),[id(1)]);
+ expect(walletCheckHistory(next,id(1),"2025-04-02").map(x=>x.difference)).toEqual([0,1000]);
+ expect(summarize(next,"2025-04").balances).toEqual(summarize(l,"2025-04").balances);
 });

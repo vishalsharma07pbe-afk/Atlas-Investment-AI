@@ -4,6 +4,18 @@ export function categorize(l:Ledger,e:Entry,category:Category,remember:boolean):
  if(category==="Review")throw Error("Choose a category");
  const next=correct(l,{id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});
  if(!remember||e.kind!=="Expense")return next;
+ const captured=l.captures.find(c=>c.event.id===e.id),sourceAlias=captured?.evidence?.sourceAlias;
+ if(sourceAlias){
+  const wallet=l.walletState.sourceBindings?.find(b=>b.sourceAlias===sourceAlias)?.walletId;
+  if(!wallet||l.walletState.assignments.find(a=>a.entryId===e.id)?.legs[0]!==wallet||captured?.evidence?.transferAlias)throw Error("Approve the source and reconcile transfers before learning");
+  const rules=l.operations.sourceRules??[],signer=captured?.signer??null;
+  if(signer&&(captured?.confidence!=="Reported"||captured.status!=="Confirmed"))throw Error("Wait for authenticated final observation");
+  const sourceCaptures=new Map(l.captures.filter(c=>c.evidence?.sourceAlias===sourceAlias&&(c.signer??null)===signer).map(c=>[c.event.id,c]));
+  if(activeEntries(next).some(r=>sourceCaptures.has(r.id)&&r.kind==="Expense"&&r.method===e.method&&r.paise===e.paise&&r.category!=="Review"&&r.category!==category))throw Error("Conflicting observed categories; classify manually");
+  const prior=rules.find(r=>r.sourceAlias===sourceAlias&&r.signer===signer&&r.method===e.method&&r.paise===e.paise);
+  if(prior&&prior.category!==category)throw Error("Conflicting source rule");if(prior)return next;
+  return validate({...next,operations:{...next.operations,sourceRules:[...rules,{id:crypto.randomUUID(),sourceAlias,signer,method:e.method,paise:e.paise,category}]}});
+ }
  const existing=l.operations.rules.find(r=>r.method===e.method&&r.paise===e.paise);
  if(existing&&existing.category!==category)throw Error("Conflicting rule; review existing rule first");
  if(existing)return next;
@@ -12,7 +24,7 @@ export function categorize(l:Ledger,e:Entry,category:Category,remember:boolean):
 export function recurringCandidates(l:Ledger,now:string){
  const groups=new Map<string,Entry[]>();
  for(const e of activeEntries(l)){
-  if(e.date>now||e.kind!=="Expense"&&e.kind!=="Income"||e.kind==="Expense"&&e.category==="Review")continue;
+  if(e.expenseSplit||e.date>now||e.kind!=="Expense"&&e.kind!=="Income"||e.kind==="Expense"&&e.category==="Review")continue;
   const k=[e.kind,e.method,e.kind==="Income"?e.incomeCategory??"Unclassified income":e.category,e.paise].join("/");
   const g=groups.get(k)??[];g.push(e);groups.set(k,g);
  }

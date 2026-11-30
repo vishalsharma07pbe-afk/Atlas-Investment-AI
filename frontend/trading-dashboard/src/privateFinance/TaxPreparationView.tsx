@@ -1,4 +1,6 @@
 import {useState} from "react";
+import ExtendedTaxWorkspace from "./ExtendedTaxWorkspace";
+import {EquityTaxReview} from "./StatutoryReviewWorkspace";
 import {day,toPaise,validate,type Ledger} from "./ledger";
 import {taxPeriods,taxAges,type TaxPeriod} from "./knowledge";
 import {blankTaxFacts,taxAmountFields,taxReview,taxReceiptReview,type TaxFacts,type TaxAmountField} from "./taxPreparation";
@@ -19,5 +21,5 @@ export default function TaxPreparation({ledger,show,onChange}:{ledger:Ledger;sho
  <div className="pf-columns">{taxAmountFields.map(k=><label key={k}>{labels[k]} (₹)<input required inputMode="decimal" value={values[k]} onChange={e=>{setValues(v=>({...v,[k]:e.target.value}));setDraft(d=>({...d,confirmed:false,...(k==="expectedReceipts"?{receiptsConfirmed:false}:{})}));}}/></label>)}</div>
  {flags.map(([k,label])=><label className="pf-inline" key={k}><input type="checkbox" checked={draft[k]} onChange={e=>setDraft(d=>({...d,[k]:e.target.checked,...(k!=="confirmed"?{confirmed:false}:{})}))}/>{label}</label>)}<button>Save tax records</button><button type="button" onClick={()=>reset(period)}>Cancel</button></form>}
  {saved&&!editing&&<button type="button" onClick={()=>{if(confirm("Remove saved annual tax totals for this period?")){onChange(validate({...ledger,taxFacts:ledger.taxFacts.filter(f=>f.period!==period)}));setDraft(blankTaxFacts(period));setValues(Object.fromEntries(taxAmountFields.map(k=>[k,"0"])));}}}>Remove annual totals</button>}
- <details><summary>Recorded monthly receipts</summary>{receipt.months.map(m=><div key={m.date} className="pf-review"><span>{m.date}</span><strong>{m.count?show(m.paise):"No activity recorded"}</strong></div>)}</details>{error&&<p role="alert">{error}</p>}</section>;
+ <details><summary>Recorded monthly receipts</summary>{receipt.months.map(m=><div key={m.date} className="pf-review"><span>{m.date}</span><strong>{m.count?show(m.paise):"No activity recorded"}</strong></div>)}</details>{error&&<p role="alert">{error}</p>}<EquityTaxReview ledger={ledger} show={show}/><ExtendedTaxWorkspace ledger={ledger} show={show}/></section>;
 }

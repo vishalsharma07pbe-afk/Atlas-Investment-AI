@@ -55,3 +55,6 @@ For each ID record actual evidence inline or in referenced durable test artifact
 
 ## Personal finance expansion
 PF01–PF12 are additional mandatory requirements tracked in [ATLAS_3_PRIVATE_FINANCE.md](ATLAS_3_PRIVATE_FINANCE.md), including implementation and independent launch acceptance. Current partial code is not runtime or security certification.
+
+## ATLAS 3 final release controls
+See [ATLAS_3_RELEASE_READINESS.md](ATLAS_3_RELEASE_READINESS.md) for exact-commit engineering gate and 13 independent external review gates. No existing UNVERIFIED row is promoted merely by adding automation. Actual authorized device, legal, source and security acceptance remain required.

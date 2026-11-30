@@ -20,11 +20,13 @@ from zoneinfo import ZoneInfo
 
 MAX_BYTES = 1_000_000
 MAX_ROWS = 1000
+MAX_COLLECTION_ROWS = 10000
+MAX_COLLECTION_BYTES = 5_000_000
 MAX_FILES = 128
 SUFFIX = ".atlas-payments.json"
 FIELDS = {"id", "date", "paise", "kind", "method", "category", "source", "status", "confidence"}
 KINDS = {"Expense", "Income", "Refund", "Cash withdrawal", "Cash deposit", "Opening cash",
-         "Opening online", "Opening card debt", "Investment", "Debt payment", "Credit card payment"}
+         "Opening online", "Opening card debt", "Investment", "Debt payment", "Credit card payment", "Unclassified debit", "Unclassified credit"}
 METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank", "NEFT", "RTGS", "IMPS", "Net banking", "Cheque", "Wallet payment", "Prepaid card", "Bank auto debit", "Credit card UPI"}
 CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Transport", "Fitness", "Entertainment", "Subscriptions", "Insurance", "Financial fees", "Taxes", "Gifts", "Donations", "Personal care", "Family support", "Professional", "Pets", "Utilities", "Review"}
 INCOME_CATEGORIES = {"Salary", "Bonus", "Business income", "Freelance income", "Interest income", "Dividend income", "Rental income", "Pension income", "Government benefits", "Gift received", "Royalty income", "Other income", "Unclassified income"}
@@ -53,13 +55,13 @@ def member(v, choices):
 def validate_packet(value, today=None):
     today = today or dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
     if (type(value) is not dict or set(value) != {"schema_version", "currency", "entries"}
-            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3}
+            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3, 4, 5, 6}
             or value["currency"] != "INR" or type(value["entries"]) is not list
-            or len(value["entries"]) > MAX_ROWS):
+            or len(value["entries"]) > (MAX_COLLECTION_ROWS if value["schema_version"] in {5, 6} else MAX_ROWS)):
         raise Rejected("Unsupported payment packet")
     rows = []
     for e in value["entries"]:
-        if type(e) is not dict or set(e) != (FIELDS | {"incomeCategory"} if value["schema_version"] == 3 else FIELDS):
+        if type(e) is not dict or set(e) != (FIELDS | ({"incomeCategory"} if value["schema_version"] >= 3 else set()) | ({"sourceAlias", "transferAlias"} if value["schema_version"] >= 4 else set()) | ({"relation"} if value["schema_version"] == 6 else set())):
             raise Rejected("Unexpected payment fields")
         if type(e["id"]) is not str or not UUID.fullmatch(e["id"]):
             raise Rejected("Invalid event ID")
@@ -85,8 +87,16 @@ def validate_packet(value, today=None):
             raise Rejected("Invalid wallet movement")
         if kind == "Opening card debt" and method != "Credit card":
             raise Rejected("Invalid card opening")
-        if method in {"Credit card", "Credit card UPI"} and kind not in {"Expense", "Refund", "Opening card debt"}:
+        if method in {"Credit card", "Credit card UPI"} and kind not in {"Expense", "Refund", "Opening card debt", "Unclassified debit", "Unclassified credit"}:
             raise Rejected("Invalid card movement")
+        source_alias, transfer_alias = e.get("sourceAlias"), e.get("transferAlias")
+        if source_alias is not None and (type(source_alias) is not str or not UUID.fullmatch(source_alias) or source_alias == e["id"] or kind not in {"Expense", "Income", "Refund", "Unclassified debit", "Unclassified credit"}):
+            raise Rejected("Invalid anonymous source")
+        if transfer_alias is not None and (source_alias is None or type(transfer_alias) is not str or not UUID.fullmatch(transfer_alias) or transfer_alias in {source_alias, e["id"]} or kind not in {"Expense", "Income", "Unclassified debit", "Unclassified credit"} or e.get("relation") is None and method in {"Credit card", "Credit card UPI"} or e["category"] != "Review" or e.get("incomeCategory") not in {None, "Unclassified income"}):
+            raise Rejected("Invalid transfer evidence")
+        relation = e.get("relation")
+        if relation is not None and (not member(relation, {"Fee transfer", "Returned transfer", "Card repayment", "Split transfer", "Duplicate observation"}) or source_alias is None or transfer_alias is None or kind not in {"Unclassified debit", "Unclassified credit"} or (relation == "Card repayment" and ((method in {"Credit card", "Credit card UPI"}) != (kind == "Unclassified credit"))) or (relation != "Card repayment" and method in {"Credit card", "Credit card UPI"})):
+            raise Rejected("Invalid explicit movement relation")
         rows.append(dict(e))
     return rows
 
@@ -102,13 +112,16 @@ def read_packet(path):
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > MAX_BYTES):
+                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > MAX_COLLECTION_BYTES):
             raise Rejected("Use owner-only regular sanitized files")
-        content = stream.read(MAX_BYTES + 1)
-    if len(content) > MAX_BYTES:
+        content = stream.read(MAX_COLLECTION_BYTES + 1)
+    if len(content) > MAX_COLLECTION_BYTES:
         raise Rejected("Input too large")
     try:
-        return validate_packet(json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys))
+        packet = json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
+        if len(content) > MAX_BYTES and (type(packet) is not dict or packet.get("schema_version") not in {5, 6}):
+            raise Rejected("Legacy batch too large")
+        return validate_packet(packet)
     except (ValueError, TypeError, UnicodeError, RecursionError):
         raise Rejected("Invalid sanitized packet") from None
 
@@ -118,14 +131,14 @@ def merge_rows(existing, incoming):
     for row in [*existing, *incoming]:
         prior = merged.get(row["id"])
         if prior:
-            if any(prior[k] != row[k] for k in FIELDS - {"status", "confidence"}) or prior.get("incomeCategory") != row.get("incomeCategory"):
+            if any(prior[k] != row[k] for k in FIELDS - {"status", "confidence"}) or any(prior.get(k) != row.get(k) for k in ("incomeCategory", "sourceAlias", "transferAlias", "relation")):
                 raise Rejected("Conflicting event identity")
             if prior["status"] == row["status"] or row["status"] == "Pending":
                 continue
             if prior["status"] != "Pending":
                 raise Rejected("Conflicting payment lifecycle")
         merged[row["id"]] = row
-        if len(merged) > MAX_ROWS:
+        if len(merged) > MAX_COLLECTION_ROWS:
             raise Rejected("Batch limit; archive with explicit user action")
     return sorted(merged.values(), key=lambda r: r["id"])
 
@@ -151,14 +164,18 @@ def synchronize(source, output):
         for path in paths:
             incoming = read_packet(path)
             rows = merge_rows(rows, incoming)
-        version = 3 if any("incomeCategory" in row for row in rows) else 2
-        if version == 3:
+        version = 6 if any("relation" in row for row in rows) else 5 if len(rows) > MAX_ROWS else 4 if any("sourceAlias" in row for row in rows) else 3 if any("incomeCategory" in row for row in rows) else 2
+        if version >= 3:
             rows = [{**row, "incomeCategory": row.get("incomeCategory")} for row in rows]
+        if version >= 4:
+            rows = [{**row, "sourceAlias": row.get("sourceAlias"), "transferAlias": row.get("transferAlias")} for row in rows]
+        if version == 6:
+            rows = [{**row, "relation": row.get("relation")} for row in rows]
         if rows == prior and os.path.lexists(output):
             return False
         payload = json.dumps({"schema_version": version, "currency": "INR", "entries": rows},
                              separators=(",", ":"), sort_keys=True).encode("utf-8")
-        if len(payload) > MAX_BYTES:
+        if len(payload) > (MAX_COLLECTION_BYTES if version in {5, 6} else MAX_BYTES):
             raise Rejected("Output too large")
         fd, tmp = tempfile.mkstemp(prefix=".atlas-sanitized-", dir=output.parent)
         try:

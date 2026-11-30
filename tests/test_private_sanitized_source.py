@@ -69,3 +69,35 @@ class TestStrictSource(unittest.TestCase):
             self.assertEqual(merged["schema_version"],3)
             self.assertEqual([e["incomeCategory"] for e in merged["entries"]],[None,"Salary"])
             self.assertFalse(synchronize(source,target))
+
+    def test_version_four_anonymous_evidence(self):
+        a = "00000000-0000-4000-8000-000000000010"
+        t = "00000000-0000-4000-8000-000000000011"
+        row = {**ROW, "category":"Review", "incomeCategory":None, "sourceAlias":a, "transferAlias":t}
+        def v4(r):
+            return {"schema_version":4,"currency":"INR","entries":[r]}
+        self.assertEqual(validate_packet(v4(row))[0], row)
+        for bad in [{**row,"sourceAlias":"account123"}, {**row,"sourceAlias":None}, {**row,"transferAlias":a}, {**row,"method":"Credit card UPI"}, {**row,"category":"Food"}, {**row,"receiver":"private"}]:
+            with self.assertRaises(Rejected):
+                validate_packet(v4(bad))
+
+    def test_large_collection_merges_without_dropping_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, out = Path(temp)/"source", Path(temp)/"out"
+            source.mkdir(mode=0o700); out.mkdir(mode=0o700)
+            target = out/"combined.atlas-payments.json"
+            rows = [{**ROW, "id":f"00000000-0000-4000-8000-{i:012d}"} for i in range(1,1002)]
+            for n, chunk in enumerate([rows[:1000],rows[1000:]]):
+                path=source/(str(n)+".atlas-payments.json");path.write_text(json.dumps(packet(chunk)));path.chmod(0o600)
+            self.assertTrue(synchronize(source,target))
+            merged=json.loads(target.read_text())
+            self.assertEqual(merged["schema_version"],5)
+            self.assertEqual(len(merged["entries"]),1001)
+            self.assertFalse(synchronize(source,target))
+
+    def test_v6_explicit_relations(self):
+        row = {**ROW, "kind":"Unclassified credit", "method":"Credit card", "category":"Review", "incomeCategory":None, "sourceAlias":"00000000-0000-4000-8000-000000000010", "transferAlias":"00000000-0000-4000-8000-000000000011", "relation":"Card repayment"}
+        def v6(r): return {"schema_version":6,"currency":"INR","entries":[r]}
+        self.assertEqual(validate_packet(v6(row)), [row])
+        for bad in [{**row,"relation":None},{**row,"relation":"Fee transfer"},{**row,"relation":"private reference"},{**row,"transferAlias":None},{**row,"kind":"Expense"}]:
+            with self.assertRaises(Rejected): validate_packet(v6(bad))

@@ -39,3 +39,20 @@ export function retirementStress(x:Parameters<typeof retirementProjection>[0]){
  const adverse=retirementProjection({...x,accumulationBps:Math.max(-10000,x.accumulationBps-300),retirementRealBps:Math.max(-5000,x.retirementRealBps-200),retirementMonths:Math.min(720,x.retirementMonths+60)});
  return {base,adverse};
 }
+
+export function retirementFunding(x:Parameters<typeof retirementProjection>[0],monthlyLimit:number|null){
+ integer(x.monthly,0,MAX);if(monthlyLimit!==null)integer(monthlyLimit,0,MAX);
+ const solve=(scenario:typeof x)=>{
+ const initial=retirementProjection({...scenario,monthly:0});
+ if(!initial.shortfall)return 0;
+ if(!scenario.monthsToRetirement)return null;
+ const feasible=(n:number)=>{try{return retirementProjection({...scenario,monthly:n}).shortfall===0;}catch{return true;}};
+ if(!feasible(MAX))return null;
+ let lo=0,hi=MAX;
+ while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(feasible(mid))hi=mid;else lo=mid+1;}
+ try{return retirementProjection({...scenario,monthly:lo}).shortfall===0?lo:null;}catch{return null;}
+ };
+ const base=solve(x),adverse=solve({...x,accumulationBps:Math.max(-10000,x.accumulationBps-300),retirementRealBps:Math.max(-5000,x.retirementRealBps-200),retirementMonths:Math.min(720,x.retirementMonths+60)});
+ const gap=(required:number|null)=>required===null||monthlyLimit===null?null:Math.max(0,required-monthlyLimit);
+ return {base,adverse,monthlyLimit,baseGap:gap(base),adverseGap:gap(adverse)};
+}

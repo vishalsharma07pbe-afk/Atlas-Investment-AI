@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import SuitabilityWorkspace from "./SuitabilityWorkspace";
 import {day,toPaise,type Ledger} from "./ledger";
 import {integratedPlan} from "./integratedPlan";
 import {compareAllocations,goalAlternatives,scenarioKinds,type Alternative,type ScenarioKind} from "./decisionEngine";
@@ -19,7 +20,7 @@ export default function DecisionWorkspace({ledger,show}:{ledger:Ledger;show:(n:n
   const alternatives:Alternative[]=rows.map(r=>({kind:r.kind,eligible:r.confirmed,lockMonths:Number(r.lock),maxAllocation:zero(r.cap),annualNetBps:percent(r.rate),adverseTotalBps:percent(r.adverse),exitCostBps:percent(r.exit)}));
   setResult(compareAllocations({capital,months:Number(months),liquidRequired:zero(liquid),maxLoss:zero(loss),inflationBps:percent(inflation)},alternatives));setError("");
  }catch{setResult(null);setError("Check every assumption, eligibility, allocation limit and time period.");}}
- return <div className="pf-overview"><section className="pf-panel"><h2>Can I reach my goals?</h2>
+ return <div className="pf-overview"><SuitabilityWorkspace ledger={ledger} show={show}/><section className="pf-panel"><h2>Can I reach my goals?</h2>
  <label>What if monthly savings fall by {stress}%?<input type="range" min={0} max={100} step={5} value={stress} onChange={e=>setStress(Number(e.target.value))}/></label>
  <div className="pf-grid"><div><small>Recorded monthly capacity</small><strong>{goal.monthly===null?"Needs checks":show(goal.monthly)}</strong></div><div><small>Reduced savings scenario</small><strong>{goal.stress===null?"—":show(goal.stress)}</strong></div></div>
  {goal.rows.map(g=><div key={g.id} className="pf-review"><span>{g.kind}<small>{g.required===null?"Review deadline":"Needs "+show(g.required)+" monthly"}</small></span><strong>{g.stressedGap===null?"—":g.stressedGap?show(g.stressedGap)+" gap":"Covered"}</strong>{g.extraMonths!==null&&g.extraMonths>0&&<small>+{g.extraMonths} months if funded alone</small>}</div>)}

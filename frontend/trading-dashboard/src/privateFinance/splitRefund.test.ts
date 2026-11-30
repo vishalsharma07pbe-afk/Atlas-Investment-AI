@@ -1,0 +1,21 @@
+import {it,expect} from "vitest";
+import {activeEntries,addEntries,emptyLedger,postings,resolveMatch,setExpenseSplit,summarize,validate} from "./ledger";
+import {dailySpending} from "./reports";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const row=(n:number,kind:string,paise:number,date="2025-01-01")=>({id:id(n),kind,paise,date,method:"Bank",category:"Review"});
+it("allocates partial refunds and reimbursements against exact category capacity without duplicating balances",()=>{
+ const base=addEntries(emptyLedger(),[row(1,"Expense",10000),row(2,"Refund",2000,"2025-02-01"),row(3,"Income",3000,"2025-02-02"),row(4,"Refund",2000,"2025-02-03")]);
+ const split=setExpenseSplit(base,id(1),[{category:"Food",paise:4000},{category:"Shopping",paise:6000}]);
+ const a=resolveMatch(split,{id:id(5),leftId:id(1),rightId:id(2),kind:"Refund",allocation:[{category:"Food",paise:2000}]});
+ const b=resolveMatch(a,{id:id(6),leftId:id(1),rightId:id(3),kind:"Reimbursement",allocation:[{category:"Food",paise:1000},{category:"Shopping",paise:2000}]});
+ expect(summarize(b,"2025-01").spending).toMatchObject({Food:4000,Shopping:6000});
+ expect(summarize(b,"2025-02")).toMatchObject({income:0,spending:{Food:-3000,Shopping:-2000,Review:-2000},expenses:-7000,balances:{online:-3000}});
+ expect(dailySpending(b,"2025-02")[1].refund).toBe(3000);
+ expect(activeEntries(b).every(e=>postings(e).reduce((n,[,p])=>n+p,0)===0)).toBe(true);
+ expect(()=>resolveMatch(b,{id:id(7),leftId:id(1),rightId:id(4),kind:"Refund",allocation:[{category:"Food",paise:2000}]})).toThrow();
+ expect(()=>resolveMatch(b,{id:id(7),leftId:id(1),rightId:id(4),kind:"Refund"})).toThrow();
+ expect(()=>setExpenseSplit(b,id(1),null)).toThrow();
+ expect(validate(b)).toEqual(b);
+ const undo=validate({...b,operations:{...b.operations,matches:b.operations.matches.filter(m=>m.id!==id(6))}});
+ expect(summarize(undo,"2025-02").income).toBe(3000);
+});

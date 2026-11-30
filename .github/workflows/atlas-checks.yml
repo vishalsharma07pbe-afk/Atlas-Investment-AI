@@ -27,6 +27,7 @@ jobs:
           cache-dependency-path: frontend/trading-dashboard/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: node --test ../../scripts/sign_independent_rule_review.test.mjs
       - run: npm run build
       - run: npm run build:private
 
@@ -95,8 +96,13 @@ jobs:
         run: python3 -m compileall -q intelligence/app intelligence/tests scripts tests
       - name: Test production operations safeguards
         run: python3 -m unittest tests.test_p3_operations -v
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned local inbox crypto dependency
+        run: python3 -m pip install -r scripts/requirements-private-source.txt
       - name: Verify strict local payment adapter
-        run: python3 -m unittest tests.test_private_sanitized_source tests.test_public_finance_evidence tests.test_private_local_router -v
+        run: python3 -m unittest tests.test_private_sanitized_source tests.test_private_source_agent tests.test_private_encrypted_inbox tests.test_public_finance_evidence tests.test_private_local_router tests.test_release_readiness -v
       - name: Validate optional local-model Compose contract
         env:
           ATLAS_LOCAL_MODEL: synthetic-test
@@ -117,7 +123,8 @@ jobs:
 
   private-finance-compartment:
     name: Private finance isolated preview integration
-    runs-on: ubuntu-latest
+    # Match the existing browser acceptance runner supported by pinned Chromium.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -132,6 +139,12 @@ jobs:
           test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
           relay=$(docker compose -f docker-compose.private-finance.yml ps -q private-entry)
           test "$(docker inspect -f '{{(index (index .HostConfig.PortBindings "8080/tcp") 0).HostIp}}' "$relay")" = 127.0.0.1
+      - name: Install private browser test dependency
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Verify private browser workflows and responsive layouts
+        run: python3 scripts/private_browser_smoke.py --disposable-ci-stack
       - name: Private compartment diagnostics on failure
         if: failure()
         run: |

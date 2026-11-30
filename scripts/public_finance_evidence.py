@@ -16,10 +16,10 @@ import urllib.parse
 import urllib.request
 
 CATALOG = Path(__file__).resolve().parents[1] / "frontend/trading-dashboard/src/privateFinance/officialSources.json"
-HOSTS = {"www.incometax.gov.in", "wm.incometaxindia.gov.in", "www.incometaxindia.gov.in",
+HOSTS = {"www.pib.gov.in", "www.incometax.gov.in", "wm.incometaxindia.gov.in", "www.incometaxindia.gov.in",
          "wmstatic-prd.incometaxindia.gov.in", "www.dicgc.org.in", "www.indiapost.gov.in",
-         "www.rbi.org.in", "npstrust.org.in", "unifiedportal-emp.epfindia.gov.in",
-         "investor.sebi.gov.in", "www.mohua.gov.in", "www.indiacode.nic.in"}
+         "www.rbi.org.in", "www.nsiindia.gov.in", "npstrust.org.in", "unifiedportal-emp.epfindia.gov.in",
+         "investor.sebi.gov.in", "www.mohua.gov.in", "www.indiacode.nic.in", "ngdrs.gov.in", "bimabharosa.irdai.gov.in", "cybercrime.gov.in"}
 MIME = {"text/html", "application/pdf", "text/plain", "application/json"}
 MAX_BYTES = 12 * 1024 * 1024
 MAX_CACHE_BYTES = 512 * 1024 * 1024

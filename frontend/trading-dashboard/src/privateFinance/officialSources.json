@@ -93,5 +93,100 @@
     "publisher": "India Code",
     "title": "Real Estate (Regulation and Development) Act 2016",
     "url": "https://www.indiacode.nic.in/indiacode/handle/123456789/2158?view_type=browse"
+  },
+  "capitalGains": {
+    "publisher": "Income Tax Department",
+    "title": "Capital gains on sale of shares and specified securities",
+    "url": "https://www.incometaxindia.gov.in/en/sale-of-shares"
+  },
+  "capitalLosses": {
+    "publisher": "Income Tax Department",
+    "title": "Set-off and carry-forward of losses",
+    "url": "https://www.incometaxindia.gov.in/w/set-off-and-carry-forward-of-losses-under-the-income-tax-law%E2%80%8B"
+  },
+  "ppfScheme": {
+    "publisher": "National Savings Institute",
+    "title": "Public Provident Fund Scheme 2019, paragraphs 4, 11 and 12",
+    "url": "https://www.nsiindia.gov.in/writereaddata/SchemeRules/PublicProvidentFundSchemeRule.pdf"
+  },
+  "propertyGains": {
+    "publisher": "Income Tax Department",
+    "title": "Capital gains: property and grandfathering",
+    "url": "https://www.incometaxindia.gov.in/w/capital-gain"
+  },
+  "itrBusiness": {
+    "publisher": "Income Tax Department",
+    "title": "AY 2026–27 individual business/profession return guidance",
+    "url": "https://www.incometax.gov.in/iec/foportal/help/individual-business-profession"
+  },
+  "epfCeiling": {
+    "publisher": "Ministry of Labour and Employment / PIB",
+    "title": "EPFO wage ceiling notification effective 17 September 2026",
+    "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2314111&lang=1&reg=3"
+  },
+  "npsNormalExit": {
+    "publisher": "NPS Trust",
+    "title": "Normal exit by sector and accumulated pension wealth",
+    "url": "https://npstrust.org.in/normal-exit"
+  },
+  "propertyRegistration": {
+    "publisher": "Department of Land Resources / NGDRS",
+    "title": "Official state and UT registration department directory",
+    "url": "https://ngdrs.gov.in/NGDRS_Website/state_ut_links.php"
+  },
+  "propertyValuation": {
+    "publisher": "Department of Land Resources / NGDRS",
+    "title": "Official state property valuation rate lookup",
+    "url": "https://ngdrs.gov.in/NGDRS_Website/valuation.php?lang=en"
+  },
+  "bankingComplaints": {
+    "publisher": "Reserve Bank of India",
+    "title": "Official complaint routes",
+    "url": "https://www.rbi.org.in/Scripts/Complaints.aspx"
+  },
+  "bankOmbudsman": {
+    "publisher": "Reserve Bank of India",
+    "title": "Integrated Ombudsman Scheme 2026 FAQs",
+    "url": "https://www.rbi.org.in/Scripts/FAQView.aspx?Id=153"
+  },
+  "loanKfs": {
+    "publisher": "Reserve Bank of India",
+    "title": "Key Facts Statement for loans and advances",
+    "url": "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12663&Mode="
+  },
+  "insuranceGrievance": {
+    "publisher": "IRDAI",
+    "title": "Bima Bharosa policyholder grievance process",
+    "url": "https://bimabharosa.irdai.gov.in/Home/OurProcess"
+  },
+  "insuranceConsumer": {
+    "publisher": "IRDAI",
+    "title": "Bima Bharosa policyholder information",
+    "url": "https://bimabharosa.irdai.gov.in/Home/AboutUs"
+  },
+  "securitiesNomination": {
+    "publisher": "SEBI Investor",
+    "title": "Nomination for demat and mutual fund holdings",
+    "url": "https://investor.sebi.gov.in/market-nomination.html"
+  },
+  "succession": {
+    "publisher": "India Code",
+    "title": "Indian Succession Act 1925 — applicability requires legal review",
+    "url": "https://www.indiacode.nic.in/indiacode/handle/123456789/2385?view_type=browse"
+  },
+  "cyberFraud": {
+    "publisher": "Ministry of Home Affairs / I4C",
+    "title": "National cybercrime reporting information and helpline",
+    "url": "https://cybercrime.gov.in/webform/Crime_NodalGrivanceList.aspx"
+  },
+  "itrNotification": {
+    "publisher": "CBDT",
+    "title": "Notification 45/2026 — AY 2026–27 return forms",
+    "url": "https://www.incometax.gov.in/iec/foportal/sites/default/files/2026-04/Notification%20No.45_2026.pdf"
+  },
+  "smallSavingsLimits": {
+    "publisher": "National Savings Institute",
+    "title": "National savings schemes — eligibility and deposit boundaries",
+    "url": "https://www.nsiindia.gov.in/InternalPage.aspx?Id_Pk=27"
   }
 }

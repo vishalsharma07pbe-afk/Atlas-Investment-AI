@@ -1,7 +1,8 @@
 // Tax preparation stores only typed annual totals. Receipts are not taxable income.
 // No PAN, account, employer, return, document, or external request.
 import {activeEntries,type Ledger} from "./ledger";
-import {compareTax,taxPeriods,taxAges,type TaxPeriod,type TaxAge} from "./knowledge";
+import {evidenceGate} from "./knowledgeGate";
+import {compareTax,taxSources,taxPeriods,taxAges,type TaxPeriod,type TaxAge} from "./knowledge";
 export const taxAmountFields=["salary","interest","dividends","rentalTaxable","otherOrdinary","oldDeductions","newDeductions","tds","advanceTax","selfAssessment","expectedReceipts"] as const;
 export type TaxAmountField=typeof taxAmountFields[number];
 export type TaxFacts={period:TaxPeriod;age:TaxAge;resident:boolean;confirmed:boolean;specialIncome:boolean;businessIncome:boolean;foreignIncome:boolean;losses:boolean;receiptsConfirmed:boolean}&Record<TaxAmountField,number>;
@@ -37,6 +38,7 @@ export function taxReview(l:Ledger,facts:TaxFacts,now:string){
  if(unsupported)reason="Special-rate income, business, foreign income or losses need a different reviewed calculation.";
  else if(!f.resident||!f.confirmed)reason="Confirm residency and reviewed taxable amounts and deductions.";
  else if(now<receipts.end)reason="Income period still in progress; enter estimates for the full period before using the separate scenario calculator.";
+ else if(!evidenceGate(l,taxSources(f.period),now).allowed)reason=evidenceGate(l,taxSources(f.period),now).reason;
  else try{estimate=compareTax({period:f.period,age:f.age,resident:true,ordinaryOnly:true,salary:f.salary,other,oldDeductions:f.oldDeductions,newDeductions:f.newDeductions,credits},now);}catch{reason="The current reviewed tax rules or supported amounts do not cover these facts.";}
  return {receipts,receiptDifference:f.receiptsConfirmed?receipts.recorded-f.expectedReceipts:null,other,credits,estimate,reason};
 }
