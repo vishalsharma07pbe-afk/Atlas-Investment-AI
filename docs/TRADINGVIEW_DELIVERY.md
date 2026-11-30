@@ -28,4 +28,4 @@ live delivery are required before enabling unattended writes. The qualification
 engine must explicitly define a separate qualified publication contract before
 qualified recommendations can be synchronized. This slice does not claim
 live completion. Focused test command from intelligence:
-python -m pytest tests/test_tradingview_delivery.py.
+python -m unittest discover -s tests -p 'test_tradingview_delivery.py' -v.
