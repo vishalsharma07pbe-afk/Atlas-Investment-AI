@@ -123,3 +123,6 @@
 .pf-agent-navigation,.pf-agent-records{margin:8px auto;max-width:100%;border:1px solid var(--pf-border);border-radius:12px;padding:9px 12px;color:var(--pf-muted);font-size:.84rem}
 .pf-agent-navigation>summary,.pf-agent-records>summary{cursor:pointer;font-weight:600}
 @media(max-width:550px){.pf-agent-starters{grid-template-columns:minmax(0,1fr)}.pf-agent-orb{width:40px;height:40px}.pf-agent-action{grid-template-columns:24px minmax(0,1fr)}.pf-agent-action button{grid-column:2;justify-self:start}.pf-agent-result-row{grid-template-columns:minmax(0,1fr)}.pf-agent-result-row strong{text-align:left}.pf-agent-response{grid-template-columns:22px minmax(0,1fr)}.pf-agent-response-icon{width:22px;height:22px}}
+
+/* Start with the question composer, not with account summaries. */
+.pf-agent-idle .pf-agent-intro{order:0}.pf-agent-idle .pf-agent-composer{order:1}.pf-agent-idle .pf-agent-status{order:2}.pf-agent-idle .pf-agent-starters{order:3}.pf-agent-idle .pf-agent-brief{order:4}.pf-agent-idle .pf-inline{order:5}.pf-agent-idle .pf-agent-privacy{order:6}.pf-agent-idle .pf-agent-tools{order:7}.pf-agent-active .pf-agent-brief{display:none}.pf-agent-active .pf-agent-intro p{display:none}
