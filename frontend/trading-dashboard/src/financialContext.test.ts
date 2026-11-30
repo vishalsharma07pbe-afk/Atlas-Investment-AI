@@ -37,8 +37,8 @@ describe("unified financial context",()=>{
 });
 
 it("reuses only current research counts matched to the active portfolio",()=>{
- const payload={generated_at:now.toISOString(),holding_count:2,attention_count:1,data_gap_count:2,portfolio_reassessment:{reassess_count:1,evidence_needed_count:1},opportunity_context:{status:"UNAVAILABLE"}};
- expect(checkedResearchContext(payload,2,now)).toMatchObject({attentionCount:1,dataGapCount:2,reassessCount:1,opportunityStatus:"UNAVAILABLE"});
- expect(checkedResearchContext(payload,1,now)).toBeNull();
- expect(checkedResearchContext({...payload,generated_at:"2026-11-20T10:00:00Z"},2,now)).toBeNull();
+ const payload={generated_at:now.toISOString(),holding_count:2,holdings:[{id:1},{id:2}],attention_count:1,data_gap_count:2,portfolio_reassessment:{reassess_count:1,evidence_needed_count:1},opportunity_context:{status:"UNAVAILABLE"}};
+ expect(checkedResearchContext(payload,[1,2],now)).toMatchObject({attentionCount:1,dataGapCount:2,reassessCount:1,opportunityStatus:"UNAVAILABLE"});
+ expect(checkedResearchContext(payload,[1,3],now)).toBeNull();
+ expect(checkedResearchContext({...payload,generated_at:"2026-11-20T10:00:00Z"},[1,2],now)).toBeNull();
 });
