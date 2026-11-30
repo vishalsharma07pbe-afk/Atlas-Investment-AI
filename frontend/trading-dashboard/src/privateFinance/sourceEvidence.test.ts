@@ -88,3 +88,17 @@ it("reconciles signed multi-receipt transfers without treating unsettled princip
  const unsigned=approveSource(approveSource(applyImport(setup(),payload([debit,credit])),a,wa),b,wb);
  expect(unsigned.operations.matches).toHaveLength(0);
 });
+
+it("failed split legs do not consume principal when an authenticated retry succeeds",()=>{
+ const signer="a".repeat(64),p=(entries:unknown[])=>({schema_version:6,currency:"INR",entries});
+ const debit={...row(1,"Expense",a),kind:"Unclassified debit",relation:"Split transfer"};
+ const credit={...row(2,"Income",b),kind:"Unclassified credit",paise:40000,relation:"Split transfer"};
+ const failed={...row(3,"Income",b),kind:"Unclassified credit",paise:60000,status:"Failed",relation:"Split transfer"};
+ const retry={...failed,id:id(4),status:"Confirmed"};
+ const l=approveSource(approveSource(applyImport(setup(),p([debit,credit,failed]),signer),a,wa),b,wb);
+ expect(summarize(l,"2025-01").moneyInTransit).toBe(60000);
+ const next=applyImport(l,p([retry]),signer);
+ expect(next.operations.matches).toHaveLength(2);
+ expect(summarize(next,"2025-01")).toMatchObject({income:0,expenses:0,moneyInTransit:0});
+ expect(next.entries.some(e=>e.id===failed.id)).toBe(false);
+});

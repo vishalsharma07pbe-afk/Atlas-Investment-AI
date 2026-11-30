@@ -32,7 +32,7 @@ function split(rows:Capture[]){
  const debits=rows.filter(c=>c.event.kind==="Unclassified debit"),credits=rows.filter(c=>c.event.kind==="Unclassified credit");
  if(debits.length!==1||credits.length!==rows.length-1)return null;
  const a=debits[0];
- if(a.status!=="Confirmed"||credits.some(c=>c.evidence!.sourceAlias===a.evidence!.sourceAlias||gap(a.event.date,c.event.date)<0||gap(a.event.date,c.event.date)>7)||credits.reduce((n,c)=>n+c.event.paise,0)>a.event.paise)return null;
+ if(a.status!=="Confirmed"||credits.some(c=>c.evidence!.sourceAlias===a.evidence!.sourceAlias||gap(a.event.date,c.event.date)<0||gap(a.event.date,c.event.date)>7)||credits.filter(c=>c.status!=="Failed").reduce((n,c)=>n+c.event.paise,0)>a.event.paise)return null;
  return {a,credits:credits.filter(c=>c.status==="Confirmed")};
 }
 export function validateSourceMatches(captures:Capture[],matches:Match[]){
@@ -112,6 +112,9 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
   const [a,b,kind]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
   if(!aw||!bw||(kind==="Transfer reversal"?aw!==bw:aw===bw)||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
   if(kind!=="Self transfer"&&(debit.kind!=="Unclassified debit"&&debit.kind!=="Transfer out"||credit.kind!=="Unclassified credit"))continue;
+  // Explicit user nature/category decisions take precedence over exporter hints.
+  // A locally confirmed pending transfer is still eligible for its matching receipt.
+  if(l.corrections.some(c=>c.entryId===bi||c.entryId===ai&&c.action!=="Transfer pending"))continue;
   matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind,origin:"Approved source evidence"});
   reviewed.add(ai);reviewed.add(bi);
  }
