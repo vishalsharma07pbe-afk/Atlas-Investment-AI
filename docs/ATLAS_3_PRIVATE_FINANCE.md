@@ -77,3 +77,6 @@ Optional strictly validated percentage allocations reference existing local asse
 
 ## Protection and liabilities
 Ledger v5 preserves earlier v1–v4 records and adds strictly typed insurance amounts, premium frequency and renewal dates; no provider or policy identifiers, health records or beneficiary names. Loan terms attach to existing debt assets, preserving a single liability in wealth; fixed-rate repayment/prepayment scenarios use recorded remaining principal. The dashboard flags overdue and upcoming insurance/loan dates, without posting payments or claiming adequate cover. Cash-capacity guidance is withheld with outstanding other debt. Actual policy eligibility, loan interest/principal reconciliation, scheduled notifications, provider integration and independent acceptance remain pending.
+
+## Local vault lifecycle
+Saved auto-session locks after five minutes of no pointer/key activity. Unsaved, busy or file-only sessions hide the interface rather than silently discard data; hiding is not cryptographic locking. Explicit deletion of the saved browser ciphertext uses the current session's serialized compare-and-swap, closes that session and prevents stale writes or deletion of another changed vault. Independent encrypted exports and browser/OS remnants are not erased. This is a preview control, not OS secure erasure or biometric identity verification.

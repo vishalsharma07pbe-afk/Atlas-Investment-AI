@@ -21,3 +21,12 @@ describe("encrypted automatic local save",()=>{
   await expect(startAutoSave(pass,store)).rejects.toThrow();
  },15000);
 });
+
+it("erases only the currently owned encrypted session and prevents stale writes",async()=>{
+ const store=memory(),s=await startAutoSave(pass,store);
+ await s.save(emptyLedger());const other=await resumeAutoSave(pass,store);
+ await s.erase();expect(await store.read()).toBeNull();
+ await expect(s.save(emptyLedger())).rejects.toThrow("closed");
+ await expect(other.session.save(emptyLedger())).rejects.toThrow("conflict");
+ await expect(resumeAutoSave(pass,store)).rejects.toThrow("No saved vault");
+},15000);
