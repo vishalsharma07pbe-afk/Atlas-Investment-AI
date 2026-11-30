@@ -41,6 +41,13 @@ export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledge
  const sourceBindings=[...(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias),{sourceAlias,walletId}];
  return reconcileSourceEvidence(validate({...l,walletState:{...l.walletState,sourceBindings}}));
 }
+export function approveNewSourceWallet(l:Ledger,sourceAlias:string):Ledger{
+ const row=sourceReview(l).find(r=>r.alias===sourceAlias);
+ if(!row||!row.account||row.walletId)throw Error("Choose an unapproved source with a known funding type");
+ const id=crypto.randomUUID();
+ const withWallet=validate({...l,walletState:{...l.walletState,wallets:[...l.walletState.wallets,{id,account:row.account}]}});
+ return approveSource(withWallet,sourceAlias,id);
+}
 export function revokeSource(l:Ledger,sourceAlias:string):Ledger{
  return validate({...l,walletState:{...l.walletState,sourceBindings:(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias)}});
 }

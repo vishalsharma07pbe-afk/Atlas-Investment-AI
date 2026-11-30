@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
 import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
-import {approveSource,revokeSource,undoSourceMatch} from "./sourceEvidence";
+import {approveSource,approveNewSourceWallet,revokeSource,undoSourceMatch} from "./sourceEvidence";
 import {walletBalances} from "./wallets";
 import {resolveCapture,parseSanitizedCsv} from "./ingestion";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -53,4 +53,17 @@ it("pauses automation for an approved alias that begins reporting conflicting fu
  const next=importSanitized(l,packet([debit,credit,conflicting]));
  expect(next.operations.matches).toHaveLength(0);
  expect(next.walletState.assignments.some(x=>x.entryId===id(3))).toBe(false);
+});
+
+it("creates an anonymous wallet and approves its source in a single explicit action",()=>{
+ const base=importSanitized(emptyLedger(),packet([row(1,"Expense",a),row(2,"Income",b)]));
+ const one=approveNewSourceWallet(base,a);
+ expect(one.walletState.wallets).toHaveLength(1);
+ expect(one.walletState.sourceBindings).toHaveLength(1);
+ expect(()=>approveNewSourceWallet(one,a)).toThrow();
+ const both=approveNewSourceWallet(one,b);
+ expect(both.walletState.wallets).toHaveLength(2);
+ expect(both.operations.matches).toHaveLength(1);
+ expect(summarize(both,"2025-01")).toMatchObject({income:0,expenses:0});
+ expect(walletBalances(both).wallets.map(w=>w.paise)).toEqual([-100000,100000]);
 });
