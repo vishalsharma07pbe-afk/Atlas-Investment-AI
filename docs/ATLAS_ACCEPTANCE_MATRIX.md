@@ -72,4 +72,9 @@ See [ATLAS_3_RELEASE_READINESS.md](ATLAS_3_RELEASE_READINESS.md) for exact-commi
 | UF08 | Advanced general reasoning with validated tool calls, qualified cross-domain optimization and personalized tax lots | Partial typed tool review only; pending |
 | UF09 | V43 encrypted inbox owner isolation, recipient-bound format, revision conflicts, explicit revocation and integrated unlocked import | Code and API integration test added; CI/runtime pending. Actual provider authorization and least-privilege publisher access remain UF07 dependencies. |
 
+| UF10 | V44 publisher limited scope, hash-only credential, rotation/revocation, selected Gmail/Outlook/SMS extraction, no security messages, encrypted pending records | Code + synthetic regressions added; actual provider/device grants, worker and exact-head verification pending |
+| UF11 | Integrated isolated model planner, vocabulary restriction, validated multi-tool output, no external fallback | Code + tests + Compose contract added; actual approved model execution and CI pending |
+| UF12 | Realized journal FIFO coverage incl. exact fully sold identities, separate FY results, no duplicate redemption/tax assumption | Code + tests added; statutory lots, source reconciliation and CI pending |
+| UF13 | Cross-domain goal/SIP sensitivity with evidence gates and explicit scenario assumptions | Code added; qualified personalized allocation, independent validation and CI pending |
+
 Voice deferred. Synthetic finance records only until new trust boundary and independent acceptance pass.
