@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
-import {emptyLedger,validate,summarize} from "./ledger";
-import {createInboxKey,setInboxKey,inboxRecipient,importEncryptedInbox} from "./encryptedInbox";
+import {emptyLedger,validate,summarize,addEntries} from "./ledger";
+import {createInboxKey,setInboxKey,inboxRecipient,importEncryptedInbox,mergeDecryptedInbox} from "./encryptedInbox";
 const b64=(a:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(a)));
 it("decrypts a recipient-bound snapshot locally and rejects tampering or another recipient",async()=>{
  const k=await createInboxKey(),l=setInboxKey(emptyLedger(),k),recipient=await inboxRecipient(k);
@@ -16,4 +16,7 @@ it("decrypts a recipient-bound snapshot locally and rejects tampering or another
  const corrupt=new Uint8Array(ciphertext);corrupt[0]^=1;
  await expect(importEncryptedInbox(l,JSON.stringify({...e,ciphertext:b64(corrupt.buffer)}))).rejects.toThrow();
  expect(validate(next.ledger)).toEqual(next.ledger);
+ const changed=addEntries(l,[{id:"00000000-0000-4000-8000-000000000002",date:"2025-01-01",paise:2000,kind:"Income",method:"Bank",category:"Review"}]);
+ expect(summarize(mergeDecryptedInbox(changed,JSON.stringify(packet),k.publicSpki).ledger,"2025-01")).toMatchObject({income:2000,expenses:1000});
+ expect(()=>mergeDecryptedInbox(emptyLedger(),JSON.stringify(packet),k.publicSpki)).toThrow();
 },30000);

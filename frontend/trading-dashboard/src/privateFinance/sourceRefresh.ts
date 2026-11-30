@@ -22,3 +22,9 @@ export async function readSource(handle:SourceHandle){
  if(!lower.endsWith(".json")&&!lower.endsWith(".csv"))throw Error("Unsupported source");
  return {raw:await file.text(),format:lower.endsWith(".csv")?"csv" as const:"json" as const};
 }
+
+// Use a content digest rather than relying on untrusted filesystem metadata.
+export async function sourceDigest(raw:string){
+ if(raw.length>MAX_SOURCE_BYTES*2)throw Error("Source too large");
+ return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,"0")).join("");
+}

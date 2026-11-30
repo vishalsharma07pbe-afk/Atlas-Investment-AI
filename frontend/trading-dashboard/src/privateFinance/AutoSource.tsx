@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {readSource,sourcePicker,type SourceHandle} from "./sourceRefresh";
+import {readSource,sourcePicker,sourceDigest,type SourceHandle} from "./sourceRefresh";
 import {pinExporterKey,verifySignedPayments,type ExporterKey} from "./signedPayments";
 export default function AutoSource({onApply,paused}:{onApply:(raw:string,format:"json"|"csv",signer?:string)=>void;paused:boolean}){
  const [handle,setHandle]=useState<SourceHandle|null>(null),[consent,setConsent]=useState(false),[state,setState]=useState("Not connected"),[last,setLast]=useState<string|null>(null);
@@ -23,7 +23,7 @@ export default function AutoSource({onApply,paused}:{onApply:(raw:string,format:
    if(!alive||running||pause.current||document.visibilityState==="hidden"||Date.now()<nextCheck)return;running=true;
    try{
     const data=await readSource(handle);if(!alive||generation.current!==token||pause.current)return;
-    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(data.raw)))).join(",");
+    const digest=await sourceDigest(data.raw);
     if(!alive||generation.current!==token||pause.current)return;
     if(digest!==previous){const verified=pinned?await verifySignedPayments(data.raw,pinned):null;if(!alive||generation.current!==token||pause.current)return;apply.current(verified?.raw??data.raw,verified?"json":data.format,verified?.signer);previous=digest;}
     failures=0;nextCheck=0;

@@ -51,3 +51,10 @@ export async function importEncryptedInbox(l:Ledger,raw:string){
  const k=l.operations.inboxKey;if(!k)throw Error("No inbox recipient");
  return mergeSource(l,await decryptInbox(raw,k),"json");
 }
+
+// Apply verified decrypted content synchronously to the current unlocked vault.
+// The caller must recheck the active recipient after asynchronous decryption.
+export function mergeDecryptedInbox(l:Ledger,clear:string,expectedPublicSpki:string){
+ if(l.operations.inboxKey?.publicSpki!==expectedPublicSpki)throw Error("Inbox recipient changed");
+ return mergeSource(l,clear,"json");
+}

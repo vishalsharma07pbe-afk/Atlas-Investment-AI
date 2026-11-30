@@ -286,3 +286,6 @@ The local encrypted ledger supports optional, revocable income classification ru
 
 ## P0 payment dispute lifecycle
 Local append-only dispute events mark actual activity as disputed, reviewed, or reversed with an existing validated full refund/transfer reversal. An open case preserves actual postings, blocks checked planning capacity and creates a priority notification. Acknowledgement is not resolution. Closing as reversed never creates money; dependent undo requires reopening first. No dispute is sent to any provider and no unsupported reversal is inferred. Strict synthetic tests added; actual provider dispute feeds and device acceptance remain outstanding.
+
+## P0 encrypted inbox concurrent merge and content freshness
+Both local file pollers compare SHA-256 content digests. The encrypted inbox checks the current recipient after decryption and merges synchronously against the parent vault's latest unlocked ledger, rather than replacing a captured component-state snapshot. Recipient creation also uses the current vault. Consent and permission revocation invalidate outstanding reads. Synthetic tests cover same-size content changes, current-ledger merging and wrong-vault rejection. No new source permissions or egress.
