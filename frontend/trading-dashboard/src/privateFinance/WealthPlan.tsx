@@ -1,5 +1,6 @@
 import {useState} from "react";
 import AssetDetails from "./AssetDetails";
+import RetirementPlan from "./RetirementPlan";
 import WealthTrend from "./WealthTrend";
 import PortfolioImport from "./PortfolioImport";
 import GoalLinks from "./GoalLinks";
@@ -27,6 +28,7 @@ export default function WealthPlan({ledger,balances,show,onChange}:{ledger:Ledge
  <PortfolioImport ledger={ledger} show={show} onChange={onChange}/>
  <WealthTrend ledger={ledger} show={show} onChange={onChange}/>
  <AssetDetails ledger={ledger} show={show} onChange={onChange}/>
+ <RetirementPlan ledger={ledger} show={show}/>
  {error&&<p role="alert">{error}</p>}
  </>;
 }
