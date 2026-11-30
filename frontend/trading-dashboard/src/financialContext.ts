@@ -1,0 +1,64 @@
+// Owner-session financial context. This module has no network, persistence or AI egress.
+// The existing portfolio is authoritative; planned SIPs are not executed investments.
+// No private vault migration or cross-origin messages are performed here.
+export type HoldingInput={id:number;symbol:string;asset_type:string;invested:number;market_value:number|null;unrealized_pnl:number|null;price_as_of:string|null};
+export type PortfolioInput={holdingCount:number;invested:number;pricedMarketValue:number;pricedUnrealizedPnl:number;unpricedHoldings:number;valuationComplete:boolean};
+export type SipPlan={id:string;scheme_code:number;scheme_name:string;monthly_amount:number;next_installment_date:string;active:boolean};
+export type Source<T>={state:"ready";value:T}|{state:"unavailable"|"loading"};
+export type PortfolioContext={holdings:HoldingInput[];marketPaise:number|null;costPaise:number|null;unrealizedPaise:number|null;unpriced:number;freshness:"dated"|"stale_or_missing";allocation:{equity:number;fund:number}|null};
+const MAX=100000000000;
+function money(n:unknown,signed=false):number|null{
+ if(typeof n!=="number"||!Number.isFinite(n)||(!signed&&n<0))return null;
+ const p=Math.round(n*100);return Number.isSafeInteger(p)&&Math.abs(p)<=MAX?p:null;
+}
+function dateOnly(s:unknown):s is string{
+ if(typeof s!=="string"||!/^20\d\d-\d\d-\d\d$/.test(s))return false;
+ const t=new Date(s+"T00:00:00Z");return Number.isFinite(+t)&&t.toISOString().slice(0,10)===s;
+}
+export function checkedSips(raw:unknown):SipPlan[]{
+ if(!Array.isArray(raw)||raw.length>10000)throw Error("Invalid SIP response");
+ const ids=new Set<string>();
+ return raw.map(v=>{
+  if(!v||typeof v!=="object"||typeof v.id!=="string"||!v.id||v.id.length>100||ids.has(v.id)||!Number.isSafeInteger(v.scheme_code)||v.scheme_code<=0||typeof v.scheme_name!=="string"||!v.scheme_name.trim()||v.scheme_name.length>300||money(v.monthly_amount)===null||v.monthly_amount<=0||!dateOnly(v.next_installment_date)||typeof v.active!=="boolean")throw Error("Invalid SIP record");
+  ids.add(v.id);return {id:v.id,scheme_code:v.scheme_code,scheme_name:v.scheme_name,monthly_amount:v.monthly_amount,next_installment_date:v.next_installment_date,active:v.active};
+ });
+}
+export function portfolioContext(holdings:HoldingInput[],summary:PortfolioInput|null,connectionFailed:boolean,now=new Date()):Source<PortfolioContext>{
+ if(connectionFailed)return {state:"unavailable"};
+ if(!summary)return {state:"loading"};
+ if(!Array.isArray(holdings)||holdings.length>10000||summary.holdingCount!==holdings.length||new Set(holdings.map(h=>h.id)).size!==holdings.length)return {state:"unavailable"};
+ let cost=0,market=0,pnl=0,unpriced=0,equity=0,fund=0,dated=true,pnlComplete=true;
+ const rows:HoldingInput[]=[];
+ for(const h of holdings){
+  const c=money(h.invested),v=money(h.market_value),p=money(h.unrealized_pnl,true);
+  if(!Number.isSafeInteger(h.id)||typeof h.symbol!=="string"||!h.symbol.trim()||h.symbol.length>300||!["EQUITY","MUTUAL_FUND"].includes(h.asset_type)||c===null||(h.market_value!==null&&v===null)||(h.unrealized_pnl!==null&&p===null))return {state:"unavailable"};
+  cost+=c;
+  if(v===null)unpriced++;else{market+=v;if(h.asset_type==="EQUITY")equity+=v;else fund+=v;}
+  if(p===null)pnlComplete=false;else pnl+=p;
+  const t=h.price_as_of?Date.parse(h.price_as_of):NaN;
+  if(!Number.isFinite(t)||t>+now||t<+now-7*86400000)dated=false;
+  rows.push({id:h.id,symbol:h.symbol,asset_type:h.asset_type,invested:h.invested,market_value:h.market_value,unrealized_pnl:h.unrealized_pnl,price_as_of:h.price_as_of});
+ }
+ const consistent=(p:number,n:unknown,signed=false)=>{const a=money(n,signed);return a!==null&&Math.abs(a-p)<=holdings.length;};
+ if(!consistent(cost,summary.invested)||!consistent(market,summary.pricedMarketValue)||summary.unpricedHoldings!==unpriced||[cost,market,Math.abs(pnl)].some(n=>n>MAX||!Number.isSafeInteger(n)))return {state:"unavailable"};
+ const complete=summary.valuationComplete===true&&unpriced===0;
+ return {state:"ready",value:{holdings:rows,marketPaise:complete?market:null,costPaise:cost,unrealizedPaise:complete&&pnlComplete&&consistent(pnl,summary.pricedUnrealizedPnl,true)?pnl:null,unpriced,freshness:dated?"dated":"stale_or_missing",allocation:complete?{equity,fund}:null}};
+}
+export function sipContext(source:Source<SipPlan[]>){
+ if(source.state!=="ready")return null;
+ const active=source.value.filter(p=>p.active),monthlyPaise=active.reduce((n,p)=>n+(money(p.monthly_amount)??0),0);
+ if(!Number.isSafeInteger(monthlyPaise)||monthlyPaise>MAX)return null;
+ return {active,monthlyPaise,next:active.slice().sort((a,b)=>a.next_installment_date.localeCompare(b.next_installment_date))[0]?.next_installment_date??null};
+}
+export type FinanceIntent="review"|"investments"|"sip"|"tax"|"expenses"|"goals";
+export function financeIntent(raw:string):FinanceIntent|null{
+ if(typeof raw!=="string"||raw.length>180||/[@<>]|https?:|[0-9]{7,}|[\r\n]/i.test(raw))return null;
+ const q=raw.trim().toLowerCase().replace(/[?!.]+$/,"");
+ if(/^(review my finances|how am i doing financially|financial review)$/.test(q))return "review";
+ if(/^(review my investments|review my portfolio|show my holdings|how is my portfolio doing|grow my wealth)$/.test(q))return "investments";
+ if(/^(review my sips|show my sips|how much do i invest monthly|monthly investments)$/.test(q))return "sip";
+ if(/^(review my taxes|do i need to pay tax|help me file my itr|tax planning)$/.test(q))return "tax";
+ if(/^(review my expenses|where did my money go|review my spending)$/.test(q))return "expenses";
+ if(/^(plan my goals|plan my future|how much can i save)$/.test(q))return "goals";
+ return null;
+}
