@@ -3,7 +3,8 @@ export const categories=["Food","Groceries","Home","Travel","Shopping","Health",
 export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment","Wallet transfer"] as const;
 export const methods=["Cash","UPI","Debit card","Credit card","Bank"] as const;
 export type Category=typeof categories[number];
-export type Kind=typeof kinds[number];
+// Transfer legs are derived from confirmed local links; never accepted from imports.
+export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in";
 export type Method=typeof methods[number];
 export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category};
 export type Budget={month:string;category:Category;paise:number};
@@ -102,7 +103,10 @@ export function activeEntries(l:Ledger):Entry[]{
  for(const c of l.corrections){if(c.action==="Void")voided.add(c.entryId);else if(c.category!==null)choices.set(c.entryId,c.category);}
  const active=l.entries.filter(e=>!voided.has(e.id)).map(e=>({...e,category:choices.get(e.id)??e.category}));
  const byId=new Map(active.map(e=>[e.id,e]));
- for(const m of l.operations.matches){if(m.kind==="Refund"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund)refund.category=original.category;}}
+ for(const m of l.operations.matches){
+  if(m.kind==="Refund"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund)refund.category=original.category;}
+  if(m.kind==="Self transfer"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";debit.category="Review";credit.category="Review";}}
+ }
  return active;
 }
 export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
@@ -116,6 +120,8 @@ export function postings(e:Entry):[string,number][]{
  const p=e.paise, wallet=e.method==="Cash"?"cash":e.method==="Credit card"?"card":"online";
  switch(e.kind){
  case "Wallet transfer":return [[wallet,-p],[wallet,p]];
+ case "Transfer out":return [[wallet,-p],["transfer-clearing",p]];
+ case "Transfer in":return [[wallet,p],["transfer-clearing",-p]];
  case "Opening cash":return [["cash",p],["opening",-p]];
  case "Opening online":return [["online",p],["opening",-p]];
  case "Opening card debt":return [["card",-p],["opening",p]];

@@ -75,8 +75,9 @@ export function walletOpening(l:Ledger,walletId:string,paise:number,date:string,
 }
 export function walletTransfer(l:Ledger,from:string,to:string,paise:number,date:string,id:string=crypto.randomUUID()){
  const a=l.walletState.wallets.find(w=>w.id===from),b=l.walletState.wallets.find(w=>w.id===to);
- if(!a||!b||a.account!==b.account||a.account==="card"||from===to)throw Error("Choose two cash or two online wallets");
- const e=entry({id,date,paise,kind:"Wallet transfer",method:a.account==="cash"?"Cash":"Bank",category:"Review"});
+ if(!a||!b||a.account==="card"||b.account==="card"||from===to)throw Error("Choose two different cash or online wallets");
+ const kind=a.account===b.account?"Wallet transfer":a.account==="online"?"Cash withdrawal":"Cash deposit";
+ const e=entry({id,date,paise,kind,method:kind==="Wallet transfer"&&a.account==="online"?"Bank":"Cash",category:"Review"});
  return validate({...l,entries:[...l.entries,e],walletState:{...l.walletState,assignments:[...l.walletState.assignments,{entryId:id,legs:[from,to]}]}});
 }
 export function walletReview(l:Ledger){
