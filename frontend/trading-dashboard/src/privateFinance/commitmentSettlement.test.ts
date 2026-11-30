@@ -17,3 +17,18 @@ it("subtracts only linked actual cash activity and preserves monthly anchor",()=
  expect(()=>settleCommitment(l,id(3),"2025-02-28",id(1),4000)).toThrow();
  expect(()=>validate({...l,operations:{...l.operations,commitments:[]}})).toThrow();
 });
+
+it("keeps future recurring payments visible even while an earlier occurrence is overdue",()=>{
+ let l=emptyLedger();
+ l=validate({...l,operations:{...l.operations,commitments:[{id:id(10),kind:"Rent",paise:10000,nextOn:"2025-01-31",repeat:"Monthly"},{id:id(11),kind:"Other bill",paise:1000,nextOn:"2025-01-01",repeat:"Once"}]}});
+ const f=forecast(l,"2025-02-28",32);
+ expect(f.rows.map(r=>r.date)).toEqual(["2025-02-28","2025-03-31"]);
+ expect(f.outflow).toBe(20000);
+ expect(f.overdue).toHaveLength(2);
+});
+it("uses conservative same-day payment ordering and requires individual wallet coverage",()=>{
+ let l=addEntries(emptyLedger(),[{id:id(20),date:"2025-02-01",kind:"Opening online",method:"Cash",paise:5000,category:"Review"}]);
+ l=validate({...l,walletState:{...l.walletState,wallets:[{id:id(21),account:"online"}]},operations:{...l.operations,checks:[{id:id(22),wallet:"Cash",date:"2025-02-01",paise:0},{id:id(23),wallet:"Online",date:"2025-02-01",paise:5000}],commitments:[{id:id(24),kind:"Salary",paise:10000,nextOn:"2025-02-01",repeat:"Once"},{id:id(25),kind:"Rent",paise:8000,nextOn:"2025-02-01",repeat:"Once"}]}});
+ const f=forecast(l,"2025-02-01",30);
+ expect(f).toMatchObject({start:5000,projected:7000,minimum:-3000,confirmed:false});
+});

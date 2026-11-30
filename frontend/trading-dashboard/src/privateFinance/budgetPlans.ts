@@ -42,10 +42,12 @@ export function budgetStatus(l:Ledger,now:string){
   const current=periodFor(p,now);if(!current)return [];
   const prior=periodFor(p,iso(ms(current.start)-DAY));
   // One preceding period only; no infinite accumulation or unrecorded cash.
-  const rollover=p.carryUnused&&prior&&entries.some(e=>e.date>=prior.start&&e.date<prior.end&&expenseParts(e).length>0)?Math.max(0,p.paise-Math.max(0,spending(p,prior.start,prior.end))):0;
+  const incomplete=(start:string,end:string)=>entries.some(e=>e.date>=start&&e.date<end&&e.date<=now&&(e.kind==="Unclassified debit"||e.kind==="Unclassified credit"||p.scope!=="All spending"&&expenseParts(e).some(part=>part.category==="Review")));
+  const rolloverWithheld=!!(p.carryUnused&&prior&&incomplete(prior.start,prior.end));
+  const rollover=p.carryUnused&&prior&&!rolloverWithheld&&entries.some(e=>e.date>=prior.start&&e.date<prior.end&&expenseParts(e).length>0)?Math.max(0,p.paise-Math.max(0,spending(p,prior.start,prior.end))):0;
   const limit=p.paise+rollover,spent=spending(p,current.start,current.end),duration=(ms(current.end)-ms(current.start))/DAY,elapsed=(ms(now)-ms(current.start))/DAY+1;
-  const unresolved=entries.some(e=>e.date>=current.start&&e.date<current.end&&e.date<=now&&(e.kind==="Unclassified debit"||e.kind==="Unclassified credit"||p.scope!=="All spending"&&expenseParts(e).some(part=>part.category==="Review")));
+  const unresolved=incomplete(current.start,current.end);
   const projected=!unresolved&&elapsed>=Math.min(7,Math.ceil(duration/2))&&spent>=0?Math.ceil(spent*duration/elapsed):null;
-  return [{...p,...current,rollover,limit,spent,remaining:limit-spent,projected,unresolved,status:spent>limit?"Over limit":BigInt(spent)*10000n>=BigInt(limit)*BigInt(p.nearBps)?"Near limit":"On track"}];
+  return [{...p,...current,rollover,rolloverWithheld,limit,spent,remaining:limit-spent,projected,unresolved,status:spent>limit?"Over limit":BigInt(spent)*10000n>=BigInt(limit)*BigInt(p.nearBps)?"Near limit":"On track"}];
  });
 }

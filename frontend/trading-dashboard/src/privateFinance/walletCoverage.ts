@@ -4,7 +4,7 @@ import {latestChecks} from "./operations";
 // Legacy pooled records retain their prior check semantics. Once individual
 // wallets exist, a pooled check alone is not sufficient to prove allocation.
 export function walletCoverage(l:Ledger,now:string,includeCredit=true){
- const checks=latestChecks(l).filter(c=>includeCredit||c.wallet!=="Card debt");
+ const checks=latestChecks(l,now).filter(c=>includeCredit||c.wallet!=="Card debt");
  const pooled=checks.every(c=>c.date===now&&c.difference===0);
  const relevant=l.walletState.wallets.filter(w=>includeCredit||w.account!=="card");
  const balances=walletBalances(l,now),assign=new Map(l.walletState.assignments.map(a=>[a.entryId,a.legs]));

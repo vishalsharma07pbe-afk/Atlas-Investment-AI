@@ -12,6 +12,7 @@ import {commitmentDate,commitmentProgress,readSettlements,settledAmount,type Set
 import {readLotBook,type LotBook} from "./investmentLots";
 import {validateCapitalActivities,type CapitalActivity} from "./capitalActivities";
 import {cardOverview,liquidAvailability} from "./wallets";
+import {walletCoverage} from "./walletCoverage";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -190,9 +191,9 @@ export function balanceAt(ledger:Ledger,wallet:WalletKind,date:string){
  const sum=activeEntries(ledger).filter(e=>e.date<=date).reduce((s,e)=>s+postings(e).filter(([a])=>a===account).reduce((x,[,p])=>x+p,0),0);
  return wallet==="Card debt"?-sum:sum;
 }
-export function latestChecks(ledger:Ledger){
+export function latestChecks(ledger:Ledger,asOf=day()){
  return walletTypes.map(wallet=>{
-  const last=ledger.operations.checks.filter(c=>c.wallet===wallet).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const last=ledger.operations.checks.filter(c=>c.wallet===wallet&&c.date<=asOf).sort((a,b)=>b.date.localeCompare(a.date))[0];
   return last?{wallet,date:last.date,counted:last.paise,recorded:balanceAt(ledger,wallet,last.date),difference:last.paise-balanceAt(ledger,wallet,last.date)}:{wallet,date:null,counted:null,recorded:null,difference:null};
  });
 }
@@ -208,8 +209,11 @@ export function upcoming(ledger:Ledger,now:string,horizon:number){
  if(!validDay(now)||!Number.isInteger(horizon)||horizon<1||horizon>90)throw Error("Invalid horizon");
  const end=addDays(now,horizon),rows:{id:string;kind:CommitmentKind;date:string;paise:number;inflow:boolean}[]=[];
  for(const progress of commitmentProgress(ledger,now)){
-  const c=progress.commitment;if(progress.dueOn<now)continue;
-  for(let i=progress.index;i<progress.index+4;i++){
+  const c=progress.commitment;
+  // Earlier arrears must not hide later recurring obligations or receipts.
+  const monthGap=(Number(now.slice(0,4))-Number(c.nextOn.slice(0,4)))*12+Number(now.slice(5,7))-Number(c.nextOn.slice(5,7));
+  const first=c.repeat==="Once"?0:Math.max(progress.index,Math.floor(monthGap/(c.repeat==="Yearly"?12:1)),0);
+  for(let i=first;i<first+5;i++){
    const date=commitmentDate(c,i);
    if(date>end||i>0&&c.repeat==="Once")break;
    const remaining=c.paise-settledAmount(ledger,c.id,date,now);
@@ -227,7 +231,7 @@ export function forecast(ledger:Ledger,now:string,horizon:number){
  let projected=start,minimum=start,inflow=0,outflow=0;
  for(const r of rows){if(r.inflow){projected+=r.paise;inflow+=r.paise;}else{projected-=r.paise;outflow+=r.paise;}minimum=Math.min(minimum,projected);}
  const overdue=commitmentProgress(ledger,now).filter(p=>p.dueOn<now).map(p=>({...p.commitment,nextOn:p.dueOn,paise:p.remaining}));
- return {start,projected,minimum,inflow,outflow,rows,overdue,confirmed:!liquidity.stale&&!liquidity.inconsistent&&latestChecks(ledger).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0)};
+ return {start,projected,minimum,inflow,outflow,rows,overdue,confirmed:walletCoverage(ledger,now,false).checked};
 }
 export function budgetRunRate(ledger:Ledger,month:string,now:string){
  const s=summarize(ledger,month);
