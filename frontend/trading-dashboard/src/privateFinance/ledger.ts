@@ -1,3 +1,4 @@
+import {validatePropertyLinks} from "./propertyIntelligence";
 import {sharedExpenseOverview} from "./sharedExpenses";
 // Private finance domain: no network, free-text identities or provider credentials.
 export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities","Review"] as const;
@@ -113,6 +114,7 @@ export function validate(value:unknown):Ledger{
  if([...splitIds].some(id=>pending.has(id)))throw Error("Remove active split before transfer");
  if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Reimbursement"||m.kind==="Duplicate"||m.kind==="Card settlement duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
  const assets=validateAssets(l.assets);
+ validatePropertyLinks(operations.propertyCases??[],assets);
  validateCapitalLinks(operations.capitalActivities??[],assets,operations.matches,voided,pending,splitIds);
  const captures=legacy||prior||v3?[]:validateCaptures(l.captures,entries);
  validateSourceMatches(captures,operations.matches);
