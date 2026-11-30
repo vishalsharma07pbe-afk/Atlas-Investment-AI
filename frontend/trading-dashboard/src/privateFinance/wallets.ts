@@ -127,11 +127,26 @@ export function walletTransfer(l:Ledger,from:string,to:string,paise:number,date:
  const e=entry({id,date,paise,kind,method:kind==="Wallet transfer"&&a.account==="online"?"Bank":"Cash",category:"Review"});
  return validate({...l,entries:[...l.entries,e],walletState:{...l.walletState,assignments:[...l.walletState.assignments,{entryId:id,legs:[from,to]}]}});
 }
+// Historical reconciliation reprojects canonical postings, not independent
+// saved balances. Every recorded check is compared after later corrections.
+export function walletCheckHistory(l:Ledger,walletId:string,through=day()){
+ const w=l.walletState.wallets.find(w=>w.id===walletId);
+ if(!w)throw Error("Choose an existing anonymous wallet");
+ const checks=l.walletState.checks.filter(c=>c.walletId===walletId&&c.date<=through).sort((a,b)=>a.date.localeCompare(b.date));
+ const assignment=new Map(l.walletState.assignments.map(a=>[a.entryId,a.legs]));
+ const movements=activeEntries(l).filter(e=>e.date<=through).flatMap(e=>walletLegs(e).flatMap(([account,paise],i)=>assignment.get(e.id)?.[i]===walletId&&account===w.account?[{date:e.date,paise}]:[])).sort((a,b)=>a.date.localeCompare(b.date));
+ let recorded=0,index=0;
+ return checks.map(c=>{
+  while(index<movements.length&&movements[index].date<=c.date)recorded+=movements[index++].paise;
+  const balance=w.account==="card"?-recorded:recorded;
+  return {date:c.date,observed:c.paise,recorded:balance,difference:c.paise-balance};
+ });
+}
 export function walletReview(l:Ledger){
  const balances=walletBalances(l);
  return balances.wallets.map(w=>{
   const check=l.walletState.checks.filter(c=>c.walletId===w.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
-  const recorded=check?walletBalances(l,check.date).wallets.find(x=>x.id===w.id)?.paise??0:null;
+  const history=walletCheckHistory(l,w.id),recorded=history.length?history[history.length-1].recorded:null;
   return {...w,check:check??null,difference:check&&recorded!==null?check.paise-(w.account==="card"?-recorded:recorded):null};
  });
 }

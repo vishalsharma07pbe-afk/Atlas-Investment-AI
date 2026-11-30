@@ -61,7 +61,7 @@ export function propertyFunding(l:Ledger,r:PropertyCase,down:number,offer:Offer,
  const review=propertyReview(l,r,now),plan=integratedPlan(l,now),principal=r.price-down;
  const emi=principal?loanScenario(principal,offer.rate,offer.months).emi:0,stress=principal?loanScenario(principal,offer.rate+200,offer.months).emi:0;
  const upfront=review.costs===null?null:down+review.costs+(principal?offer.fees:0);
- return {upfront,emi,stress,monthlyCost:emi+maintenance,stressMonthly:stress+maintenance,cashGap:upfront===null||plan.cashBoundary===null?null:Math.max(0,upfront-plan.cashBoundary),monthlyGap:plan.monthly===null?null:Math.max(0,stress+maintenance-plan.monthly)};
+ return {upfront,emi,stress,monthlyCost:emi+maintenance,stressMonthly:stress+maintenance,cashGap:upfront===null||plan.cashBoundary===null?null:Math.max(0,upfront-plan.cashBoundary),monthlyGap:plan.uncommittedMonthly===null?null:Math.max(0,stress+maintenance-plan.uncommittedMonthly)};
 }
 export function propertyExit(x:{purchase:number;acquisition:number;improvements:number;sale:number;saleFees:number;taxAllowance:number|null;mortgage:number;annualRent:number;vacancyBps:number;annualMaintenance:number;annualOtherCosts:number;annualDebtPayments:number}){
  for(const key of ["purchase","acquisition","improvements","sale","saleFees","mortgage","annualRent","annualMaintenance","annualOtherCosts","annualDebtPayments"] as const)int(x[key]);
