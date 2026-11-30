@@ -14,7 +14,8 @@ function member<T extends string>(v:unknown,list:readonly T[]):v is T{return typ
 function capture(v:unknown):Capture{
  const c=exact(v,["event","source","status","confidence"]);
  if(!member(c.source,captureSources)||!member(c.status,captureStates)||!member(c.confidence,["Reported","User confirmed"] as const))throw Error("Invalid source or payment status");
- return {event:entry(c.event),source:c.source,status:c.status,confidence:c.confidence};
+ const event=entry(c.event);if(event.kind==="Wallet transfer")throw Error("Wallet transfers require local allocation");
+ return {event,source:c.source,status:c.status,confidence:c.confidence};
 }
 function same(a:Entry,b:Entry){return JSON.stringify(a)===JSON.stringify(b);}
 export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
@@ -58,7 +59,7 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
 export function applyImport(l:Ledger,payload:unknown):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);
  if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>1000)throw Error("Unsupported import envelope");
- if(e.schema_version===1)return merge(l,e.entries.map(v=>({event:entry(v),source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported"})));
+ if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:v,source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported"})));
  if(e.schema_version!==2)throw Error("Unsupported import version");
  return merge(l,e.entries.map(fromRow));
 }

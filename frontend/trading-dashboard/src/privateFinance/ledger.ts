@@ -1,6 +1,6 @@
 // Private finance domain: no network, free-text identities or provider credentials.
 export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Review"] as const;
-export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment"] as const;
+export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment","Wallet transfer"] as const;
 export const methods=["Cash","UPI","Debit card","Credit card","Bank"] as const;
 export type Category=typeof categories[number];
 export type Kind=typeof kinds[number];
@@ -17,8 +17,9 @@ import {validateHistory,type WealthPoint} from "./wealthHistory";
 import {validateBudgetPlans,type BudgetPlan} from "./budgetPlans";
 import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
 import {validateReviewStamps,type ReviewStamp} from "./notifications";
-export type Ledger={version:9;notificationReviews:ReviewStamp[];taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
-export const emptyLedger=():Ledger=>({version:9,notificationReviews:[],taxFacts:[],budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
+import {emptyWalletState,validateWalletState,routeEntry,type WalletState} from "./wallets";
+export type Ledger={version:10;walletState:WalletState;notificationReviews:ReviewStamp[];taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
+export const emptyLedger=():Ledger=>({version:10,walletState:emptyWalletState(),notificationReviews:[],taxFacts:[],budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
 const MAX=100000000000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -51,14 +52,15 @@ export function entry(value:unknown):Entry{
  if(typeof e.id!=="string"||!UUID.test(e.id)||!validDate(e.date)||!money(e.paise)||!oneOf(e.kind,kinds)||!oneOf(e.method,methods)||!oneOf(e.category,categories))throw Error("Invalid sanitized payment");
  if(!["Expense","Refund"].includes(e.kind)&&e.category!=="Review")throw Error("Category applies only to spending or refunds");
  if(["Cash withdrawal","Cash deposit","Opening cash","Opening online"].includes(e.kind)&&e.method!=="Cash")throw Error("Use the cash movement type");
+ if(e.kind==="Wallet transfer"&&e.method!=="Cash"&&e.method!=="Bank")throw Error("Use a local wallet transfer");
  if(e.kind==="Opening card debt"&&e.method!=="Credit card")throw Error("Opening card debt requires credit card");
  if(e.method==="Credit card"&&!["Expense","Refund","Opening card debt"].includes(e.kind))throw Error("Unsupported card movement");
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
- const legacy=isObject(value)&&value.version===1,prior=isObject(value)&&value.version===2,v3=isObject(value)&&value.version===3,v4=isObject(value)&&value.version===4,v5=isObject(value)&&value.version===5,v6=isObject(value)&&value.version===6,v7=isObject(value)&&value.version===7,v8=isObject(value)&&value.version===8;
- const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:prior?["version","entries","budgets","corrections","assets","goals","operations"]:v3?["version","entries","budgets","corrections","assets","goals","operations","journeys"]:v4?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures"]:v5?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies"]:v6?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory"]:v7?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans"]:v8?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts"]:["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts","notificationReviews"]);
- if((l.version!==1&&l.version!==2&&l.version!==3&&l.version!==4&&l.version!==5&&l.version!==6&&l.version!==7&&l.version!==8&&l.version!==9)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
+ const legacy=isObject(value)&&value.version===1,prior=isObject(value)&&value.version===2,v3=isObject(value)&&value.version===3,v4=isObject(value)&&value.version===4,v5=isObject(value)&&value.version===5,v6=isObject(value)&&value.version===6,v7=isObject(value)&&value.version===7,v8=isObject(value)&&value.version===8,v9=isObject(value)&&value.version===9;
+ const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:prior?["version","entries","budgets","corrections","assets","goals","operations"]:v3?["version","entries","budgets","corrections","assets","goals","operations","journeys"]:v4?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures"]:v5?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies"]:v6?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory"]:v7?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans"]:v8?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts"]:v9?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts","notificationReviews"]:["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts","notificationReviews","walletState"]);
+ if((l.version!==1&&l.version!==2&&l.version!==3&&l.version!==4&&l.version!==5&&l.version!==6&&l.version!==7&&l.version!==8&&l.version!==9&&l.version!==10)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
  const entries=l.entries.map(entry);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
 
@@ -78,22 +80,22 @@ export function validate(value:unknown):Ledger{
   else if(!["Expense","Refund"].includes(target.kind)||!oneOf(c.category,categories))throw Error("Invalid category change");
   seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
  });
- if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
- return {version:9,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
+ const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
+ return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
 }
 export function addEntries(l:Ledger,items:unknown[]):Ledger{
  if(items.length>1000)throw Error("Import limit exceeded");
- const byId=new Map(l.entries.map(e=>[e.id,e])),corrections=[...l.corrections];
+ const byId=new Map(l.entries.map(e=>[e.id,e])),corrections=[...l.corrections],assignments=[...l.walletState.assignments];
  for(const raw of items){
   const e=entry(raw),prior=byId.get(e.id);
   if(prior&&JSON.stringify(prior)!==JSON.stringify(e))throw Error("Payment ID conflict");
-  if(!prior){const category=ruleCategory(e,l.operations.rules);if(category!==e.category)corrections.push({id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});}
+  if(!prior){const routed=routeEntry(l.walletState,e);if(routed)assignments.push(routed);const category=ruleCategory(e,l.operations.rules);if(category!==e.category)corrections.push({id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});}
   byId.set(e.id,e);
  }
- return validate({...l,entries:[...byId.values()],corrections});
+ return validate({...l,entries:[...byId.values()],corrections,walletState:{...l.walletState,assignments}});
 }
 export function activeEntries(l:Ledger):Entry[]{
  const choices=new Map<string,Category>(),voided=new Set<string>();
@@ -113,6 +115,7 @@ export function resolveMatch(l:Ledger,m:import("./operations").Match):Ledger{
 export function postings(e:Entry):[string,number][]{
  const p=e.paise, wallet=e.method==="Cash"?"cash":e.method==="Credit card"?"card":"online";
  switch(e.kind){
+ case "Wallet transfer":return [[wallet,-p],[wallet,p]];
  case "Opening cash":return [["cash",p],["opening",-p]];
  case "Opening online":return [["online",p],["opening",-p]];
  case "Opening card debt":return [["card",-p],["opening",p]];
