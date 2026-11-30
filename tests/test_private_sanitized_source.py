@@ -80,3 +80,17 @@ class TestStrictSource(unittest.TestCase):
         for bad in [{**row,"sourceAlias":"account123"}, {**row,"sourceAlias":None}, {**row,"transferAlias":a}, {**row,"method":"Credit card UPI"}, {**row,"category":"Food"}, {**row,"receiver":"private"}]:
             with self.assertRaises(Rejected):
                 validate_packet(v4(bad))
+
+    def test_large_collection_merges_without_dropping_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source, out = Path(temp)/"source", Path(temp)/"out"
+            source.mkdir(mode=0o700); out.mkdir(mode=0o700)
+            target = out/"combined.atlas-payments.json"
+            rows = [{**ROW, "id":f"00000000-0000-4000-8000-{i:012d}"} for i in range(1,1002)]
+            for n, chunk in enumerate([rows[:1000],rows[1000:]]):
+                path=source/(str(n)+".atlas-payments.json");path.write_text(json.dumps(packet(chunk)));path.chmod(0o600)
+            self.assertTrue(synchronize(source,target))
+            merged=json.loads(target.read_text())
+            self.assertEqual(merged["schema_version"],5)
+            self.assertEqual(len(merged["entries"]),1001)
+            self.assertFalse(synchronize(source,target))

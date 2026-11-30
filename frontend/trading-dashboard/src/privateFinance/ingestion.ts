@@ -7,7 +7,7 @@ export const captureStates=["Confirmed","Pending","Failed"] as const;
 export type CaptureSource=typeof captureSources[number];
 export type CaptureState=typeof captureStates[number];
 export type SourceEvidence={sourceAlias:string;transferAlias:string|null};
-export type Capture={event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed";evidence?:SourceEvidence};
+export type Capture={event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed";evidence?:SourceEvidence;signer?:string};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function alias(v:unknown):v is string{return typeof v==="string"&&UUID.test(v);}
 function exact(v:unknown,keys:string[]):Record<string,unknown>{
@@ -17,7 +17,9 @@ function exact(v:unknown,keys:string[]):Record<string,unknown>{
 function member<T extends string>(v:unknown,list:readonly T[]):v is T{return typeof v==="string"&&list.includes(v as T);}
 function capture(v:unknown):Capture{
  const hasEvidence=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"evidence");
- const c=exact(v,["event","source","status","confidence",...(hasEvidence?["evidence"]:[])]);
+ const hasSigner=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"signer");
+ const c=exact(v,["event","source","status","confidence",...(hasEvidence?["evidence"]:[]),...(hasSigner?["signer"]:[])]);
+ if(hasSigner&&(typeof c.signer!=="string"||!/^[a-f0-9]{64}$/.test(c.signer)))throw Error("Invalid exporter provenance");
  if(!member(c.source,captureSources)||!member(c.status,captureStates)||!member(c.confidence,["Reported","User confirmed"] as const))throw Error("Invalid source or payment status");
  const event=entry(c.event);if(event.kind==="Wallet transfer")throw Error("Wallet transfers require local allocation");
  let evidence:SourceEvidence|undefined;
@@ -26,7 +28,7 @@ function capture(v:unknown):Capture{
   if(!alias(e.sourceAlias)||e.sourceAlias===event.id||!["Expense","Income","Refund","Unclassified debit","Unclassified credit"].includes(event.kind)||e.transferAlias!==null&&(!alias(e.transferAlias)||e.transferAlias===e.sourceAlias||e.transferAlias===event.id||isCreditMethod(event.method)||!["Expense","Income","Unclassified debit","Unclassified credit"].includes(event.kind)||event.category!=="Review"||event.incomeCategory!==undefined&&event.incomeCategory!=="Unclassified income"))throw Error("Invalid anonymous source evidence");
   evidence={sourceAlias:e.sourceAlias,transferAlias:e.transferAlias};
  }
- return {event,source:c.source,status:c.status,confidence:c.confidence,...(evidence?{evidence}:{})};
+ return {event,source:c.source,status:c.status,confidence:c.confidence,...(evidence?{evidence}:{}),...(hasSigner?{signer:c.signer as string}:{})};
 }
 function same(a:Entry,b:Entry){return JSON.stringify(a)===JSON.stringify(b);}
 export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
@@ -38,19 +40,19 @@ export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
   known.add(id);return c;
  });
 }
-function fromRow(v:unknown,version=2):Capture{
- const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version>=3?["incomeCategory"]:[]),...(version===4?["sourceAlias","transferAlias"]:[])]);
+function fromRow(v:unknown,version=2,signer?:string):Capture{
+ const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version>=3?["incomeCategory"]:[]),...(version>=4?["sourceAlias","transferAlias"]:[])]);
  const {source,status,confidence,incomeCategory,sourceAlias,transferAlias,...event}=r;
- if(version===4&&sourceAlias===null&&transferAlias!==null)throw Error("Transfer evidence requires an anonymous source");
- return capture({event:{...event,...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version===4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias}}:{})});
+ if(version>=4&&sourceAlias===null&&transferAlias!==null)throw Error("Transfer evidence requires an anonymous source");
+ return capture({event:{...event,...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version>=4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias}}:{}),...(signer?{signer}:{})});
 }
 function merge(l:Ledger,incoming:Capture[]):Ledger{
- if(incoming.length>1000)throw Error("Import batch too large");
+ if(incoming.length>10000)throw Error("Import batch too large");
  const map=new Map(l.captures.map(c=>[c.event.id,c])),posted=new Map(l.entries.map(e=>[e.id,e]));
  for(const c of incoming){
   const id=c.event.id,prior=map.get(id),existing=posted.get(id);
   if(prior){
-   if(!same(prior.event,c.event)||prior.source!==c.source||JSON.stringify(prior.evidence)!==JSON.stringify(c.evidence))throw Error("Conflicting event identity");
+   if(!same(prior.event,c.event)||prior.source!==c.source||JSON.stringify(prior.evidence)!==JSON.stringify(c.evidence)||prior.signer!==c.signer)throw Error("Conflicting event identity");
    if(prior.status===c.status||c.status==="Pending"&&prior.status!=="Pending"){continue;} // Stale pending replay cannot reopen a final event.
    if(prior.status!=="Pending"||c.status==="Pending")throw Error("Conflicting payment lifecycle");
   }else if(existing){
@@ -66,20 +68,20 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
  const transitioning=new Set(ready.map(c=>c.event.id));
  let base={...l,captures:l.captures.filter(c=>!transitioning.has(c.event.id))};
  if(ready.length){
-  base=addEntries(base,ready.map(c=>c.event));
+  for(let i=0;i<ready.length;i+=1000)base=addEntries(base,ready.slice(i,i+1000).map(c=>c.event));
   // Never route an identified source using a method-only fallback. Approval is separate.
   const identified=new Set(ready.filter(c=>c.evidence).map(c=>c.event.id));
   base={...base,walletState:{...base.walletState,assignments:base.walletState.assignments.filter(a=>!identified.has(a.entryId))}};
  }
  return reconcileSourceEvidence(validate({...base,captures:next}));
 }
-export function applyImport(l:Ledger,payload:unknown):Ledger{
+export function applyImport(l:Ledger,payload:unknown,signer?:string):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);
- if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>1000)throw Error("Unsupported import envelope");
- if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:exact(v,["id","date","paise","kind","method","category"]),source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported"})));
- if(e.schema_version!==2&&e.schema_version!==3&&e.schema_version!==4)throw Error("Unsupported import version");
+ if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>(e.schema_version===5?10000:1000))throw Error("Unsupported import envelope");
+ if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:exact(v,["id","date","paise","kind","method","category"]),source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported",...(signer?{signer}:{})})));
+ if(e.schema_version!==2&&e.schema_version!==3&&e.schema_version!==4&&e.schema_version!==5)throw Error("Unsupported import version");
  const version=e.schema_version;
- return merge(l,e.entries.map(v=>fromRow(v,version)));
+ return merge(l,e.entries.map(v=>fromRow(v,version,signer)));
 }
 // A deliberately narrow CSV dialect: fixed header, no quoted cells or arbitrary
 // text; every permitted enum and UUID fits the plain comma-separated format.

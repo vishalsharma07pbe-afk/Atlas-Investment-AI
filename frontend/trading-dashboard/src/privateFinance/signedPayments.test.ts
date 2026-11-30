@@ -1,0 +1,31 @@
+import {it,expect} from "vitest";
+import {pinExporterKey,verifySignedPayments} from "./signedPayments";
+import {mergeSource} from "./sourceRefresh";
+import {emptyLedger,summarize,validate} from "./ledger";
+const b64=(bytes:ArrayBuffer|Uint8Array)=>btoa(String.fromCharCode(...(bytes instanceof Uint8Array?bytes:new Uint8Array(bytes))));
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const row=(n:number)=>({id:id(n),date:"2025-01-01",paise:100,kind:"Expense",method:"UPI",category:"Food",source:"Sanitized statement",status:"Confirmed",confidence:"Reported"});
+it("verifies a separately approved signer, rejects tampering and prevents unsigned replay downgrade",async()=>{
+ const key=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+ const pinned=await pinExporterKey(b64(await crypto.subtle.exportKey("spki",key.publicKey)));
+ const packet={schema_version:2,currency:"INR",entries:[row(1)]};
+ const data=new TextEncoder().encode(JSON.stringify({type:"atlas.private.sanitized.payments",version:1,packet}));
+ const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key.privateKey,data);
+ const signed=JSON.stringify({payload:b64(data),signature:b64(signature)});
+ const verified=await verifySignedPayments(signed,pinned);
+ const l=mergeSource(emptyLedger(),verified.raw,"json",verified.signer).ledger;
+ expect(l.captures[0].signer).toBe(pinned.signer);
+ expect(validate(l)).toEqual(l);
+ expect(mergeSource(l,verified.raw,"json",verified.signer).changed).toBe(false);
+ expect(()=>mergeSource(l,verified.raw,"json")).toThrow();
+ const tampered=new TextEncoder().encode(JSON.stringify({type:"atlas.private.sanitized.payments",version:1,packet:{...packet,entries:[{...row(1),paise:101}]}}));
+ await expect(verifySignedPayments(JSON.stringify({payload:b64(tampered),signature:b64(signature)}),pinned)).rejects.toThrow();
+});
+it("supports atomic v5 collections above 1000 rows without weakening old bounds",()=>{
+ const entries=Array.from({length:1001},(_,i)=>({...row(i+1),incomeCategory:null,sourceAlias:null,transferAlias:null}));
+ const packet={schema_version:5,currency:"INR",entries};
+ const l=mergeSource(emptyLedger(),JSON.stringify(packet),"json").ledger;
+ expect(l.entries).toHaveLength(1001);expect(summarize(l,"2025-01").expenses).toBe(100100);
+ expect(mergeSource(l,JSON.stringify(packet),"json").changed).toBe(false);
+ expect(()=>mergeSource(emptyLedger(),JSON.stringify({...packet,schema_version:4}),"json")).toThrow();
+});

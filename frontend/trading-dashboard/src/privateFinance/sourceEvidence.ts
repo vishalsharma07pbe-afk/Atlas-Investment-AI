@@ -14,7 +14,7 @@ function groups(captures:Capture[]){
 function pair(rows:Capture[]):[Capture,Capture]|null{
  if(rows.length!==2||rows.some(c=>c.status!=="Confirmed"||!c.evidence))return null;
  const a=rows.find(c=>isDebit(c.event.kind)),b=rows.find(c=>isReceipt(c.event.kind));
- if(!a||!b||a.evidence!.sourceAlias===b.evidence!.sourceAlias||a.event.paise!==b.event.paise||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||isCreditMethod(b.event.method))return null;
+ if(!a||!b||a.signer!==b.signer||a.evidence!.sourceAlias===b.evidence!.sourceAlias||a.event.paise!==b.event.paise||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||isCreditMethod(b.event.method))return null;
  return [a,b];
 }
 export function validateSourceMatches(captures:Capture[],matches:Match[]){
@@ -30,9 +30,10 @@ export function sourceReview(l:Ledger){
  for(const c of l.captures){const a=c.evidence?.sourceAlias;if(!a)continue;const rows=grouped.get(a)??[];rows.push(c);grouped.set(a,rows);}
  return [...grouped].map(([alias,rows])=>{
   const accountKinds=new Set(rows.flatMap(c=>walletLegs(c.event).map(([a])=>a)));
-  const account=accountKinds.size===1?[...accountKinds][0]:null;
+  const signerKinds=new Set(rows.map(c=>c.signer??"Unsigned"));
+  const account=accountKinds.size===1&&signerKinds.size===1?[...accountKinds][0]:null;
   const walletId=bindings.get(alias)??null;
-  return {alias,account,walletId,count:rows.length,last:rows.reduce((last,c)=>c.event.date>last?c.event.date:last,""),eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
+  return {alias,account,walletId,signer:signerKinds.size===1?[...signerKinds][0]:null,count:rows.length,last:rows.reduce((last,c)=>c.event.date>last?c.event.date:last,""),eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
  });
 }
 export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledger{

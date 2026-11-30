@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo
 
 MAX_BYTES = 1_000_000
 MAX_ROWS = 1000
+MAX_COLLECTION_ROWS = 10000
+MAX_COLLECTION_BYTES = 5_000_000
 MAX_FILES = 128
 SUFFIX = ".atlas-payments.json"
 FIELDS = {"id", "date", "paise", "kind", "method", "category", "source", "status", "confidence"}
@@ -53,13 +55,13 @@ def member(v, choices):
 def validate_packet(value, today=None):
     today = today or dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
     if (type(value) is not dict or set(value) != {"schema_version", "currency", "entries"}
-            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3, 4}
+            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3, 4, 5}
             or value["currency"] != "INR" or type(value["entries"]) is not list
-            or len(value["entries"]) > MAX_ROWS):
+            or len(value["entries"]) > (MAX_COLLECTION_ROWS if value["schema_version"] == 5 else MAX_ROWS)):
         raise Rejected("Unsupported payment packet")
     rows = []
     for e in value["entries"]:
-        if type(e) is not dict or set(e) != (FIELDS | ({"incomeCategory"} if value["schema_version"] >= 3 else set()) | ({"sourceAlias", "transferAlias"} if value["schema_version"] == 4 else set())):
+        if type(e) is not dict or set(e) != (FIELDS | ({"incomeCategory"} if value["schema_version"] >= 3 else set()) | ({"sourceAlias", "transferAlias"} if value["schema_version"] >= 4 else set())):
             raise Rejected("Unexpected payment fields")
         if type(e["id"]) is not str or not UUID.fullmatch(e["id"]):
             raise Rejected("Invalid event ID")
@@ -107,13 +109,16 @@ def read_packet(path):
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > MAX_BYTES):
+                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > MAX_COLLECTION_BYTES):
             raise Rejected("Use owner-only regular sanitized files")
-        content = stream.read(MAX_BYTES + 1)
-    if len(content) > MAX_BYTES:
+        content = stream.read(MAX_COLLECTION_BYTES + 1)
+    if len(content) > MAX_COLLECTION_BYTES:
         raise Rejected("Input too large")
     try:
-        return validate_packet(json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys))
+        packet = json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys)
+        if len(content) > MAX_BYTES and (type(packet) is not dict or packet.get("schema_version") != 5):
+            raise Rejected("Legacy batch too large")
+        return validate_packet(packet)
     except (ValueError, TypeError, UnicodeError, RecursionError):
         raise Rejected("Invalid sanitized packet") from None
 
@@ -130,7 +135,7 @@ def merge_rows(existing, incoming):
             if prior["status"] != "Pending":
                 raise Rejected("Conflicting payment lifecycle")
         merged[row["id"]] = row
-        if len(merged) > MAX_ROWS:
+        if len(merged) > MAX_COLLECTION_ROWS:
             raise Rejected("Batch limit; archive with explicit user action")
     return sorted(merged.values(), key=lambda r: r["id"])
 
@@ -156,16 +161,16 @@ def synchronize(source, output):
         for path in paths:
             incoming = read_packet(path)
             rows = merge_rows(rows, incoming)
-        version = 4 if any("sourceAlias" in row for row in rows) else 3 if any("incomeCategory" in row for row in rows) else 2
+        version = 5 if len(rows) > MAX_ROWS else 4 if any("sourceAlias" in row for row in rows) else 3 if any("incomeCategory" in row for row in rows) else 2
         if version >= 3:
             rows = [{**row, "incomeCategory": row.get("incomeCategory")} for row in rows]
-        if version == 4:
+        if version >= 4:
             rows = [{**row, "sourceAlias": row.get("sourceAlias"), "transferAlias": row.get("transferAlias")} for row in rows]
         if rows == prior and os.path.lexists(output):
             return False
         payload = json.dumps({"schema_version": version, "currency": "INR", "entries": rows},
                              separators=(",", ":"), sort_keys=True).encode("utf-8")
-        if len(payload) > MAX_BYTES:
+        if len(payload) > (MAX_COLLECTION_BYTES if version == 5 else MAX_BYTES):
             raise Rejected("Output too large")
         fd, tmp = tempfile.mkstemp(prefix=".atlas-sanitized-", dir=output.parent)
         try:
