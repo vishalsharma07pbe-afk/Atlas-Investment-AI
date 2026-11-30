@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {checkedResearchContext,checkedSips,financeIntent,portfolioContext,sipContext,type HoldingInput,type PortfolioInput} from "./financialContext";
+import {checkedRealizedJournal,checkedResearchContext,checkedSips,financeIntent,portfolioContext,sipContext,type HoldingInput,type PortfolioInput} from "./financialContext";
 const now=new Date("2026-12-01T10:00:00Z");
 const holdings:HoldingInput[]=[{id:1,symbol:"SYNTHETIC",asset_type:"EQUITY",invested:1000,market_value:1100,unrealized_pnl:100,price_as_of:"2026-11-30T10:00:00Z"},{id:2,symbol:"SYNTHETIC FUND",asset_type:"MUTUAL_FUND",invested:2000,market_value:1900,unrealized_pnl:-100,price_as_of:"2026-11-30T10:00:00Z"}];
 const summary:PortfolioInput={holdingCount:2,invested:3000,pricedMarketValue:3000,pricedUnrealizedPnl:0,unpricedHoldings:0,valuationComplete:true};
@@ -41,4 +41,13 @@ it("reuses only current research counts matched to the active portfolio",()=>{
  expect(checkedResearchContext(payload,[1,2],now)).toMatchObject({attentionCount:1,dataGapCount:2,reassessCount:1,opportunityStatus:"UNAVAILABLE"});
  expect(checkedResearchContext(payload,[1,3],now)).toBeNull();
  expect(checkedResearchContext({...payload,generated_at:"2026-11-20T10:00:00Z"},[1,2],now)).toBeNull();
+});
+
+it("checks fiscal-year realized journal totals without treating missing lots as zero",()=>{
+ const empty={year:2025,lot_count:0,cost:null,proceeds:null,gains:null,losses:null,net:null};
+ const sale={year:2026,lot_count:2,cost:1000,proceeds:1100,gains:200,losses:100,net:100};
+ const journal={status:"PROVISIONAL_RECORDED_JOURNAL",covered_identities:1,recorded_identities:1,closed_identities:1,periods:[empty,sale]};
+ expect(checkedRealizedJournal(journal,now)).toMatchObject({closed:1,periods:[{netPaise:null},{netPaise:10000}]});
+ expect(checkedRealizedJournal({...journal,periods:[empty,{...sale,net:200}]},now)).toBeNull();
+ expect(checkedRealizedJournal({...journal,periods:[{...empty,net:0},sale]},now)).toBeNull();
 });
