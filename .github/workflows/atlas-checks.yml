@@ -138,6 +138,12 @@ jobs:
           test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
           relay=$(docker compose -f docker-compose.private-finance.yml ps -q private-entry)
           test "$(docker inspect -f '{{(index (index .HostConfig.PortBindings "8080/tcp") 0).HostIp}}' "$relay")" = 127.0.0.1
+      - name: Install private browser test dependency
+        run: |
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install --with-deps chromium
+      - name: Verify private browser workflows and responsive layouts
+        run: python3 scripts/private_browser_smoke.py --disposable-ci-stack
       - name: Private compartment diagnostics on failure
         if: failure()
         run: |
