@@ -9,6 +9,9 @@ describe("typed asset terms and shared funding",()=>{
   const saved=validateAssets([a])[0];expect(saved.valuePaise).toBe(10300000);expect(termSummary(saved.terms!).value).toBe(10824322);
   expect(()=>validateAssets([{...a,terms:{...terms,account:"private"}}])).toThrow();
   expect(()=>validateTerms(terms,"Physical gold")).toThrow();
+  expect(()=>validateTerms({...terms,frequency:3},"Fixed deposit")).toThrow();
+  expect(termSummary(validateTerms({type:"RD",monthly:100000,annualBps:0,months:12},"Recurring deposit")!).value).toBe(1200000);
+  expect(termSummary(validateTerms({type:"Metal",weightMg:10000,purityBps:9000,referencePaisePerGram:1000000,discountBps:1000,cost:7000000},"Physical gold")!).value).toBe(8100000);
  });
  it("calculates shared funding by cumulative deadline instead of summing independent contributions",()=>{
   const g:Goal[]=[{id:id(1),kind:"Home",targetPaise:120000,savedPaise:0,targetOn:"2027-01-01"},{id:id(2),kind:"Car",targetPaise:120000,savedPaise:0,targetOn:"2028-01-01"}];

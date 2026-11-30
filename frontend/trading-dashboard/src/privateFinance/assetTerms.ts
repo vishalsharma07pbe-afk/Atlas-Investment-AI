@@ -18,7 +18,7 @@ export function validateTerms(raw:unknown,kind:Asset["kind"]):AssetTerms|null{
  if(t==="FD"&&kind==="Fixed deposit"){
   const x=obj(raw,["type","principal","annualBps","months","frequency"]),frequency=n(x.frequency,1,12);
   if(frequency!==1&&frequency!==2&&frequency!==4&&frequency!==12)throw Error("Invalid compounding");
-  const a={type:"FD" as const,principal:n(x.principal,1,max),annualBps:n(x.annualBps,0,3000),months:n(x.months,1,480),frequency};termDeposit(a.principal,a.annualBps,a.months,a.frequency);return a;
+  const a:Extract<AssetTerms,{type:"FD"}>={type:"FD",principal:n(x.principal,1,max),annualBps:n(x.annualBps,0,3000),months:n(x.months,1,480),frequency};termDeposit(a.principal,a.annualBps,a.months,a.frequency);return a;
  }
  if(t==="RD"&&kind==="Recurring deposit"){
   const x=obj(raw,["type","monthly","annualBps","months"]),a={type:"RD" as const,monthly:n(x.monthly,1,max),annualBps:n(x.annualBps,0,3000),months:n(x.months,1,480)};depositScenario(0,a.monthly,a.annualBps,a.months);return a;
