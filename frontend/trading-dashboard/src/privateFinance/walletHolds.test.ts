@@ -1,0 +1,25 @@
+import {it,expect} from "vitest";
+import {emptyLedger,validate,summarize} from "./ledger";
+import {walletOpening,recordWalletHold,liquidAvailability} from "./wallets";
+import {forecast} from "./operations";
+import {integratedPlan} from "./integratedPlan";
+import {walletCoverage} from "./walletCoverage";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+it("keeps holds out of available cash without posting spending or changing wealth",()=>{
+ const now="2025-04-01",next="2025-04-02",base=emptyLedger();
+ let l=validate({...base,walletState:{...base.walletState,wallets:[{id:id(1),account:"online"},{id:id(2),account:"card"}]}});
+ l=walletOpening(l,id(1),100000,now,id(3));
+ const held=recordWalletHold(l,id(1),now,30000);
+ expect(summarize(held,"2025-04")).toEqual(summarize(l,"2025-04"));
+ expect(liquidAvailability(held,now)).toMatchObject({gross:100000,restricted:30000,available:70000,stale:false});
+ expect(forecast(held,now,30).start).toBe(70000);
+ expect(integratedPlan(held,now).liquid).toBe(70000);
+ expect(liquidAvailability(held,next).stale).toBe(true);
+ expect(walletCoverage(held,next).checked).toBe(false);
+ const release=recordWalletHold(held,id(1),next,0);
+ expect(liquidAvailability(release,now).available).toBe(70000);
+ expect(liquidAvailability(release,next).available).toBe(100000);
+ expect(()=>recordWalletHold(l,id(2),now,100)).toThrow();
+ expect(()=>recordWalletHold(l,id(1),now,-100)).toThrow();
+ expect(liquidAvailability(recordWalletHold(l,id(1),now,120000),now).inconsistent).toBe(true);
+});

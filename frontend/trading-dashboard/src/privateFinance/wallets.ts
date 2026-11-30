@@ -19,7 +19,8 @@ type Check={walletId:string;date:string;paise:number};
 export type SourceBinding={sourceAlias:string;walletId:string};
 export type CardStatement={walletId:string;asOf:string;dueOn:string;balancePaise:number;minimumPaise:number};
 export type CardTerms={walletId:string;limitPaise:number;billingDay:number};
-export type WalletState={wallets:Wallet[];assignments:Assignment[];routes:Route[];checks:Check[];sourceBindings?:SourceBinding[];cardTerms?:CardTerms[];cardStatements?:CardStatement[]};
+export type WalletHold={walletId:string;asOf:string;paise:number};
+export type WalletState={wallets:Wallet[];assignments:Assignment[];routes:Route[];checks:Check[];sourceBindings?:SourceBinding[];cardTerms?:CardTerms[];cardStatements?:CardStatement[];holds?:WalletHold[]};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const validId=(v:unknown):v is string=>typeof v==="string"&&UUID.test(v);
 function date(v:unknown):v is string{if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(+d)&&d.toISOString().slice(0,10)===v&&v<=day();}
@@ -30,9 +31,10 @@ function account(v:unknown):v is Account{return accounts.includes(v as Account);
 export const emptyWalletState=():WalletState=>({wallets:[],assignments:[],routes:[],checks:[]});
 export function walletLegs(e:Entry):[Account,number][]{return postings(e).filter((p):p is [Account,number]=>account(p[0]));}
 export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<string>){
+ const hasHolds=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"holds");
  const hasBindings=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sourceBindings");
  const hasTerms=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"cardTerms"),hasStatements=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"cardStatements");
- const v=exact(raw,["wallets","assignments","routes","checks",...(hasBindings?["sourceBindings"]:[]),...(hasTerms?["cardTerms"]:[]),...(hasStatements?["cardStatements"]:[])]);
+ const v=exact(raw,["wallets","assignments","routes","checks",...(hasBindings?["sourceBindings"]:[]),...(hasTerms?["cardTerms"]:[]),...(hasStatements?["cardStatements"]:[]),...(hasHolds?["holds"]:[])]);
  const wallets=unique(list(v.wallets,100).map((x):Wallet=>{
   const typed=!!x&&typeof x==="object"&&Object.prototype.hasOwnProperty.call(x,"sourceType");
   const a=exact(x,typed?["id","account","sourceType"]:["id","account"]);
@@ -79,7 +81,8 @@ export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<strin
  const futureDate=(v:unknown):v is string=>typeof v==="string"&&/^20\d\d-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
  const cardTerms=hasTerms?unique(list(v.cardTerms,100).map((x):CardTerms=>{const r=exact(x,["walletId","limitPaise","billingDay"]);if(!isCard(r.walletId)||!amount(r.limitPaise,1)||!amount(r.billingDay,1)||r.billingDay>31)throw Error("Invalid card terms");return {walletId:r.walletId,limitPaise:r.limitPaise,billingDay:r.billingDay};}),x=>x.walletId):[];
  const cardStatements=hasStatements?unique(list(v.cardStatements,2000).map((x):CardStatement=>{const r=exact(x,["walletId","asOf","dueOn","balancePaise","minimumPaise"]);if(!isCard(r.walletId)||!date(r.asOf)||!futureDate(r.dueOn)||r.dueOn<=r.asOf||!amount(r.balancePaise)||!amount(r.minimumPaise)||r.minimumPaise>r.balancePaise)throw Error("Invalid card statement");return {walletId:r.walletId,asOf:r.asOf,dueOn:r.dueOn,balancePaise:r.balancePaise,minimumPaise:r.minimumPaise};}),x=>x.walletId+"/"+x.asOf):[];
- return {wallets,assignments,routes,checks,...(hasBindings?{sourceBindings}:{}),...(hasTerms?{cardTerms}:{}),...(hasStatements?{cardStatements}:{})};
+ const holds=hasHolds?unique(list(v.holds,2000).map((x):WalletHold=>{const h=exact(x,["walletId","asOf","paise"]);if(!validId(h.walletId)||ids.get(h.walletId)!=="online"||!date(h.asOf)||!amount(h.paise))throw Error("Invalid recorded hold");return {walletId:h.walletId,asOf:h.asOf,paise:h.paise};}),h=>h.walletId+"/"+h.asOf):[];
+ return {wallets,assignments,routes,checks,...(hasBindings?{sourceBindings}:{}),...(hasTerms?{cardTerms}:{}),...(hasStatements?{cardStatements}:{}),...(hasHolds?{holds}:{})};
 }
 export function routeEntry(state:WalletState,e:Entry):Assignment|null{
  const legs=walletLegs(e).map(([a])=>state.routes.find(r=>r.method===e.method&&r.account===a)?.walletId??null);
@@ -93,6 +96,18 @@ export function walletBalances(l:Ledger,asOf=day()){
   walletLegs(e).forEach(([account,paise],i)=>{const id=a?.[i];if(id)totals.set(id,(totals.get(id)??0)+paise);else unassigned[account]+=paise;});
  }
  return {wallets:state.wallets.map(w=>({...w,paise:totals.get(w.id)??0})),unassigned};
+}
+// A hold is a dated restriction on existing money, never an additional posting.
+export function liquidAvailability(l:Ledger,now=day()){
+ const b=walletBalances(l,now),latest=new Map<string,WalletHold>();
+ for(const h of l.walletState.holds??[]){if(h.asOf<=now&&(!latest.has(h.walletId)||latest.get(h.walletId)!.asOf<h.asOf))latest.set(h.walletId,h);}
+ const holds=[...latest.values()],restricted=holds.reduce((n,h)=>n+h.paise,0),gross=b.wallets.filter(w=>w.account!=="card").reduce((n,w)=>n+w.paise,0)+b.unassigned.cash+b.unassigned.online;
+ const inconsistent=holds.some(h=>h.paise>0&&h.paise>(b.wallets.find(w=>w.id===h.walletId)?.paise??0));
+ const stale=holds.some(h=>h.paise>0&&h.asOf!==now);
+ return {gross,restricted,available:gross-restricted,holds,inconsistent,stale};
+}
+export function recordWalletHold(l:Ledger,walletId:string,asOf:string,paise:number){
+ return validate({...l,walletState:{...l.walletState,holds:[...(l.walletState.holds??[]).filter(h=>h.walletId!==walletId||h.asOf!==asOf),{walletId,asOf,paise}]}});
 }
 export function assignWallet(l:Ledger,entryId:string,legs:(string|null)[]){
  if(!activeEntries(l).some(e=>e.id===entryId))throw Error("Choose active activity");

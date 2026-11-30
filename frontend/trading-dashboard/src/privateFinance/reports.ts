@@ -1,4 +1,5 @@
 import {activeEntries,categories,expenseParts,postings,summarize,type Ledger} from "./ledger";
+import {liquidAvailability} from "./wallets";
 import {walletCoverage} from "./walletCoverage";
 import {doctor,forecast,transferCandidates} from "./operations";
 import {effectiveGoals,goalPlan,wealth} from "./planning";
@@ -34,7 +35,7 @@ export function protection(l:Ledger,now:string){
  const essential=new Set(["Groceries","Home","Health","Bills","Travel","Education","Utilities","Transport","Insurance"]);
  const spending=activeEntries(l).filter(e=>months.some(m=>e.date.startsWith(m.month+"-"))).flatMap(expenseParts).filter(p=>essential.has(p.category)).reduce((n,p)=>n+p.paise,0);
  const avg=complete&&spending>0?Math.ceil(spending/3):null;
- const s=summarize(l,now.slice(0,7)),liquid=s.balances.cash+s.balances.online;
+ const s=summarize(l,now.slice(0,7)),liquid=liquidAvailability(l,now).available;
  const confirmed=walletCoverage(l,now,false).checked;
  const unknownSpending=activeEntries(l).some(e=>expenseParts(e).some(p=>p.category==="Review")&&months.some(m=>e.date.startsWith(m.month+"-")));
  return {liquid,monthlyEssential:avg,monthsCovered:avg&&confirmed&&!unknownSpending&&s.unclassifiedCount===0&&s.moneyInTransit===0&&transferCandidates(l,1).length===0&&liquid>=0?liquid/avg:null,confirmed,unknownSpending};
@@ -49,7 +50,7 @@ export function answerQuestion(q:Question,l:Ledger,now:string,month=now.slice(0,
  case "Can I cover upcoming payments?":{const f=forecast(l,now,30);return {title:"Next 30 days",rows:[{label:"Expected payments",amount:f.outflow},{label:"Expected income",amount:f.inflow},{label:"Lowest projected balance",amount:f.minimum}],note:(f.confirmed?"Today's recorded balances match user checks. ":"Starting balances not fully checked. ")+(f.overdue.length?"Overdue items excluded and need review. ":"")+"Expected receipts are not guaranteed.",workspace:"review"};}
  case "How much do I need to save for goals?":return {title:"Monthly goal savings",rows:effectiveGoals(l.goals,l.assets).map(g=>{const p=goalPlan(g,now);return p.monthly===null?{label:g.kind,text:"Review deadline"}:{label:g.kind,amount:p.monthly};}),note:"No future growth assumed. Linked assets use dated recorded values and may be illiquid; independent cash earmarks still need confirmation.",workspace:"wealth"};
  case "What is my recorded wealth?":{const w=wealth(l.assets,s.balances,s.moneyInTransit);return {title:"Recorded wealth",rows:[{label:"Recorded net value",amount:w.recordedNet},{label:"Other assets",amount:w.noncash},{label:"Money in transit (not spendable)",amount:s.moneyInTransit},{label:"Other debt",amount:w.otherDebt}],note:"Manual dated valuations and recorded ledger balances, not verified net worth.",workspace:"wealth"};}
- case "How much emergency money do I have?":{const p=protection(l,now);return {title:"Emergency money",rows:[{label:"Recorded cash and online money",amount:p.liquid},p.monthsCovered===null?{label:"Months of recorded essential spending",text:"Not enough checked information"}:{label:"Months of recorded essential spending",text:p.monthsCovered.toFixed(1)}],note:"Three previous calendar months of recorded essential categories only; completeness and future costs are not certified.",workspace:"review"};}
+ case "How much emergency money do I have?":{const p=protection(l,now);return {title:"Emergency money",rows:[{label:"Recorded cash after holds",amount:p.liquid},p.monthsCovered===null?{label:"Months of recorded essential spending",text:"Not enough checked information"}:{label:"Months of recorded essential spending",text:p.monthsCovered.toFixed(1)}],note:"Three previous calendar months of recorded essential categories only; completeness and future costs are not certified.",workspace:"review"};}
  case "What should I review next?":return {title:"Your attention list",rows:doctor(l,now).alerts.map(a=>({label:a.label,text:a.count===undefined?a.kind:String(a.count)})),note:"Calculated locally from recorded information; an empty list is not a financial health certificate.",workspace:"review"};
  default:throw Error("Unsupported private question");
  }

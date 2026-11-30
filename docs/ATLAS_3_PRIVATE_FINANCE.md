@@ -234,3 +234,6 @@ Authenticated public metadata imports now persist a bounded source observation i
 
 ## P0/P1 recorded credit installment lifecycle
 Existing credit purchases may have an explicitly confirmed fixed-rate installment plan (including anonymous pay-later/credit-line wallet classifications). Actual card repayment allocations track principal and only separately posted financial-charge records; cumulative allocations cannot exceed purchase net principal, payment or charge, and dependent edits fail closed. Plans never create another liability, expense or payment. Modeled amortization and due dates remain separate from actual issuer statements; no revolving interest, lender rounding or unknown contract terms are fabricated.
+
+## P0/P1 held liquidity
+Dated anonymous online-wallet hold observations reduce available cash, forecasts, emergency capacity and cash earmarks without changing balance, wealth or expense postings. Positive stale or inconsistent holds block checked capacity; no release is assumed until an explicit zero observation. No bank hold API or provider coverage is claimed.

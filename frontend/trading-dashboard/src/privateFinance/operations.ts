@@ -8,7 +8,7 @@ import {readSettlementRules,type SettlementRule} from "./recurringRules";
 import {commitmentDate,commitmentProgress,readSettlements,settledAmount,type Settlement} from "./commitmentSettlement";
 import {readLotBook,type LotBook} from "./investmentLots";
 import {validateCapitalActivities,type CapitalActivity} from "./capitalActivities";
-import {cardOverview} from "./wallets";
+import {cardOverview,liquidAvailability} from "./wallets";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -216,12 +216,12 @@ export function advance(c:Commitment):Commitment|null{
  return c.repeat==="Once"?null:{...c,nextOn:occurrence(c.nextOn,1,c.repeat)};
 }
 export function forecast(ledger:Ledger,now:string,horizon:number){
- const start=activeEntries(ledger).filter(e=>e.date<=now).reduce((n,e)=>n+postings(e).filter(([a])=>a==="cash"||a==="online").reduce((s,[,p])=>s+p,0),0);
+ const liquidity=liquidAvailability(ledger,now),start=liquidity.available;
  const rows=upcoming(ledger,now,horizon);
  let projected=start,minimum=start,inflow=0,outflow=0;
  for(const r of rows){if(r.inflow){projected+=r.paise;inflow+=r.paise;}else{projected-=r.paise;outflow+=r.paise;}minimum=Math.min(minimum,projected);}
  const overdue=commitmentProgress(ledger,now).filter(p=>p.dueOn<now).map(p=>({...p.commitment,nextOn:p.dueOn,paise:p.remaining}));
- return {start,projected,minimum,inflow,outflow,rows,overdue,confirmed:latestChecks(ledger).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0)};
+ return {start,projected,minimum,inflow,outflow,rows,overdue,confirmed:!liquidity.stale&&!liquidity.inconsistent&&latestChecks(ledger).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0)};
 }
 export function budgetRunRate(ledger:Ledger,month:string,now:string){
  const s=summarize(ledger,month);

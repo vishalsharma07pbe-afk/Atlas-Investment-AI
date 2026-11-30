@@ -1,4 +1,5 @@
 import {activeEntries,expenseParts,summarize,type Ledger} from "./ledger";
+import {liquidAvailability} from "./wallets";
 import {walletCoverage} from "./walletCoverage";
 import {forecast,candidatePairs,transferCandidates} from "./operations";
 import {monthSeries,protection} from "./reports";
@@ -16,7 +17,7 @@ export function integratedPlan(l:Ledger,now:string){
  const unsettled=s.unclassifiedCount>0||s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>expenseParts(e).some(p=>p.category==="Review"))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
  const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
  const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>Math.min(m.surplus,m.cashFlow-summarize(l,m.month).borrowed-summarize(l,m.month).redeemed)))):null;
- const liquid=s.balances.cash+s.balances.online, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
+ const liquidity=liquidAvailability(l,now),liquid=liquidity.available, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
  const linked=effectiveGoals(l.goals,l.assets),linkedValue=l.goals.reduce((n,g)=>n+linkedGoalValue(g,l.assets),0);
  const goalFunding=monthly===null?null:sharedGoalPlan(linked,now,monthly,Math.max(0,liquid)+linkedValue);
  const required=linked.map(g=>goalPlan(g,now)).filter(g=>g.remaining>0);
@@ -31,5 +32,5 @@ export function integratedPlan(l:Ledger,now:string){
  const stale=l.assets.filter(a=>days(a.valuedOn,now)>30);
  const allocation=[{name:"Cash & online",value:Math.max(0,s.balances.cash)+Math.max(0,s.balances.online)},{name:"Money in transit",value:s.moneyInTransit},...Array.from(new Set(l.assets.filter(a=>a.kind!=="Other debt").map(a=>a.kind))).map(kind=>({name:kind,value:l.assets.filter(a=>a.kind===kind).reduce((a,b)=>a+b.valuePaise,0)}))].filter(a=>a.value>0).sort((a,b)=>b.value-a.value);
  const total=allocation.reduce((a,b)=>a+b.value,0);
- return {monthly,months,checked,coverage,earmarksCovered,unsettled,observed,liquid,earmarked,goalFunding,goalCount:required.length,reserve,cashBoundary,maturities,stale,allocation,total,cardDebt:Math.max(0,-s.balances.card)};
+ return {monthly,months,checked,coverage,liquidity,earmarksCovered,unsettled,observed,liquid,earmarked,goalFunding,goalCount:required.length,reserve,cashBoundary,maturities,stale,allocation,total,cardDebt:Math.max(0,-s.balances.card)};
 }

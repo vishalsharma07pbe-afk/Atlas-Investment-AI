@@ -38,6 +38,7 @@ export function financialHealth(l:Ledger,now:string){
  const observed=prior.every(m=>m.records>0&&m.income>0&&m.spent>0&&!m.unresolved);
  const incomeFloor=observed?Math.min(...prior.map(m=>m.income)):null,incomeAverage=observed?Math.floor(prior.reduce((n,m)=>n+m.income,0)/3):null;
  const savingsRate=incomeAverage!==null&&p.monthly!==null?Math.floor(p.monthly*10000/incomeAverage):null;
+ if(p.liquidity.stale||p.liquidity.inconsistent)add({code:"holds",priority:1,label:"Review restricted cash",reason:"Recorded holds need a current consistent wallet observation.",target:"pf-money"});
  if(!p.earmarksCovered)add({code:"earmarks",priority:1,label:"Review overallocated goal cash",reason:"Recorded independent goal earmarks exceed liquid cash.",target:"pf-wealth"});
  if(!p.checked||p.unsettled)add({code:"coverage",priority:1,label:"Reconcile recorded finances",reason:"Balance checks, unknown movements, pending payments and classification must be resolved before estimating capacity.",target:"pf-intelligence"});
  if(f.overdue.length)add({code:"overdue",priority:1,label:"Review overdue commitments",reason:"Unsettled expected payments or receipts are excluded from the forward scenario.",target:"pf-intelligence"});

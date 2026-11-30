@@ -1,6 +1,6 @@
 import {activeEntries,day,validate,type Ledger} from "./ledger";
 import {walletCoverage} from "./walletCoverage";
-import {walletBalances} from "./wallets";
+import {liquidAvailability} from "./wallets";
 import type {Goal} from "./planning";
 export type GoalContribution={id:string;goalId:string;entryId:string;paise:number};
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[a-f0-9]{12}$/.test(v);
@@ -24,7 +24,7 @@ export function validateGoalContributions(l:Ledger){
 }
 export function allocateGoalCash(l:Ledger,goalId:string,entryId:string,paise:number,now=day()){
  if(!Number.isSafeInteger(paise)||paise<=0||!walletCoverage(l,now,false).checked)throw Error("Reconcile liquid balances before earmarking");
- const b=walletBalances(l,now),liquid=b.wallets.filter(w=>w.account!=="card").reduce((n,w)=>n+w.paise,0)+b.unassigned.cash+b.unassigned.online;
+ const liquid=liquidAvailability(l,now).available;
  const earmarked=l.goals.reduce((n,g)=>n+g.savedPaise,0),g=l.goals.find(g=>g.id===goalId),e=activeEntries(l).find(e=>e.id===entryId);
  if(!g||!e||e.date>now||e.kind!=="Income"||paise>liquid-earmarked)throw Error("Insufficient unallocated recorded cash");
  return validate({...l,goals:l.goals.map(g=>g.id===goalId?{...g,savedPaise:g.savedPaise+paise}:g),operations:{...l.operations,goalContributions:[...(l.operations.goalContributions??[]),{id:crypto.randomUUID(),goalId,entryId,paise}]}});
