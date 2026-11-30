@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {checkedSips,financeIntent,portfolioContext,sipContext,type HoldingInput,type PortfolioInput} from "./financialContext";
+import {checkedResearchContext,checkedSips,financeIntent,portfolioContext,sipContext,type HoldingInput,type PortfolioInput} from "./financialContext";
 const now=new Date("2026-12-01T10:00:00Z");
 const holdings:HoldingInput[]=[{id:1,symbol:"SYNTHETIC",asset_type:"EQUITY",invested:1000,market_value:1100,unrealized_pnl:100,price_as_of:"2026-11-30T10:00:00Z"},{id:2,symbol:"SYNTHETIC FUND",asset_type:"MUTUAL_FUND",invested:2000,market_value:1900,unrealized_pnl:-100,price_as_of:"2026-11-30T10:00:00Z"}];
 const summary:PortfolioInput={holdingCount:2,invested:3000,pricedMarketValue:3000,pricedUnrealizedPnl:0,unpricedHoldings:0,valuationComplete:true};
@@ -34,4 +34,11 @@ describe("unified financial context",()=>{
   expect(financeIntent("Show my SIPs")).toBe("sip");
   for(const q of ["Buy stock now","Send ₹5000","Read 123456789","email me at a@example.com"])expect(financeIntent(q)).toBeNull();
  });
+});
+
+it("reuses only current research counts matched to the active portfolio",()=>{
+ const payload={generated_at:now.toISOString(),holding_count:2,attention_count:1,data_gap_count:2,portfolio_reassessment:{reassess_count:1,evidence_needed_count:1},opportunity_context:{status:"UNAVAILABLE"}};
+ expect(checkedResearchContext(payload,2,now)).toMatchObject({attentionCount:1,dataGapCount:2,reassessCount:1,opportunityStatus:"UNAVAILABLE"});
+ expect(checkedResearchContext(payload,1,now)).toBeNull();
+ expect(checkedResearchContext({...payload,generated_at:"2026-11-20T10:00:00Z"},2,now)).toBeNull();
 });
