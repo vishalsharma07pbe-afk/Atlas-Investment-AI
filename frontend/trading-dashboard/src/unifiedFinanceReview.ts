@@ -10,11 +10,12 @@ const virtualId="00000000-0000-4000-8000-000000000000";
 // aggregate. Never persist the projection or alter historical observations.
 export function portfolioProjection(ledger:Ledger,source:Source<PortfolioContext>):Ledger|null{
  if(source.state!=="ready"||source.value.marketPaise===null||source.value.freshness!=="dated")return null;
- const p=source.value,old=ledger.assets.find(a=>a.kind==="Existing stocks & funds (total)");
+ const p=source.value,market=p.marketPaise;if(market===null)return null;
+ const old=ledger.assets.find(a=>a.kind==="Existing stocks & funds (total)");
  if(!old&&ledger.assets.some(a=>a.id===virtualId))return null;
  const dates=p.holdings.map(h=>h.price_as_of).filter((s):s is string=>!!s);
  const valuedOn=dates.length?day(new Date(Math.min(...dates.map(s=>Date.parse(s))))):day();
- const next:Asset={id:old?.id??virtualId,kind:"Existing stocks & funds (total)",valuePaise:p.marketPaise,valuedOn,maturityOn:null};
+ const next:Asset={id:old?.id??virtualId,kind:"Existing stocks & funds (total)",valuePaise:market,valuedOn,maturityOn:null};
  return {...ledger,assets:[...ledger.assets.filter(a=>a.kind!==next.kind),next]};
 }
 export function combinedReview(ledger:Ledger,portfolio:Source<PortfolioContext>,sips:Source<SipPlan[]>,now=day()):LocalAnswer[]{
