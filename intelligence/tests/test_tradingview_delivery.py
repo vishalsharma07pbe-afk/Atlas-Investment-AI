@@ -47,14 +47,14 @@ class TradingViewDeliveryTests(unittest.TestCase):
         def adapter(*args):
             calls.append(args)
             return {"status": "RATE_LIMITED", "retry_after_seconds": 600} if len(calls)==1 else {"status": "PRESENT"}
-        assert q.step(None, 1000, TODAY, SESSION) == "ADAPTER_NOT_CONFIGURED"
-        assert q.step(adapter, 1000, TODAY, SESSION) == "RATE_LIMITED"
+        assert q.step(None, 1000, TODAY, SESSION, elapsed_clock=lambda: 0) == "ADAPTER_NOT_CONFIGURED"
+        assert q.step(adapter, 1000, TODAY, SESSION, elapsed_clock=lambda: 0) == "RATE_LIMITED"
         q = Queue(path)
-        assert q.step(adapter, 1599, TODAY, SESSION) == "THROTTLED"
-        assert q.step(adapter, 1600, TODAY, SESSION) == "PRESENT"
-        assert q.step(adapter, 1659, TODAY, SESSION) == "THROTTLED"
-        assert q.step(adapter, 1660, TODAY, SESSION) == "PRESENT"
-        assert q.step(adapter, 1720, TODAY, SESSION) == "NO_DUE_WORK"
+        assert q.step(adapter, 1599, TODAY, SESSION, elapsed_clock=lambda: 0) == "THROTTLED"
+        assert q.step(adapter, 1600, TODAY, SESSION, elapsed_clock=lambda: 0) == "PRESENT"
+        assert q.step(adapter, 1659, TODAY, SESSION, elapsed_clock=lambda: 0) == "THROTTLED"
+        assert q.step(adapter, 1660, TODAY, SESSION, elapsed_clock=lambda: 0) == "PRESENT"
+        assert q.step(adapter, 1720, TODAY, SESSION, elapsed_clock=lambda: 0) == "NO_DUE_WORK"
         assert [r["state"] for r in q.status()] == ["DELIVERED", "DELIVERED"]
         assert calls[0] == calls[1] == ("TV-Suggestion", "30th November 2026", "NSE:RELIANCE")
 
@@ -66,7 +66,7 @@ class TradingViewDeliveryTests(unittest.TestCase):
         r["items"].reverse()
         with self.assertRaises(ValueError):
             q.enqueue(r, TODAY, SESSION)
-        assert q.step(lambda *_: {"status": "DENIED"}, 1000, TODAY, SESSION) == "DENIED"
+        assert q.step(lambda *_: {"status": "DENIED"}, 1000, TODAY, SESSION, elapsed_clock=lambda: 0) == "DENIED"
         assert all(r["state"] == "BLOCKED" for r in q.status())
         q2 = Queue(tmp_path / "second.db")
         q2.enqueue(report(), TODAY, SESSION)

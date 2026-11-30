@@ -10,6 +10,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from time import monotonic
 
 WATCHLIST = "TV-Suggestion"
 MIN_INTERVAL = 60
@@ -115,7 +116,7 @@ class Queue:
                      "attempts": r[4], "next_attempt_epoch": r[5]}
                     for r in db.execute("SELECT day,rank,symbol,state,attempts,due FROM item ORDER BY day DESC,rank")]
 
-    def step(self, adapter, now, today, expected_session):
+    def step(self, adapter, now, today, expected_session, elapsed_clock=monotonic):
         """At most one call; persist throttle before I/O; no stale watch publication.
 
         Adapter response: {'status': 'PRESENT'|'RATE_LIMITED'|'RETRY'|'DENIED',
@@ -149,6 +150,7 @@ class Queue:
             db.execute("UPDATE throttle SET due=? WHERE id=1", (now + 300,))
             db.execute("UPDATE item SET state='IN_FLIGHT',attempts=?,due=? WHERE day=? AND rank=?",
                        (attempts, now + 300, day, rank))
+        started = elapsed_clock()
         try:
             result = adapter(WATCHLIST, batch[0], symbol)
             status = result.get("status")
@@ -159,6 +161,8 @@ class Queue:
                 retry = 86400
         except Exception:
             status, retry = "RETRY", 0
+        # Measure cooldown from completion, not request start.
+        finished = now + max(0, elapsed_clock() - started)
         delay = max(MIN_INTERVAL, retry)
         if status in ("RATE_LIMITED", "RETRY"):
             delay = max(delay, min(3600, 300 * 2 ** (attempts - 1)))
@@ -169,9 +173,9 @@ class Queue:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             updated = db.execute("UPDATE item SET state=?,due=? WHERE day=? AND rank=? AND state='IN_FLIGHT' AND attempts=?",
-                                 (state, now + delay, day, rank, attempts)).rowcount
+                                 (state, finished + delay, day, rank, attempts)).rowcount
             if updated:
-                db.execute("UPDATE throttle SET due=? WHERE id=1", (now + delay,))
+                db.execute("UPDATE throttle SET due=? WHERE id=1", (finished + delay,))
                 # Authorization rejection pauses all outstanding work in the batch.
                 if status == "DENIED":
                     db.execute("UPDATE item SET state='BLOCKED' WHERE day=? AND state='PENDING'", (day,))

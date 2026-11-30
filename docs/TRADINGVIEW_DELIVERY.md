@@ -14,18 +14,17 @@ the current batch. Old pending batches expire. Delivery requires an adapter
 that verifies exact section membership and is idempotent across crashes.
 No credential, broker action or private portfolio payload enters this module.
 
-Integration contract: the authorized local research scheduler must call
-Queue.enqueue(report, IST_today, expected_completed_session). An approved
-TradingView MCP adapter must call Queue.step(adapter, epoch_seconds, IST_today,
-expected_completed_session) periodically and implement the documented response
-contract. Do not connect an unconditional add operation or scrape private
-endpoints. Queue.status() provides per-symbol persisted diagnostics.
+## Local worker
 
-Not yet wired into the scheduler, runtime volumes or UI; no authorized MCP
-server was accessible from the implementation session. The actual adapter
-tool schema, permissions, end-to-end restart/429 tests, and owner-authorized
-live delivery are required before enabling unattended writes. The qualification
-engine must explicitly define a separate qualified publication contract before
-qualified recommendations can be synchronized. This slice does not claim
-live completion. Focused test command from intelligence:
-python -m unittest discover -s tests -p 'test_tradingview_delivery.py' -v.
+From the intelligence directory, run with Python 3.11+:
+
+```sh
+python -m scripts.tradingview_worker
+python -m scripts.tradingview_worker --status
+```
+
+The default mode stages current strict watches in a local SQLite queue, without remote writes. The worker consumes the existing public research overview on localhost, checks both venue calendars and snapshot timestamps, and stops sending whenever the current shortlist changes or becomes unavailable. To run unattended while the machine is awake, use `--loop`. An authorized local MCP executable may be enabled explicitly with `--enable-writes --adapter /absolute/path/to/approved-bridge`. The executable receives a single JSON ensure_symbol request on stdin and returns JSON on stdout. PRESENT requires exact watchlist, section and symbol fields; RATE_LIMITED may include retry_after_seconds; RETRY and DENIED are also supported. The adapter is responsible for idempotent exact membership verification and throttling every internal MCP call. The worker never sends credentials or private portfolio data. The SQLite state defaults to ~/.atlas/tradingview.sqlite3; keep it outside the repository, and include it separately in owner backups if desired.
+
+The actual authorized TradingView MCP tool schema and live adapter are not available in this environment. No live write or fully qualified recommendation delivery is certified. Current output is strict research watch-only, not TradingView Strong Buy or final qualification. A separate qualified publication contract must be verified against the new engine. No automatic process installation, broker access or data deletion.
+
+Focused tests: from intelligence, run `python -m unittest discover -s tests -p 'test_tradingview*.py' -v`.
