@@ -41,6 +41,9 @@ public class AuthSecurity {
       .authorizeHttpRequests(a->a
         .requestMatchers(HttpMethod.POST,"/api/v1/auth/register","/api/v1/auth/login").permitAll()
         .requestMatchers("/api/v1/health","/actuator/health/**").permitAll()
+        // Dedicated inbox publisher authenticates its own short-lived capability.
+        .requestMatchers(HttpMethod.GET,"/api/v1/finance/inbox/publisher/recipient").permitAll()
+        .requestMatchers(HttpMethod.PUT,"/api/v1/finance/inbox/publisher/snapshot").permitAll()
         // Internal endpoints perform their own constant-time service-token check.
         .requestMatchers("/api/v1/internal/**").permitAll()
         .requestMatchers("/api/v1/**").authenticated()
