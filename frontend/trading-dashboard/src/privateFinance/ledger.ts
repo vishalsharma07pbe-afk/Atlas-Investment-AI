@@ -16,7 +16,7 @@ export function isReceipt(kind:Kind){return kind==="Income"||kind==="Unclassifie
 export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category;incomeCategory?:IncomeCategory;expenseSplit?:ExpensePart[];transferFeePaise?:number;cardSettlement?:true;capitalActivity?:CapitalActivity};
 export type ExpensePart={category:Category;paise:number};
 export type Budget={month:string;category:Category;paise:number};
-export type Correction={id:string;entryId:string;date:string;action:"Category"|"Income category"|"Void"|"Transfer pending"|"Restore transfer"|"Confirm nature"|"Restore nature";category:Category|IncomeCategory|null};
+export type Correction={id:string;entryId:string;date:string;action:"Category"|"Income category"|"Void"|"Restore void"|"Transfer pending"|"Restore transfer"|"Confirm nature"|"Restore nature";category:Category|IncomeCategory|null};
 import {validateAssets,validateGoals,validateGoalLinks,type Asset,type Goal} from "./planning";
 import {emptyOperations,validateOperations,ruleCategory,type Operations} from "./operations";
 import {validateProgress,type JourneyProgress} from "./knowledge";
@@ -91,10 +91,11 @@ export function validate(value:unknown):Ledger{
  const targets=new Map(entries.map(e=>[e.id,e])),seen=new Set<string>(),voided=new Set<string>(),pending=new Set<string>(),confirmedNature=new Set<string>();
  const corrections:Correction[]=l.corrections.map(raw=>{
   const c=exact(raw,["id","entryId","date","action","category"]);
-  if(typeof c.id!=="string"||!UUID.test(c.id)||seen.has(c.id)||typeof c.entryId!=="string"||!validDate(c.date)||!oneOf(c.action,["Category","Income category","Void","Transfer pending","Restore transfer","Confirm nature","Restore nature"] as const))throw Error("Invalid correction");
+  if(typeof c.id!=="string"||!UUID.test(c.id)||seen.has(c.id)||typeof c.entryId!=="string"||!validDate(c.date)||!oneOf(c.action,["Category","Income category","Void","Restore void","Transfer pending","Restore transfer","Confirm nature","Restore nature"] as const))throw Error("Invalid correction");
   const target=targets.get(c.entryId);
-  if(!target||voided.has(target.id)||c.date<target.date)throw Error("Invalid correction target");
+  if(!target||c.date<target.date||(c.action==="Restore void"?!voided.has(target.id):voided.has(target.id)))throw Error("Invalid correction target");
   if(c.action==="Void"){if(c.category!==null||pending.has(target.id))throw Error("Restore pending transfer before voiding");voided.add(target.id);}
+  else if(c.action==="Restore void"){if(c.category!==null)throw Error("Invalid restoration");voided.delete(target.id);}
   else if(c.action==="Confirm nature"||c.action==="Restore nature"){
    if(!isUnclassified(target.kind)||c.category!==null||pending.has(target.id)||(c.action==="Confirm nature")===confirmedNature.has(target.id))throw Error("Invalid nature correction");
    if(c.action==="Confirm nature")confirmedNature.add(target.id);else confirmedNature.delete(target.id);
@@ -137,6 +138,7 @@ export function activeEntries(l:Ledger):Entry[]{
  const choices=new Map<string,Category>(),incomeChoices=new Map<string,IncomeCategory>(),voided=new Set<string>(),pending=new Set<string>(),confirmedNature=new Set<string>();
  for(const c of l.corrections){
   if(c.action==="Void")voided.add(c.entryId);
+  else if(c.action==="Restore void")voided.delete(c.entryId);
   else if(c.action==="Transfer pending")pending.add(c.entryId);
   else if(c.action==="Restore transfer")pending.delete(c.entryId);
   else if(c.action==="Confirm nature")confirmedNature.add(c.entryId);
@@ -160,6 +162,22 @@ export function activeEntries(l:Ledger):Entry[]{
  return active;
 }
 export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
+// Only restore an actual voided record; the append-only log remains intact.
+export function voidedEntries(l:Ledger):Entry[]{
+ const ids=new Set<string>();
+ for(const c of l.corrections){if(c.action==="Void")ids.add(c.entryId);else if(c.action==="Restore void")ids.delete(c.entryId);}
+ return l.entries.filter(e=>ids.has(e.id));
+}
+export function restoreVoidedEntry(l:Ledger,entryId:string):Ledger{
+ if(l.operations.matches.some(m=>m.rightId===entryId&&(m.kind==="Duplicate"||m.kind==="Card settlement duplicate")))throw Error("Undo duplicate reconciliation first");
+ return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Restore void",category:null});
+}
+export function undoDuplicate(l:Ledger,matchId:string):Ledger{
+ const m=l.operations.matches.find(m=>m.id===matchId&&m.kind==="Duplicate");
+ if(!m)throw Error("Choose a recorded duplicate resolution");
+ // Keep the reviewed pair and original correction in history. Both records now count.
+ return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===matchId?{...x,kind:"Different payments"}:x)},corrections:[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Restore void",category:null}]});
+}
 export function confirmMovementNature(l:Ledger,entryId:string,confirmed=true):Ledger{
  const raw=l.entries.find(e=>e.id===entryId),active=activeEntries(l).find(e=>e.id===entryId);
  if(!raw||!active||!isUnclassified(raw.kind)||l.operations.matches.some(m=>m.leftId===entryId||m.rightId===entryId)||confirmed!==isUnclassified(active.kind))throw Error("Resolve linked movement before changing nature");

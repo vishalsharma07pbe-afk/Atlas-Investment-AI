@@ -295,3 +295,6 @@ Financial Doctor now supports an encrypted, owner-controlled automatic observati
 
 ### P1 shared expense review automation
 Due-today, overdue and refund/allocation-conflict reminders now appear in local notifications and Financial Doctor. Acknowledgements revive when severity, reimbursement, refund or expectation changes. Closed or removed tracking is excluded; expected reimbursement never contributes to income, balances or investable cash. No recipient identity or payment request is created.
+
+### P0 accounting correction recovery and generated conservation checks
+Added append-only restoration of locally voided entries, an explicit ordinary duplicate undo that retains both original records and correction events, and a local correction-history view. Existing reconciliation dependencies and opening balance constraints remain enforced. Card-settlement duplicate reversal is not covered by this ordinary duplicate action. Generated deterministic synthetic tests exercise balanced integer postings, fee/split/refund allocation, repayment and replay; latest CI pending. This is a partial accounting-engine slice, not certification of the 14-item workstream.
