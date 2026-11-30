@@ -237,3 +237,6 @@ Existing credit purchases may have an explicitly confirmed fixed-rate installmen
 
 ## P0/P1 held liquidity
 Dated anonymous online-wallet hold observations reduce available cash, forecasts, emergency capacity and cash earmarks without changing balance, wealth or expense postings. Positive stale or inconsistent holds block checked capacity; no release is assumed until an explicit zero observation. No bank hold API or provider coverage is claimed.
+
+## P1 compound deterministic answers and retirement feasibility
+Ask ATLAS validates all one to four supported local intents before dispatch; unsupported compound instructions never reach the model router. Results retain individual limitations and workspace links. Retirement planning solves the least whole-paise monthly contribution under base and adverse assumptions, compares against recorded monthly capacity and reports infeasibility without silently increasing returns or borrowing. No statistical success probability or statutory entitlement is asserted.

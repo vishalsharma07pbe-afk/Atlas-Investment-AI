@@ -65,3 +65,17 @@ export function localAnswer(q:Query,l:Ledger,now:string):LocalAnswer{
  case "calendar":return {title:"Next 30 days and overdue",rows:financialCalendar(l,now).slice(0,12).map(r=>({label:r.date+" · "+r.label,...(r.amount===null?{text:"Review"}:{amount:r.amount})})),note:"Dates can overlap. Do not add amounts; no actual payment initiated.",workspace:"review",action:"pf-calendar"};
  }
 }
+
+export function routeQuestionPlan(raw:string,now:string):Query[]|null{
+ if(typeof raw!=="string"||raw.length>180||/[@<>]|https?:|[0-9]{7,}|[\r\n]/i.test(raw))return null;
+ const single=routeQuestion(raw,now);if(single)return [single];
+ const parts=raw.trim().split(/\s+(?:and then|and|then)\s+|;\s*/i);
+ if(parts.length<2||parts.length>4)return null;
+ const queries:Query[]=[];
+ for(const part of parts){const q=routeQuestion(part,now);if(!q)return null;if(!queries.some(p=>p.tool===q.tool&&p.month===q.month&&p.category===q.category))queries.push(q);}
+ return queries.length?queries:null;
+}
+export function localAnswerPlan(plan:Query[],l:Ledger,now:string):LocalAnswer[]{
+ if(!plan.length||plan.length>4)throw Error("Unsupported local plan");
+ return plan.map(q=>localAnswer(q,l,now));
+}
