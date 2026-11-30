@@ -77,6 +77,61 @@ def classify(question, month, model=None, opener=None):
     return validate_route(json.loads(content),month)
 
 
+
+# Integrated server planner accepts only a restricted financial vocabulary.
+# The original question, arbitrary identifiers and ledger values never reach it.
+PLAN_WORDS = frozenset("a about across afford after all also am amount analyze and are as at average balance before bills breakdown budget budgets can capital card cards cash check compare contribution contributions could credit current debt debts did do does each emergency essential expense expenses financial finances fixed for fund funds future get give goal goals had have health help how i in income invest investing investment investments is it last latest loan loans long me month monthly months money much my need net next now of on or other out overview paid payments plan planning portfolio protection received rent reserve review risk salary save saving savings short should show sip sips spend spending spent stock stocks tax taxes tell than the then this time to total upcoming want was wealth were what when where which will with would year years you your food groceries home travel shopping education transport fitness entertainment subscriptions insurance fees gifts donations personal care family support professional pets utilities".split())
+PLAN_SCHEMA = {"type":"object","properties":{"routes":{"type":"array","maxItems":4,"items":SCHEMA}},"required":["routes"],"additionalProperties":False}
+def safe_plan_words(value):
+    return isinstance(value,str) and 0<len(value)<=180 and value==value.strip() and all(
+        word in PLAN_WORDS for word in value.split(" "))
+
+def validate_plan(value, month):
+    if not exact(value,["routes"]) or type(value["routes"]) is not list or len(value["routes"])>4:
+        raise ValueError("Invalid plan")
+    routes=[]
+    for item in value["routes"]:
+        route=validate_route(item,month)
+        if route is None:
+            return []
+        if route not in routes:
+            routes.append(route)
+    return routes
+
+def classify_plan(words, month, model=None, opener=None):
+    if not safe_plan_words(words):
+        raise ValueError("Unsupported planner vocabulary")
+    model=model or os.environ.get("ATLAS_LOCAL_MODEL","")
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,80}",model):
+        raise ValueError("Local model unavailable")
+    instruction=("Return only the JSON tool plan for these limited financial words. "
+                 "Use at most four existing read-only routes. If the intent is ambiguous, requests an action, or is unsupported return an empty routes list. "
+                 "Do not invent amounts, advice, dates or tools. Current month: "+month+". "
+                 "Tools: spending, income, wealth, goals, upcoming, reserve, review, budget, saving, debt, calendar, investment. "
+                 "Only spending may have a listed category. Use the current month unless the words explicitly say last month.")
+    body=json.dumps({"model":model,"messages":[{"role":"system","content":instruction},{"role":"user","content":words}],
+                     "stream":False,"format":PLAN_SCHEMA,"options":{"temperature":0,"num_predict":320,"num_ctx":2048},"keep_alive":0}).encode()
+    opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open
+    req=urllib.request.Request(MODEL_URL,data=body,headers={"Content-Type":"application/json"},method="POST")
+    with opener(req,timeout=40) as response:
+        if response.status!=200 or response.geturl()!=MODEL_URL:
+            raise ValueError("Unexpected model response")
+        data=response.read(MAX_RESPONSE+1)
+    if len(data)>MAX_RESPONSE:
+        raise ValueError("Model response too large")
+    content=json.loads(data)["message"]["content"]
+    if not isinstance(content,str) or len(content)>4096:
+        raise ValueError("Invalid model response")
+    return validate_plan(json.loads(content),month)
+
+def integrated_allowed(headers):
+    token=os.environ.get("ATLAS_FINANCE_ROUTER_TOKEN","")
+    supplied=headers.get("X-Atlas-Finance-Router","")
+    return (os.environ.get("ATLAS_FINANCE_ROUTER_MODE")=="integrated" and
+            re.fullmatch(r"[A-Za-z0-9_-]{43,128}",token) is not None and
+            isinstance(supplied,str) and len(supplied)==len(token) and
+            secrets.compare_digest(supplied,token) and headers.get("Content-Type")=="application/json")
+
 def allowed_headers(headers):
     return (headers.get("Origin")==ORIGIN and headers.get("Sec-Fetch-Site")=="same-origin"
             and headers.get("X-Atlas-Local-Request")=="1"
@@ -121,6 +176,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.send_json(403,{"status":"Unavailable"})
     def do_POST(self):
+        if self.path=="/api/internal/finance-plan":
+            if not integrated_allowed(self.headers):
+                self.send_json(403,{"status":"Unavailable"});return
+            try:
+                if self.headers.get("Transfer-Encoding") or not (self.headers.get("Content-Length") or "").isdigit():
+                    raise ValueError("Invalid input")
+                size=int(self.headers["Content-Length"])
+                if not 0<size<=1024:
+                    raise ValueError("Invalid input")
+                self.connection.settimeout(3)
+                value=json.loads(self.rfile.read(size))
+                if not exact(value,["words"]) or not safe_plan_words(value["words"]):
+                    raise ValueError("Invalid input")
+                self.send_json(200,{"routes":classify_plan(value["words"],month_now())})
+            except (OSError,ValueError,KeyError,TypeError,RecursionError):
+                try:self.send_json(503,{"status":"Unavailable"})
+                except OSError:pass
+            return
+        if os.environ.get("ATLAS_FINANCE_ROUTER_MODE")=="integrated":
+            self.send_json(403,{"status":"Unavailable"});return
         if self.path not in {"/api/local-assistant/session","/api/local-assistant/route"} or not allowed_headers(self.headers):
             self.send_json(403,{"status":"Unavailable"})
             return
