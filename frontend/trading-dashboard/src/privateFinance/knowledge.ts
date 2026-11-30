@@ -1,27 +1,8 @@
 // Bundled public evidence only. No private inputs enter the public research path.
 // A reviewed reference pack is not a live official feed or legal certification.
 export const reviewedOn="2026-11-30",reviewBy="2026-12-30";
-export const sources={
- oldTax:{publisher:"Income Tax Department",title:"AY 2026–27 individual tax slabs",url:"https://www.incometax.gov.in/iec/foportal/help/individual/return-applicable-1"},
- oldSalary:{publisher:"Income Tax Department",title:"Salary deductions, 1961 Act",url:"https://wm.incometaxindia.gov.in/w/deductions-allowable-to-tax-payer"},
- oldRebate:{publisher:"Income Tax Department",title:"Rebate and marginal relief",url:"https://wm.incometaxindia.gov.in/w/resident-benefits-allowable"},
- finance2026:{publisher:"Government of India",title:"Finance Act 2026, First Schedule Part I-B, pp. 84–85",url:"https://www.incometaxindia.gov.in/documents/d/guest/finance-act-2026-pdf-1"},
- newAct:{publisher:"Income Tax Department",title:"Income-tax Act 2025 as amended, section 156",url:"https://www.incometaxindia.gov.in/documents/20117/43006/Income-tax-Act-2025_2026_2026-08-25_10-41-45_a1d3cd_en.pdf/b6240d88-c54c-d2b6-04ee-5703d0bcde4f"},
- newTax:{publisher:"Income Tax Department",title:"Income-tax Act 2025, section 202",url:"https://wmstatic-prd.incometaxindia.gov.in/web/guest/w/section-202-78"},
- newSalary:{publisher:"Income Tax Department",title:"Income-tax Act 2025, section 19",url:"https://wmstatic-prd.incometaxindia.gov.in/web/guest/w/section-19-199"},
- itr:{publisher:"Income Tax Department",title:"ITR-1 preparation and filing guidance",url:"https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/file-itr-1-sahaj-online"},
- itr2:{publisher:"Income Tax Department",title:"ITR-2 FAQs",url:"https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/itr-2/itr-2-faqs"},
- estimator:{publisher:"Income Tax Department",title:"Income and tax estimator",url:"https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/income-and-tax-estimator-um"},
- dicgc:{publisher:"DICGC",title:"Guide to deposit insurance",url:"https://www.dicgc.org.in/guide-to-deposit-insurance"},
- savings:{publisher:"India Post",title:"Small savings schemes",url:"https://www.indiapost.gov.in/banking-services/savings"},
- gsec:{publisher:"Reserve Bank of India",title:"Retail Direct frequently asked questions",url:"https://www.rbi.org.in/scripts/FAQView.aspx/FAQView.aspx?Id=145"},
- nps:{publisher:"NPS Trust",title:"National Pension System",url:"https://npstrust.org.in/"},
- epf:{publisher:"EPFO",title:"Official employer and membership portal",url:"https://unifiedportal-emp.epfindia.gov.in/epfo/"},
- sebi:{publisher:"SEBI Investor",title:"Investment factors and suitability",url:"https://investor.sebi.gov.in/investment-thingsbeforeinv.html"},
- risk:{publisher:"SEBI Investor",title:"Understanding the mutual fund Riskometer",url:"https://investor.sebi.gov.in/riskometer.html"},
- property:{publisher:"Ministry of Housing and Urban Affairs",title:"RERA legislation and official updates",url:"https://www.mohua.gov.in/documents/acts-and-policies/rera-YDM4EzMtQWa"},
- reraAct:{publisher:"India Code",title:"Real Estate (Regulation and Development) Act 2016",url:"https://www.indiacode.nic.in/indiacode/handle/123456789/2158?view_type=browse"},
-} as const;
+import officialSources from "./officialSources.json";
+export const sources=officialSources;
 export type SourceKey=keyof typeof sources;
 export const sourceKeys=Object.keys(sources) as SourceKey[];
 export function evidenceCurrent(now:string){return /^\d{4}-\d{2}-\d{2}$/.test(now)&&now>=reviewedOn&&now<=reviewBy;}

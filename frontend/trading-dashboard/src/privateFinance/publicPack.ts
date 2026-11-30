@@ -32,16 +32,19 @@ function parsePayload(v:unknown,now:string):Payload{
  if(new Set(quotes.map(q=>q.kind)).size!==quotes.length)throw Error("Duplicate public quote");
  return {version:1,issuedOn:p.issuedOn,expiresOn:p.expiresOn,quotes};
 }
-export async function verifyPublicPack(serialized:string,publicKey:string|undefined=configuredPublicKey,now=day()):Promise<VerifiedPack>{
+export async function verifySignedPublicPayload(serialized:string,publicKey:string|undefined=configuredPublicKey){
  if(!publicKey||serialized.length>20000)throw Error("Public signing trust not configured or pack too large");
  const e=exact(JSON.parse(serialized),["payload","signature"]);
  const data=decode(e.payload,16000),signature=decode(e.signature,100),keyBytes=decode(publicKey,1024);
  if(signature.length!==64)throw Error("Invalid P-256 signature");
  const key=await crypto.subtle.importKey("spki",keyBytes,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
  if(!await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,signature,data))throw Error("Untrusted public pack");
- const p=parsePayload(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(data)),now);
+ const payload:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(data));
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),b=>b.toString(16).padStart(2,"0")).join("");
- return {...p,hash};
+ return {payload,hash};
+}
+export async function verifyPublicPack(serialized:string,publicKey:string|undefined=configuredPublicKey,now=day()):Promise<VerifiedPack>{
+ const {payload,hash}=await verifySignedPublicPayload(serialized,publicKey);return {...parsePayload(payload,now),hash};
 }
 // No network request, no export of quantity, cost, holdings, or result.
 export function applyMetalQuotes(l:Ledger,pack:VerifiedPack,now=day()){

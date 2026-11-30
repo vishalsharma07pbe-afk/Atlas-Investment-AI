@@ -96,7 +96,7 @@ jobs:
       - name: Test production operations safeguards
         run: python3 -m unittest tests.test_p3_operations -v
       - name: Verify strict local payment adapter
-        run: python3 -m unittest tests.test_private_sanitized_source -v
+        run: python3 -m unittest tests.test_private_sanitized_source tests.test_public_finance_evidence -v
       - name: Validate production Compose without real credentials
         env:
           ATLAS_IMAGE_NAMESPACE: example
