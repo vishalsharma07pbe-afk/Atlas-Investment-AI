@@ -84,7 +84,7 @@ it("checks posting conservation and replay across generated valid amounts and re
 });
 
 it("reverses a duplicate card settlement without silently classifying the restored credit",()=>{
- const rows=[e(1,"Opening online",10000,"Bank"),e(2,"Expense",4000,"Credit card","Food"),e(3,"Credit card payment",4000,"Bank"),e(4,"Unclassified credit",4000,"Credit card")];
+ const rows=[e(1,"Opening online",10000),e(2,"Expense",4000,"Credit card","Food"),e(3,"Credit card payment",4000,"Bank"),e(4,"Unclassified credit",4000,"Credit card")];
  const l=addEntries(emptyLedger(),rows),matchId=e(5,"Income",1).id;
  const duplicate=resolveMatch(l,{id:matchId,leftId:rows[2].id,rightId:rows[3].id,kind:"Card settlement duplicate"});
  expect(summarize(duplicate,"2025-01").balances.card).toBe(0);
