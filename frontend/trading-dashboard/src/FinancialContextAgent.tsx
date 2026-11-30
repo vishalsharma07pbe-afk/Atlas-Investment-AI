@@ -1,18 +1,20 @@
 import {useEffect,useState} from "react";
 import {day,type Ledger} from "./privateFinance/ledger";
-import {agentRoute,requestLabel,type AgentRequest} from "./privateFinance/financialAgent";
+import {financePlan,planTitle,type FinanceStep} from "./financePlan";
 import {combinedReview,combinedAnswers,combinedTax} from "./unifiedFinanceReview";
-import {checkedSips,checkedResearchContext,financeIntent,sipContext,type ResearchContext,type FinanceIntent,type Source,type SipPlan,type PortfolioContext} from "./financialContext";
+import {checkedSips,checkedResearchContext,sipContext,type ResearchContext,type FinanceIntent,type Source,type SipPlan,type PortfolioContext} from "./financialContext";
 const money=(p:number|null)=>p===null?"Unavailable":new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR"}).format(p/100);
 const suggestions=[["review","Review my finances"],["investments","Review my investments"],["sip","Review my SIPs"],["tax","Review my taxes"],["expenses","Review my expenses"],["goals","Plan my goals"]] as const;
 export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,onOpen,show}:{portfolio:Source<PortfolioContext>;onLegacy:()=>void;active:boolean;ledger?:Ledger;onOpen?:(id:string)=>void;show?:(paise:number)=>string}){
  const [sips,setSips]=useState<Source<SipPlan[]>>({state:"loading"});
- const [input,setInput]=useState(""),[intent,setIntent]=useState<FinanceIntent|null>(null),[notice,setNotice]=useState("");
- const [request,setRequest]=useState<AgentRequest|null>(null);
+ const [input,setInput]=useState(""),[steps,setSteps]=useState<FinanceStep[]>([]),[notice,setNotice]=useState("");
+ const has=(intent:FinanceIntent)=>steps.some(s=>s.kind==="intent"&&s.intent===intent);
+ const topic=(name:string)=>steps.some(s=>s.kind==="tool"&&s.request.kind==="guidance"&&s.request.topic===name);
+ const request=steps.length===1&&steps[0].kind==="tool"?steps[0].request:null;
  const [research,setResearch]=useState<ResearchContext|null>(null);
  const format=(p:number|null)=>p===null?"Unavailable":show?show(p):money(p);
  useEffect(()=>{
-  if(!active){setSips({state:"loading"});setInput("");setIntent(null);setRequest(null);setNotice("");return;}
+  if(!active){setSips({state:"loading"});setInput("");setSteps([]);setNotice("");return;}
   let closed=false;const controller=new AbortController();let pending=false;
   async function load(){if(pending||closed)return;pending=true;try{
    const response=await fetch("/api/v1/research-workspace/sip-plans",{signal:controller.signal,credentials:"same-origin",cache:"no-store",redirect:"error"});
@@ -23,7 +25,7 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
   return()=>{closed=true;controller.abort();window.clearInterval(timer);};
  },[active]);
  const p=portfolio.state==="ready"?portfolio.value:null,s=sipContext(sips);
- const showResearch=intent==="review"||intent==="investments"||intent==="tax"||request?.kind==="guidance"&&(request.topic==="invest"||request.topic==="tax");
+ const showResearch=has("review")||has("investments")||has("tax")||topic("invest")||topic("tax");
  const holdingCount=p?.holdings.length??null;
  const holdingIds=p?p.holdings.map(h=>h.id).sort((a,b)=>a-b).join(","):null;
  useEffect(()=>{
@@ -40,21 +42,33 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
   return()=>{closed=true;controller.abort();window.clearInterval(interval);};
  },[active,showResearch,holdingIds]);
  const currentResearch=research&&holdingCount===research.holdingCount&&holdingIds===research.holdingIds&&Date.now()-Date.parse(research.generatedAt)<=300000?research:null;
- const showTax=intent==="tax"||request?.kind==="guidance"&&request.topic==="tax";
- const showPortfolio=intent==="review"||intent==="investments"||intent==="tax"||showResearch;
- const showSip=intent==="review"||intent==="sip"||intent==="investments"||intent==="goals";
- function select(value:FinanceIntent){setIntent(value);setRequest(null);setNotice("");setInput("");}
- function ask(){const q=financeIntent(input),r=ledger?agentRoute(input,day(),request):null;setInput("");if(q)select(q);else if(r){setIntent(null);setRequest(r);setNotice("");}else setNotice("This integrated preview supports the listed financial reviews and existing typed financial tools. General AI reasoning is not connected yet.");}
- const answers=ledger?request?combinedAnswers(request,ledger,portfolio,sips):intent==="review"?[...combinedReview(ledger,portfolio,sips),...combinedAnswers({kind:"tools",queries:[{tool:"health",month:day().slice(0,7),category:null}]},ledger,portfolio,sips)]:intent==="tax"?combinedTax(ledger):intent==="expenses"?combinedAnswers({kind:"tools",queries:[{tool:"spending",month:day().slice(0,7),category:null},{tool:"comparison",month:day().slice(0,7),category:null}]},ledger,portfolio,sips):intent==="goals"?combinedAnswers({kind:"tools",queries:[{tool:"goals",month:day().slice(0,7),category:null},{tool:"saving",month:day().slice(0,7),category:null}]},ledger,portfolio,sips):intent==="investments"?combinedReview(ledger,portfolio,sips):[]:[];
+ const showTax=has("tax")||topic("tax");
+ const showPortfolio=showResearch;
+ const showSip=has("review")||has("sip")||has("investments")||has("goals");
+ function select(value:FinanceIntent){setSteps([{kind:"intent",intent:value}]);setNotice("");setInput("");}
+ function ask(){const plan=financePlan(input,day(),request);setInput("");if(!plan){setNotice("I could not safely map every part of that question to a supported financial tool. Try a review, an expense question, tax, or goal planning.");return;}if(!ledger&&plan.some(s=>s.kind==="tool")){setNotice("Unlock your financial records to use those calculations.");return;}setSteps(plan);setNotice("");}
+ const month=day().slice(0,7);
+ const rawAnswers=ledger?steps.flatMap(s=>{
+  if(s.kind==="tool")return combinedAnswers(s.request,ledger,portfolio,sips);
+  switch(s.intent){
+   case "review":return [...combinedReview(ledger,portfolio,sips),...combinedAnswers({kind:"tools",queries:[{tool:"health",month,category:null}]},ledger,portfolio,sips)];
+   case "tax":return combinedTax(ledger);
+   case "expenses":return combinedAnswers({kind:"tools",queries:[{tool:"spending",month,category:null},{tool:"comparison",month,category:null}]},ledger,portfolio,sips);
+   case "goals":return combinedAnswers({kind:"tools",queries:[{tool:"goals",month,category:null},{tool:"saving",month,category:null}]},ledger,portfolio,sips);
+   case "investments":return combinedReview(ledger,portfolio,sips);
+   default:return [];
+  }
+ }):[];
+ const answers=rawAnswers.filter((a,i)=>rawAnswers.findIndex(b=>JSON.stringify(b)===JSON.stringify(a))===i);
  return <section className="atlas-context-agent" aria-label="Unified financial intelligence">
   <div className="atlas-context-intro"><span className="atlas-finance-mark" aria-hidden="true">✦</span><h2>How can I help with your financial life?</h2><p>Your existing ATLAS holdings and saved SIP plans are available directly, without a file transfer.</p></div>
   <form className="atlas-context-composer" onSubmit={e=>{e.preventDefault();ask();}}><input aria-label="Ask about your financial life" value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about your finances…" maxLength={180} autoComplete="off"/><button type="submit" disabled={!input.trim()}>Ask ↑</button></form>
-  <div className="atlas-context-prompts">{suggestions.map(([id,label])=><button type="button" key={id} aria-pressed={intent===id} onClick={()=>select(id)}>{label}</button>)}</div>
+  <div className="atlas-context-prompts">{suggestions.map(([id,label])=><button type="button" key={id} aria-pressed={has(id)} onClick={()=>select(id)}>{label}</button>)}</div>
   {notice&&<p role="status">{notice}</p>}
-  {(intent||request)&&<div className="atlas-context-response" aria-live="polite"><h3>{request?requestLabel(request):suggestions.find(([id])=>id===intent)?.[1]}</h3>
-   {showPortfolio&&<section><h4>Existing ATLAS investments</h4>{p?<><dl><div><dt>Recorded positions</dt><dd>{p.holdings.length}</dd></div><div><dt>Recorded invested amount</dt><dd>{format(p.costPaise)}</dd></div><div><dt>Recorded portfolio value</dt><dd>{format(p.marketPaise)}</dd></div><div><dt>Unrealized P&amp;L (not taxable realized gains)</dt><dd>{format(p.unrealizedPaise)}</dd></div></dl>{p.freshness!=="dated"&&<p>Some valuations are stale or undated. Do not treat this as live value.</p>}{p.unpriced>0&&<p>{p.unpriced} positions lack a valuation. Total market value is withheld.</p>}{p.allocation&&<p>Equity {format(p.allocation.equity)} · Mutual funds {format(p.allocation.fund)}</p>}{intent==="investments"&&<details><summary>Recorded holdings</summary><ul>{p.holdings.map(h=><li key={h.id}>{h.symbol} · {format(h.market_value===null?null:Math.round(h.market_value*100))}</li>)}</ul></details>}</>:<p>{portfolio.state==="loading"?"Loading existing portfolio…":"Portfolio unavailable or inconsistent. No totals inferred."}</p>}</section>}
+  {steps.length>0&&<div className="atlas-context-response" aria-live="polite"><h3>{planTitle(steps)}</h3>
+   {showPortfolio&&<section><h4>Existing ATLAS investments</h4>{p?<><dl><div><dt>Recorded positions</dt><dd>{p.holdings.length}</dd></div><div><dt>Recorded invested amount</dt><dd>{format(p.costPaise)}</dd></div><div><dt>Recorded portfolio value</dt><dd>{format(p.marketPaise)}</dd></div><div><dt>Unrealized P&amp;L (not taxable realized gains)</dt><dd>{format(p.unrealizedPaise)}</dd></div></dl>{p.freshness!=="dated"&&<p>Some valuations are stale or undated. Do not treat this as live value.</p>}{p.unpriced>0&&<p>{p.unpriced} positions lack a valuation. Total market value is withheld.</p>}{p.allocation&&<p>Equity {format(p.allocation.equity)} · Mutual funds {format(p.allocation.fund)}</p>}{has("investments")&&<details><summary>Recorded holdings</summary><ul>{p.holdings.map(h=><li key={h.id}>{h.symbol} · {format(h.market_value===null?null:Math.round(h.market_value*100))}</li>)}</ul></details>}</>:<p>{portfolio.state==="loading"?"Loading existing portfolio…":"Portfolio unavailable or inconsistent. No totals inferred."}</p>}</section>}
    {showResearch&&<section><h4>Existing Portfolio Doctor research</h4>{research&&holdingCount===research.holdingCount&&holdingIds===research.holdingIds&&Date.now()-Date.parse(research.generatedAt)<=300000?<><dl><div><dt>Holdings requiring attention</dt><dd>{research.attentionCount}</dd></div><div><dt>Holdings with evidence gaps</dt><dd>{research.dataGapCount}</dd></div><div><dt>Reassessment candidates</dt><dd>{research.reassessCount??"Unavailable"}</dd></div></dl><p>Opportunity qualification: {research.opportunityStatus?.toLowerCase().replace(/_/g," ")??"Not available"}. As of {new Date(research.generatedAt).toLocaleString("en-IN")}. These are existing research findings, not new trade instructions.</p><p>Journal evidence: {research.journalReconciled===null?"Unavailable":research.journalReconciled+" of "+research.holdingCount+" current holdings provisionally reconciled"}. This is not verified taxable capital gains.</p></>:<p>Current research evidence unavailable or still loading; no recommendation is inferred.</p>}</section>}
-   {showSip&&<section><h4>Saved SIP commitments</h4>{s?<><dl><div><dt>Active plans</dt><dd>{s.active.length}</dd></div><div><dt>Planned monthly contribution</dt><dd>{format(s.monthlyPaise)}</dd></div><div><dt>Earliest saved installment</dt><dd>{s.next??"None recorded"}</dd></div></dl><p>Saved plans are not proof of executed payments; they are not added to current wealth.</p>{intent==="sip"&&<details><summary>Active SIP plans</summary><ul>{s.active.map(plan=><li key={plan.id}>{plan.scheme_name} · {format(Math.round(plan.monthly_amount*100))}/month</li>)}</ul></details>}</>:<p>{sips.state==="loading"?"Loading saved SIPs…":"Saved SIPs unavailable. Monthly commitments unknown."}</p>}</section>}
+   {showSip&&<section><h4>Saved SIP commitments</h4>{s?<><dl><div><dt>Active plans</dt><dd>{s.active.length}</dd></div><div><dt>Planned monthly contribution</dt><dd>{format(s.monthlyPaise)}</dd></div><div><dt>Earliest saved installment</dt><dd>{s.next??"None recorded"}</dd></div></dl><p>Saved plans are not proof of executed payments; they are not added to current wealth.</p>{has("sip")&&<details><summary>Active SIP plans</summary><ul>{s.active.map(plan=><li key={plan.id}>{plan.scheme_name} · {format(Math.round(plan.monthly_amount*100))}/month</li>)}</ul></details>}</>:<p>{sips.state==="loading"?"Loading saved SIPs…":"Saved SIPs unavailable. Monthly commitments unknown."}</p>}</section>}
    {showTax&&<section><h4>Recorded investment sales · tax evidence</h4>{currentResearch?.realized?<><p>{currentResearch.realized.covered} of {currentResearch.realized.recorded} recorded journal identities covered, including {currentResearch.realized.closed} fully sold positions. Provisional journal evidence, not certified tax lots.</p>{currentResearch.realized.periods.map(p=><div key={p.year}><h5>Financial year {p.year}–{String(p.year+1).slice(-2)}</h5><dl><div><dt>Recorded sale proceeds</dt><dd>{format(p.proceedsPaise)}</dd></div><div><dt>Recorded FIFO cost</dt><dd>{format(p.costPaise)}</dd></div><div><dt>Gross realized gains</dt><dd>{format(p.gainsPaise)}</dd></div><div><dt>Gross realized losses</dt><dd>{format(p.lossesPaise)}</dd></div><div><dt>Recorded net result</dt><dd>{format(p.netPaise)}</dd></div></dl></div>)}</>:<p>Current realized journal evidence unavailable. No gain or tax inferred.</p>}<p>Do not add these results to separately recorded redemptions: the same sale may appear in both. Verify adjustments, charges, statutory cost basis, applicable sections and loss eligibility before filing. Unrealized P&amp;L is not realized gain.</p>{onOpen&&<button type="button" onClick={()=>onOpen("pf-guidance")}>Review taxable income and filing steps</button>}</section>}
    {answers.map((a,i)=><section key={i}><h4>{a.title}</h4><dl>{a.rows.map((row,j)=><div key={j}><dt>{row.label}</dt><dd>{row.amount===undefined?row.text:format(row.amount)}</dd></div>)}</dl><p>{a.note}</p>{onOpen&&<button type="button" onClick={()=>onOpen(a.action??(a.workspace==="wealth"?"pf-wealth":a.workspace==="money"?"pf-money":"pf-intelligence"))}>Explore details</button>}</section>)}
    {!ledger&&<section><h4>Connect your financial records</h4><p>Unlock or migrate the existing encrypted ledger to combine expenses, other assets, liabilities, tax facts and goals with this portfolio. A full financial assessment is unavailable until then.</p><button type="button" onClick={onLegacy}>Open financial records (test data only)</button></section>}
