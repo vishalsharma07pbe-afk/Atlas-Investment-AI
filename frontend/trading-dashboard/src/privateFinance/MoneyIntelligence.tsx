@@ -24,7 +24,7 @@ export default function MoneyIntelligence({ledger,month,show,onChange,onOpen}:{l
  const originals=refund?entries.filter(e=>e.kind==="Expense"&&!e.expenseSplit&&e.date<=refund.date&&e.method===refund.method&&e.paise>=refund.paise):[];
  const zero=(v:string)=>/^0(?:\.0{1,2})?$/.test(v)?0:toPaise(v);
  return <>
- {onOpen&&<FinancialHealthWorkspace ledger={ledger} show={show} onOpen={onOpen}/>}
+ {onOpen&&<FinancialHealthWorkspace ledger={ledger} show={show} onOpen={onOpen} onChange={onChange}/>}
  <section className="pf-panel pf-wealth" aria-label="Financial Doctor"><h2>What needs your attention</h2>
  {d.alerts.map(a=><div className="pf-review" key={a.label}><span>{a.kind==="Attention"?"⚠":a.kind==="Review"?"◉":"ⓘ"} {a.label}</span>{a.count!==undefined&&<strong>{a.count}</strong>}</div>)}
  {!d.alerts.length&&<small>No issue found in the recorded information. Coverage is not certified.</small>}

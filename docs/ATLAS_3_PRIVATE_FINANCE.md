@@ -249,3 +249,6 @@ One local budget may cover 2–12 distinct closed-taxonomy categories, with norm
 
 ## P1 goal-linked funding budgets
 Goal-specific monthly savings targets use dated actual cash earmarks (not receipt dates), preserve undated legacy allocations separately, and surface outstanding targets near month end in the local notification inbox. No spending, new wealth, or automatic transfer is created. User-confirmed budget targets persist with the goal and survive editing.
+
+## P1 financial improvement observations
+Explicit daily Financial Doctor review snapshots persist in the encrypted ledger, bounded to 3660 dates. Same-day review replaces only that date. Debt and monthly capacity deltas require two checked, settled observations; action counts are descriptive and no health score or historical backfill is invented. Incomplete coverage remains visible. The user chooses when to record a review; locked vaults are never accessed.
