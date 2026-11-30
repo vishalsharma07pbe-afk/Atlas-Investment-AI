@@ -1,4 +1,5 @@
 import {activeEntries,categories,expenseParts,summarize,type Ledger,type Category} from "./ledger";
+import {activitySeries} from "./activitySeries";
 import {journeyReminders} from "./journeyEngine";
 import {upcoming} from "./operations";
 import {commitmentProgress} from "./commitmentSettlement";
@@ -39,6 +40,6 @@ export function spendingInsights(l:Ledger,now:string){
 }
 export function annualActivity(l:Ledger,year:number){
  if(!Number.isInteger(year)||year<2000||year>2099)throw Error("Invalid year");
- const records=activeEntries(l),months=Array.from({length:12},(_,i)=>{const month=year+"-"+String(i+1).padStart(2,"0"),s=summarize(l,month);return {month,activity:records.filter(e=>e.date.startsWith(month+"-")&&!e.kind.startsWith("Opening")).length,income:s.income,expenses:s.expenses,invested:s.invested};});
+ const months=activitySeries(l,Array.from({length:12},(_,i)=>year+"-"+String(i+1).padStart(2,"0")));
  return {months,observed:months.filter(m=>m.activity>0).length,income:months.reduce((n,m)=>n+m.income,0),expenses:months.reduce((n,m)=>n+m.expenses,0),invested:months.reduce((n,m)=>n+m.invested,0)};
 }

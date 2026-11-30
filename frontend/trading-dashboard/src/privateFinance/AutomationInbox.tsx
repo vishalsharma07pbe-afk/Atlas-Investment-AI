@@ -1,11 +1,11 @@
-import {useState} from "react";
+import {useMemo,useState} from "react";
 import {day,summarize,validate,type Ledger} from "./ledger";
 import {doctor} from "./operations";
 import {recurringCandidates} from "./automation";
 export default function AutomationInbox({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void;onOpen:(id:string)=>void}){
- const now=day(),s=summarize(ledger,now.slice(0,7)),d=doctor(ledger,now);
+ const now=day(),{s,d,candidateRows}=useMemo(()=>({s:summarize(ledger,now.slice(0,7)),d:doctor(ledger,now),candidateRows:recurringCandidates(ledger,now)}),[ledger,now]);
  const [dismissed,setDismissed]=useState<string[]>([]);
- const candidates=recurringCandidates(ledger,now).filter(c=>!dismissed.includes(c.key));
+ const candidates=candidateRows.filter(c=>!dismissed.includes(c.key));
  const prior=[...ledger.budgets].filter(b=>b.month<now.slice(0,7)).sort((a,b)=>b.month.localeCompare(a.month));
  const carry=prior.filter((b,i)=>prior.findIndex(x=>x.category===b.category)===i&&!s.budgets.some(x=>x.category===b.category));
  const pending=ledger.captures.filter(c=>c.status==="Pending").length;
