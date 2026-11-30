@@ -5,6 +5,7 @@ import MoneyIntelligence from "./MoneyIntelligence";
 import GuidanceWorkspace from "./GuidanceWorkspace";
 import CaptureReview from "./CaptureReview";
 import MoneyCommandCenter from "./MoneyCommandCenter";
+import PrivateAnswers from "./PrivateAnswers";
 import {parseSanitizedCsv} from "./ingestion";
 import {openVault,seal} from "./vault";
 import "./private.css";
@@ -38,6 +39,7 @@ export default function PrivateFinance(){
  <fieldset disabled={busy} hidden={hidden} className="pf-fieldset">
  {!previewConfirmed?<section className="pf-panel"><h2>Preview with test data</h2><p>Private finance is not yet security-certified. Do not enter real financial information, credentials or original statements.</p><button type="button" onClick={()=>setPreviewConfirmed(true)}>Open test workspace</button></section>:!ledger?<section className="pf-panel"><h2>Open your private vault</h2><label>Passphrase<input type="password" autoComplete="off" value={pass} onChange={e=>setPass(e.target.value)}/></label><label>Open encrypted file<input type="file" accept=".atlas,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);e.target.value="";}}/></label><button disabled={busy} onClick={()=>{setLedger(emptyLedger());setPass("");setDirty(true);setNotice("");}}>Start a new vault</button></section>:<>
  <MoneyCommandCenter ledger={ledger} show={show}/>
+ <PrivateAnswers ledger={ledger} show={show}/>
  <section id="pf-money" className="pf-context"><h2 tabIndex={-1}>Money activity</h2>
  {(()=>{const s=summarize(ledger,month),active=activeEntries(ledger);return <>
  <label className="pf-month">Month<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label>
