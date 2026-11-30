@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {activeEntries,addEntries,correct,categories,importSanitized,day,emptyLedger,kinds,methods,rupees,summarize,toPaise,validate,type Category,type Kind,type Method,type Ledger} from "./ledger";
 import WealthPlan from "./WealthPlan";
 import MoneyIntelligence from "./MoneyIntelligence";
@@ -8,6 +8,8 @@ import MoneyCommandCenter from "./MoneyCommandCenter";
 import PrivateAnswers from "./PrivateAnswers";
 import AutomationInbox from "./AutomationInbox";
 import {categorize} from "./automation";
+import AutoSource from "./AutoSource";
+import {mergeSource} from "./sourceRefresh";
 import {parseSanitizedCsv} from "./ingestion";
 import {openVault,seal} from "./vault";
 import {browserStore,startAutoSave,resumeAutoSave,type AutoSession} from "./localVault";
@@ -28,8 +30,9 @@ export default function PrivateFinance(){
  },[ledger,autoSession,dirty]);
  async function enableAuto(){if(!ledger||busy||autoSession)return;setBusy(true);try{const session=await startAutoSave(pass);setAutoSession(session);setDirty(true);setNotice("");}catch{setNotice("Could not enable local saving. An existing vault or unavailable browser storage may need attention.");}finally{setPass("");setBusy(false);}}
  async function unlockAuto(){setBusy(true);try{const opened=await resumeAutoSave(pass);setLedger(opened.ledger);setAutoSession(opened.session);setDirty(false);setAutoState("saved");setNotice("");}catch{setNotice("Could not unlock saved vault. Check the passphrase or use an encrypted backup.");}finally{setPass("");setBusy(false);}}
+ const currentLedger=useRef(ledger);currentLedger.current=ledger;
  const show=(n:number)=>hidden?"••••":rupees(n);
- const commit=(next:Ledger)=>{setLedger(next);setDirty(true);setNotice("");};
+ const commit=(next:Ledger)=>{currentLedger.current=next;setLedger(next);setDirty(true);setNotice("");};
  async function load(file:File){
   setBusy(true);try{if(file.size>8000000)throw Error();setLedger(await openVault(await file.text(),pass));setDirty(false);setNotice("Vault opened");}catch{setNotice("Could not open vault. Check the file and passphrase.");}finally{setPass("");setBusy(false);}
  }
@@ -44,7 +47,7 @@ export default function PrivateFinance(){
  }
  if(!local)return <main><h1>Private money</h1><p>Available only on a secure local ATLAS installation.</p><a href="/">Back to ATLAS</a></main>;
  return <main className="private-finance">
- <header><a href="/" onClick={e=>{if(dirty&&!confirm("Leave without exporting your changes?"))e.preventDefault();}}>ATLAS / Home</a><div><button onClick={()=>setHidden(!hidden)}>{hidden?"Show amounts":"Hide amounts"}</button>{ledger&&<button disabled={busy||autoState==="saving"} onClick={()=>{if(!dirty||confirm("Lock without saving your changes?")){setLedger(null);setAutoSession(null);setAutoState("off");setPass("");setAmount("");setBudgetAmount("");setNotice("");setDirty(false);setImportConfirmed(false);setRemember(false);}}}>Lock</button>}</div></header>
+ <header><a href="/" onClick={e=>{if(dirty&&!confirm("Leave without exporting your changes?"))e.preventDefault();}}>ATLAS / Home</a><div><button onClick={()=>setHidden(!hidden)}>{hidden?"Show amounts":"Hide amounts"}</button>{ledger&&<button disabled={busy||autoState==="saving"} onClick={()=>{if(!dirty||confirm("Lock without saving your changes?")){currentLedger.current=null;setLedger(null);setAutoSession(null);setAutoState("off");setPass("");setAmount("");setBudgetAmount("");setNotice("");setDirty(false);setImportConfirmed(false);setRemember(false);}}}>Lock</button>}</div></header>
  <h1>Your money</h1><p className="pf-muted">Local engineering preview · use synthetic records until security review</p>
  {hidden&&<section className="pf-panel" role="status"><h2>Private details hidden</h2><small>Show amounts to resume your workspace.</small></section>}
  <fieldset disabled={busy} hidden={hidden} className="pf-fieldset">
@@ -62,7 +65,7 @@ export default function PrivateFinance(){
  <div className="pf-columns"><section className="pf-panel"><h2>Add money activity</h2><form onSubmit={e=>{e.preventDefault();try{commit(addEntries(ledger,[{id:crypto.randomUUID(),date,paise:toPaise(amount),kind,method:kind==="Opening card debt"?"Credit card":["Cash withdrawal","Cash deposit","Opening cash","Opening online"].includes(kind)?"Cash":method,category:["Expense","Refund"].includes(kind)?category:"Review"}]));setAmount("");}catch{setNotice("Check the amount, date or opening balance.");}}}><label>What happened?<select value={kind} onChange={e=>setKind(e.target.value as Kind)}>{kinds.map(k=><option key={k}>{k}</option>)}</select></label><label>Amount (₹)<input inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} required/></label><details><summary>{date===day()?"Today":"Date: "+date}</summary><label>Date<input type="date" max={day()} value={date} onChange={e=>setDate(e.target.value)} required/></label></details>{!["Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt"].includes(kind)&&<label>Payment method<select value={method} onChange={e=>setMethod(e.target.value as Method)}>{methods.map(m=><option key={m}>{m}</option>)}</select></label>}{["Expense","Refund"].includes(kind)&&<label>Category<select value={category} onChange={e=>setCategory(e.target.value as Category)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label>}<button>Save activity</button></form></section>
  <section className="pf-panel"><h2>Payments to review · {s.review}</h2>{s.review>0&&<label className="pf-inline"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> Remember matching expense amount and method</label>}{active.filter(e=>e.date.startsWith(month+"-")&&["Expense","Refund"].includes(e.kind)&&e.category==="Review").map(e=><div className="pf-review" key={e.id}><span>{e.date} · {e.method} · {show(e.paise)}</span><select aria-label="Confirm category" value="Review" onChange={event=>{try{commit(categorize(ledger,e,event.target.value as Category,remember));}catch{setNotice("Could not categorize with this rule. Uncheck remember or review existing rules.");}}}>{categories.map(c=><option key={c}>{c}</option>)}</select></div>)}{!s.review&&<small>No payments waiting for a category.</small>}<h2>Recent activity</h2>{[...active].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,20).map(e=><div className="pf-review" key={e.id}><span>{e.kind} · {e.method}<small>{e.date} · {e.category}</small></span><strong>{show(e.paise)}</strong><button type="button" onClick={()=>{if(confirm("Remove this activity from totals? Its correction history stays in your vault."))try{commit(correct(ledger,{id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Void",category:null}));}catch{setNotice("This payment has a reconciliation link; resolve the linked activity before changing it.");}}}>Correct</button></div>)}</section></div></>;})()}
  </section>
- <details className="pf-workspace" id="pf-capture"><summary>Payment coverage <span aria-hidden="true">›</span></summary><CaptureReview ledger={ledger} show={show} onChange={next=>commit(validate(next))}/></details>
+ <details className="pf-workspace" id="pf-capture"><summary>Payment coverage <span aria-hidden="true">›</span></summary><AutoSource paused={busy||hidden} onApply={(raw,format)=>{const l=currentLedger.current;if(!l)throw Error("Vault locked");const next=mergeSource(l,raw,format);if(next.changed)commit(next.ledger);}}/><CaptureReview ledger={ledger} show={show} onChange={next=>commit(validate(next))}/></details>
  <details className="pf-workspace" id="pf-intelligence"><summary>What needs attention &amp; upcoming money <span aria-hidden="true">›</span></summary><MoneyIntelligence ledger={ledger} month={month} show={show} onChange={next=>commit(validate(next))}/></details>
  <details className="pf-workspace" id="pf-wealth"><summary>My wealth &amp; goals <span aria-hidden="true">›</span></summary><WealthPlan ledger={ledger} balances={summarize(ledger,month).balances} show={show} onChange={next=>commit(validate(next))}/></details>
  <details className="pf-workspace" id="pf-guidance"><summary>Plan, compare &amp; financial journeys <span aria-hidden="true">›</span></summary><GuidanceWorkspace ledger={ledger} show={show} onChange={next=>commit(validate(next))}/></details>
