@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Actual FinanceMode component against the isolated local preview; synthetic only."""
 from playwright.sync_api import sync_playwright, expect
+import json
+from datetime import datetime, timezone
 HOST = "http://127.0.0.1:5173"
 PRIVATE = "http://127.0.0.1:5181"
 URL = HOST + "/scripts/finance-overlay-fixture.html"
@@ -11,7 +13,23 @@ with sync_playwright() as p:
     page = context.new_page()
     unexpected = []
     errors = []
+    snapshot = {"revision": 0, "envelope": None}
     def route(r):
+        if r.request.url == HOST+"/api/v1/finance/snapshot":
+            if r.request.method == "PUT":
+                body = r.request.post_data_json
+                assert set(body) == {"revision", "envelope"}
+                if body["revision"] != snapshot["revision"]:
+                    return r.fulfill(status=409, body="conflict")
+                if body["envelope"] is not None:
+                    assert set(json.loads(body["envelope"])) == {"version", "salt", "iv", "ciphertext"}
+                    assert "150.25" not in body["envelope"] and "synthetic-passphrase-2026" not in body["envelope"]
+                snapshot.update(revision=snapshot["revision"]+1, envelope=body["envelope"])
+            return r.fulfill(json=snapshot)
+        if r.request.url == HOST+"/api/v1/research-workspace/sip-plans":
+            return r.fulfill(json=[{"id":"synthetic-sip","scheme_code":123,"scheme_name":"SYNTHETIC FUND","monthly_amount":2500,"next_installment_date":"2026-12-05","active":True}])
+        if r.request.url == HOST+"/api/v1/portfolio/review":
+            return r.fulfill(json={"generated_at":datetime.now(timezone.utc).isoformat(),"holding_count":1,"attention_count":1,"data_gap_count":1,"holdings":[{"id":1}],"opportunity_context":{"status":"UNAVAILABLE"}})
         if r.request.url.startswith((HOST+"/",PRIVATE+"/")):
             r.continue_()
         elif r.request.url == "http://127.0.0.1:5174/":
@@ -78,6 +96,44 @@ with sync_playwright() as p:
         assert not unexpected, "non-approved request"
         assert not errors, "runtime exception"
         print("Finance Mode overlay: actual embedded synthetic activity, minimize/resume, theme, responsive size and origin isolation passed")
+        # Real integrated React workspace and existing encrypted ledger engine,
+        # with disposable mock HTTP transport. Actual backend isolation is tested
+        # separately in AuthIsolationIntegrationTest.
+        page.goto(URL+"?integrated=1",wait_until="domcontentloaded")
+        page.set_viewport_size({"width":1440,"height":900})
+        page.get_by_role("button",name="Open financial agent").click()
+        page.get_by_role("button",name="Review my finances",exact=True).click()
+        expect(page.get_by_text("Planned monthly contribution",exact=True)).to_be_visible()
+        expect(page.get_by_text("Holdings requiring attention",exact=True)).to_be_visible()
+        page.get_by_role("button",name="Connect financial records",exact=True).click()
+        expect(page.get_by_role("heading",name="Open your financial records",exact=True)).to_be_visible()
+        expect(page.locator("iframe[title='Private financial workspace']")).to_have_count(0)
+        page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
+        page.get_by_role("button",name="Create financial records").click()
+        expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
+        initial=snapshot["revision"]
+        assert initial>=1 and snapshot["envelope"]
+        page.get_by_role("button",name="Money activity",exact=True).click()
+        page.get_by_label("Amount (₹)",exact=True).fill("150.25")
+        page.get_by_role("button",name="Save activity").click()
+        expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
+        # A durable revision must be observable before testing lock/reopen.
+        for _ in range(100):
+            if snapshot["revision"]>initial: break
+            page.wait_for_timeout(100)
+        assert snapshot["revision"]>initial
+        page.get_by_role("button",name="Minimize financial agent").click()
+        page.get_by_role("button",name="Open financial agent").click()
+        expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
+        expect(page.get_by_role("button",name="Lock",exact=True)).to_be_enabled(timeout=20000)
+        page.get_by_role("button",name="Lock",exact=True).click()
+        page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
+        page.get_by_role("button",name="Unlock saved financial records").click()
+        expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
+        page.get_by_role("button",name="Review my expenses",exact=True).click()
+        expect(page.get_by_text("Recorded spending",exact=False).first).to_be_visible()
+        assert not unexpected and not errors
+        print("Integrated finance: same app, authenticated-style encrypted storage, save, minimize, unlock and ledger analysis passed")
     finally:
         context.close()
         browser.close()
