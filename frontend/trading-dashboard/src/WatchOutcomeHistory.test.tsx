@@ -13,6 +13,7 @@ it("distinguishes unavailable evidence from observed price changes",async()=>{
  expect(await screen.findByText(/4\.25%/)).toBeTruthy();
  expect(screen.getByText(/Legacy evidence — excluded from current reliability metrics/)).toBeTruthy();
  expect(screen.getByText("EVIDENCE GAP")).toBeTruthy();
+ expect(screen.getByText(/No current-evidence observed returns/)).toBeTruthy();
  const first=screen.getByText("NSE:FIRST").closest("tr")!;
  const second=screen.getByText("NSE:SECOND").closest("tr")!;
  expect(within(first).getAllByRole("cell")[5].textContent).toBe("—");
@@ -40,4 +41,7 @@ it("renders observed closing downside separately from final return",async()=>{
  expect(await screen.findByText(/-10\.00% from entry/)).toBeTruthy();
  expect(screen.getByText(/-25\.00% peak-to-trough/)).toBeTruthy();
  expect(screen.getByText(/10\.00% · 2026-10-05/)).toBeTruthy();
+ const summary=screen.getByLabelText("Displayed current-evidence outcome summary");
+ expect(within(summary).getByText("10.00%")).toBeTruthy();
+ expect(within(summary).getByText("1 / 0 / 0")).toBeTruthy();
 });

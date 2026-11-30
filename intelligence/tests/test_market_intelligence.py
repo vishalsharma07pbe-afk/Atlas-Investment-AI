@@ -22,6 +22,7 @@ class MarketIntelligenceTests(unittest.TestCase):
         data={1:fixture(change=8),2:fixture(change=-8)}
         result=analyze_market(instruments,lambda i:data[i],as_of=TODAY)
         self.assertEqual(result["eligible_count"],2)
+        self.assertEqual([r["symbol"] for r in result["sample_movements"]],["AAA","BBB"])
         self.assertEqual(result["breadth"]["advancing"],1)
         self.assertEqual(result["breadth"]["declining"],1)
         self.assertEqual(result["top_gainers"][0]["symbol"],"AAA")
@@ -60,6 +61,7 @@ class MarketIntelligenceTests(unittest.TestCase):
         result=analyze_market(instruments,load,as_of=TODAY)
         self.assertEqual(result["universe_size"],20)
         self.assertEqual(len(calls),20)
+        self.assertEqual(len(result["sample_movements"]),20)
 
 if __name__=="__main__":
     unittest.main()

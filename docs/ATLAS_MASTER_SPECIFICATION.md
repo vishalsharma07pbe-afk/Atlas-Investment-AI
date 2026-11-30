@@ -85,3 +85,6 @@ At end report actual changed files, root causes, integrated workflows, revision/
 
 ## 13. Official source reference anchors
 Use authorized access only; verify rights and current schema: https://www.nseindia.com/static/market-data/corporate-data-subscription ; https://www.amfiindia.com/net-asset-value/nav-download ; https://www.amfiindia.com/ter-of-mf-schemes ; https://www.niftyindices.com/reports ; https://niftyindices.com/offerings/data-subscription . Current access not asserted by this document.
+
+## ATLAS 3.0 integrated expansion
+See [ATLAS_3_PRIVATE_FINANCE.md](ATLAS_3_PRIVATE_FINANCE.md) for cumulative commercial-grade privacy, personal finance, planning, knowledge, UX and launch requirements. This expansion supersedes personal-use-only *launch intent*, not the research-only execution boundary; commercial regulated functionality remains gated. Existing investment qualification rules remain unchanged.

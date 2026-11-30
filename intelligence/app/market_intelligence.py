@@ -97,6 +97,7 @@ def analyze_market(instruments,load_candles,as_of=None,max_age_days=7):
     return {"status":"RESEARCH_ONLY","timeframe":"1d","as_of":today.isoformat(),
         "universe_size":min(len(instruments),MAX_UNIVERSE),"eligible_count":len(rows),
         "skipped":skipped,"breadth":{"advancing":up,"declining":down,"unchanged":len(rows)-up-down},
+        "sample_movements":sorted(rows,key=lambda r:(r["as_of"],r["exchange"],r["symbol"])),
         "top_gainers":gainers,"top_losers":losers,"momentum_leaders":momentum,
         "volume_leaders":volume,"anomaly_watch":anomalies,
         "notice":"On-demand observations from at most 20 registry instruments, not exchange-wide rankings. Breakout/trap flags are heuristic candidates, not proof, predictions, alerts or trade recommendations."}
