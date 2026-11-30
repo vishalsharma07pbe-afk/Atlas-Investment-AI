@@ -1,10 +1,11 @@
 import {useState} from "react";
+import FinancialHealthWorkspace from "./FinancialHealthWorkspace";
 import CommitmentWorkspace from "./CommitmentWorkspace";
 import SplitRefundWorkspace from "./SplitRefundWorkspace";
 import {undoSourceMatch} from "./sourceEvidence";
 import {activeEntries,categories,day,methods,isCreditMethod,isDebit,isReceipt,markTransferPending,pendingTransferEntries,restorePendingTransfer,resolveMatch,toPaise,validate,type Category,type Ledger,type Method} from "./ledger";
 import {advance,balanceAt,budgetRunRate,candidatePairs,transferCandidates,commitmentTypes,doctor,forecast,latestChecks,walletTypes,type CommitmentKind,type WalletKind} from "./operations";
-export default function MoneyIntelligence({ledger,month,show,onChange}:{ledger:Ledger;month:string;show:(n:number)=>string;onChange:(next:Ledger)=>void}){
+export default function MoneyIntelligence({ledger,month,show,onChange,onOpen}:{ledger:Ledger;month:string;show:(n:number)=>string;onChange:(next:Ledger)=>void;onOpen?:(id:string)=>void}){
  const now=day(),o=ledger.operations;
  const [wallet,setWallet]=useState<WalletKind>("Cash"),[count,setCount]=useState(""),[checkDate,setCheckDate]=useState(now);
  const [method,setMethod]=useState<Method>("Cash"),[ruleAmount,setRuleAmount]=useState(""),[category,setCategory]=useState<Category>("Food");
@@ -22,6 +23,7 @@ export default function MoneyIntelligence({ledger,month,show,onChange}:{ledger:L
  const originals=refund?entries.filter(e=>e.kind==="Expense"&&!e.expenseSplit&&e.date<=refund.date&&e.method===refund.method&&e.paise>=refund.paise):[];
  const zero=(v:string)=>/^0(?:\.0{1,2})?$/.test(v)?0:toPaise(v);
  return <>
+ {onOpen&&<FinancialHealthWorkspace ledger={ledger} show={show} onOpen={onOpen}/>}
  <section className="pf-panel pf-wealth" aria-label="Financial Doctor"><h2>What needs your attention</h2>
  {d.alerts.map(a=><div className="pf-review" key={a.label}><span>{a.kind==="Attention"?"⚠":a.kind==="Review"?"◉":"ⓘ"} {a.label}</span>{a.count!==undefined&&<strong>{a.count}</strong>}</div>)}
  {!d.alerts.length&&<small>No issue found in the recorded information. Coverage is not certified.</small>}

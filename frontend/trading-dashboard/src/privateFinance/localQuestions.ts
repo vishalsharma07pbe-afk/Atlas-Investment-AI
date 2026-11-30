@@ -5,8 +5,11 @@ import {budgetStatus} from "./budgetPlans";
 import {answerQuestion,questions,type Answer} from "./reports";
 import {integratedPlan} from "./integratedPlan";
 import {debtOverview} from "./decisionScenarios";
+import {financialHealth,spendingComparison} from "./financialHealth";
+import {cardOverview} from "./wallets";
+import {expenseBehavior} from "./classification";
 import {financialCalendar} from "./financialInsights";
-type Tool="spending"|"income"|"wealth"|"goals"|"upcoming"|"reserve"|"review"|"budget"|"saving"|"debt"|"calendar"|"investment";
+type Tool="spending"|"income"|"wealth"|"goals"|"upcoming"|"reserve"|"review"|"budget"|"saving"|"debt"|"calendar"|"investment"|"health"|"cards"|"behavior"|"comparison";
 export type Query={tool:Tool;month:string;category:typeof categories[number]|null};
 export type LocalAnswer=Answer&{action?:string};
 export function routeQuestion(raw:string,now:string):Query|null{
@@ -35,6 +38,10 @@ export function routeQuestion(raw:string,now:string):Query|null{
  else if(/^(how much do i owe|show (?:my )?(?:debt|loans)|my loans|debt)$/.test(q))tool="debt";
  else if(/^(show (?:my )?(?:calendar|due dates)|financial calendar|what is due)$/.test(q))tool="calendar";
  else if(/^(where is my money invested|how much did i invest|show (?:my )?investments|investments)$/.test(q))tool="investment";
+ else if(/^(financial health|show my financial health|what should i improve)$/.test(q))tool="health";
+ else if(/^(show (?:my )?credit cards|credit cards|card statements|credit card dues)$/.test(q))tool="cards";
+ else if(/^(essential spending|discretionary spending|spending breakdown|expense behavior)$/.test(q))tool="behavior";
+ else if(/^(compare spending|compare my spending|spending trend)$/.test(q))tool="comparison";
  return tool?{tool,month,category}:null;
 }
 export function localAnswer(q:Query,l:Ledger,now:string):LocalAnswer{
@@ -42,7 +49,11 @@ export function localAnswer(q:Query,l:Ledger,now:string):LocalAnswer{
  switch(q.tool){
  case "spending":{const ans=answerQuestion(questions[0],l,now,q.month);return {...ans,rows:q.category?ans.rows.filter(r=>r.label===q.category):ans.rows,title:q.category?q.category+" · "+q.month:"Recorded spending · "+q.month};}
  case "income":return {title:"Money received · "+q.month,rows:[rows.some(e=>e.kind==="Income")?{label:"Recorded income",amount:s.income}:{label:"Recorded income",text:"No income records"},...incomeCategories.filter(c=>s.incomeBreakdown[c]>0).map(c=>({label:c,amount:s.incomeBreakdown[c]}))],note:"Receipts are not necessarily taxable salary. Missing activity is not zero income.",workspace:"money"};
- case "investment":return {title:"Investment activity · "+q.month,rows:[rows.some(e=>e.kind==="Investment")?{label:"Recorded investment outflow",amount:s.invested}:{label:"Investment outflow",text:"No records"}],note:"Outflows are not portfolio performance. Current recorded assets are available under wealth.",workspace:"wealth"};
+ case "investment":return {title:"Investment activity · "+q.month,rows:[rows.some(e=>e.kind==="Investment")?{label:"Recorded investment outflow",amount:s.invested}:{label:"Investment outflow",text:"No records"},...rows.some(e=>e.kind==="Investment redemption")?[{label:"Redemption proceeds",amount:s.redeemed},{label:"Known-basis recorded realized result",amount:s.realizedResult},{label:"Redemptions missing basis",text:String(s.unknownRedemptionBasis)}]:[]],note:"Recorded cost basis is not tax basis certification. Outflows are not portfolio performance.",workspace:"wealth"};
+ case "health":{const h=financialHealth(l,now);return {title:"Financial health review",rows:h.actions.slice(0,12).map(a=>({label:a.label,...(a.amount===undefined?{text:a.reason}:{amount:a.amount})})),note:"Prioritized actions from recorded ledger, balance checks, budgets, goals and evidence dates. No financial health score.",workspace:"review",action:"pf-intelligence"};}
+ case "cards":return {title:"Recorded card statements",rows:cardOverview(l,now).flatMap((c,i)=>[{label:"Card "+(i+1)+" recorded outstanding",amount:c.outstanding},{label:"Card "+(i+1)+" statement remaining",...(c.statementRemaining===null?{text:"Needs statement or reconciliation"}:{amount:c.statementRemaining})}]),note:"Recorded allocated activity only, not issuer-confirmed balances.",workspace:"money"};
+ case "behavior":{const b=expenseBehavior(l,q.month);return {title:"Recorded gross expense behavior · "+q.month,rows:[{label:"Essential",amount:b.essential},{label:"Discretionary",amount:b.discretionary},{label:"Optional",amount:b.optional},{label:"Unknown necessity",amount:b.unknown},{label:"Recurring",amount:b.recurring},{label:"Reimbursable",amount:b.reimbursable}],note:"Explicitly confirmed attributes only. Recurring and reimbursable may overlap; excludes refunds and transfer fees.",workspace:"money"};}
+ case "comparison":{const w=spendingComparison(l,now,30);return {title:"Recorded 30-day spending comparison",rows:[{label:w.current.start+" to "+w.current.end,...(w.current.records?{amount:w.current.spent}:{text:"No records"})},{label:w.prior.start+" to "+w.prior.end,...(w.prior.records?{amount:w.prior.spent}:{text:"No records"})},{label:"Difference",...(w.change===null?{text:"Needs comparable records"}:{amount:w.change})}],note:"Equal-length periods; missing activity is not zero spending.",workspace:"review",action:"pf-intelligence"};}
  case "wealth":return answerQuestion(questions[3],l,now);
  case "goals":return answerQuestion(questions[2],l,now);
  case "upcoming":return answerQuestion(questions[1],l,now);

@@ -1,5 +1,5 @@
 // Explicit reconciliation of expected money with already recorded activity.
-import {activeEntries,day,expenseAmount,isCreditMethod,validate,type Entry,type Ledger} from "./ledger";
+import {activeEntries,day,expenseAmount,isCreditMethod,validate,type Category,type Entry,type Ledger} from "./ledger";
 import type {Commitment} from "./operations";
 export type Settlement={id:string;commitmentId:string;dueOn:string;entryId:string;paise:number};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -20,7 +20,7 @@ export function eligibleSettlement(e:Entry,c:Commitment){
  if(c.kind==="Other income")return e.kind==="Income"?e.paise:0;
  if(c.kind==="Investment contribution")return e.kind==="Investment"?e.paise:0;
  if(c.kind==="Loan payment")return e.kind==="Debt payment"?e.paise:0;
- const category={Rent:"Home",Utilities:"Utilities",Subscription:"Subscriptions",Insurance:"Insurance","Other bill":null}[c.kind];
+ const category:Category|null=({Rent:"Home",Utilities:"Utilities",Subscription:"Subscriptions",Insurance:"Insurance","Other bill":null} as const)[c.kind];
  return e.kind==="Expense"?Math.max(0,expenseAmount(e,category??undefined)):0;
 }
 export function readSettlements(raw:unknown,commitments:Commitment[]):Settlement[]{

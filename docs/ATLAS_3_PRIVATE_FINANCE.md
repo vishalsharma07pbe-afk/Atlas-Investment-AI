@@ -204,3 +204,6 @@ python3 scripts/private_source_agent.py uninstall
 
 ## P1 expected-versus-actual cash flow
 Typed local settlement links allocate existing eligible non-credit money movements to scheduled occurrences. Each recorded entry can be linked once; partial actuals reduce remaining forecast, fully matched occurrences advance from the original calendar anchor. Overdue unresolved occurrences remain visible; ledger corrections that invalidate settlement are rejected until undo. Forecast starts from balances as of its date. No automatic debit, inferred receipt, or new transaction is posted. Source coverage is still not verified.
+
+## P1 integrated evidence-limited Financial Doctor
+A shared local calculation layer exposes equal-length 7/30/90/365 day spending/cash-flow comparisons, observed income floor, checked conservative saving capacity, asset-class concentration, prioritized actionable review of coverage, shortfall, reserve, debt, card statements, goals, valuations, protection and tax preparation. No invented composite score; incomplete data withholds relevant capacity/comparison. The doctor links directly to existing workspaces. Ask ATLAS adds bounded deterministic health, card, behavior and comparison intents and investment redemption results; model service allowlist is unchanged and no private ledger is transmitted.
