@@ -21,3 +21,13 @@ it("routes narrow return scenarios without certifying eligibility",()=>{
  expect(returnRoute(l,now,{...x,business:"Other"}).candidate).toBe("ITR-3");
  expect(returnRoute(l,now,{...x,business:"Presumptive"}).candidate).toBe("ITR-4");
 });
+it("handles an assessed negative indexed comparator without inventing a loss entitlement",()=>{
+ expect(propertyGainComponent(l,now,{saleOn:"2026-01-01",acquiredOn:"2020-01-01",nonIndexedGain:10000000,indexedGain:-100000,totalIncome:20000000,confirmed:true})).toMatchObject({current:1250000,old:0,beforeCess:0});
+});
+it("routes two-property AY 2026–27 cases within the notified simplified scope, but not three or exclusions",()=>{
+ const x={residentOrdinary:true,business:"None" as const,income:40000000,properties:2,agri:0,gain112A:0,otherGains:false,exclusions:false,confirmed:true};
+ expect(returnRoute(l,now,x).candidate).toBe("ITR-1");
+ expect(returnRoute(l,now,{...x,properties:3}).candidate).toBe("ITR-2");
+ expect(returnRoute(l,now,{...x,business:"Presumptive"}).candidate).toBe("ITR-4");
+ expect(returnRoute(l,now,{...x,exclusions:true}).candidate).toBe("ITR-2");
+});

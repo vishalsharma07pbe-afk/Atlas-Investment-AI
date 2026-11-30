@@ -32,3 +32,11 @@ it("withholds a learned category after a conflicting manual correction",()=>{
  expect(activeEntries(next).map(e=>e.category)).toEqual(["Groceries","Review"]);
  expect(summarize(next,"2025-01").expenses).toBe(20000);
 });
+
+it("allows only anonymous custom group slots and never changes ledger totals",()=>{
+ const l=addEntries(emptyLedger(),[{id:id(1),date:"2025-01-01",paise:10000,kind:"Expense",method:"UPI",category:"Food"}]);
+ const tagged=setExpenseDetail(l,id(1),{...emptyExpenseDetail("Food"),tags:["Custom group 1","Custom group 2"]});
+ expect(expenseDetails(tagged).get(id(1))?.tags).toEqual(["Custom group 1","Custom group 2"]);
+ expect(summarize(tagged,"2025-01")).toEqual(summarize(l,"2025-01"));
+ expect(()=>setExpenseDetail(l,id(1),{...emptyExpenseDetail("Food"),tags:["personal name" as never]})).toThrow();
+});

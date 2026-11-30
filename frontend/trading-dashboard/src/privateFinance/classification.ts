@@ -28,7 +28,9 @@ export const frequencies=["Unknown","Recurring","Occasional","One-time"] as cons
 export const variabilities=["Unknown","Fixed","Variable"] as const;
 export const purposes=["Unknown","Personal","Family","Professional"] as const;
 export const reimbursementStates=["Unknown","Reimbursable","Non-reimbursable"] as const;
-export type ExpenseDetail={category:Exclude<Category,"Review">;subcategory:string|null;necessity:typeof necessities[number];frequency:typeof frequencies[number];variability:typeof variabilities[number];purpose:typeof purposes[number];reimbursement:typeof reimbursementStates[number]};
+export const privateTags=["Custom group 1","Custom group 2","Custom group 3","Custom group 4","Custom group 5","Custom group 6","Custom group 7","Custom group 8"] as const;
+export type PrivateTag=typeof privateTags[number];
+export type ExpenseDetail={tags?:PrivateTag[];category:Exclude<Category,"Review">;subcategory:string|null;necessity:typeof necessities[number];frequency:typeof frequencies[number];variability:typeof variabilities[number];purpose:typeof purposes[number];reimbursement:typeof reimbursementStates[number]};
 export type DetailRevision={id:string;entryId:string;date:string;detail:ExpenseDetail|null};
 export type SourceRule={id:string;sourceAlias:string;signer:string|null;method:Method;paise:number;category:Exclude<Category,"Review">};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -41,9 +43,12 @@ function member<T extends string>(v:unknown,list:readonly T[]):v is T{return typ
 export function isExpenseCategory(v:unknown):v is Exclude<Category,"Review">{return typeof v==="string"&&Object.prototype.hasOwnProperty.call(subcategories,v);}
 function dated(v:unknown):v is string{return typeof v==="string"&&/^20\d\d-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v&&v<=day();}
 export function validateExpenseDetail(v:unknown):ExpenseDetail{
- const d=exact(v,["category","subcategory","necessity","frequency","variability","purpose","reimbursement"]);
+ const hasTags=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"tags");
+ const d=exact(v,["category","subcategory","necessity","frequency","variability","purpose","reimbursement",...(hasTags?["tags"]:[])]);
+ const tags=d.tags;
+ if(hasTags&&(!Array.isArray(tags)||tags.length>4||!tags.every(t=>member(t,privateTags))||new Set(tags).size!==tags.length))throw Error("Use only numbered anonymous custom groups");
  if(!isExpenseCategory(d.category)||d.subcategory!==null&&!member(d.subcategory,subcategories[d.category] as readonly string[])||!member(d.necessity,necessities)||!member(d.frequency,frequencies)||!member(d.variability,variabilities)||!member(d.purpose,purposes)||!member(d.reimbursement,reimbursementStates))throw Error("Invalid expense details");
- return {category:d.category,subcategory:d.subcategory as string|null,necessity:d.necessity,frequency:d.frequency,variability:d.variability,purpose:d.purpose,reimbursement:d.reimbursement};
+ return {category:d.category,subcategory:d.subcategory as string|null,necessity:d.necessity,frequency:d.frequency,variability:d.variability,purpose:d.purpose,reimbursement:d.reimbursement,...(hasTags?{tags:tags as PrivateTag[]}: {})};
 }
 export function emptyExpenseDetail(category:Exclude<Category,"Review">):ExpenseDetail{return {category,subcategory:null,necessity:"Unknown",frequency:"Unknown",variability:"Unknown",purpose:"Unknown",reimbursement:"Unknown"};}
 export function validateDetailRevisions(raw:unknown,entries:Entry[]):DetailRevision[]{

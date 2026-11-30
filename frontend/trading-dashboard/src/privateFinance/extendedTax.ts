@@ -33,15 +33,18 @@ export function propertyGainComponent(l:Ledger,now:string,x:{saleOn:string;acqui
  amount(x.nonIndexedGain);amount(x.totalIncome,500000000);if(x.nonIndexedGain>x.totalIncome)throw Error("Gain exceeds total income");
  const grandfather=x.acquiredOn<"2024-07-23";
  if(grandfather!==(x.indexedGain!==null))throw Error("Confirmed alternative indexed gain required for eligible acquisition");
- const current=percent(x.nonIndexedGain,1250),old=x.indexedGain===null?null:percent(amount(x.indexedGain),2000);
+ if(x.indexedGain!==null&&(!Number.isSafeInteger(x.indexedGain)||Math.abs(x.indexedGain)>MAX))throw Error("Unsupported assessed comparison");
+ // Negative indexed comparator contributes no tax in this isolated comparison;
+ // it is not an independently usable capital loss or carry-forward entitlement.
+ const current=percent(x.nonIndexedGain,1250),old=x.indexedGain===null?null:percent(Math.max(0,x.indexedGain),2000);
  return {current,old,beforeCess:old===null?current:Math.min(current,old),grandfather,rule:ruleReference("propertyGain",now)};
 }
-// Conservative routing only: two-property and unusual special cases need
-// official return utility confirmation rather than asserting eligibility.
+// Conservative AY 2026–27 routing only, including the two-property
+// amendment in Notification 45/2026; official utility confirmation required.
 export function returnRoute(l:Ledger,now:string,x:{residentOrdinary:boolean;business:"None"|"Presumptive"|"Other";income:number;properties:number;agri:number;gain112A:number;otherGains:boolean;exclusions:boolean;confirmed:boolean}){
  gate(l,"returnRouting",now,x.confirmed);amount(x.income);amount(x.agri);amount(x.gain112A);
  if(!Number.isInteger(x.properties)||x.properties<0||x.properties>100||!["None","Presumptive","Other"].includes(x.business)||x.gain112A>x.income)throw Error("Invalid return facts");
- const narrow=x.residentOrdinary&&x.income<=500000000&&x.properties<=1&&x.agri<=500000&&x.gain112A<=12500000&&!x.otherGains&&!x.exclusions;
+ const narrow=x.residentOrdinary&&x.income<=500000000&&x.properties<=2&&x.agri<=500000&&x.gain112A<=12500000&&!x.otherGains&&!x.exclusions;
  const candidate=x.business==="None"?(narrow?"ITR-1":"ITR-2"):x.business==="Presumptive"&&narrow?"ITR-4":"ITR-3";
  return {candidate,review:true,reason:narrow?"Narrow scenario; confirm notified form and all exclusions":"Simplified form not established; review broader return form and official instructions",rule:ruleReference("returnRouting",now)};
 }

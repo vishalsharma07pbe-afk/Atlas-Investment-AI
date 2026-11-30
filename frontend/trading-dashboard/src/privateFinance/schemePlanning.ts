@@ -44,3 +44,18 @@ export function savingsPayoutSchedule(x:{principal:number;annualBps:number;month
  const rows=Array.from({length:count},(_,i)=>{const month=m+(i+1)*step,date=new Date(Date.UTC(y,month,Math.min(d,new Date(Date.UTC(y,month+1,0)).getUTCDate()))).toISOString().slice(0,10);return {date,gross,net,principal:i===count-1?x.principal:0};});
  return {rows,grossTotal:gross*count,netTotal:net*count,principal:x.principal,maturityOn:rows[count-1].date};
 }
+
+// Standard single adult MIS and age-60+ SCSS deposits only. Joint interests,
+// early retiree eligibility and extension rules require issuer review.
+export function standardIncomeScheme(l:Ledger,now:string,x:{scheme:"MIS"|"SCSS";age:number;existingPrincipal:number;proposed:number;annualBps:number;taxBps:number;confirmed:boolean}){
+ gate(l,"smallSavings",now,x.confirmed);
+ if(now<"2026-11-30"||!["MIS","SCSS"].includes(x.scheme))throw Error("Outside reviewed scheme scope");
+ int(x.age,18,120);int(x.existingPrincipal);int(x.proposed,100000);int(x.annualBps,0,3000);int(x.taxBps,0,10000);
+ if(x.scheme==="SCSS"&&x.age<60)throw Error("Early-retiree eligibility requires external review");
+ if(x.proposed%100000)throw Error("Use whole ₹1000 deposit multiples");
+ const limit=x.scheme==="MIS"?90000000:300000000,remaining=Math.max(0,limit-x.existingPrincipal);
+ if(x.proposed>remaining)throw Error("Aggregate confirmed deposits exceed reviewed ceiling");
+ const frequency=x.scheme==="MIS"?12:4;
+ const gross=round(BigInt(x.proposed)*BigInt(x.annualBps),BigInt(frequency*10000)),tax=round(BigInt(gross)*BigInt(x.taxBps),10000n);
+ return {limit,remainingBefore:remaining,remainingAfter:remaining-x.proposed,gross,net:gross-tax,frequency,termYears:5,rule:ruleReference("smallSavings",now)};
+}
