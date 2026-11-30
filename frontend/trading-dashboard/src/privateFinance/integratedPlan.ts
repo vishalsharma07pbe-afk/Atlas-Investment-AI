@@ -24,7 +24,7 @@ export function integratedPlan(l:Ledger,now:string){
  // checked balances, expense history, an explicit reserve target and review.
  const reserve=reserveGoal>0?Math.max(reserveGoal,p.monthlyEssential??0):null;
  const nonEmergencyEarmarks=l.goals.filter(g=>g.kind!=="Emergency savings").reduce((a,g)=>a+g.savedPaise,0);
- const cashBoundary=checked&&!unsettled&&observed&&reserve!==null&&f.overdue.length===0&&liquid>=0?Math.max(0,liquid-reserve-nonEmergencyEarmarks-f.outflow-Math.max(0,-s.balances.card)):null;
+ const cashBoundary=checked&&!unsettled&&!l.assets.some(a=>a.kind==="Other debt"&&a.valuePaise>0)&&observed&&reserve!==null&&f.overdue.length===0&&liquid>=0?Math.max(0,liquid-reserve-nonEmergencyEarmarks-f.outflow-Math.max(0,-s.balances.card)):null;
  const maturities=l.assets.filter(a=>a.maturityOn!==null).map(a=>({id:a.id,kind:a.kind,date:a.maturityOn!,days:days(now,a.maturityOn!),value:a.valuePaise})).sort((a,b)=>a.date.localeCompare(b.date));
  const stale=l.assets.filter(a=>days(a.valuedOn,now)>30);
  const allocation=[{name:"Cash & online",value:Math.max(0,s.balances.cash)+Math.max(0,s.balances.online)},...Array.from(new Set(l.assets.filter(a=>a.kind!=="Other debt").map(a=>a.kind))).map(kind=>({name:kind,value:l.assets.filter(a=>a.kind===kind).reduce((a,b)=>a+b.valuePaise,0)}))].filter(a=>a.value>0).sort((a,b)=>b.value-a.value);

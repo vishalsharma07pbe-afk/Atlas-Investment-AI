@@ -43,6 +43,7 @@ export default function MoneyCommandCenter({ledger,show}:{ledger:Ledger;show:(n:
   {title:"What needs attention",value:d.alerts.length,caption:"Recorded checks",symbol:"!",target:"pf-intelligence"},
   {title:"My wealth & goals",value:ledger.goals.length,caption:"Goals recorded",symbol:"◇",target:"pf-wealth"},
   {title:"Plan & compare",value:null,caption:"Tax, property, investments",symbol:"↗",target:"pf-guidance"},
+  {title:"Loans & protection",value:null,caption:"Insurance · repayment",symbol:"◇",target:"pf-protection"},
   {title:"Your private file",value:null,caption:"Encrypted backup and import",symbol:"▣",target:"pf-vault"},
  ].map(card=><button key={card.target} type="button" className="pf-quick-card" onClick={()=>go(card.target)}><span className="pf-quick-icon" aria-hidden="true">{card.symbol}</span><strong>{card.title}</strong><small>{card.value!==null?card.value+" · ":""}{card.caption}</small><span className="pf-quick-arrow" aria-hidden="true">›</span></button>)}
  </div>

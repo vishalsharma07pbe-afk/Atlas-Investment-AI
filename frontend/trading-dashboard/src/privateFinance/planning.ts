@@ -1,11 +1,12 @@
 // Pure private planning models. Only generic asset and goal classes; no identities.
 // Recorded asset values are not provider quotes and are excluded from investment recommendations.
 import {validateTerms,type AssetTerms} from "./assetTerms";
+import {validateLoanTerms,type LoanTerms} from "./protection";
 export const assetKinds=["Existing stocks & funds (total)","Fixed deposit","Recurring deposit","PPF","EPF","NPS","Physical gold","Physical silver","Other physical metal","Bonds outside portfolio","Property","Other asset","Other debt"] as const;
 export type AssetKind=typeof assetKinds[number];
 export const goalKinds=["Emergency savings","Home","Car","Education","Retirement","Travel","Other"] as const;
 export type GoalKind=typeof goalKinds[number];
-export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null;terms?:AssetTerms|null};
+export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null;terms?:AssetTerms|null;loanTerms?:LoanTerms|null};
 export type GoalLink={assetId:string;shareBps:number};
 export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string;links?:GoalLink[]};
 const MAX=100000000000;
@@ -28,9 +29,10 @@ export function validateAssets(raw:unknown):Asset[]{
  if(!Array.isArray(raw)||raw.length>500)throw Error("Invalid assets");
  const rows=ids(raw.map(value=>{
   const hasTerms=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"terms");
-  const a=object(value,hasTerms?["id","kind","valuePaise","valuedOn","maturityOn","terms"]:["id","kind","valuePaise","valuedOn","maturityOn"]);
+  const hasLoan=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"loanTerms");
+  const a=object(value,["id","kind","valuePaise","valuedOn","maturityOn",...(hasTerms?["terms"]:[]),...(hasLoan?["loanTerms"]:[])]);
   if(typeof a.id!=="string"||!idPattern.test(a.id)||!kind(a.kind,assetKinds)||!amount(a.valuePaise)||!date(a.valuedOn)||a.valuedOn>localDay()||(a.maturityOn!==null&&(!date(a.maturityOn)||!["Fixed deposit","Recurring deposit","Bonds outside portfolio","PPF"].includes(a.kind))))throw Error("Invalid recorded value");
-  return {id:a.id,kind:a.kind,valuePaise:a.valuePaise,valuedOn:a.valuedOn,maturityOn:a.maturityOn as string|null,...(hasTerms?{terms:validateTerms(a.terms,a.kind)}:{})};
+  return {id:a.id,kind:a.kind,valuePaise:a.valuePaise,valuedOn:a.valuedOn,maturityOn:a.maturityOn as string|null,...(hasTerms?{terms:validateTerms(a.terms,a.kind)}:{}),...(hasLoan?{loanTerms:validateLoanTerms(a.loanTerms,a.kind,a.valuePaise)}:{})};
  }));
  if(rows.filter(a=>a.kind==="Existing stocks & funds (total)").length>1)throw Error("Only one existing portfolio total");
  return rows;
