@@ -21,3 +21,41 @@
 .pf-back{margin:8px 0 16px;background:transparent;color:inherit;border:1px solid #8396ae}.pf-open-workspace{border:0;background:transparent;padding:0;margin:0}.pf-open-workspace>.pf-panel{padding:18px;border:1px solid #8396ae}.pf-open-workspace .pf-columns{margin-top:12px}.pf-context{margin:0}.private-finance h1:focus{outline:none}.pf-workspace[hidden]{display:none!important}
 
 .pf-wealth-trend{display:block;width:100%;max-height:180px}
+
+/* Scoped design tokens. No network, images, blur layers or scroll locks. */
+.private-finance{--pf-bg:#f4f6fa;--pf-surface:#fff;--pf-text:#142438;--pf-muted:#53667b;--pf-border:#dce4ee;--pf-control:#f7f9fc;--pf-accent:#174d91;--pf-link:#174d91;--pf-focus:#2168b3;--pf-track:#dbe4ef;color-scheme:light;background:var(--pf-bg);color:var(--pf-text);max-width:1280px;min-height:100vh;padding:clamp(12px,3vw,28px);overflow-wrap:anywhere;}
+.private-finance[data-theme=dark]{--pf-bg:#0b1422;--pf-surface:#142337;--pf-text:#e7edf6;--pf-muted:#a4b7cb;--pf-border:#30455e;--pf-control:#182a40;--pf-link:#93c5fd;--pf-focus:#93c5fd;--pf-track:#30455e;color-scheme:dark}
+@media(prefers-color-scheme:dark){.private-finance[data-theme=system]{--pf-bg:#0b1422;--pf-surface:#142337;--pf-text:#e7edf6;--pf-muted:#a4b7cb;--pf-border:#30455e;--pf-control:#182a40;--pf-link:#93c5fd;--pf-focus:#93c5fd;--pf-track:#30455e;color-scheme:dark}}
+.private-finance .pf-panel,.private-finance .pf-quick-card,.private-finance .pf-workspace,.private-finance .pf-allocation-ring>div{background:var(--pf-surface);border-color:var(--pf-border);color:var(--pf-text)}
+.private-finance .pf-open-workspace{background:transparent;border:0}
+.private-finance .pf-muted,.private-finance small,.private-finance footer{color:var(--pf-muted)}
+.private-finance .pf-hero small{color:#d5e4ef}
+.private-finance a{color:var(--pf-link)}.private-finance .pf-review,.private-finance .pf-journey-step{border-color:var(--pf-border)}
+.private-finance .pf-track{background:var(--pf-track)}.private-finance input:not([type=checkbox]),.private-finance select{background:var(--pf-control);color:var(--pf-text);border-color:var(--pf-border);width:100%;min-height:40px}
+.private-finance input[type=checkbox]{accent-color:var(--pf-accent);width:18px;height:18px}
+.private-finance button{min-height:40px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.private-finance button:focus-visible,.private-finance a:focus-visible,.private-finance input:focus-visible,.private-finance select:focus-visible,.private-finance summary:focus-visible,.private-finance h1:focus-visible{outline:3px solid var(--pf-focus);outline-offset:3px}
+.private-finance .pf-topbar{padding:12px 0;border-bottom:1px solid var(--pf-border)}
+.private-finance .pf-topbar-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.pf-theme-control{display:flex;align-items:center;gap:6px}.private-finance .pf-theme-control select{width:auto}
+.pf-profile-tag{font-size:.82rem;color:var(--pf-muted);padding:6px}
+.private-finance h1{font-size:clamp(1.7rem,4vw,2.6rem);scroll-margin-top:12px}
+.pf-navigation{margin:12px 0;display:grid;gap:8px}.pf-navigation-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pf-local-search{flex:1;display:flex;min-width:160px;gap:8px;max-width:420px}.pf-local-search label{flex:1;min-width:0}
+.pf-nav-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;background:var(--pf-surface);border:1px solid var(--pf-border);border-radius:14px;padding:12px}
+.pf-nav-links,.pf-search-results{display:flex;flex-wrap:wrap;gap:6px}
+.private-finance .pf-nav-links button,.private-finance .pf-search-results button,.private-finance .pf-nav-toggle,.private-finance .pf-secondary{font-size:.83rem;background:var(--pf-control);color:var(--pf-text);border:1px solid var(--pf-border);padding:8px 10px}
+.private-finance .pf-nav-links button[aria-current=page]{background:var(--pf-accent);color:white;border-color:var(--pf-accent)}
+.pf-quick-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.pf-quick-card{min-height:106px}
+.pf-quick-card strong{padding-right:12px}.pf-quick-icon{color:var(--pf-link)}
+.pf-panel,.pf-review,.pf-bar-row,.pf-journey-step,.pf-actions,.pf-allocation-layout,.pf-chart-heading,.pf-hero-top{min-width:0}
+.pf-actions,.pf-overview-actions,.pf-chart-heading,.pf-hero-top{flex-wrap:wrap}.pf-review>span,.pf-review>strong{min-width:0;max-width:100%}
+.pf-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+.pf-bar-row .pf-review{grid-column:1/-1}.pf-panel fieldset{min-width:0;max-width:100%;border-color:var(--pf-border)}
+.pf-panel summary{padding:6px 0;overflow-wrap:anywhere}.pf-panel h3{margin:12px 0 4px}
+.pf-operation-status{padding:12px;border:1px solid var(--pf-border);border-radius:12px;background:var(--pf-surface)}
+.pf-sr-only,.pf-skip-link:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pf-skip-link:focus{display:block;padding:10px;background:var(--pf-surface)}
+@media(max-width:900px){.pf-quick-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.private-finance{padding:12px}.private-finance .pf-panel{padding:14px;border-radius:14px}.pf-nav-groups,.pf-quick-grid,.pf-columns{grid-template-columns:minmax(0,1fr)}.pf-hero-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-quick-card{min-height:78px;padding:12px}.pf-quick-icon{font-size:1.2rem}.pf-topbar-actions{width:100%}.pf-hero{padding:16px}.pf-hero-top>div{min-width:0}.pf-overview-actions button{flex:1 1 130px}.pf-calendar-grid{gap:3px}.pf-calendar-day{font-size:.72rem}}
+@media(prefers-reduced-motion:reduce){.private-finance *, .private-finance *::before,.private-finance *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media print{.private-finance{display:none!important}body::after{content:"ATLAS private workspace — printing is disabled.";display:block}}
