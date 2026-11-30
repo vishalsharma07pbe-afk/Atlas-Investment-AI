@@ -1,0 +1,75 @@
+# Explicit optional local model preview; same ATLAS code, separate origin.
+# Never use real financial data before independent acceptance.
+services:
+  private-finance:
+    build:
+      context: ./frontend/trading-dashboard
+      dockerfile: Dockerfile.private-finance
+      args:
+        ATLAS_PRIVATE_AI_MODE: "1"
+        VITE_ATLAS_PUBLIC_PACK_KEY: ${VITE_ATLAS_PUBLIC_PACK_KEY:-}
+    networks: [private_ai]
+    volumes:
+      - ./frontend/trading-dashboard/nginx.private-finance-ai.conf:/etc/nginx/conf.d/default.conf:ro
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+  private-router:
+    build:
+      context: ./scripts
+      dockerfile: Dockerfile.private-router
+    environment:
+      ATLAS_LOCAL_MODEL: ${ATLAS_LOCAL_MODEL:?Configure an installed local model}
+    networks: [private_ai]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 32
+  local-model:
+    image: ${ATLAS_LOCAL_MODEL_IMAGE:?Configure an approved pinned local model image}
+    pull_policy: never
+    command: ["serve"]
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_MODELS: /models
+      OLLAMA_NOHISTORY: "1"
+      OLLAMA_NOPRUNE: "1"
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ${ATLAS_LOCAL_MODEL_DIR:?Configure existing local model storage}:/models:ro
+    networks: [private_ai]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 5g
+    pids_limit: 128
+  private-entry:
+    image: nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
+    depends_on:
+      private-finance:
+        condition: service_healthy
+      private-router:
+        condition: service_started
+      local-model:
+        condition: service_started
+    ports: ["127.0.0.1:5182:8080"]
+    networks: [private_ai,private_ai_entry]
+    volumes:
+      - ./frontend/trading-dashboard/nginx.private-entry-ai.conf:/etc/nginx/conf.d/default.conf:ro
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 32
+networks:
+  private_ai:
+    internal: true
+  private_ai_entry:
+    driver: bridge

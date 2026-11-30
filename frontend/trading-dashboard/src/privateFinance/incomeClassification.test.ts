@@ -1,0 +1,36 @@
+import {it,expect} from "vitest";
+import {activeEntries,addEntries,classifyIncome,emptyLedger,importSanitized,resolveMatch,summarize,validate} from "./ledger";
+import {parseSanitizedCsv} from "./ingestion";
+import {localAnswer,routeQuestion} from "./localQuestions";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),date="2025-01-01";
+const receipt={id:id(1),date,paise:100000,kind:"Income",method:"Bank",category:"Review"};
+const v3={...receipt,source:"Sanitized statement",status:"Confirmed",confidence:"Reported",incomeCategory:"Salary"};
+it("preserves legacy income as unclassified and allows append-only typed classification",()=>{
+ const base=addEntries(emptyLedger(),[receipt]);
+ expect(summarize(base,"2025-01").incomeBreakdown["Unclassified income"]).toBe(100000);
+ const classified=classifyIncome(base,id(1),"Salary");
+ expect(classified.entries).toEqual(base.entries);
+ expect(summarize(classified,"2025-01").incomeBreakdown.Salary).toBe(100000);
+ expect(activeEntries(classified)[0].incomeCategory).toBe("Salary");
+ expect(validate(classified)).toEqual(classified);
+ expect(()=>addEntries(base,[{...receipt,id:id(2),incomeCategory:"private name"}])).toThrow();
+ expect(()=>addEntries(base,[{...receipt,id:id(2),kind:"Expense",incomeCategory:"Salary"}])).toThrow();
+ const q=routeQuestion("show my income","2025-01-31")!;
+ expect(localAnswer(q,classified,"2025-01-31").rows).toContainEqual({label:"Salary",amount:100000});
+ expect(routeQuestion("how much did i spend on insurance","2025-01-31")?.category).toBe("Insurance");
+});
+it("imports a strict v3 typed income and excludes it once a transfer is confirmed",()=>{
+ const packet={schema_version:3,currency:"INR",entries:[v3]};
+ const base=importSanitized(emptyLedger(),packet);
+ expect(importSanitized(base,packet)).toEqual(base);
+ expect(summarize(base,"2025-01").incomeBreakdown.Salary).toBe(100000);
+ expect(()=>importSanitized(emptyLedger(),{...packet,entries:[{...v3,sender:"private"}]})).toThrow();
+ expect(()=>importSanitized(emptyLedger(),{schema_version:2,currency:"INR",entries:[v3]})).toThrow();
+ const csv="id,date,paise,kind,method,category,source,status,confidence,incomeCategory\n"+Object.values(v3).join(",");
+ expect(importSanitized(emptyLedger(),parseSanitizedCsv(csv))).toEqual(base);
+ const debit={...receipt,id:id(2),kind:"Expense"};
+ const done=resolveMatch(addEntries(base,[debit]),{id:id(3),leftId:id(2),rightId:id(1),kind:"Self transfer"});
+ expect(summarize(done,"2025-01").incomeBreakdown.Salary).toBe(0);
+ expect(activeEntries(done).find(e=>e.id===id(1))?.incomeCategory).toBeUndefined();
+ expect(done.entries[0].incomeCategory).toBe("Salary");
+});

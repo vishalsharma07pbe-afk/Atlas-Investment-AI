@@ -28,6 +28,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npm run build:private
 
   intelligence:
     name: Python unit tests
@@ -94,6 +95,14 @@ jobs:
         run: python3 -m compileall -q intelligence/app intelligence/tests scripts tests
       - name: Test production operations safeguards
         run: python3 -m unittest tests.test_p3_operations -v
+      - name: Verify strict local payment adapter
+        run: python3 -m unittest tests.test_private_sanitized_source tests.test_public_finance_evidence tests.test_private_local_router -v
+      - name: Validate optional local-model Compose contract
+        env:
+          ATLAS_LOCAL_MODEL: synthetic-test
+          ATLAS_LOCAL_MODEL_IMAGE: example.invalid/approved-model@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          ATLAS_LOCAL_MODEL_DIR: ./scripts
+        run: docker compose -f docker-compose.private-finance-ai.yml config --quiet
       - name: Validate production Compose without real credentials
         env:
           ATLAS_IMAGE_NAMESPACE: example
@@ -105,6 +114,59 @@ jobs:
           ATLAS_VAULT_MASTER_KEY: Y2ktcGxhY2Vob2xkZXIta2V5LW11c3QtYmUtcm90YXRlZA==
           INTERNAL_SERVICE_TOKEN: ci-placeholder-internal-token-at-least-32-chars
         run: docker compose -f docker-compose.production.yml config --quiet
+
+  private-finance-compartment:
+    name: Private finance isolated preview integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start private compartment
+        run: docker compose -f docker-compose.private-finance.yml up -d --build
+      - name: Verify isolated static route and forbidden routes
+        run: |
+          python3 scripts/private_finance_smoke.py
+          container=$(docker compose -f docker-compose.private-finance.yml ps -q private-finance)
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+          test "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$container" | xargs docker network inspect -f '{{.Internal}}')" = true
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
+          relay=$(docker compose -f docker-compose.private-finance.yml ps -q private-entry)
+          test "$(docker inspect -f '{{(index (index .HostConfig.PortBindings "8080/tcp") 0).HostIp}}' "$relay")" = 127.0.0.1
+      - name: Private compartment diagnostics on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.private-finance.yml ps -a
+          docker compose -f docker-compose.private-finance.yml logs --no-color --tail=80
+      - name: Clean up disposable container
+        if: always()
+        run: docker compose -f docker-compose.private-finance.yml down
+
+  private-local-model-contract:
+    name: Private local model synthetic integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ATLAS_LOCAL_MODEL: synthetic-test
+      ATLAS_LOCAL_MODEL_IMAGE: python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+      ATLAS_LOCAL_MODEL_DIR: ./tests/fixtures/private-model
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated synthetic model preview
+        run: |
+          docker pull "$ATLAS_LOCAL_MODEL_IMAGE"
+          docker compose -f docker-compose.private-finance-ai.yml -f docker-compose.private-finance-ai.ci.yml up -d --build
+      - name: Verify typed route and network restrictions
+        run: |
+          python3 scripts/private_model_smoke.py
+          for service in private-finance private-router local-model; do
+            container=$(docker compose -f docker-compose.private-finance-ai.yml -f docker-compose.private-finance-ai.ci.yml ps -q "$service")
+            test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
+            test "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$container" | xargs docker network inspect -f '{{.Internal}}')" = true
+          done
+      - name: Clean up synthetic model
+        if: always()
+        run: docker compose -f docker-compose.private-finance-ai.yml -f docker-compose.private-finance-ai.ci.yml down
 
   ai-bridge-integration:
     name: Real Spring-to-Python AI security integration

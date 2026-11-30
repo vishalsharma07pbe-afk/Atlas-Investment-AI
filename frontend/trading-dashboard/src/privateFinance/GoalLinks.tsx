@@ -1,0 +1,13 @@
+import {useState} from "react";
+import {validate,type Ledger} from "./ledger";
+import {linkedGoalValue} from "./planning";
+export default function GoalLinks({ledger,show,onChange}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void}){
+ const [goalId,setGoalId]=useState(""),[assetId,setAssetId]=useState(""),[share,setShare]=useState("100"),[error,setError]=useState("");
+ const goals=ledger.goals.filter(g=>g.kind!=="Emergency savings"),assets=ledger.assets.filter(a=>a.kind!=="Other debt"),goal=goals.find(g=>g.id===goalId);
+ function save(){try{if(!goal||!assetId||!/^\d{1,3}(\.\d{1,2})?$/.test(share))throw Error();const shareBps=Math.round(Number(share)*100);
+  onChange(validate({...ledger,goals:ledger.goals.map(g=>g.id===goal.id?{...g,links:[...(g.links??[]).filter(x=>x.assetId!==assetId),{assetId,shareBps}]}:g)}));setError("");setAssetId("");
+ }catch{setError("Choose a valid share. An asset cannot be allocated above 100% across goals.");}}
+ return <section className="pf-panel"><h2>Link assets to goals</h2>{goals.filter(g=>g.links?.length).map(g=><div key={g.id}><div className="pf-review"><strong>{g.kind}</strong><strong>{show(linkedGoalValue(g,ledger.assets))}</strong></div>{g.links!.map(link=><div className="pf-review" key={link.assetId}><span>{assets.find(a=>a.id===link.assetId)?.kind} · {link.shareBps/100}%</span><button type="button" onClick={()=>onChange(validate({...ledger,goals:ledger.goals.map(x=>x.id===g.id?{...x,links:x.links!.filter(y=>y.assetId!==link.assetId)}:x)}))}>Unlink</button></div>)}</div>)}
+ {goals.length&&assets.length?<details><summary>Assign an existing asset</summary><form onSubmit={e=>{e.preventDefault();save();}}><label>Goal<select required value={goalId} onChange={e=>setGoalId(e.target.value)}><option value="">Choose goal</option>{goals.map(g=><option key={g.id} value={g.id}>{g.kind}</option>)}</select></label><label>Asset<select required value={assetId} onChange={e=>setAssetId(e.target.value)}><option value="">Choose asset</option>{assets.map((a,i)=><option key={a.id} value={a.id}>{a.kind} {i+1} · {show(a.valuePaise)}</option>)}</select></label><label>Share for this goal (%)<input inputMode="decimal" required value={share} onChange={e=>setShare(e.target.value)}/></label><button>Link asset</button></form></details>:<small>Add a non-emergency goal and an asset to link them.</small>}
+ <small>Progress updates when recorded asset values change. Linked assets remain in wealth once; independent savings are separate. Do not include linked values again in independent savings. Emergency reserves require liquid cash.</small>{error&&<p role="alert">{error}</p>}</section>;
+}

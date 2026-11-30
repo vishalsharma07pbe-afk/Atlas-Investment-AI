@@ -1,0 +1,196 @@
+// Private finance domain: no network, free-text identities or provider credentials.
+export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities","Review"] as const;
+export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment","Wallet transfer"] as const;
+export const methods=["Cash","UPI","Debit card","Credit card","Bank","NEFT","RTGS","IMPS","Net banking","Cheque","Wallet payment","Prepaid card","Bank auto debit","Credit card UPI"] as const;
+export function isCreditMethod(method:string){return method==="Credit card"||method==="Credit card UPI";}
+export type Category=typeof categories[number];
+export const incomeCategories=["Salary","Bonus","Business income","Freelance income","Interest income","Dividend income","Rental income","Pension income","Government benefits","Gift received","Royalty income","Other income","Unclassified income"] as const;
+export type IncomeCategory=typeof incomeCategories[number];
+// Transfer legs are derived from confirmed local links; never accepted from imports.
+export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in";
+export type Method=typeof methods[number];
+export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category;incomeCategory?:IncomeCategory};
+export type Budget={month:string;category:Category;paise:number};
+export type Correction={id:string;entryId:string;date:string;action:"Category"|"Income category"|"Void"|"Transfer pending"|"Restore transfer";category:Category|IncomeCategory|null};
+import {validateAssets,validateGoals,validateGoalLinks,type Asset,type Goal} from "./planning";
+import {emptyOperations,validateOperations,ruleCategory,type Operations} from "./operations";
+import {validateProgress,type JourneyProgress} from "./knowledge";
+import {applyImport,validateCaptures,type Capture} from "./ingestion";
+import {validatePolicies,type Policy} from "./protection";
+import {validateHistory,type WealthPoint} from "./wealthHistory";
+import {validateBudgetPlans,type BudgetPlan} from "./budgetPlans";
+import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
+import {validateReviewStamps,type ReviewStamp} from "./notifications";
+import {emptyWalletState,validateWalletState,routeEntry,type WalletState} from "./wallets";
+export type Ledger={version:10;walletState:WalletState;notificationReviews:ReviewStamp[];taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
+export const emptyLedger=():Ledger=>({version:10,walletState:emptyWalletState(),notificationReviews:[],taxFacts:[],budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
+const MAX=100000000000;
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
+function exact(v:unknown,keys:string[]):Record<string,unknown>{
+ if(!isObject(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected fields");
+ return v;
+}
+export function day(now=new Date()):string{
+ const p=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+ const part=(type:string)=>p.find(x=>x.type===type)?.value;
+ return [part("year"),part("month"),part("day")].join("-");
+}
+function validDate(v:unknown):v is string{
+ if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;
+ const d=new Date(v+"T00:00:00Z");
+ return Number.isFinite(d.valueOf())&&d.toISOString().slice(0,10)===v&&v<=day();
+}
+function money(v:unknown):v is number{return typeof v==="number"&&Number.isSafeInteger(v)&&v>0&&v<=MAX;}
+function oneOf<T extends string>(v:unknown,options:readonly T[]):v is T{return typeof v==="string"&&options.includes(v as T);}
+export function toPaise(value:string):number{
+ if(!/^\d{1,9}(\.\d{1,2})?$/.test(value))throw Error("Enter an amount with up to two decimal places");
+ const [whole,fraction=""]=value.split(".");
+ const p=Number(whole)*100+Number(fraction.padEnd(2,"0"));
+ if(!money(p))throw Error("Amount outside supported range");
+ return p;
+}
+export const rupees=(p:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(p/100);
+export function entry(value:unknown):Entry{
+ const hasIncomeCategory=isObject(value)&&Object.prototype.hasOwnProperty.call(value,"incomeCategory");
+ const e=exact(value,["id","date","paise","kind","method","category",...(hasIncomeCategory?["incomeCategory"]:[])]);
+ if(typeof e.id!=="string"||!UUID.test(e.id)||!validDate(e.date)||!money(e.paise)||!oneOf(e.kind,kinds)||!oneOf(e.method,methods)||!oneOf(e.category,categories))throw Error("Invalid sanitized payment");
+ if(!["Expense","Refund"].includes(e.kind)&&e.category!=="Review")throw Error("Category applies only to spending or refunds");
+ if(["Cash withdrawal","Cash deposit","Opening cash","Opening online"].includes(e.kind)&&e.method!=="Cash")throw Error("Use the cash movement type");
+ if(e.kind==="Wallet transfer"&&e.method!=="Cash"&&e.method!=="Bank")throw Error("Use a local wallet transfer");
+ if(e.kind==="Opening card debt"&&e.method!=="Credit card")throw Error("Opening card debt requires credit card");
+ if(isCreditMethod(e.method)&&!["Expense","Refund","Opening card debt"].includes(e.kind))throw Error("Unsupported card movement");
+ if(hasIncomeCategory&&(e.kind!=="Income"||!oneOf(e.incomeCategory,incomeCategories)))throw Error("Invalid income classification");
+ return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category,...(hasIncomeCategory?{incomeCategory:e.incomeCategory as IncomeCategory}:{})};
+}
+export function validate(value:unknown):Ledger{
+ const legacy=isObject(value)&&value.version===1,prior=isObject(value)&&value.version===2,v3=isObject(value)&&value.version===3,v4=isObject(value)&&value.version===4,v5=isObject(value)&&value.version===5,v6=isObject(value)&&value.version===6,v7=isObject(value)&&value.version===7,v8=isObject(value)&&value.version===8,v9=isObject(value)&&value.version===9;
+ const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:prior?["version","entries","budgets","corrections","assets","goals","operations"]:v3?["version","entries","budgets","corrections","assets","goals","operations","journeys"]:v4?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures"]:v5?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies"]:v6?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory"]:v7?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans"]:v8?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts"]:v9?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts","notificationReviews"]:["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts","notificationReviews","walletState"]);
+ if((l.version!==1&&l.version!==2&&l.version!==3&&l.version!==4&&l.version!==5&&l.version!==6&&l.version!==7&&l.version!==8&&l.version!==9&&l.version!==10)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
+ const entries=l.entries.map(entry);
+ if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
+
+ const budgets=l.budgets.map(raw=>{
+  const b=exact(raw,["month","category","paise"]);
+  if(typeof b.month!=="string"||!/^20\d\d-(0[1-9]|1[0-2])$/.test(b.month)||!oneOf(b.category,categories)||b.category==="Review"||!money(b.paise))throw Error("Invalid budget");
+  return {month:b.month,category:b.category,paise:b.paise};
+ });
+ if(new Set(budgets.map(b=>b.month+"/"+b.category)).size!==budgets.length)throw Error("Duplicate budget");
+ const targets=new Map(entries.map(e=>[e.id,e])),seen=new Set<string>(),voided=new Set<string>(),pending=new Set<string>();
+ const corrections:Correction[]=l.corrections.map(raw=>{
+  const c=exact(raw,["id","entryId","date","action","category"]);
+  if(typeof c.id!=="string"||!UUID.test(c.id)||seen.has(c.id)||typeof c.entryId!=="string"||!validDate(c.date)||!oneOf(c.action,["Category","Income category","Void","Transfer pending","Restore transfer"] as const))throw Error("Invalid correction");
+  const target=targets.get(c.entryId);
+  if(!target||voided.has(target.id)||c.date<target.date)throw Error("Invalid correction target");
+  if(c.action==="Void"){if(c.category!==null||pending.has(target.id))throw Error("Restore pending transfer before voiding");voided.add(target.id);}
+  else if(c.action==="Transfer pending"||c.action==="Restore transfer"){
+   if(target.kind!=="Expense"||isCreditMethod(target.method)||c.category!==null||(c.action==="Transfer pending")===pending.has(target.id))throw Error("Invalid pending transfer correction");
+   if(c.action==="Transfer pending")pending.add(target.id);else pending.delete(target.id);
+  }
+  else if(c.action==="Income category"){if(target.kind!=="Income"||!oneOf(c.category,incomeCategories))throw Error("Invalid income category change");}
+  else if(pending.has(target.id)||!["Expense","Refund"].includes(target.kind)||!oneOf(c.category,categories))throw Error("Invalid category change");
+  seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|IncomeCategory|null};
+ });
+ const operations=legacy?emptyOperations():validateOperations(l.operations,entries,voided);
+ if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
+ const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
+ return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations};
+}
+export function importSanitized(l:Ledger,payload:unknown):Ledger{
+ return applyImport(l,payload);
+}
+export function addEntries(l:Ledger,items:unknown[]):Ledger{
+ if(items.length>1000)throw Error("Import limit exceeded");
+ const byId=new Map(l.entries.map(e=>[e.id,e])),corrections=[...l.corrections],assignments=[...l.walletState.assignments];
+ for(const raw of items){
+  const e=entry(raw),prior=byId.get(e.id);
+  if(prior&&JSON.stringify(prior)!==JSON.stringify(e))throw Error("Payment ID conflict");
+  if(!prior){const routed=routeEntry(l.walletState,e);if(routed)assignments.push(routed);const category=ruleCategory(e,l.operations.rules);if(category!==e.category)corrections.push({id:crypto.randomUUID(),entryId:e.id,date:day(),action:"Category",category});}
+  byId.set(e.id,e);
+ }
+ return validate({...l,entries:[...byId.values()],corrections,walletState:{...l.walletState,assignments}});
+}
+export function activeEntries(l:Ledger):Entry[]{
+ const choices=new Map<string,Category>(),incomeChoices=new Map<string,IncomeCategory>(),voided=new Set<string>(),pending=new Set<string>();
+ for(const c of l.corrections){
+  if(c.action==="Void")voided.add(c.entryId);
+  else if(c.action==="Transfer pending")pending.add(c.entryId);
+  else if(c.action==="Restore transfer")pending.delete(c.entryId);
+  else if(c.action==="Income category")incomeChoices.set(c.entryId,c.category as IncomeCategory);
+  else if(c.action==="Category")choices.set(c.entryId,c.category as Category);
+ }
+ const active:Entry[]=l.entries.filter(e=>!voided.has(e.id)).map(e=>pending.has(e.id)?{...e,kind:"Transfer out",category:"Review"}:{...e,category:choices.get(e.id)??e.category,...(incomeChoices.has(e.id)?{incomeCategory:incomeChoices.get(e.id)}:{})});
+ const byId=new Map(active.map(e=>[e.id,e]));
+ for(const m of l.operations.matches){
+  if(m.kind==="Refund"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund)refund.category=original.category;}
+  if(m.kind==="Self transfer"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
+ }
+ return active;
+}
+export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
+export function classifyIncome(l:Ledger,entryId:string,category:IncomeCategory):Ledger{
+ if(!activeEntries(l).some(e=>e.id===entryId&&e.kind==="Income"))throw Error("Choose an active income entry");
+ return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Income category",category});
+}
+// User-confirmed pending transfers are recorded receivables, never inferred from
+// an unexplained debit. The original source entry is retained for reconciliation.
+export function pendingTransferEntries(l:Ledger):Entry[]{
+ const linked=new Set(l.operations.matches.filter(m=>m.kind==="Self transfer").map(m=>m.leftId));
+ return activeEntries(l).filter(e=>e.kind==="Transfer out"&&!linked.has(e.id));
+}
+export function markTransferPending(l:Ledger,entryId:string):Ledger{
+ if(!activeEntries(l).some(e=>e.id===entryId&&e.kind==="Expense"&&!isCreditMethod(e.method)))throw Error("Choose an active non-credit debit");
+ return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Transfer pending",category:null});
+}
+export function restorePendingTransfer(l:Ledger,entryId:string):Ledger{
+ if(!pendingTransferEntries(l).some(e=>e.id===entryId))throw Error("Choose an unmatched pending transfer");
+ return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Restore transfer",category:null});
+}
+export function resolveMatch(l:Ledger,m:import("./operations").Match):Ledger{
+ const corrections=m.kind==="Duplicate"?[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Void",category:null}]:l.corrections;
+ return validate({...l,corrections,operations:{...l.operations,matches:[...l.operations.matches,m]}});
+}
+// Each record maps to equal and opposite entries. Opening balances and transfers
+// do not affect income or spending. Investment outflow is not a market valuation.
+export function postings(e:Entry):[string,number][]{
+ const p=e.paise, wallet=e.method==="Cash"?"cash":isCreditMethod(e.method)?"card":"online";
+ switch(e.kind){
+ case "Wallet transfer":return [[wallet,-p],[wallet,p]];
+ case "Transfer out":return [[wallet,-p],["transfer-clearing",p]];
+ case "Transfer in":return [[wallet,p],["transfer-clearing",-p]];
+ case "Opening cash":return [["cash",p],["opening",-p]];
+ case "Opening online":return [["online",p],["opening",-p]];
+ case "Opening card debt":return [["card",-p],["opening",p]];
+ case "Credit card payment":return [[wallet,-p],["card",p]];
+ case "Cash withdrawal":return [["online",-p],["cash",p]];
+ case "Cash deposit":return [["cash",-p],["online",p]];
+ case "Income":return [[wallet,p],["income",-p]];
+ case "Refund":return [[wallet,p],["expense:"+e.category,-p]];
+ case "Expense":return [[wallet,-p],["expense:"+e.category,p]];
+ case "Investment":return [[wallet,-p],["investment",p]];
+ case "Debt payment":return [[wallet,-p],["debt-payment",p]];
+ }
+}
+export function moneyInTransitAt(l:Ledger,asOf=day()):number{
+ return activeEntries(l).filter(e=>e.date<=asOf).reduce((total,e)=>total+postings(e).filter(([account])=>account==="transfer-clearing").reduce((n,[,p])=>n+p,0),0);
+}
+export function summarize(l:Ledger,month:string){
+ const balances={cash:0,online:0,card:0};
+ const spending:Record<Category,number>=Object.fromEntries(categories.map(c=>[c,0])) as Record<Category,number>;
+ const incomeBreakdown=Object.fromEntries(incomeCategories.map(c=>[c,0])) as Record<IncomeCategory,number>;
+ let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0,moneyInTransit=0;
+ for(const e of activeEntries(l)){
+  for(const [account,p] of postings(e)){if(account==="cash"||account==="online"||account==="card")balances[account]+=p;
+   if(account==="transfer-clearing")moneyInTransit+=p;
+   if(e.date.startsWith(month+"-")&&(account==="cash"||account==="online")&&!e.kind.startsWith("Opening"))cashFlow+=p;}
+  if(!e.date.startsWith(month+"-"))continue;
+  if(e.kind==="Income"){income+=e.paise;incomeBreakdown[e.incomeCategory??"Unclassified income"]+=e.paise;}
+  if(e.kind==="Expense"||e.kind==="Refund"){spending[e.category]+=(e.kind==="Expense"?1:-1)*e.paise;if(e.category==="Review")review++;}
+  if(e.kind==="Investment")invested+=e.paise;
+  if(e.kind==="Debt payment")debt+=e.paise;
+  if(e.kind==="Credit card payment")cardPaid+=e.paise;
+ }
+ const expenses=Object.values(spending).reduce((a,b)=>a+b,0);
+ return {balances,spending,income,incomeBreakdown,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,surplus:income-expenses-invested-debt,
+  budgets:l.budgets.filter(b=>b.month===month).map(b=>({...b,spent:spending[b.category],status:spending[b.category]>b.paise?"Over limit":spending[b.category]>=b.paise*.9?"Near limit":"On track"}))};
+}

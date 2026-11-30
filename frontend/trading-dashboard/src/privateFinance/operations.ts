@@ -1,0 +1,198 @@
+// Private financial operations: no names, free text, network or provider access.
+import {activeEntries,categories,day,methods,isCreditMethod,pendingTransferEntries,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
+import {protectionOverview} from "./protection";
+import {effectiveGoals,goalPlan} from "./planning";
+const MAX=100000000000;
+const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const commitmentTypes=["Salary","Other income","Rent","Utilities","Subscription","Insurance","Loan payment","Investment contribution","Other bill"] as const;
+export const walletTypes=["Cash","Online","Card debt"] as const;
+export type CommitmentKind=typeof commitmentTypes[number];
+export type WalletKind=typeof walletTypes[number];
+export type Rule={id:string;method:Method;paise:number;category:Category};
+export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
+export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
+export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Separate movements"};
+export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[]};
+export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
+function record(v:unknown,fields:string[]):Record<string,unknown>{
+ if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==fields.length||fields.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected private fields");
+ return v as Record<string,unknown>;
+}
+function enumOf<T extends string>(v:unknown,values:readonly T[]):v is T{return typeof v==="string"&&values.includes(v as T);}
+function id(v:unknown):v is string{return typeof v==="string"&&ID.test(v);}
+function money(v:unknown,zero=false):v is number{return typeof v==="number"&&Number.isSafeInteger(v)&&v>=(zero?0:1)&&v<=MAX;}
+function validDay(v:unknown):v is string{
+ if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;
+ const d=new Date(v+"T00:00:00Z");return Number.isFinite(+d)&&d.toISOString().slice(0,10)===v;
+}
+function bounded<T extends {id:string}>(v:unknown,limit:number,read:(raw:unknown)=>T):T[]{
+ if(!Array.isArray(v)||v.length>limit)throw Error("Private record limit");
+ const rows=v.map(read);
+ if(new Set(rows.map(x=>x.id)).size!==rows.length)throw Error("Duplicate record ID");
+ return rows;
+}
+export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string>):Operations{
+ const o=record(raw,["rules","checks","commitments","matches"]),byId=new Map(entries.map(e=>[e.id,e]));
+ const rules=bounded(o.rules,200,v=>{
+  const r=record(v,["id","method","paise","category"]);
+  if(!id(r.id)||!enumOf(r.method,methods)||!money(r.paise)||!enumOf(r.category,categories)||r.category==="Review")throw Error("Invalid category rule");
+  return {id:r.id,method:r.method,paise:r.paise,category:r.category};
+ });
+ if(new Set(rules.map(r=>r.method+"/"+r.paise)).size!==rules.length)throw Error("Conflicting rule");
+ const checks=bounded(o.checks,2000,v=>{
+  const c=record(v,["id","wallet","date","paise"]);
+  if(!id(c.id)||!enumOf(c.wallet,walletTypes)||!validDay(c.date)||c.date>day()||!money(c.paise,true))throw Error("Invalid balance check");
+  return {id:c.id,wallet:c.wallet,date:c.date,paise:c.paise};
+ });
+ if(new Set(checks.map(c=>c.wallet+"/"+c.date)).size!==checks.length)throw Error("Duplicate balance check");
+ const commitments=bounded(o.commitments,300,v=>{
+  const c=record(v,["id","kind","paise","nextOn","repeat"]);
+  if(!id(c.id)||!enumOf(c.kind,commitmentTypes)||!money(c.paise)||!validDay(c.nextOn)||!enumOf(c.repeat,["Once","Monthly","Yearly"] as const))throw Error("Invalid upcoming payment");
+  return {id:c.id,kind:c.kind,paise:c.paise,nextOn:c.nextOn,repeat:c.repeat};
+ });
+ const removed=new Set<string>(),pairs=new Set<string>(),refundTotals=new Map<string,number>();
+ const matches=bounded(o.matches,5000,v=>{
+  const m=record(v,["id","leftId","rightId","kind"]);
+  if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Separate movements"] as const))throw Error("Invalid match");
+  const a=byId.get(m.leftId),b=byId.get(m.rightId);
+  if(!a||!b)throw Error("Missing match target");
+  const key=[a.id,b.id].sort().join("/");
+  if(pairs.has(key))throw Error("Already reviewed");pairs.add(key);
+  if(m.kind==="Self transfer"||m.kind==="Separate movements"){
+   if(a.kind!=="Expense"||b.kind!=="Income"||isCreditMethod(a.method)||isCreditMethod(b.method)||!validTransferDates(a.date,b.date)||a.paise!==b.paise)throw Error("Invalid transfer candidate");
+   if(m.kind==="Self transfer"&&(voided.has(a.id)||voided.has(b.id)))throw Error("Transfer requires two active movements");
+  }else if(m.kind==="Refund"){
+   if(voided.has(a.id)||voided.has(b.id)||a.kind!=="Expense"||b.kind!=="Refund"||a.date>b.date||a.method!==b.method)throw Error("Invalid refund link");
+   if(removed.has(b.id))throw Error("Refund already linked");
+   removed.add(b.id);
+   const total=(refundTotals.get(a.id)??0)+b.paise;
+   if(total>a.paise)throw Error("Refunds exceed original expense");
+   refundTotals.set(a.id,total);
+  }else{
+   if(a.kind!==b.kind||a.method!==b.method||a.paise!==b.paise||a.date!==b.date)throw Error("Payments do not have matching fields");
+   if(m.kind==="Duplicate"&&(!voided.has(b.id)||voided.has(a.id)))throw Error("Duplicate resolution must preserve one active payment");
+  }
+  return {id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind};
+ });
+ const transferIds=new Set<string>();
+ for(const m of matches.filter(m=>m.kind==="Self transfer"))for(const id of [m.leftId,m.rightId]){if(transferIds.has(id))throw Error("Movement already linked to a transfer");transferIds.add(id);}
+ if(matches.some(m=>(m.kind==="Refund"||m.kind==="Duplicate")&&(transferIds.has(m.leftId)||transferIds.has(m.rightId))))throw Error("Resolve existing reconciliation before linking transfer");
+ return {rules,checks,commitments,matches};
+}
+// Rules match exact amount + payment method only, and only when the user
+// explicitly chooses to enable one. Never infer merchant identity.
+export function ruleCategory(e:Entry,rules:Rule[]):Category{
+ return e.kind==="Expense"&&e.category==="Review"?rules.find(r=>r.method===e.method&&r.paise===e.paise)?.category??"Review":e.category;
+}
+export function candidatePairs(ledger:Ledger,limit=40):[Entry,Entry][]{
+ const known=new Set(ledger.operations.matches.map(m=>[m.leftId,m.rightId].sort().join("/")));
+ const groups=new Map<string,Entry[]>(),out:[Entry,Entry][]=[];
+ for(const e of activeEntries(ledger)){
+  if(!["Expense","Income","Refund","Investment","Debt payment","Credit card payment"].includes(e.kind))continue;
+  const k=[e.date,e.paise,e.method,e.kind].join("/");
+  const prior=groups.get(k)??[];
+  for(const p of prior){if(!known.has([p.id,e.id].sort().join("/"))){out.push([p,e]);if(out.length>=limit)return out;}}
+  prior.push(e);groups.set(k,prior);
+ }
+ return out;
+}
+const TRANSFER_WINDOW_DAYS=7;
+function validTransferDates(debit:string,credit:string){const d=days(debit,credit);return d>=0&&d<=TRANSFER_WINDOW_DAYS;}
+// Amount and calendar date are only candidate evidence, never ownership proof.
+// Use bounded grouping and preserve both original source records and their IDs.
+export function transferCandidates(ledger:Ledger,limit=40):[Entry,Entry][]{
+ if(!Number.isInteger(limit)||limit<1||limit>1000)throw Error("Invalid candidate limit");
+ const known=new Set(ledger.operations.matches.map(m=>[m.leftId,m.rightId].sort().join("/")));
+ const excluded=new Set(ledger.operations.matches.filter(m=>m.kind==="Refund"||m.kind==="Duplicate"||m.kind==="Self transfer").flatMap(m=>[m.leftId,m.rightId]));
+ const credits=new Map<string,Entry[]>(),debits:Entry[]=[],out:[Entry,Entry][]=[];
+ for(const e of activeEntries(ledger)){
+  if(isCreditMethod(e.method)||excluded.has(e.id))continue;
+  if(e.kind==="Expense"||e.kind==="Transfer out")debits.push(e);
+  if(e.kind==="Income"){const k=e.date+"/"+e.paise;const rows=credits.get(k)??[];rows.push(e);credits.set(k,rows);}
+ }
+ for(const a of debits)for(let offset=0;offset<=TRANSFER_WINDOW_DAYS;offset++)for(const b of credits.get(addDays(a.date,offset)+"/"+a.paise)??[]){
+  if(!known.has([a.id,b.id].sort().join("/"))){out.push([a,b]);if(out.length>=limit)return out;}
+ }
+ return out;
+}
+export function balanceAt(ledger:Ledger,wallet:WalletKind,date:string){
+ const account=wallet==="Cash"?"cash":wallet==="Online"?"online":"card";
+ const sum=activeEntries(ledger).filter(e=>e.date<=date).reduce((s,e)=>s+postings(e).filter(([a])=>a===account).reduce((x,[,p])=>x+p,0),0);
+ return wallet==="Card debt"?-sum:sum;
+}
+export function latestChecks(ledger:Ledger){
+ return walletTypes.map(wallet=>{
+  const last=ledger.operations.checks.filter(c=>c.wallet===wallet).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  return last?{wallet,date:last.date,counted:last.paise,recorded:balanceAt(ledger,wallet,last.date),difference:last.paise-balanceAt(ledger,wallet,last.date)}:{wallet,date:null,counted:null,recorded:null,difference:null};
+ });
+}
+const days=(from:string,to:string)=>Math.round((Date.parse(to+"T00:00:00Z")-Date.parse(from+"T00:00:00Z"))/86400000);
+function addDays(d:string,n:number){return new Date(Date.parse(d+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);}
+function occurrence(start:string,offset:number,repeat:Commitment["repeat"]){
+ const y=Number(start.slice(0,4)),m=Number(start.slice(5,7))-1,d=Number(start.slice(8));
+ const month=m+offset*(repeat==="Yearly"?12:1);
+ const last=new Date(Date.UTC(y,month+1,0)).getUTCDate();
+ return new Date(Date.UTC(y,month,Math.min(last,d))).toISOString().slice(0,10);
+}
+export function upcoming(ledger:Ledger,now:string,horizon:number){
+ if(!validDay(now)||!Number.isInteger(horizon)||horizon<1||horizon>90)throw Error("Invalid horizon");
+ const end=addDays(now,horizon),rows:{id:string;kind:CommitmentKind;date:string;paise:number;inflow:boolean}[]=[];
+ for(const c of ledger.operations.commitments){
+  if(c.nextOn<now)continue;
+  // Overdue items are listed separately; never silently shift or book them.
+  for(let i=0;i<4;i++){
+   const date=i===0?c.nextOn:occurrence(c.nextOn,i,c.repeat);
+   if(date>end||i>0&&c.repeat==="Once")break;
+   if(date>=now)rows.push({id:c.id,kind:c.kind,date,paise:c.paise,inflow:c.kind==="Salary"||c.kind==="Other income"});
+  }
+ }
+ return rows.sort((a,b)=>a.date.localeCompare(b.date)||Number(a.inflow)-Number(b.inflow)||a.id.localeCompare(b.id));
+}
+export function advance(c:Commitment):Commitment|null{
+ return c.repeat==="Once"?null:{...c,nextOn:occurrence(c.nextOn,1,c.repeat)};
+}
+export function forecast(ledger:Ledger,now:string,horizon:number){
+ const balances=summarize(ledger,now.slice(0,7)).balances,start=balances.cash+balances.online;
+ const rows=upcoming(ledger,now,horizon);
+ let projected=start,minimum=start,inflow=0,outflow=0;
+ for(const r of rows){if(r.inflow){projected+=r.paise;inflow+=r.paise;}else{projected-=r.paise;outflow+=r.paise;}minimum=Math.min(minimum,projected);}
+ const overdue=ledger.operations.commitments.filter(c=>c.nextOn<now);
+ return {start,projected,minimum,inflow,outflow,rows,overdue,confirmed:latestChecks(ledger).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0)};
+}
+export function budgetRunRate(ledger:Ledger,month:string,now:string){
+ const s=summarize(ledger,month);
+ if(month!==now.slice(0,7)||!validDay(now))return s.budgets.map(b=>({...b,projection:null}));
+ const elapsed=Number(now.slice(8)),lastDay=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
+ // A simple scenario from recorded spending, not a claim of completeness.
+ return s.budgets.map(b=>({...b,projection:elapsed>=7&&b.spent>=0?Math.ceil(b.spent*lastDay/elapsed):null}));
+}
+import {budgetStatus} from "./budgetPlans";
+export function doctor(ledger:Ledger,now:string){
+ const checks=latestChecks(ledger),s=summarize(ledger,now.slice(0,7)),f=forecast(ledger,now,30);
+ const alerts:{kind:"Review"|"Attention"|"Information";label:string;count?:number}[]=[];
+ const review=activeEntries(ledger).filter(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review").length;
+ if(review)alerts.push({kind:"Review",label:"Payments need a category",count:review});
+ const pairs=candidatePairs(ledger);if(pairs.length)alerts.push({kind:"Review",label:"Possible duplicate payments",count:pairs.length});
+ const transfers=transferCandidates(ledger);if(transfers.length)alerts.push({kind:"Review",label:"Possible self-transfers need confirmation",count:transfers.length});
+ const transit=pendingTransferEntries(ledger);if(transit.length)alerts.push({kind:"Attention",label:"Money in transit needs confirmation",count:transit.length});
+ const gaps=checks.filter(c=>c.difference!==null&&c.difference!==0).length;
+ if(gaps)alerts.push({kind:"Attention",label:"Recorded balances need matching",count:gaps});
+ if(checks.some(c=>c.date===null||days(c.date,now)>7))alerts.push({kind:"Information",label:"Confirm your current money and card balance"});
+ const exceeded=s.budgets.filter(b=>b.status==="Over limit").length;if(exceeded)alerts.push({kind:"Attention",label:"Spending limits exceeded",count:exceeded});
+ const advanced=budgetStatus(ledger,now),advancedAttention=advanced.filter(b=>b.status!=="On track"||b.projected!==null&&b.projected>b.limit).length;
+ if(advancedAttention)alerts.push({kind:"Attention",label:"Recurring spending limits need review",count:advancedAttention});
+ const projected=budgetRunRate(ledger,now.slice(0,7),now).filter(b=>b.projection!==null&&b.projection>b.paise&&b.spent<=b.paise).length;
+ if(projected)alerts.push({kind:"Attention",label:"Current spending pace may exceed limits",count:projected});
+ if(f.overdue.length)alerts.push({kind:"Review",label:"Upcoming items are overdue for review",count:f.overdue.length});
+ if(f.rows.length&&f.minimum<0)alerts.push({kind:"Attention",label:"Recorded cash flow scenario has a shortfall"});
+ const maturing=ledger.assets.filter(a=>a.maturityOn!==null&&days(now,a.maturityOn)<=30).length;
+ if(maturing)alerts.push({kind:"Review",label:"Asset maturity dates need review",count:maturing});
+ const stale=ledger.assets.filter(a=>days(a.valuedOn,now)>30).length;
+ if(stale)alerts.push({kind:"Information",label:"Recorded asset values are older than 30 days",count:stale});
+ const protection=protectionOverview(ledger,now);
+ if(protection.duePolicies)alerts.push({kind:"Attention",label:"Insurance payments or renewals to review",count:protection.duePolicies});
+ if(protection.dueLoans)alerts.push({kind:"Attention",label:"Loan payments to review",count:protection.dueLoans});
+ const goals=effectiveGoals(ledger.goals,ledger.assets).map(g=>goalPlan(g,now)),unfunded=goals.filter(g=>g.remaining>0&&g.monthly===null).length;
+ if(unfunded)alerts.push({kind:"Attention",label:"Goal deadlines need review",count:unfunded});
+ return {alerts,goalMonthly:goals.reduce((a,g)=>a+(g.monthly??0),0),goalUnknown:unfunded,confirmed:f.confirmed};
+}

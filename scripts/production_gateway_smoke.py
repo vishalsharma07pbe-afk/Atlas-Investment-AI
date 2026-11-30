@@ -15,6 +15,13 @@ SECURITY_HEADERS={
     "Content-Security-Policy":"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 }
 
+PRIVATE_SECURITY_HEADERS={
+    **SECURITY_HEADERS,
+    "Referrer-Policy":"no-referrer",
+    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; img-src data:; font-src 'none'; frame-src 'none'; frame-ancestors 'none'; worker-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    "Cache-Control":"no-store",
+}
+
 def run():
     if os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("COMPOSE_PROJECT_NAME")!="atlas-ci-production":
         raise RuntimeError("DISPOSABLE_CI_ONLY")
@@ -24,6 +31,8 @@ def run():
     gateway=Browser("http://127.0.0.1:8088")
     gateway.request("/",required_headers=SECURITY_HEADERS,expect_json=False)
     gateway.request("/healthz",required_headers=SECURITY_HEADERS)
+    gateway.request("/private-finance.html",required_headers=PRIVATE_SECURITY_HEADERS,expect_json=False)
+    gateway.request("/private-finance.html","POST",{},expected=403,expect_json=False)
     gateway.request("/api/v1/health")
     gateway.request("/api/v1/portfolio/review",expected=401)
     gateway.request("/intelligence/health",expected=401,required_headers=SECURITY_HEADERS)

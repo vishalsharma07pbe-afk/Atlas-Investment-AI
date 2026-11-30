@@ -1,0 +1,6 @@
+# CI-only model fixture. Do not use for actual questions.
+services:
+  local-model:
+    entrypoint: ["python", "/models/private_model_fixture.py"]
+    command: []
+    mem_limit: 128m
