@@ -1,6 +1,6 @@
 // Explicit owner-approved recurrence patterns. Never infer merchant identity.
 import {activeEntries,day,methods,validate,type Ledger,type Method} from "./ledger";
-import {commitmentProgress,eligibleSettlement,settleCommitment,type Settlement} from "./commitmentSettlement";
+import {commitmentProgress,eligibleSettlement,isOccurrence,settleCommitment,type Settlement} from "./commitmentSettlement";
 import type {Commitment} from "./operations";
 export type SettlementRule={id:string;commitmentId:string;sourceAlias:string;signer:string;method:Method;kind:"Expense"|"Income";classification:string;paise:number};
 import {categories,incomeCategories} from "./ledger";
@@ -21,7 +21,7 @@ function factReader(l:Ledger){
  for(const c of l.captures){const alias=c.evidence?.sourceAlias;if(!alias)continue;const values=signers.get(alias)??new Set<string>();values.add(c.signer??"");signers.set(alias,values);}
  return (entryId:string)=>{
  const e=entries.get(entryId),capture=captures.get(entryId),alias=capture?.evidence?.sourceAlias;
- if(!e||!capture||capture.status!=="Confirmed"||!capture.signer||!alias||capture.evidence?.transferAlias||e.expenseSplit||e.kind!=="Expense"&&e.kind!=="Income"||capture.event.kind!==e.kind)return null;
+ if(!e||!capture||capture.status!=="Confirmed"||capture.confidence!=="Reported"||!capture.signer||!alias||capture.evidence?.transferAlias||e.expenseSplit||e.kind!=="Expense"&&e.kind!=="Income"||capture.event.kind!==e.kind)return null;
  const wallet=bindings.get(alias);
  if(!wallet||assigned.get(entryId)!==wallet||signers.get(alias)?.size!==1)return null;
  const classification=e.kind==="Expense"?e.category:e.incomeCategory??"Unclassified income";
@@ -44,14 +44,19 @@ export function applyRecurringRules(l:Ledger,newIds:Set<string>,now=day()){
  const settled=new Set((l.operations.settlements??[]).map(s=>s.entryId)),entries=activeEntries(l);
  const facts=factReader(l),pool=entries.flatMap(e=>{const f=facts(e.id);return f?[{e,f}]:[];});
  const proposals:{r:SettlementRule;s:Omit<Settlement,"id">}[]=[];
- for(const p of commitmentProgress(l,now)){
- const r=l.operations.settlementRules.find(r=>r.commitmentId===p.commitment.id);
- if(!r||p.paid!==0)continue;
- // Exact due date, exact amount, typed nature and approved signed wallet.
- // Count all candidates including old/settled records before choosing.
- const matches=pool.filter(({e,f})=>f.date===p.dueOn&&samePattern(f,r)&&eligibleSettlement(e,p.commitment)===r.paise);
+ const paid=new Set((l.operations.settlements??[]).map(s=>s.commitmentId+"/"+s.dueOn));
+ const dates=[...new Set(pool.filter(({e})=>newIds.has(e.id)&&e.date<=now).map(({e})=>e.date))];
+ for(const r of l.operations.settlementRules){
+ const c=l.operations.commitments.find(c=>c.id===r.commitmentId);
+ if(!c)continue;
+ // Each observed due date is independently eligible. An older unpaid
+ // occurrence remains outstanding instead of swallowing a later receipt.
+ for(const dueOn of dates){
+ if(!isOccurrence(c,dueOn)||paid.has(c.id+"/"+dueOn))continue;
+ const matches=pool.filter(({e,f})=>f.date===dueOn&&samePattern(f,r)&&eligibleSettlement(e,c)===r.paise);
  if(matches.length!==1||!newIds.has(matches[0].e.id)||settled.has(matches[0].e.id))continue;
- proposals.push({r,s:{commitmentId:r.commitmentId,dueOn:p.dueOn,entryId:matches[0].e.id,paise:r.paise}});
+ proposals.push({r,s:{commitmentId:c.id,dueOn,entryId:matches[0].e.id,paise:r.paise}});
+ }
  }
  let next=l;
  for(const p of proposals){if(proposals.filter(x=>x.s.entryId===p.s.entryId).length!==1)continue;next=settleCommitment(next,p.s.commitmentId,p.s.dueOn,p.s.entryId,p.s.paise);}

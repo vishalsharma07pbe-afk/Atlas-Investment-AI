@@ -1,21 +1,21 @@
-import {activeEntries,expenseParts,summarize,type Ledger} from "./ledger";
+import {summarize,type Ledger} from "./ledger";
 import {liquidAvailability} from "./wallets";
 import {walletCoverage} from "./walletCoverage";
-import {openDisputes} from "./disputes";
-import {forecast,candidatePairs,transferCandidates} from "./operations";
+import {hasUnresolvedFinancialReview} from "./financialReviewGate";
+import {forecast} from "./operations";
 import {monthSeries,protection} from "./reports";
 import {sharedGoalPlan} from "./assetTerms";
 import {effectiveGoals,goalPlan,linkedGoalValue} from "./planning";
 const days=(a:string,b:string)=>Math.round((Date.parse(b+"T00:00:00Z")-Date.parse(a+"T00:00:00Z"))/86400000);
 export function integratedPlan(l:Ledger,now:string){
- const s=summarize(l,now.slice(0,7)),f=forecast(l,now,30),p=protection(l,now),active=activeEntries(l);
+ const s=summarize(l,now.slice(0,7)),f=forecast(l,now,30),p=protection(l,now);
  const months=monthSeries(l,now.slice(0,7),4).slice(0,3).map(m=>{
   const x=summarize(l,m.month);return {...m,debt:x.debt,surplus:x.income-x.expenses-x.invested-x.debt};
  });
  // Recorded scenarios only. Three observed months and balance checks are
  // prerequisites, not proof of complete income or spending.
  const coverage=walletCoverage(l,now),checked=coverage.checked;
- const unsettled=openDisputes(l,now).length>0||s.unclassifiedCount>0||s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>expenseParts(e).some(p=>p.category==="Review"))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
+ const unsettled=hasUnresolvedFinancialReview(l,now);
  const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
  const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>Math.min(m.surplus,m.cashFlow-summarize(l,m.month).borrowed-summarize(l,m.month).redeemed)))):null;
  const liquidity=liquidAvailability(l,now),liquid=liquidity.available, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);

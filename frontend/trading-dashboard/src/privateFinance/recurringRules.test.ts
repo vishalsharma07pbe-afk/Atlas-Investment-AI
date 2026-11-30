@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
 import {emptyLedger,validate,addEntries} from "./ledger";
-import {applyImport} from "./ingestion";
+import {applyImport,resolveCapture} from "./ingestion";
 import {approveNewSourceWallet} from "./sourceEvidence";
 import {settleCommitment,commitmentProgress} from "./commitmentSettlement";
 import {approveSettlementRule,revokeSettlementRule,subscriptionReviews} from "./recurringRules";
@@ -27,4 +27,17 @@ it("never learns unsigned or manual movements",()=>{
  let l=addEntries(emptyLedger(),[{id:id(1),date:"2025-01-15",kind:"Expense",method:"Bank",paise:1000,category:"Subscriptions"}]);
  l=validate({...l,operations:{...l.operations,commitments:[{id:id(10),kind:"Subscription",paise:1000,nextOn:"2025-01-15",repeat:"Monthly"}]}});
  l=settleCommitment(l,id(10),"2025-01-15",id(1),1000);expect(()=>approveSettlementRule(l,l.operations.settlements![0].id)).toThrow();
+});
+it("reconciles later exact occurrences without erasing older arrears, even in one batch",()=>{
+ const l=baseline(),p=packet([row(2,"2025-03-15"),row(3,"2025-04-15")]),next=applyImport(l,p,signer);
+ expect(next.operations.settlements?.map(s=>s.dueOn)).toEqual(["2025-01-15","2025-03-15","2025-04-15"]);
+ expect(commitmentProgress(next,"2025-04-16")[0]).toMatchObject({dueOn:"2025-02-15",remaining:1000});
+ expect(applyImport(next,p,signer)).toEqual(next);
+ const completed=applyImport(next,packet([row(4,"2025-02-15")]),signer);
+ expect(commitmentProgress(completed,"2025-04-16")[0].dueOn).toBe("2025-05-15");
+});
+it("does not treat a user-confirmed signed pending observation as exporter-confirmed recurrence",()=>{
+ const l=baseline(),p=packet([{...row(2,"2025-02-15"),status:"Pending"}]);
+ const next=applyImport(l,p,signer);
+ expect(resolveCapture(next,id(2),"Confirmed").operations.settlements).toHaveLength(1);
 });

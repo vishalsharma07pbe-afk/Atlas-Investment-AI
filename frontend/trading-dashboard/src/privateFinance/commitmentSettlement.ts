@@ -9,7 +9,7 @@ export function commitmentDate(c:Commitment,i:number){
  const y=Number(c.nextOn.slice(0,4)),m=Number(c.nextOn.slice(5,7))-1+i*(c.repeat==="Yearly"?12:1),d=Number(c.nextOn.slice(8));
  return new Date(Date.UTC(y,m,Math.min(d,new Date(Date.UTC(y,m+1,0)).getUTCDate()))).toISOString().slice(0,10);
 }
-function isOccurrence(c:Commitment,d:string){
+export function isOccurrence(c:Commitment,d:string){
  const months=(Number(d.slice(0,4))-Number(c.nextOn.slice(0,4)))*12+Number(d.slice(5,7))-Number(c.nextOn.slice(5,7));
  if(months<0||c.repeat==="Once"&&months!==0||c.repeat==="Yearly"&&months%12!==0)return false;
  return commitmentDate(c,c.repeat==="Yearly"?months/12:months)===d;

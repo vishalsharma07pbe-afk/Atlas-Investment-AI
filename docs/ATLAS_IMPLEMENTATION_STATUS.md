@@ -59,3 +59,6 @@ Added exact SHA/event/workflow/job acceptance script, fail-closed independent si
 P3 follow-up: commit/architecture/asset-bound native package identity, developer-signed clean checkout and timestamp, real native loopback HTTP synthetic probe, symlink/cross-profile ciphertext rejection, screen-session authentication invalidation, and detached review signature tamper regression added. Latest CI pending; prior native and application/security checks at 14f4207 all passed.
 
 P3 integration follow-up: exact static official-reference allowlist and local research-terminal navigation in native shell, allowlist hash in package identity, strict pre-bridge encrypted envelope validation. Previous combined P3 revision c7577cb passed all 16 application/security/native workflow jobs; latest full revision pending.
+
+## Master checklist reconciliation — P0/P1 gap repair
+P3 baseline 56cda50 passed all 16 workflow jobs. Recurring reconciliation now handles independent exact due dates even if an older occurrence is unpaid; requires exporter-confirmed signed observations rather than locally confirmed pending ones. Shared unresolved-financial-review gate is used for emergency coverage and investment planning. Regression tests added; CI pending. No personal inputs or provider authorization changed.
