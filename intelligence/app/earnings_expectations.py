@@ -12,7 +12,7 @@ from calendar import monthrange
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 from .replay_evidence import exact_isin
-from .professional_strategies import pead
+from .professional_strategies import verified_earnings_surprise
 PATH=Path("/app/filing-reports/earnings-expectations.json")
 LIMIT=2_000_000
 
@@ -42,7 +42,7 @@ def normalize(payload,instant):
             release=datetime.fromisoformat(e["released_at"])
             if period.month not in (3,6,9,12) or period.day!=monthrange(period.year,period.month)[1] or release.tzinfo is None:continue
             release_day=release.astimezone(ZoneInfo("Asia/Kolkata")).date()
-            if not period<release_day or (release_day-period).days>150 or pead(e,instant) is None:continue
+            if not period<release_day or (release_day-period).days>150 or verified_earnings_surprise(e,instant) is None:continue
         except (ValueError,TypeError,KeyError):continue
         isin=e["isin"]
         public={k:e[k] for k in ("isin","quarter_end","consensus_eps","actual_eps","consensus_as_of","released_at","consensus_verified","release_verified","same_share_basis","analyst_count")}

@@ -10,7 +10,8 @@ import argparse
 from contextlib import closing
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from shutil import copyfileobj
 import sqlite3
 import subprocess
 import tarfile
@@ -86,8 +87,22 @@ def verify_research_state(snapshots,expected_alert):
     print("PASS: recovered exact public alert record and registered scheduler state")
 
 def verify_sqlite(archive_path,destination,expected_alert):
+    destination.mkdir(mode=0o700)
     with tarfile.open(archive_path,"r:gz") as archive:
-        archive.extractall(destination,filter="data")
+        seen = set()
+        for member in archive:
+            path = PurePosixPath(member.name)
+            if (not path.parts or path.is_absolute() or ".." in path.parts or path in seen
+                    or not (member.isfile() or member.isdir())):
+                raise ValueError("UNSAFE_RESTORE_MEMBER")
+            seen.add(path)
+            target = destination.joinpath(*path.parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as source, target.open("xb") as output_file:
+                    copyfileobj(source, output_file)
     snapshots=destination/"ingestion-data"/"research_snapshots.sqlite3"
     if not snapshots.is_file():
         raise AssertionError("Research snapshot database was not backed up")

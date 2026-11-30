@@ -16,8 +16,11 @@ MAX_BYTES=2_000_000
 IST=ZoneInfo("Asia/Kolkata")
 MONTHS={m:i for i,m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(),1)}
 
+from .entitlement_registry import within_source_grant
+
+
 def permitted():
-    return (os.getenv("ATLAS_NSE_LISTING_EVIDENCE_ENABLED","false").lower()=="true"
+    return within_source_grant("NSE_LISTINGS") and (os.getenv("ATLAS_NSE_LISTING_EVIDENCE_ENABLED","false").lower()=="true"
         and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true")
 
 def parse(raw,today):

@@ -178,7 +178,13 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         # Report all missing dependencies together instead of requiring a
         # new diagnostic/deployment each time the first missing gate clears.
         gaps=[]
-        if not filings.index_permitted() or not annual:gaps.append("ANNUAL_FILING_REQUIRED")
+        method = annual.get("acquisition_method")
+        source_allowed = filings.permitted() and (
+            method == filings.ANNUAL_ARCHIVE_METHOD or method == filings.ANNUAL_INDEX_METHOD
+            and filings.index_permitted() and annual.get("index_source") == filings.INDEX
+            and digest(annual.get("index_sha256")))
+        if not source_allowed or annual.get("status") != "REPORTED_ANNUAL_FILING":
+            gaps.append("ANNUAL_FILING_REQUIRED")
         if not pledge.permitted() or not share or not obj(share.get("share_capital")):gaps.append("EXACT_SHARE_FILING_REQUIRED")
         if not price:gaps.append("CURRENT_RAW_PRICE_REQUIRED")
         if not review:gaps.append("REVIEWED_SOURCE_BASIS_REQUIRED")

@@ -35,6 +35,18 @@ class PortfolioJournalLotsTest {
     var mismatch=result(holding("4","700"),trades);
     assertEquals("COST_BASIS_MISMATCH",mismatch.status());assertTrue(mismatch.openLots().isEmpty());
   }
+  @Test void matchesCanonicalEquityIdentityAndWithholdsMixedRepresentations(){
+    var known = new HashMap<>(holding("2","200"));
+    known.put("isin","INE002A01018");
+    var canonical = trade("BUY",20,"2","100");
+    canonical.put("symbol","INE002A01018");
+    assertEquals("PROVISIONAL_JOURNAL_RECONCILED",result(known,List.of(canonical)).status());
+    var legacy = trade("BUY",10,"2","100");
+    assertEquals("PROVISIONAL_JOURNAL_RECONCILED",result(known,List.of(legacy)).status());
+    var mixed=result(known,List.of(canonical,legacy));
+    assertEquals("AMBIGUOUS_JOURNAL_IDENTITY",mixed.status());
+    assertTrue(mixed.openLots().isEmpty());
+  }
   @Test void rejectsAmbiguousOrInvalidTradeEvidence(){
     assertEquals("AMBIGUOUS_SAME_DAY_TRADES",result(holding("1","100"),List.of(trade("BUY",10,"2","100"),trade("SELL",10,"1","100"))).status());
     assertEquals("SALE_EXCEEDS_RECORDED_ACQUISITIONS",result(holding("1","100"),List.of(trade("SELL",20,"1","100"),trade("BUY",10,"2","100"))).status());

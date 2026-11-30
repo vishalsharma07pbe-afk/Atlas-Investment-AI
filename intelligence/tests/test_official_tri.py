@@ -56,12 +56,33 @@ class OfficialTRITest(unittest.TestCase):
                 self.assertEqual(report["indices"],{})
                 self.assertEqual(report["last_good_count"],1)
                 self.assertEqual(report["failed_count"],1)
+                self.assertEqual(report["failure_counts"],{"RATE_LIMITED":1})
                 self.assertEqual(report["publisher_blocked_until"],(failed+timedelta(days=1)).isoformat())
                 with connect() as c:
                     self.assertEqual(c.execute("SELECT retrieved_at FROM official_tri_last_good").fetchone()[0],NOW.isoformat())
                 path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"sources":[
                     {"benchmark":NAME,"url":URL},{"benchmark":"NIFTY 50 TRI","url":"https://www.niftyindices.com/second-example.csv"}]}))
                 self.assertFalse(t.refresh(failed+timedelta(hours=8),path=path,loader=lambda u:self.fail("publisher blocked across indices"),connect=connect))
+
+    def test_direct_and_website_transports_share_inflight_lease(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"sources.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,
+                                       "sources":[{"benchmark":NAME,"url":URL}]}))
+            def connect():
+                db = sqlite3.connect(Path(folder)/"cache.sqlite")
+                db.row_factory = sqlite3.Row
+                return db
+
+            def direct(_):
+                self.assertFalse(t.refresh_website(NOW,connect=connect,
+                    loader=lambda *args:self.fail("another transport already holds the publisher lease")))
+                return csv_bytes()
+
+            with patch.object(t, "permitted", return_value=True), patch.object(t, "website_permitted", return_value=True):
+                self.assertTrue(t.refresh(NOW,path=path,loader=direct,connect=connect))
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM official_tri_publisher_lease").fetchone()[0],0)
 
     def test_original_operator_csv_is_independent_of_direct_url_and_conflicts_fail_closed(self):
         with tempfile.TemporaryDirectory() as d:

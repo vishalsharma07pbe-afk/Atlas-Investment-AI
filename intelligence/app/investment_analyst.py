@@ -232,7 +232,7 @@ def fund_projection(snapshot,today):
             if "fund_decision_evidence" in report:
                 from . import official_amfi_ter,fund_local_evidence,official_tri,fund_disclosures
                 context=research_synthesis.saved_fund_context(r,rows(report["fund_decision_evidence"]),category,today,website=official_amfi_ter.permitted(),local=fund_local_evidence.permitted(),tri=official_tri.permitted(),secondary=fund_disclosures.permitted())
-            items.append({"fund_evidence":context,"identifier":code,"name":r["name"],"nav_date":day,"score":r["score"],
+            items.append({"fund_evidence":context,"isin_growth":r.get("isin_growth"),"identifier":code,"name":r["name"],"nav_date":day,"score":r["score"],
                 "tier":"DRIVER_SUPPORTED" if positive else "DRIVER_REVIEW" if adverse else "HISTORICAL_ONLY",
                 "action":"REVIEW_BEFORE_NEW_SIP" if adverse or context.get("ter_status")=="CONFLICTING_SAME_DATE_TER" else "COMPARE_FOR_SIP" if positive else "WATCH_FOR_CONFIRMATION",
                 "relative_risk":r.get("relative_risk"),"reasons":reasons,"growth_outlook":growth,"observed_facts":facts,
@@ -294,6 +294,7 @@ def analyze(snapshot,today,instant=None):
     out["forecast_model_review"]=obj(obj(snapshot.get("forward_earnings_validation")).get("model_review"))
     out["common_forecast_review"]=obj(obj(snapshot.get("forward_earnings_validation")).get("common_model_review"))
     out["long_history_validation"]=obj(snapshot.get("long_history_validation"))
+    out["as_issued_policy_replay"]=obj(snapshot.get("as_issued_policy_replay"))
     regime=obj(snapshot.get("market_regime"))
     if regime.get("status")=="OBSERVED_BENCHMARK_REGIME" and regime.get("calendar_checked_on")==today.isoformat() and fresh(regime.get("as_of"),today,4):
         out["market_context"]={k:regime.get(k) for k in ("trend","as_of","volatility_regime","status")}

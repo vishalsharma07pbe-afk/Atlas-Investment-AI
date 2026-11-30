@@ -12,6 +12,7 @@ def history():
 class SharedCashReplayTest(unittest.TestCase):
     def test_shared_capital_pyramiding_and_gap_exit(self):
         a=history();b=history()
+        for c in (a,b):c[252]=Candle(c[252].date,111,112,110,111.2,2_000_000,"ADJUSTED")
         for i in range(253,280):
             o=110+2*(i-253)
             for c in (a,b):c[i]=Candle(c[i].date,o,o+1,o-1,o,2_000_000,"ADJUSTED")
@@ -42,5 +43,15 @@ class SharedCashReplayTest(unittest.TestCase):
         result=p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":raw[4:]}],today)
         self.assertEqual(result["companies"],2)
         self.assertFalse(result["qualified"])
+        result["notice"]="Request-specific metadata"
+        other=p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":raw[4:]}],today)
+        self.assertNotEqual(other["notice"],result["notice"])
         broken=raw[:10]+raw[11:]
         self.assertIsNone(p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":broken}],today))
+
+    def test_nonbreakouts_skip_full_strategy_calculation(self):
+        from app import multi_strategy as m
+        with patch.object(m,"price_features",side_effect=AssertionError("No eligible breakout")):
+            result=p.simulate({A:history(),B:history()})
+        self.assertEqual(result["completed_positions"],0)
+        self.assertEqual(result["open_positions"],0)

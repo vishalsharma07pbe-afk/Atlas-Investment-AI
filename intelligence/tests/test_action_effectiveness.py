@@ -45,3 +45,72 @@ class ActionEffectivenessTest(unittest.TestCase):
             self.assertFalse(a.capture(snapshot,lambda:self.fail("private DB access"),instant))
             with connect() as db:
                 with self.assertRaises(sqlite3.IntegrityError):db.execute("UPDATE final_action_day SET evidence='{}'")
+
+    def test_daily_trace_retains_visible_order_and_withheld_disposition(self):
+        import json
+        instant=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():
+                db=sqlite3.connect(tmp+"/trace.db")
+                db.row_factory=sqlite3.Row
+                return db
+            rows = [{"isin":isin,"as_of":"2026-11-27","exchange":"NSE","qualified":False,
+                     "action":"WATCH_FOR_CONFIRMATION","decision_quality":{"state":"EVIDENCE_INCOMPLETE"}}
+                    for isin in ("INE467B01029","INE002A01018")]
+            report = {"research_date":TODAY.isoformat(),"status":"RESEARCH_AVAILABLE","stocks":rows,"funds":[],
+                      "decision_quality":{"methodology":q.VERSION},"scan_status":{"stocks":{"state":"PARTIAL"}}}
+            snapshot = {"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":TODAY.isoformat(),
+                        "investment_analyst":report}
+            self.assertTrue(a.capture(snapshot,connect,instant))
+            rows.reverse()
+            self.assertFalse(a.capture(snapshot,connect,instant+timedelta(hours=1)))
+            with connect() as db:
+                trace=json.loads(db.execute("SELECT evidence FROM final_action_day").fetchone()[0])["decision_trace"]
+            self.assertTrue(trace["complete"])
+            ranks=trace["ordered_rows"]["STOCK"]
+            self.assertEqual([(r["identity"],r["rank"],r["disposition"]) for r in ranks],
+                             [("INE467B01029",1,"WITHHELD"),("INE002A01018",2,"WITHHELD")])
+            self.assertEqual(a.daily_summary(connect,TODAY)["days_with_incomplete_scan_evidence"],1)
+
+    def test_trace_preserves_verified_gate_and_rejects_changed_or_future_eligibility(self):
+        from app import capital_eligibility as gate
+        from app import performance_protection
+        from app.investment_analyst import VERSION as ANALYST_VERSION
+        instant = datetime(2026,11,28,5,tzinfo=timezone.utc)
+        quality = {"methodology":q.VERSION,"qualified":False,"state":"PRIORITY_RESEARCH",
+                   "supported_checks":["CURRENT_COMPLETED_SESSION","ADJUSTED_JOINT_SCREEN","SOURCE_BOUND_VALUE_SCENARIO",
+                    "REPORTED_EARNINGS_AND_EPS_GROWTH","REPORTED_RELATIVE_VALUATION","OBSERVED_LIQUIDITY",
+                    "VALID_PRICE_RISK_SCENARIO","CURRENT_QUARTER_SCENARIO"],"evidence_checks_total":8,
+                   "evidence_checks_met":8,"missing_checks":[],"adverse_findings":[]}
+        stock = {"isin":"INE002A01018","as_of":"2026-11-27","exchange":"NSE","tier":"ADJUSTED_JOINT",
+                 "action":"RESEARCH_FOR_ENTRY","qualified":False,"decision_quality":quality,
+                 "price_plan":{"method":"TWO_ATR_RISK_TWO_R_SCENARIO","reference":100,"stop_scenario":95,"target_scenario":110}}
+        report = {"methodology":ANALYST_VERSION,"research_date":TODAY.isoformat(),"status":"RESEARCH_AVAILABLE",
+                  "stocks":[stock],"funds":[],"decision_quality":{"methodology":q.VERSION,"qualified":False,
+                   "counts":{"PRIORITY_RESEARCH":1,"EVIDENCE_INCOMPLETE":0,"REVIEW_REQUIRED":0}},
+                  "performance_protection":{"methodology":performance_protection.VERSION,"qualified":False,
+                                            "held_scopes":[],"status":"NO_OBSERVED_HOLD"}}
+        report["capital_eligibility"] = gate.evaluate(report,instant)
+        self.assertEqual(report["capital_eligibility"]["eligible"],["S:INE002A01018"])
+        self.assertEqual(a._captured_gate(report,instant-timedelta(seconds=1))["status"],"UNAVAILABLE")
+        self.assertEqual(a._captured_gate(report,instant+timedelta(minutes=10))["status"],"UNAVAILABLE")
+        self.assertEqual(a._captured_gate({**report,"stocks":[]},instant)["status"],"UNAVAILABLE")
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db = sqlite3.connect(directory+"/trace.db")
+                db.row_factory = sqlite3.Row
+                return db
+            snapshot = {"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":TODAY.isoformat(),
+                        "investment_analyst":report}
+            self.assertTrue(a.capture(snapshot,connect,instant+timedelta(seconds=1)))
+            self.assertEqual(a.daily_summary(connect,TODAY)["days_with_verified_capital_gate_trace"],1)
+            import json
+            with connect() as db:
+                trace = json.loads(db.execute("SELECT evidence FROM final_action_day").fetchone()[0])["decision_trace"]
+            candidate = trace["ordered_rows"]["STOCK"][0]
+            self.assertTrue(candidate["capital_eligible"])
+            self.assertEqual(candidate["replay_context"],{"reference":100,"stop_scenario":95,"target_scenario":110})
+            report["scan_status"]={"stocks":{"state":"WATCHES_AVAILABLE"},"core_funds":{"state":"COMPLETED_NO_MATCHES"}}
+            self.assertTrue(a.capture(snapshot,connect,instant+timedelta(seconds=2)))
+            self.assertFalse(a.capture(snapshot,connect,instant+timedelta(seconds=3)))
+            self.assertEqual(a.daily_summary(connect,TODAY)["days_with_completed_scan_trace"],1)

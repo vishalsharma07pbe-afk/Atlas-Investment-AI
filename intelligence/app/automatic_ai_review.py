@@ -129,36 +129,55 @@ def _read(connect, key):
         return (row[0], row[1], json.loads(row[2])) if row else None
 
 
+COMMITTEE_TRANSIENT = {"PROVIDER_TIMEOUT","PROVIDER_UNAVAILABLE","PROVIDER_BUSY"}
+
+
+def _committee_retry(previous, claimed_at, now):
+    attempted=previous.get("attempted")
+    diagnostics=previous.get("provider_diagnostics")
+    decisions=previous.get("decisions")
+    if not isinstance(attempted,list) or not isinstance(diagnostics,dict) or not isinstance(decisions,dict):
+        return None
+    stamps=previous.get("provider_attempted_at")
+    stamps=stamps if isinstance(stamps,dict) else {}
+    due=[]
+    for provider in attempted:
+        if not isinstance(provider,str) or provider in decisions:
+            continue
+        try:
+            stamp=datetime.fromisoformat(stamps.get(provider,claimed_at))
+            if stamp.tzinfo is None:raise ValueError("NAIVE_ATTEMPT")
+        except (ValueError,TypeError):
+            stamp=datetime.fromisoformat(claimed_at)
+        stamps[provider]=stamp.isoformat()
+        cooldown=timedelta(minutes=30) if diagnostics.get(provider) in COMMITTEE_TRANSIENT else timedelta(hours=6)
+        if stamp+cooldown<=now:due.append(provider)
+    previous["provider_attempted_at"]=stamps
+    return due
+
+
 def _claim(connect, key, now, *, retry_transient_committee=False):
     with closing(connect()) as db, db:
         _table(db)
         db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT attempted_at,status,result FROM automatic_ai_reviews WHERE evidence_hash=?",(key,)).fetchone()
         previous={}
+        due=None
         if row:
             status=row[1]
             if status=="COMPLETE":
                 return None
             previous=json.loads(row[2])
-            cooldown=timedelta(hours=6)
             if retry_transient_committee and status in ("PARTIAL","UNAVAILABLE") and isinstance(previous,dict):
-                # Retry only when every missing member failed transiently.
-                # Rate limits, authorization and invalid responses retain the
-                # existing six-hour cooldown; successful members are not called.
-                attempted=previous.get("attempted")
-                diagnostics=previous.get("provider_diagnostics")
-                decisions=previous.get("decisions")
-                if isinstance(attempted,list) and isinstance(diagnostics,dict) and isinstance(decisions,dict):
-                    missing=[p for p in attempted if p not in decisions]
-                    if missing and all(diagnostics.get(p) in ("PROVIDER_TIMEOUT","PROVIDER_UNAVAILABLE","PROVIDER_BUSY") for p in missing):
-                        cooldown=timedelta(minutes=30)
-            if status!="PENDING_MEMBERS" and row[0]>(now-cooldown).isoformat():
+                due=_committee_retry(previous,row[0],now)
+                if due==[]:return None
+            if due is None and status!="PENDING_MEMBERS" and row[0]>(now-timedelta(hours=6)).isoformat():
                 return None
         db.execute("""INSERT INTO automatic_ai_reviews VALUES(?,?,'RUNNING',?)
             ON CONFLICT(evidence_hash) DO UPDATE SET attempted_at=excluded.attempted_at,
             status='RUNNING',result=excluded.result""",
             (key,now.isoformat(),json.dumps(previous,allow_nan=False)))
-        return previous
+        return {**previous,"retry_providers":due} if due is not None else previous
 
 
 def _finish(connect, key, claimed_at, status, result):

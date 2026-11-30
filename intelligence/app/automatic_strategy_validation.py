@@ -386,22 +386,23 @@ def read(connect,instant=None,*,snapshot=None):
         if crossing and row["status"]=="HISTORICAL_REPLAY_ONLY":
             withheld+=1
             continue
-        retained.append(row)
+        retained.append((p,row))
     rows=retained
     if snapshot is not None and snapshot.get("enabled"):
         # Match the cached replay by registry ID, venue, symbol and observation
         # date, not by ticker alone or membership in the public top-ten sample.
-        indexed={(r["exchange"],r["instrument_id"]):r for r in rows}
+        indexed={(r["exchange"],r["instrument_id"]):(payload,r) for payload,r in rows}
         for section in snapshot.get("sections",[]):
             if section.get("status")!="READY" or section.get("section") not in ("NSE","BSE"):
                 continue
             for horizon in WINDOWS:
                 for item in (section.get("result") or {}).get("horizons",{}).get(horizon,{}).get("candidates",[]):
                     item.pop("matched_strategy_replay",None)
-                    row=indexed.get((section["section"],item.get("id")))
-                    if row is None or row["symbol"]!=item.get("symbol") or item.get("exchange")!=section["section"]:
+                    match=indexed.get((section["section"],item.get("id")))
+                    if match is None:continue
+                    payload,row=match
+                    if row["symbol"]!=item.get("symbol") or item.get("exchange")!=section["section"]:
                         continue
-                    payload=json.loads(row["payload"] or "{}")
                     replay_result=payload.get("horizons",{}).get(horizon,{})
                     if (exact_isin(item.get("isin")) and item["isin"]==payload.get("isin")
                             and item.get("replay_evidence_hash") is not None
@@ -417,8 +418,8 @@ def read(connect,instant=None,*,snapshot=None):
                         item["matched_strategy_replay"]={"as_of":payload["as_of"],"attempted_at":row["attempted_at"],
                             **replay_result,"notice":"Exact ISIN and shared recent adjusted history match the cached replay. Full history was audited at replay time, not revalidated by this snapshot; later revisions and missing corporate actions remain possible. Not a forward performance estimate."}
     fip_items=[]
-    for row in rows:
-        payload=_payload(row);fip=payload.get("fip_replay")
+    for payload,row in rows:
+        fip=payload.get("fip_replay")
         if isinstance(fip,dict) and fip.get("status")=="DESCRIPTIVE_FIXED_RULE_REPLAY":
             try:
                 if 1<=(today-date.fromisoformat(fip["as_of"])).days<=5:
@@ -428,8 +429,8 @@ def read(connect,instant=None,*,snapshot=None):
     if snapshot is not None:
         snapshot["fip_replay_sample"]={"sample_count":len(fip_items),"items":fip_items}
     selection_counts={}
-    for row in rows:
-        basis=_payload(row).get("selection_basis","UNKNOWN")
+    for payload,_ in rows:
+        basis=payload.get("selection_basis","UNKNOWN")
         if basis not in ("VALIDATED_RECENT_HISTORY_HINT","GENERAL_REGISTRY_ROTATION"):
             basis="UNKNOWN"
         selection_counts[basis]=selection_counts.get(basis,0)+1
@@ -440,8 +441,7 @@ def read(connect,instant=None,*,snapshot=None):
         counts={}
         calendar_withheld=[]
         listing_withheld=[]
-        for row in rows:
-            payload=json.loads(row["payload"] or "{}")
+        for payload,row in rows:
             result=payload.get("horizons",{}).get(horizon)
             status=result["status"] if result else row["status"]
             if result:
@@ -474,8 +474,8 @@ def read(connect,instant=None,*,snapshot=None):
     # or when the current exact listing evidence no longer corroborates the cached record.
     listing_capture=nse_listing_dates.read(connect,instant)
     replay_payloads=[]
-    for row in rows:
-        p=_payload(row);context=p.get("official_listing_context")
+    for p,row in rows:
+        context=p.get("official_listing_context")
         if context is not None:
             if not isinstance(context,dict) or row["exchange"]!="NSE" or context.get("isin")!=p.get("isin") or context.get("symbol")!=row["symbol"]:continue
             expected=(listing_capture.get("items") or {}).get(p.get("isin"))

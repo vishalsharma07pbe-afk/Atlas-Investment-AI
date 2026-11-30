@@ -15,6 +15,7 @@ import json
 import os
 import re
 import stat
+from . import fund_mandates
 
 VERSION="MF-LOCAL-TRI-1"
 PATH=Path("/app/fund-evidence/evidence.json")
@@ -71,6 +72,12 @@ def parse(raw,today):
         d=day(s["disclosure_date"]);td=day(s["ter_date"]);rd=day(s["riskometer_date"])
         if not all(x<=today for x in (d,td,rd)) or td>d or rd>d or s.get("riskometer") not in RISKOMETERS or not num(s.get("ter_percent"),0,100):raise ValueError("DISCLOSURE_ROW")
         disclosures[code]={k:s[k] for k in ("scheme_code","isin_growth","plan","option","benchmark","source_url","ter_source_url","disclosure_date","ter_date","ter_percent","riskometer_date","riskometer")}
+        if "mandate_history" in s:
+            try:
+                history = fund_mandates.intervals(s["mandate_history"], INDEXES, today)
+                disclosures[code]["mandate_history"] = history
+            except (ValueError, TypeError, KeyError, AttributeError):
+                disclosures[code]["mandate_status"] = "INVALID_MANDATE_INTERVALS"
     if len({s["isin_growth"] for s in disclosures.values()})!=len(disclosures):raise ValueError("DUPLICATE_ISIN")
     return {"indices":out,"schemes":disclosures,"sha256":sha256(raw).hexdigest()}
 
@@ -83,7 +90,8 @@ def load(today,path=PATH):
         with os.fdopen(fd,"rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):raise ValueError("FILE_TYPE")
             raw=f.read(MAX_BYTES+1)
-        return {"status":"LOCAL_EXPORTS_LOADED",**parse(raw,today)}
+        parsed = parse(raw, today)
+        return {"status":"LOCAL_EXPORTS_LOADED","mandate_directory":Path(path).parent / "mandates",**parsed}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return {"status":"MISSING_OR_INVALID_LOCAL_EXPORTS"}
 
 TER_PATH=PATH.with_name("ter-components.csv")
@@ -161,6 +169,7 @@ def reports(candidates,source_rows,loaded,today,ter=None):
     result={}
     ter=ter or {}
     if loaded.get("status")!="LOCAL_EXPORTS_LOADED" and ter.get("status")!="LOCAL_TER_COMPONENTS_LOADED" and not loaded.get("indices"):return result
+    verified_docs = {}
     by_code={}
     conflicts=set()
     for r in source_rows:
@@ -202,6 +211,15 @@ def reports(candidates,source_rows,loaded,today,ter=None):
         elif comparison and (loaded.get("operator_tri_provenance") or {}).get(benchmark):
             comparison={**comparison,"source_provenance":loaded["operator_tri_provenance"][benchmark]}
         if comparison:comparison.update(benchmark=benchmark,benchmark_scope="DISCLOSED_BENCHMARK" if disclosure["benchmark"] else "CATEGORY_PROXY_NOT_FUND_MANDATE")
+        if s and s.get("mandate_history") and loaded.get("mandate_directory"):
+            for interval in s["mandate_history"]:
+                digest = interval["source_sha256"]
+                if digest not in verified_docs:
+                    verified_docs[digest] = fund_mandates.verify_document(loaded["mandate_directory"], digest)
+            verified = {digest for digest, valid in verified_docs.items() if valid}
+            dated = fund_mandates.comparison(r, s, loaded, verified, compare)
+            if dated:
+                comparison = dated
         if not s and not c and not comparison:continue
         result[f.identifier]={"status":"LOCAL_EXPORT_EVIDENCE_ONLY","disclosure":disclosure,"benchmark_comparison":comparison,
             "input_sha256":loaded.get("sha256"),"ter_components_evidence":ter_evidence,"notice":NOTICE}

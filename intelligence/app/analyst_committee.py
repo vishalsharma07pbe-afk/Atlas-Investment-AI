@@ -12,7 +12,7 @@ from . import automatic_ai_review as ai, ai_failover
 from .investment_analyst import obj, rows, num
 
 VERSION="ANALYST-COMMITTEE-1"
-EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V5_CANONICAL_IDENTITIES"
+EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V6_TYPED_DECISIONS"
 NOTICE="Model judgments are conditional research priorities, not independently verified facts, return probabilities or order instructions. Disagreement is caution, not a vote to trade."
 TIERS={"ADJUSTED_JOINT","REPORTED_JOINT","BUSINESS_SCREEN","TECHNICAL_LEAD","MULTI_STRATEGY_RESEARCH","DRIVER_SUPPORTED","HISTORICAL_ONLY","DRIVER_REVIEW"}
 REASONS={
@@ -67,7 +67,7 @@ def pack(report):
         if group!="EQUITY":
             if fund.get("ter_status")=="CONFLICTING_SAME_DATE_TER":allowed.append("CONFLICTING_TER")
             if num(fund.get("ter_percent"),0,100) and fund.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED":facts["reported_ter_percent"]=fund["ter_percent"]
-            if benchmark.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV","MATCHED_AUTHORIZED_WEBSITE_TRI") and num(benchmark.get("three_year_difference_pp"),-1e6,1e6):
+            if benchmark.get("basis") in ("MATCHED_MANDATE_TRI","MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV","MATCHED_AUTHORIZED_WEBSITE_TRI") and num(benchmark.get("three_year_difference_pp"),-1e6,1e6):
                 facts["matched_tri_difference_pp"]=benchmark["three_year_difference_pp"]
                 if facts["matched_tri_difference_pp"]<0:allowed.append("BENCHMARK_LAG")
         if tier in ("ADJUSTED_JOINT","REPORTED_JOINT","BUSINESS_SCREEN") and all(k in facts for k in ("earnings_growth_percent","reported_pe","reported_sector_pe")):
@@ -102,20 +102,41 @@ def pack(report):
 def key(evidence,providers,today):
     return sha256(json.dumps([VERSION,EVIDENCE_POLICY,today,evidence,providers],sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
+PRIORITY_REASONS = {"JOINT_SCREEN", "BUSINESS_SCREEN", "STRATEGY_MATCH", "HISTORICAL_PEERS",
+                    "GROWTH_DRIVERS", "POSITIVE_SCENARIO", "GROWTH_AND_VALUATION"}
+DEFER_REASONS = {"LIMITED_EVIDENCE", "HIGH_HISTORICAL_RISK", "ADJUSTMENT_UNKNOWN", "DRIVER_RISK",
+                 "NEGATIVE_SCENARIO", "VALUATION_CAUTION", "CONFLICTING_TER", "CONDITIONAL_VALUE_DOWNSIDE",
+                 "BENCHMARK_LAG", "FILING_CONFLICT", "REGIME_CAUTION"}
+PRIORITY_HOLDS = {"CONFLICTING_TER", "FILING_CONFLICT", "REGIME_CAUTION"}
+
+
+def allowed_decisions(candidate):
+    reasons = set(candidate["allowed_reasons"])
+    choices = {reason: "DEFER_REVIEW" for reason in sorted(reasons & DEFER_REASONS)}
+    if candidate["tier"] != "DRIVER_REVIEW" and not reasons & PRIORITY_HOLDS:
+        choices.update({reason: "PRIORITIZE_REVIEW" for reason in sorted(reasons & PRIORITY_REASONS)})
+    return choices
+
+
 def validate(response,evidence):
     """Retain only allowed decision/rationale pairs with exact candidate citations."""
     found={};duplicate=set()
-    for r in rows(obj(response).get("findings"))[:8]:
+    response = obj(response)
+    if "decisions" in response:
+        findings = [{"statement": json.dumps({k:r.get(k) for k in ("candidate","decision","reason")}),
+                     "evidence_ids": [r.get("evidence_id")]}
+                    for r in rows(response["decisions"])[:4] if isinstance(r, dict)]
+    else:
+        # Historical snapshots and deterministic fixture runners use findings.
+        findings = rows(response.get("findings"))[:8]
+    for r in findings:
         try:
             if not isinstance(r,dict) or not isinstance(r.get("statement"),str) or len(r["statement"])>500:continue
             v=json.loads(r["statement"])
             if set(v)!={"candidate","decision","reason"}:continue
             candidate=v["candidate"];decision=v["decision"];reason=v["reason"]
-            if candidate not in evidence or r.get("evidence_ids")!=[candidate] or reason not in evidence[candidate]["allowed_reasons"]:continue
             if decision not in ("PRIORITIZE_REVIEW","DEFER_REVIEW"):continue
-            if decision=="PRIORITIZE_REVIEW" and (reason not in ("JOINT_SCREEN","BUSINESS_SCREEN","STRATEGY_MATCH","HISTORICAL_PEERS","GROWTH_DRIVERS","POSITIVE_SCENARIO","GROWTH_AND_VALUATION")
-                or evidence[candidate]["tier"]=="DRIVER_REVIEW" or any(x in evidence[candidate]["allowed_reasons"] for x in ("CONFLICTING_TER","FILING_CONFLICT","REGIME_CAUTION"))):continue
-            if decision=="DEFER_REVIEW" and reason not in ("LIMITED_EVIDENCE","HIGH_HISTORICAL_RISK","ADJUSTMENT_UNKNOWN","DRIVER_RISK","NEGATIVE_SCENARIO","VALUATION_CAUTION","CONFLICTING_TER","CONDITIONAL_VALUE_DOWNSIDE","BENCHMARK_LAG","FILING_CONFLICT","REGIME_CAUTION"):continue
+            if candidate not in evidence or r.get("evidence_ids")!=[candidate] or allowed_decisions(evidence[candidate]).get(reason)!=decision:continue
             if candidate in found:duplicate.add(candidate)
             found[candidate]={"decision":decision,"reason":reason}
         except (ValueError,TypeError,KeyError,AttributeError):continue
@@ -141,13 +162,18 @@ def _failure(result,provider):
             if isinstance(code,str) and code in FAILURE_CODES:return code
     return "NO_VALID_GROUNDED_RESPONSE"
 
-def refresh(report,connect,instant,runner=ai_failover.grounded_research,*,parallel=False):
+def refresh(report,connect,instant,runner=ai_failover.committee_research,*,parallel=False):
     providers=providers_for_analyst();evidence=pack(report)
     if not providers or not evidence:return False
     digest=key(evidence,providers,report["research_date"])
     previous=ai._claim(connect,digest,instant,retry_transient_committee=True)
     if previous is None:return False
     reviews=obj(previous.get("decisions"));diagnostics=obj(previous.get("provider_diagnostics"))
+    attempted_at=obj(previous.get("provider_attempted_at"))
+    retry_scope=previous.get("retry_providers")
+    prompt_evidence = {candidate: {**{k:v for k,v in row.items() if k!="allowed_reasons"},
+                                   "reason_to_decision":allowed_decisions(row)}
+                       for candidate,row in evidence.items()}
     # Freeze one exact evidence pack for all configured reviewers. Running a single
     # reviewer per 15-minute snapshot caused the digest to drift before completion.
     # At most one call per missing provider in this claim; the shared router still
@@ -160,12 +186,11 @@ def refresh(report,connect,instant,runner=ai_failover.grounded_research,*,parall
                   "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
             prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
                 "Select the strongest research priority or caution; do not give buy/sell, allocations or forecasts. "
-                "Return one to four findings, each statement a JSON string with exactly candidate, decision, reason. "
-                'Example statement: {"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}. '
-                "Use only actual candidate IDs and allowed_reasons; cite exactly the candidate ID. Prefer covering distinct groups where possible. "
-                "Use a brief answer and empty uncertainties and follow_up_questions arrays; no free prose is retained. "
+                "Return one to four decisions. For each, set candidate and evidence_id to the same supplied candidate ID. "
+                "Choose a reason exactly as written in that candidate's reason_to_decision mapping and copy its corresponding decision. "
+                "Prefer distinct groups and omit unsupported candidates. "
                 "A score is not return probability. Earnings scenarios and valuation assumptions are conditional; historical TRI lag is not predictive. Evidence: "+
-                json.dumps(evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
+                json.dumps(prompt_evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
             if len(prompt)>12000:
                 return p,None,"PROMPT_LIMIT_EXCEEDED"
             result=runner(prompt,list(evidence),providers=[p])
@@ -176,7 +201,7 @@ def refresh(report,connect,instant,runner=ai_failover.grounded_research,*,parall
             return p,None,_failure(result,p)
         except Exception:
             return p,None,"REVIEW_FAILED"
-    missing=[p for p in providers if p not in reviews]
+    missing=[p for p in providers if p not in reviews and (retry_scope is None or p in retry_scope)]
     # Distinct providers only; atomic existing per-provider reservations still
     # run in each router call. No same-provider fan-out or additional calls.
     if parallel and len(missing)>1:
@@ -186,9 +211,11 @@ def refresh(report,connect,instant,runner=ai_failover.grounded_research,*,parall
     else:results=[review_one(p) for p in missing]
     for p,valid,code in results:
         diagnostics[p]=code
+        attempted_at[p]=instant.isoformat()
         if valid:reviews[p]=valid
     status="COMPLETE" if set(reviews)==set(providers) else "PARTIAL" if reviews else "UNAVAILABLE"
-    ai._finish(connect,digest,instant,status,{"decisions":reviews,"attempted":providers,"provider_diagnostics":diagnostics})
+    ai._finish(connect,digest,instant,status,{"decisions":reviews,"attempted":providers,"provider_diagnostics":diagnostics,
+                                            "provider_attempted_at":attempted_at})
     return bool(reviews)
 
 def attach(report,connect,instant):

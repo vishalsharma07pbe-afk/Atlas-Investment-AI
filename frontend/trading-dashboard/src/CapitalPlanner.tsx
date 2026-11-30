@@ -1,5 +1,6 @@
 import {useEffect,useState} from "react";
 import type {InvestmentAnalysis} from "./InvestmentAnalystPanel";
+import OwnerCapitalPlan from "./OwnerCapitalPlan";
 import {visiblePolling} from "./visiblePolling";
 
 type Holding={id:number;symbol:string;isin?:string;exact_scheme_code?:string|number;asset_type:string;recorded_market_value?:number;recorded_valuation_recent?:boolean;investment_analysis?:{action:string}};
@@ -33,15 +34,32 @@ export function makeCapitalPlan(report:InvestmentAnalysis,review:OwnerReview|nul
   total+=h.recorded_market_value;
  }
  if(!Number.isFinite(total)||review.holdings.length>0&&review.investment_analysis.recent_weight_coverage!==true)return out;
- const policyOk=(r:{decision_quality?:{state:string;qualified:false}})=>!report.decision_quality||report.decision_quality.status!=="UNAVAILABLE"&&!report.decision_quality.forecast_allocation_hold&&r.decision_quality?.state==="PRIORITY_RESEARCH"&&r.decision_quality.qualified===false;
+ const policy=report.decision_quality, gate=report.capital_eligibility;
+ const issued=Date.parse(gate?.issued_at??""), expires=Date.parse(gate?.expires_at??"");
+ const protection=report.performance_protection,counts=policy?.counts;
+ const held=protection?.held_scopes;
+ const activeProtection=protection?.methodology==="ALLOCATION-PROTECTION-1"&&protection.qualified===false&&
+  Array.isArray(held)&&held.every(scope=>["EARNINGS","STOCK","LARGE_CAP","MID_CAP","SMALL_CAP"].includes(scope))&&
+  protection.status===(held.length?"ACTIVE_HOLDS":"NO_OBSERVED_HOLD")&&!held.includes("EARNINGS");
+ const hasCurrentPolicy=activeProtection&&counts!==undefined&&["PRIORITY_RESEARCH","EVIDENCE_INCOMPLETE","REVIEW_REQUIRED"].every(s=>Number.isInteger(counts?.[s])&&counts[s]>=0)&&report.methodology==="INVESTMENT-ANALYST-1"&&policy?.methodology==="FINAL-DECISION-QUALITY-1"&&
+  policy.qualified===false&&policy.status===undefined&&!policy.forecast_allocation_hold&&
+  gate?.methodology==="CAPITAL-ELIGIBILITY-1"&&gate.status==="EVALUATED"&&Array.isArray(gate.eligible)&&
+  Number.isFinite(issued)&&Number.isFinite(expires)&&issued<=now&&now<expires&&expires-issued<=600000;
+ const policyOk=(key:string,row:InvestmentAnalysis["stocks"][number]|InvestmentAnalysis["funds"][number]["items"][number])=>{
+  const q=row.decision_quality;
+  return hasCurrentPolicy&&gate.eligible.includes(key)&&q?.methodology==="FINAL-DECISION-QUALITY-1"&&
+   q.state==="PRIORITY_RESEARCH"&&q.qualified===false&&Array.isArray(q.supported_checks)&&q.supported_checks.length>0&&
+   q.evidence_checks_total===q.supported_checks.length&&q.evidence_checks_met===q.evidence_checks_total&&
+   Array.isArray(q.missing_checks)&&q.missing_checks.length===0&&Array.isArray(q.adverse_findings)&&q.adverse_findings.length===0;
+ };
  const stockCounts=new Map<string,number>(),fundCounts=new Map<string,number>();
  for(const s of report.stocks)stockCounts.set(s.isin,(stockCounts.get(s.isin)??0)+1);
  for(const g of report.funds)for(const f of g.items)fundCounts.set(f.identifier,(fundCounts.get(f.identifier)??0)+1);
- const eligibleStocks=report.stocks.filter(s=>policyOk(s)&&!s.allocation_evidence_hold&&!report.decision_quality?.stock_allocation_hold&&s.qualified===false&&s.tier==="ADJUSTED_JOINT"&&s.action==="RESEARCH_FOR_ENTRY"&&
+ const eligibleStocks=report.stocks.filter(s=>policyOk("S:"+s.isin,s)&&!held?.includes("STOCK")&&!s.allocation_evidence_hold&&!report.decision_quality?.stock_allocation_hold&&s.qualified===false&&s.tier==="ADJUSTED_JOINT"&&s.action==="RESEARCH_FOR_ENTRY"&&
   s.ai_review?.state!=="DEFER_REVIEW"&&s.ai_review?.state!=="DISAGREEMENT"&&s.risk!=="HIGH"&&
   /^INE[A-Z0-9]{9}$/.test(s.isin)&&stockCounts.get(s.isin)===1&&!stockIds.has(s.isin)&&age(s.as_of,today)>=1&&age(s.as_of,today)<=4&&
   !!s.price_plan&&finite(s.price_plan.reference)&&finite(s.price_plan.stop_scenario)&&s.price_plan.stop_scenario>0&&s.price_plan.reference>s.price_plan.stop_scenario&&Math.abs(s.price_plan.reference-s.close)<=.0051);
- const eligibleFunds=report.funds.flatMap(g=>g.items.filter(f=>policyOk(f)&&!report.decision_quality?.fund_allocation_holds?.includes(g.category)&&f.qualified===false&&f.tier==="DRIVER_SUPPORTED"&&f.action==="COMPARE_FOR_SIP"&&
+ const eligibleFunds=report.funds.flatMap(g=>g.items.filter(f=>policyOk("F:"+f.identifier,f)&&!held?.includes(g.category)&&!report.decision_quality?.fund_allocation_holds?.includes(g.category)&&f.qualified===false&&f.tier==="DRIVER_SUPPORTED"&&f.action==="COMPARE_FOR_SIP"&&
   f.ai_review?.state!=="DEFER_REVIEW"&&f.ai_review?.state!=="DISAGREEMENT"&&scheme(f.identifier)&&fundCounts.get(f.identifier)===1&&!fundIds.has(f.identifier)&&
   age(f.nav_date,today)>=0&&age(f.nav_date,today)<=7&&f.fund_evidence?.ter_status!=="CONFLICTING_SAME_DATE_TER").map(f=>({...f,category:g.category})));
  // Exact identity, same-date upstream comparisons; historical advantages are
@@ -54,7 +72,7 @@ export function makeCapitalPlan(report:InvestmentAnalysis,review:OwnerReview|nul
   }
  }
  comparisons.sort((a,b)=>(b.alternative_return_percent-b.holding_return_percent)-(a.alternative_return_percent-a.holding_return_percent));
- if(!Number.isInteger(months)||months<12||months>360||risk==="LOW"||months<60){out.status="RESERVE_FOR_HORIZON_OR_RISK";return out;}
+ if(!Number.isInteger(months)||months<12||months>360||!["HIGH","MODERATE"].includes(risk)||months<60){out.status="RESERVE_FOR_HORIZON_OR_RISK";return out;}
  // Illustrative policy limits on new capital, not a suitability determination.
  // No sale proceeds, emergency reserve, leverage, or assumed future gains.
  const existingReview=!!review.portfolio_level_risk?.attention?.length||review.holdings.some(h=>["REVIEW_REDUCTION","REASSESS_THESIS","REBALANCE_REVIEW","PAUSE_ADDITIONS"].includes(h.investment_analysis?.action??""));
@@ -94,7 +112,7 @@ export function makeCapitalPlan(report:InvestmentAnalysis,review:OwnerReview|nul
     if(y===x||y.nav_date!==x.nav_date)return false;
     const a=x.fund_evidence,b=y.fund_evidence;
     const ax=a?.benchmark_context,bx=b?.benchmark_context;
-    if(!a||!b||!ax||!bx||!ax.benchmark||ax.benchmark!==bx.benchmark||ax.basis!==bx.basis||a.ter_status!=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED"||b.ter_status!==a.ter_status||a.ter_date!==b.ter_date)return false;
+    if(!a||!b||!ax||!bx||ax.basis!=="MATCHED_MANDATE_TRI"||bx.basis!==ax.basis||!ax.mandate_series_id||ax.mandate_series_id!==bx.mandate_series_id||a.ter_status!=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED"||b.ter_status!==a.ter_status||a.ter_date!==b.ter_date)return false;
     const av=[a.ter_percent,ax.three_year_difference_pp,a.weekly_drawdown_percent,a.annualized_volatility_percent];
     const bv=[b.ter_percent,bx.three_year_difference_pp,b.weekly_drawdown_percent,b.annualized_volatility_percent];
     if(!av.every(finite)||!bv.every(finite))return false;
@@ -132,6 +150,7 @@ export default function CapitalPlanner({report}:{report:InvestmentAnalysis}){
  return <details className="research-action" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
   <summary>Plan my next investment · compare holdings and opportunities</summary>
   <p>Owner-local conditional research budget. Enter only surplus investable cash after essential expenses and emergency savings. No data is sent to an external AI.</p>
+  {open&&<OwnerCapitalPlan/>}
   <div className="autonomous-grid">
    <label>New capital (₹)<input type="number" min="0" max="100000000" step="1" value={budget} onChange={e=>setBudget(e.target.value)}/></label>
    <label>Risk tolerance<select value={risk} onChange={e=>setRisk(e.target.value as Risk)}><option value="LOW">Low</option><option value="MODERATE">Moderate</option><option value="HIGH">High</option></select></label>

@@ -868,7 +868,21 @@ def advanced_engine_acceptance(overview,review):
             if observed==set(auto_counts):both_models_count+=1
         gap=v.get("reason")
         if isinstance(gap,str) and gap in allowed_gaps:valuation_gaps[gap]=valuation_gaps.get(gap,0)+1
-    benchmark_counts={g.get("category"):sum(bool(_obj(_obj(r.get("fund_evidence")).get("benchmark_context"))) for r in _list(g.get("items")) if isinstance(r,dict)) for g in groups if g.get("category") in ("LARGE_CAP","MID_CAP","SMALL_CAP")}
+    def mandate_match(row):
+        context = _obj(_obj(row.get("fund_evidence")).get("benchmark_context"))
+        series = context.get("mandate_series_id")
+        segments = _list(context.get("mandate_segments"))
+        return (context.get("basis") == "MATCHED_MANDATE_TRI"
+                and context.get("benchmark_scope") == "MANDATE_EFFECTIVE_HISTORY"
+                and row.get("identifier") and row["identifier"] == context.get("mandate_scheme_code")
+                and row.get("isin_growth") and row["isin_growth"] == context.get("mandate_isin")
+                and isinstance(series, str) and re.fullmatch(r"[a-f0-9]{64}", series)
+                and bool(segments) and _obj(segments[-1]).get("through_close") == row.get("nav_date"))
+
+    benchmark_counts = {
+        g["category"]: sum(bool(mandate_match(r)) for r in _list(g.get("items")) if isinstance(r, dict))
+        for g in groups if g.get("category") in ("LARGE_CAP", "MID_CAP", "SMALL_CAP")
+    }
     owner=_obj(review.get("investment_analysis"));stress=_obj(owner.get("stress_test"))
     stress_ok=stress.get("status")=="ILLUSTRATIVE_SHOCKS" and len(_list(stress.get("scenarios")))==3
     empty=owner.get("holding_count")==0 and owner.get("scope")=="OWNER_LOCAL"
@@ -977,6 +991,9 @@ def main():
         del login,token
         session.request("/api/v1/auth/me")
         result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations)
+    except EOFError:
+        print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
+        return 1
     except (RuntimeError,ValueError,TypeError,KeyError,AttributeError):
         print(json.dumps({"runtime":"BLOCKED","reason":"LOCAL_ACCEPTANCE_REQUEST_OR_CONTRACT_FAILED"}))
         return 1

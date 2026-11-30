@@ -25,28 +25,40 @@ final class PortfolioJournalLots {
   private static String key(Map<String,Object> row){
     return row.get("asset_type")+":"+String.valueOf(row.get("symbol")).toUpperCase(Locale.ROOT);
   }
+  private static String holdingKey(Map<String,Object> row){
+    if ("EQUITY".equals(row.get("asset_type")) && row.get("isin") instanceof String isin
+        && isin.matches("INE[A-Z0-9]{9}")) return "EQUITY:"+isin;
+    return key(row);
+  }
   private static LocalDate day(Object o){return o instanceof java.sql.Date d?d.toLocalDate():o instanceof LocalDate d?d:null;}
   private static BigDecimal amount(Map<String,Object> row,String field){
     return row.get(field) instanceof BigDecimal v&&Double.isFinite(v.doubleValue())?v:null;
   }
   static Map<String,Object> assess(List<Map<String,Object>> holdings,List<Map<String,Object>> trades,LocalDate today){
     var out=new LinkedHashMap<String,Object>();
-    out.put("notice","Provisional FIFO reconstruction from recorded journal entries matched by asset type and symbol, not verified broker, demat or fund folio tax lots. Same-day mixed buys and sales, duplicate source references, inconsistent amounts, missing history and quantity or cost mismatches are withheld. Calendar days are descriptive, not a tax classification. Corporate actions, transfers, fees, grandfathering and tax rules are not established. No capital gains tax estimate.");
+    out.put("notice","Provisional FIFO reconstruction from recorded journal entries. Equity ISIN takes precedence when supported by the holding registry. Scheme code and legacy symbol records are also supported. Mixed exact and legacy identities, same-day mixed trades, duplicate references, and quantity or cost mismatches require reconciliation. Broker lots and tax amounts require additional evidence.");
     out.put("holdings",List.of());out.put("reconciled_count",0);
     if(trades.size()>LIMIT){out.put("status","JOURNAL_LIMIT_EXCEEDED");return out;}
     Map<String,List<Map<String,Object>>> byKey=new HashMap<>();
     for(var row:trades)byKey.computeIfAbsent(key(row),k->new ArrayList<>()).add(row);
-    Map<String,Long> counts=new HashMap<>();
-    for(var row:holdings)counts.merge(key(row),1L,Long::sum);
+    Map<String,Long> counts=new HashMap<>(), symbolCounts=new HashMap<>();
+    for(var row:holdings){
+      counts.merge(holdingKey(row),1L,Long::sum);
+      symbolCounts.merge(key(row),1L,Long::sum);
+    }
     List<Holding> results=new ArrayList<>();
     for(var h:holdings){
       String symbol=String.valueOf(h.get("symbol")),asset=String.valueOf(h.get("asset_type"));
       BigDecimal quantity=amount(h,"quantity"),cost=amount(h,"invested");
-      String k=key(h);
-      List<Map<String,Object>> history=byKey.getOrDefault(k,List.of());
+      String k=holdingKey(h), symbolKey=key(h);
+      List<Map<String,Object>> exact=byKey.getOrDefault(k,List.of());
+      List<Map<String,Object>> legacy=k.equals(symbolKey)?List.of():byKey.getOrDefault(symbolKey,List.of());
+      List<Map<String,Object>> history=exact.isEmpty()?legacy:exact;
       String status=null;
       if(quantity==null||quantity.signum()<=0||cost==null||cost.signum()<0||counts.get(k)!=1L||
+          (k.equals(symbolKey)&&symbolCounts.get(symbolKey)!=1L)||
           !Set.of("EQUITY","MUTUAL_FUND").contains(asset))status="AMBIGUOUS_RECORDED_HOLDING";
+      else if(!legacy.isEmpty() && (!exact.isEmpty() || symbolCounts.get(symbolKey)!=1L))status="AMBIGUOUS_JOURNAL_IDENTITY";
       else if(history.isEmpty())status="NO_RECORDED_TRADES";
       Deque<Lot> lots=new ArrayDeque<>();
       Map<LocalDate,Set<String>> types=new HashMap<>();

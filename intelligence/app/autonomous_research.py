@@ -486,11 +486,15 @@ def read_snapshot(include_ai=True):
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}
         except (ValueError, OSError, sqlite3.Error):
             snapshot["strategy_validation"] = {"status":"UNAVAILABLE"}
-        from . import long_history_validation
+        from . import long_history_validation, policy_replay
         try:
             snapshot["long_history_validation"]=long_history_validation.read(_connect) if enabled else {"status":"DISABLED"}
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
             snapshot["long_history_validation"]={"status":"UNAVAILABLE","qualified":False,"notice":long_history_validation.NOTICE}
+        try:
+            snapshot["as_issued_policy_replay"]=policy_replay.read(_connect) if enabled else {"status":"DISABLED"}
+        except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
+            snapshot["as_issued_policy_replay"]={"status":"UNAVAILABLE","qualified":False,"notice":policy_replay.NOTICE}
         try:
             snapshot["institutional_activity"] = automatic_institutional.read(_connect) if enabled else {"status":"AUTOMATION_DISABLED"}
         except (ValueError, OSError, sqlite3.Error):
@@ -702,6 +706,21 @@ def read_overview():
             report["lifecycle_review"]=decision_lifecycle.attach(report,decision_lifecycle.original_stocks(_connect,instant),research_jobs.status(_connect,research_jobs.definitions(SECTIONS),instant.timestamp()))
     except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
         snapshot["investment_analyst"]["lifecycle_review"]={"methodology":decision_lifecycle.VERSION,"status":"UNAVAILABLE","recovery":[],"changes":{},"notice":decision_lifecycle.NOTICE}
+    from .capital_eligibility import evaluate
+    report = snapshot["investment_analyst"]
+    from . import scan_status
+    report["scan_status"] = scan_status.summarize(snapshot, report, instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
+    report["capital_eligibility"] = evaluate(report, instant)
+    if snapshot.get("enabled") is True:
+        from . import stock_shadow_policy
+        report = snapshot["investment_analyst"]
+        day = instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        for row in report.get("stocks", []):
+            row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
+        try:
+            report["stock_shadow_study"] = stock_shadow_policy.summary(_connect, day)
+        except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
+            report["stock_shadow_study"] = {"version": stock_shadow_policy.VERSION, "release": "UNAVAILABLE"}
     return snapshot
 
 
@@ -722,7 +741,7 @@ def job_status():
         ter=official_amfi_ter.read(current.astimezone(ZoneInfo("Asia/Kolkata")).date())
         tri=official_tri.read(current)
         result["official_fund_acquisition"]={
-            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","directory_lead_count","identity_count","directory_status") if k in ter} | {"current_scheme_count":len(ter["items"])},
+            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","failure_counts","publisher_cooldown_active","directory_lead_count","identity_count","directory_status","ssd_attempt_counts","ssd_failure_counts") if k in ter} | {"current_scheme_count":len(ter["items"])},
             "tri":{k:tri[k] for k in ("status","configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count") if k in tri}
                 | {"current_index_count":len(tri["indices"]),"publisher_cooldown_active":bool(tri.get("publisher_blocked_until")),"failure_counts":tri.get("failure_counts",{})}}
     except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):
@@ -906,9 +925,11 @@ def _execute_job(job):
         ranking_challenger.publish(snapshot,_connect,instant)
         from . import decision_outcomes,performance_protection,action_effectiveness
         report=snapshot.get("investment_analyst",{})
-        action_effectiveness.capture(snapshot,_connect,instant)
+        action_effectiveness.capture(snapshot,_connect,now())
         performance_protection.update(report,_connect,instant)
         decision_outcomes.publish(report,_connect,instant)
+        from . import stock_shadow_policy
+        stock_shadow_policy.publish(report, _connect, instant)
         return "PASS_COMPLETED"
     if job=="INVESTMENT_ANALYST_SOURCES":
         from . import investment_analyst,analyst_source_discovery,company_venues
@@ -960,9 +981,12 @@ def _execute_job(job):
         return "PASS_COMPLETED" if outcome in ("AVAILABLE","PARTIAL") else "WAITING_EVIDENCE"
     # Independent historical replay is not dependent on today's stock screen.
     if job=="STRATEGY_REPLAY":
-        from . import long_history_validation
+        from . import long_history_validation, policy_replay
         try:offline_ready=long_history_validation.refresh(_connect,now())
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):offline_ready=False
+        try:policy_ready=policy_replay.refresh(_connect,now())
+        except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):policy_ready=False
+        offline_ready=offline_ready or policy_ready
         if not any(s["section"] in ("NSE","BSE") and automatic_strategy_validation.replay_section_usable(s) for s in snapshot["sections"]):
             return "PASS_COMPLETED" if offline_ready else "WAITING_EVIDENCE"
         replay_ready=automatic_strategy_validation.refresh(snapshot,_connect,local_passes=3)
@@ -992,9 +1016,9 @@ def company_success_interval(interval):
     except (ValueError,TypeError):return interval
 
 
-def run_one_job(interval):
+def run_one_job(interval, group=None):
     """Claim one due job, run it outside the transaction, persist its result."""
-    claimed=research_jobs.claim(_connect,research_jobs.definitions(SECTIONS),now().timestamp())
+    claimed=research_jobs.claim(_connect,research_jobs.definitions(SECTIONS),now().timestamp(),group=group)
     if claimed is None:
         return False
     job,token=claimed
@@ -1017,12 +1041,12 @@ class ResearchScheduler:
         enabled,interval=config()
         if enabled and self.task is None:
             self.stopping=asyncio.Event()
-            self.task=asyncio.create_task(self._loop(interval))
+            self.task=asyncio.gather(self._loop(interval, "LOCAL_SCANS"), self._loop(interval, "RESEARCH"))
 
-    async def _loop(self,interval):
+    async def _loop(self,interval,group):
         while not self.stopping.is_set():
             try:
-                worked=await asyncio.to_thread(run_one_job,interval)
+                worked=await asyncio.to_thread(run_one_job,interval,group)
             except Exception:
                 # Storage outage: retry with bounded idle polling rather than spin.
                 worked=False

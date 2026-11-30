@@ -63,6 +63,19 @@ class P3SmokeTests(unittest.TestCase):
 
 
 class LocalAcceptanceTests(unittest.TestCase):
+    def test_tri_release_gate_requires_exact_scheme_mandate(self):
+        benchmark = {"basis":"MATCHED_AUTHORIZED_WEBSITE_TRI", "benchmark_scope":"CATEGORY_PROXY_NOT_FUND_MANDATE"}
+        row = {"identifier":"123456", "isin_growth":"INF179K01BB2", "nav_date":"2026-11-27",
+               "fund_evidence":{"benchmark_context":benchmark}}
+        overview = {"investment_analyst":{"funds":[{"category":"LARGE_CAP","items":[row]}]}}
+        self.assertEqual(acceptance.advanced_engine_acceptance(overview,{})["fund_matched_tri_counts"]["LARGE_CAP"],0)
+        benchmark.update(basis="MATCHED_MANDATE_TRI", benchmark_scope="MANDATE_EFFECTIVE_HISTORY",
+                         mandate_scheme_code=row["identifier"], mandate_isin=row["isin_growth"],
+                         mandate_series_id="a"*64, mandate_segments=[{"through_close":row["nav_date"]}])
+        self.assertEqual(acceptance.advanced_engine_acceptance(overview,{})["fund_matched_tri_counts"]["LARGE_CAP"],1)
+        benchmark["mandate_isin"]="INF179K01ZZ2"
+        self.assertEqual(acceptance.advanced_engine_acceptance(overview,{})["fund_matched_tri_counts"]["LARGE_CAP"],0)
+
     def fixture(self):
         readiness = {"automatic_research_enabled": True, "actionable_recommendations_enabled": False,
                      "provider_mode": "UPSTOX", "blockers": [], "live_market_data_connected": False,
@@ -388,6 +401,20 @@ esac
                 db.execute("DELETE FROM research_job_state")
             with self.assertRaisesRegex(AssertionError,"scheduler state missing"):
                 recovery.verify_research_state(path,expected)
+
+    def test_recovery_rejects_archive_links_and_parent_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            link = tarfile.TarInfo("ingestion-data/link")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "../elsewhere"
+            for index, member in enumerate((tarfile.TarInfo("../outside"), link)):
+                archive_path = directory / f"backup-{index}.tar.gz"
+                with tarfile.open(archive_path, "w:gz") as archive:
+                    archive.addfile(member)
+                with self.assertRaisesRegex(ValueError, "UNSAFE_RESTORE_MEMBER"):
+                    recovery.verify_sqlite(archive_path, directory / f"restored-{index}", {})
+            self.assertFalse((directory / "outside").exists())
 
     def test_recovery_drill_refuses_non_ci_before_docker(self):
         with patch.dict("os.environ",{"GITHUB_ACTIONS":"false","COMPOSE_PROJECT_NAME":"atlas-ci-production"}), \

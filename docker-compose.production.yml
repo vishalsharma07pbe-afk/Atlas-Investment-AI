@@ -113,6 +113,7 @@ services:
       ATLAS_UPSTOX_INSTRUMENT_KEYS: ${ATLAS_UPSTOX_INSTRUMENT_KEYS:-}
       ATLAS_EXTERNAL_AI_ALLOWED: ${ATLAS_EXTERNAL_AI_ALLOWED:-false}
       ATLAS_PAID_AI_ALLOWED: ${ATLAS_PAID_AI_ALLOWED:-false}
+      ATLAS_SOURCE_GRANT_ACCOUNT: ${ATLAS_SOURCE_GRANT_ACCOUNT:-}
       ATLAS_ENTITLEMENT_MANIFEST: /app/entitlements/sources.json
       ATLAS_MF_NAV_AUTO_REFRESH_ENABLED: ${ATLAS_MF_NAV_AUTO_REFRESH_ENABLED:-true}
       ATLAS_MF_DISCLOSURE_AUTO_REFRESH_ENABLED: ${ATLAS_MF_DISCLOSURE_AUTO_REFRESH_ENABLED:-false}
@@ -156,7 +157,52 @@ services:
       ATLAS_NEWS_DB_PATH: /app/news-data/events.sqlite3
       ATLAS_RELIABILITY_DB_PATH: /app/reliability-data/incidents.sqlite3
       ATLAS_RESEARCH_JOURNAL_FILE: /app/journal/entries.json
+      ATLAS_AI_PROVIDER_ORDER: ${ATLAS_AI_PROVIDER_ORDER:-OLLAMA,GEMINI,GROQ,OPENAI,XAI}
+      ATLAS_OLLAMA_ENABLED: ${ATLAS_OLLAMA_ENABLED:-false}
+      ATLAS_OLLAMA_URL: ${ATLAS_OLLAMA_URL:-http://host.docker.internal:11434}
+      ATLAS_OLLAMA_MODEL: ${ATLAS_OLLAMA_MODEL:-llama3.2}
+      ATLAS_OLLAMA_RPM: ${ATLAS_OLLAMA_RPM:-120}
+      ATLAS_OLLAMA_RPD: ${ATLAS_OLLAMA_RPD:-10000}
+      ATLAS_GEMINI_ENABLED: ${ATLAS_GEMINI_ENABLED:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ATLAS_GEMINI_MODEL: ${ATLAS_GEMINI_MODEL:-gemini-3.5-flash-lite}
+      ATLAS_GEMINI_RPM: ${ATLAS_GEMINI_RPM:-2}
+      ATLAS_GEMINI_RPD: ${ATLAS_GEMINI_RPD:-30}
+      ATLAS_GROQ_ENABLED: ${ATLAS_GROQ_ENABLED:-false}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ATLAS_GROQ_MODEL: ${ATLAS_GROQ_MODEL:-llama-3.3-70b-versatile}
+      ATLAS_GROQ_RPM: ${ATLAS_GROQ_RPM:-5}
+      ATLAS_GROQ_RPD: ${ATLAS_GROQ_RPD:-100}
+      ATLAS_AI_INCLUDED_ONLY: ${ATLAS_AI_INCLUDED_ONLY:-false}
+      ATLAS_GEMINI_FREE_TIER_CONFIRMED: ${ATLAS_GEMINI_FREE_TIER_CONFIRMED:-false}
+      ATLAS_GROQ_FREE_TIER_CONFIRMED: ${ATLAS_GROQ_FREE_TIER_CONFIRMED:-false}
+      ATLAS_CHATGPT_PLAN_WEB_RESEARCH: ${ATLAS_CHATGPT_PLAN_WEB_RESEARCH:-false}
+      ATLAS_EARNINGS_EXPECTATIONS_ENABLED: ${ATLAS_EARNINGS_EXPECTATIONS_ENABLED:-false}
+      ATLAS_VALUATION_EVIDENCE_ENABLED: ${ATLAS_VALUATION_EVIDENCE_ENABLED:-false}
+      ATLAS_LONG_HISTORY_VALIDATION_ENABLED: ${ATLAS_LONG_HISTORY_VALIDATION_ENABLED:-false}
+      ATLAS_CHATGPT_PLAN_ENABLED: ${ATLAS_CHATGPT_PLAN_ENABLED:-false}
+      ATLAS_CHATGPT_PLAN_RPM: ${ATLAS_CHATGPT_PLAN_RPM:-1}
+      ATLAS_CHATGPT_PLAN_RPD: ${ATLAS_CHATGPT_PLAN_RPD:-8}
+      ATLAS_CHATGPT_PLAN_INCLUDED_ONLY_CONFIRMED: ${ATLAS_CHATGPT_PLAN_INCLUDED_ONLY_CONFIRMED:-false}
+      ATLAS_CHATGPT_PLAN_DIR: /app/chatgpt-plan
+      ATLAS_OPENAI_ENABLED: ${ATLAS_OPENAI_ENABLED:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ATLAS_OPENAI_MODEL: ${ATLAS_OPENAI_MODEL:-gpt-4.1-mini}
+      ATLAS_OPENAI_RPM: ${ATLAS_OPENAI_RPM:-0}
+      ATLAS_OPENAI_RPD: ${ATLAS_OPENAI_RPD:-0}
+      ATLAS_XAI_ENABLED: ${ATLAS_XAI_ENABLED:-false}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      ATLAS_XAI_MODEL: ${ATLAS_XAI_MODEL:-grok-4.7}
+      ATLAS_XAI_RPM: ${ATLAS_XAI_RPM:-0}
+      ATLAS_XAI_RPD: ${ATLAS_XAI_RPD:-0}
+      MARKET_DATA_RATE_PER_SECOND: ${MARKET_DATA_RATE_PER_SECOND:-1}
+      ATLAS_READINESS_MONITOR_ENABLED: ${ATLAS_READINESS_MONITOR_ENABLED:-false}
+      ATLAS_READINESS_MONITOR_INTERVAL_SECONDS: ${ATLAS_READINESS_MONITOR_INTERVAL_SECONDS:-900}
+      ATLAS_ALERTS_FILE: /app/data/alerts.json
+      ATLAS_ALERT_FEED_REGISTRY: /app/data/feeds.json
     volumes:
+      - chatgptplan:/app/chatgpt-plan
+      - ./data/notifications:/app/data:ro
       - ./data/entitlements:/app/entitlements:ro
       - ./data/deal-reports:/app/deal-reports:ro
       - ./data/filing-reports:/app/filing-reports:ro
@@ -167,6 +213,8 @@ services:
       - newsledger:/app/news-data
       - reliabilityledger:/app/reliability-data
       - journal:/app/journal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       backend:
         condition: service_healthy
@@ -227,3 +275,4 @@ volumes:
   newsledger:
   reliabilityledger:
   journal:
+  chatgptplan:

@@ -30,8 +30,11 @@ INDICATORS={5:("GSM",{0,1,2,3,4,6}),6:("LONG_TERM_ASM",{1,2,3,4}),
   15:("ADD_ON_PRICE_BAND",{1}),16:("TOTAL_PLEDGE_MEASURE",{1}),17:("SOCIAL_MEDIA_SURVEILLANCE",{2}),
   18:("ESM",{1,2}),19:("LOSS_MAKING",{0}),20:("ENCUMBRANCE_THRESHOLD",{0}),
   21:("BZ_SZ_NONCOMPLIANCE",{0}),22:("LISTING_FEE_CAUTION",{0}),24:("DERIVATIVES_EXIT",{0})}
+from .entitlement_registry import within_source_grant
+
+
 def permitted():
-    return os.getenv("ATLAS_NSE_SURVEILLANCE_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+    return within_source_grant("NSE_SURVEILLANCE") and os.getenv("ATLAS_NSE_SURVEILLANCE_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
 def prior_session(calendar,today):
     if calendar.get("exchange")!="NSE" or calendar.get("through")!=(today-timedelta(days=1)).isoformat():return None

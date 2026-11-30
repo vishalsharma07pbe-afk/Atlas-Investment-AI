@@ -31,6 +31,39 @@ jobs:
       contents: read
       security-events: write
 
+  resolved-runtime-dependencies:
+    name: OSV resolved Java and Python runtime dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: intelligence/requirements.txt
+      - name: Resolve dependency versions
+        run: |
+          mkdir -p "$RUNNER_TEMP/atlas-runtime-audit"
+          mvn -B --file backend/trading-core/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.10.0:list \
+            -DincludeScope=runtime -DoutputFile="$RUNNER_TEMP/atlas-runtime-audit/maven.txt"
+          python -m venv "$RUNNER_TEMP/atlas-security-env"
+          "$RUNNER_TEMP/atlas-security-env/bin/python" -m pip install pip==26.2
+          "$RUNNER_TEMP/atlas-security-env/bin/python" -m pip install -r intelligence/requirements.txt
+          "$RUNNER_TEMP/atlas-security-env/bin/python" -m pip list --format=json > "$RUNNER_TEMP/atlas-runtime-audit/python.json"
+          python scripts/atlas_runtime_sbom.py --maven "$RUNNER_TEMP/atlas-runtime-audit/maven.txt" \
+            --python-packages "$RUNNER_TEMP/atlas-runtime-audit/python.json" \
+            --output "$RUNNER_TEMP/atlas-runtime-audit/bom.json"
+      - name: Scan resolved package coordinates
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/atlas-runtime-audit:/audit-input:ro" \
+            ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde \
+            scan source -L /audit-input/bom.json
+
   codeql:
     runs-on: ubuntu-latest
     permissions:

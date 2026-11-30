@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
+import {afterEach, expect, it, vi} from "vitest";
+import OwnerCapitalPlan from "./OwnerCapitalPlan";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("withdraws expired allocations before the next server poll", async () => {
+  vi.useFakeTimers();
+  const now = new Date("2026-11-30T10:00:00Z");
+  vi.setSystemTime(now);
+  const read = vi.fn().mockResolvedValue({
+    ok:true,
+    json:async () => ({
+      revision:1, active:true, expiresAt:new Date(now.getTime()+2000).toISOString(),
+      plan:{status:"CONDITIONAL_RESEARCH_BUDGET", reserved:80000,
+        allocations:[{identity:"F:123456", label:"Example fund", amount:20000}]},
+    }),
+  });
+  vi.stubGlobal("fetch",read);
+  render(<OwnerCapitalPlan/>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText(/Example fund/)).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(screen.queryByText(/Example fund/)).toBeNull();
+  expect(screen.getByText("Waiting for a current background calculation.")).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("acknowledges a current item and links an existing owner journal entry", async () => {
+  const plan = {
+    revision:1, active:true, planId:15, expiresAt:new Date(Date.now()+60000).toISOString(),
+    plan:{status:"CONDITIONAL_RESEARCH_BUDGET", reserved:80000,
+      allocations:[{identity:"F:123456",label:"Example fund",amount:20000}],
+      research_actions:[{rank:1,identity:"F:123456",label:"Example fund",amount:20000}]},
+  };
+  const action = {plan_id:15,identity:"F:123456",label:"Example fund",status:"REVIEWED"};
+  const result = (data:unknown) => ({ok:true,json:async()=>data});
+  const request = vi.fn()
+    .mockResolvedValueOnce(result(plan))
+    .mockResolvedValueOnce(result({...plan,acknowledgedActions:[action]}))
+    .mockResolvedValueOnce(result([{id:"journal-id",transaction_date:"2026-11-30",cash_amount:100,quantity:2}]))
+    .mockResolvedValueOnce(result({...plan,acknowledgedActions:[{...action,status:"OWNER_JOURNAL_LINKED",transaction_date:"2026-11-30",cash_amount:100}]}));
+  vi.stubGlobal("fetch",request);
+  render(<OwnerCapitalPlan/>);
+  fireEvent.click(await screen.findByRole("button",{name:"Mark Example fund reviewed"}));
+  const history = await screen.findByText("Reviewed research items");
+  fireEvent.click(history);
+  fireEvent.click(screen.getByRole("button",{name:"Find journal entries for Example fund"}));
+  fireEvent.change(await screen.findByLabelText("Recorded purchase for Example fund"),{target:{value:"journal-id"}});
+  fireEvent.click(screen.getByRole("button",{name:"Link journal entry"}));
+  await waitFor(()=>expect(screen.getByText(/Journal entry linked/)).toBeTruthy());
+  const path = "/api/v1/portfolio/capital-plan/15/actions/F%3A123456";
+  expect(request).toHaveBeenCalledWith(path,{method:"PUT"});
+  expect(request).toHaveBeenCalledWith(path+"/journal",expect.objectContaining({method:"PUT",body:'{"transactionId":"journal-id"}'}));
+});
