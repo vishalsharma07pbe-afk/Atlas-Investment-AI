@@ -62,3 +62,16 @@ export function financeIntent(raw:string):FinanceIntent|null{
  if(/^(plan my goals|plan my future|how much can i save)$/.test(q))return "goals";
  return null;
 }
+
+export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null};
+export function checkedResearchContext(raw:unknown,expected:number,now=new Date()):ResearchContext|null{
+ if(!raw||typeof raw!=="object")return null;
+ const p=raw as Record<string,unknown>,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=expected;
+ if(!Number.isSafeInteger(expected)||expected<0||p.holding_count!==expected||!count(p.attention_count)||!count(p.data_gap_count)||typeof p.generated_at!=="string")return null;
+ const t=Date.parse(p.generated_at);
+ if(!Number.isFinite(t)||t>+now+5000||t<+now-300000)return null;
+ const synthesis=p.portfolio_reassessment&&typeof p.portfolio_reassessment==="object"?p.portfolio_reassessment as Record<string,unknown>:null;
+ const opportunities=p.opportunity_context&&typeof p.opportunity_context==="object"?p.opportunity_context as Record<string,unknown>:null;
+ const status=opportunities?.status;
+ return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null};
+}
