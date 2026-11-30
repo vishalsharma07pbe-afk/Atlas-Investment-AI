@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -119,6 +120,42 @@ def archive_previous(output, recipient, previous):
             write_sealed(slot, raw)
 
 
+def read_checkpoint_metadata(path, length):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size != length):
+            raise Rejected("Unsafe checkpoint metadata")
+        raw = stream.read(length + 1)
+    if len(raw) != length:
+        raise Rejected("Invalid checkpoint metadata")
+    return raw
+
+
+def checkpoint_marker(output, recipient, payload, previous):
+    # An owner-only random HMAC key avoids a persisted unkeyed financial
+    # content digest. The marker also binds the active encrypted bytes.
+    # Neither this key nor the marker decrypts the payment snapshot.
+    key_path = output.parent / (output.name + ".checkpoint-key")
+    marker_path = output.parent / (output.name + ".checkpoint-marker")
+    if os.path.lexists(key_path):
+        secret = read_checkpoint_metadata(key_path, 32)
+    else:
+        if os.path.lexists(marker_path):
+            raise Rejected("Checkpoint key missing; retain encrypted output")
+        secret = os.urandom(32)
+        write_sealed(key_path, secret)
+
+    def marker(sealed):
+        return hmac.digest(secret, b"atlas-inbox-checkpoint-v1\x00" + recipient.encode("ascii")
+                           + hashlib.sha256(sealed).digest() + payload, "sha256")
+
+    prior_marker = read_checkpoint_metadata(marker_path, 32) if os.path.lexists(marker_path) else None
+    same = previous is not None and prior_marker is not None and hmac.compare_digest(prior_marker, marker(previous))
+    return same, marker_path, marker
+
+
 def synchronize_encrypted(source, output, recipient_file):
     source, output, recipient_file = map(Path, (source, output, recipient_file))
     private_directory(source)
@@ -150,12 +187,16 @@ def synchronize_encrypted(source, output, recipient_file):
         if len(payload) > (MAX_COLLECTION_BYTES if version in {5, 6} else MAX_BYTES):
             raise Rejected("Output too large")
         previous = read_sealed(output, recipient) if os.path.lexists(output) else None
+        same, marker_path, marker = checkpoint_marker(output, recipient, payload, previous)
+        if same:
+            return False
         sealed = encrypt_snapshot(payload, key, recipient)
         # Preserve the preceding encrypted generation before replacing the
         # active snapshot. A failed archive leaves the active output untouched.
         if previous is not None:
             archive_previous(output, recipient, previous)
         write_sealed(output, sealed)
+        write_sealed(marker_path, marker(sealed))
         return True
     finally:
         os.close(lock)

@@ -32,6 +32,9 @@ class EncryptedInboxTest(unittest.TestCase):
             target = out / "combined.atlas-encrypted-payments.json"
             self.assertTrue(synchronize_encrypted(source, target, recipient))
             sealed = target.read_bytes()
+            self.assertFalse(synchronize_encrypted(source, target, recipient))
+            self.assertEqual(target.read_bytes(), sealed)
+            self.assertFalse((out / (target.name + ".checkpoints")).exists())
             self.assertNotIn(b"123456", sealed)
             self.assertNotIn(b"Sanitized statement", sealed)
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
@@ -53,8 +56,14 @@ class EncryptedInboxTest(unittest.TestCase):
                 self.assertEqual(file.stat().st_mode & 0o777,0o600)
                 self.assertNotIn(b"Sanitized statement",file.read_bytes())
             sealed=target.read_bytes()
+            before={file.name:file.read_bytes() for file in folder.iterdir()}
+            for _ in range(3):
+                self.assertFalse(synchronize_encrypted(source,target,recipient))
+            self.assertEqual({file.name:file.read_bytes() for file in folder.iterdir()},before)
+            self.assertEqual(target.read_bytes(),sealed)
             slot=folder / ("previous-1"+target.name[target.name.index(".atlas-encrypted-payments.json"):])
             slot.write_text("{}")
+            batch.write_text(json.dumps({**packet,"entries":[{**row,"paise":200000}]}))
             with self.assertRaises(Rejected):
                 synchronize_encrypted(source,target,recipient)
             self.assertEqual(target.read_bytes(),sealed)
