@@ -1,4 +1,4 @@
-import {activeEntries,categories,summarize,type Ledger,type Category} from "./ledger";
+import {activeEntries,categories,expenseParts,summarize,type Ledger,type Category} from "./ledger";
 import {upcoming} from "./operations";
 import {effectiveGoals,goalPlan} from "./planning";
 import {protectionOverview} from "./protection";
@@ -18,14 +18,14 @@ function earlierMonths(now:string,n:number){return Array.from({length:n},(_,i)=>
 function median(a:number[]){const s=[...a].sort((x,y)=>x-y),m=Math.floor(s.length/2);return s.length%2?s[m]:Math.round((s[m-1]+s[m])/2);}
 export function spendingInsights(l:Ledger,now:string){
  const month=now.slice(0,7),records=activeEntries(l),prior=earlierMonths(now,3),history=prior.map(m=>summarize(l,m));
- const eligible=!records.some(e=>e.kind==="Unclassified debit"||e.kind==="Unclassified credit")&&prior.every(m=>records.some(e=>e.kind==="Expense"&&e.date.startsWith(m+"-"))&&!records.some(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review"&&e.date.startsWith(m+"-")));
+ const eligible=!records.some(e=>e.kind==="Unclassified debit"||e.kind==="Unclassified credit")&&prior.every(m=>records.some(e=>expenseParts(e).some(p=>p.paise>0)&&e.date.startsWith(m+"-"))&&!records.some(e=>expenseParts(e).some(p=>p.category==="Review")&&e.date.startsWith(m+"-")));
  const suggestions:{category:Category;paise:number}[]=eligible?categories.filter(c=>c!=="Review"&&!l.budgets.some(b=>b.category===c&&b.month===month)).flatMap(category=>{
   const values=history.map(s=>s.spending[category]);if(values.some(x=>x<=0))return [];
   return [{category,paise:median(values)}];
  }):[];
- const unusual=records.filter(e=>e.kind==="Expense"&&e.category!=="Review"&&e.date.startsWith(month+"-")&&e.date<=now).flatMap(e=>{
+ const unusual=records.filter(e=>e.kind==="Expense"&&!e.expenseSplit&&e.category!=="Review"&&e.date.startsWith(month+"-")&&e.date<=now).flatMap(e=>{
   const from=new Date(Date.parse(e.date+"T00:00:00Z")-90*86400000).toISOString().slice(0,10);
-  const prior=records.filter(x=>x.kind==="Expense"&&x.category===e.category&&x.method===e.method&&x.date>=from&&x.date<e.date);
+  const prior=records.filter(x=>x.kind==="Expense"&&!x.expenseSplit&&x.category===e.category&&x.method===e.method&&x.date>=from&&x.date<e.date);
   if(prior.length<6||new Set(prior.map(x=>x.date)).size<6)return [];
   const typical=median(prior.map(x=>x.paise));
   return e.paise>=2*typical&&e.paise-typical>=50000?[{id:e.id,date:e.date,category:e.category,paise:e.paise,typical,count:prior.length}]:[];

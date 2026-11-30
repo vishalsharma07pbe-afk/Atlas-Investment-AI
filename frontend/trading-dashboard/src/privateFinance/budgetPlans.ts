@@ -1,4 +1,4 @@
-import {activeEntries,day,type Category,type Ledger} from "./ledger";
+import {activeEntries,day,expenseParts,expenseAmount,type Category,type Ledger} from "./ledger";
 export const cadences=["Weekly","Monthly","Salary cycle","Annual"] as const;
 export const budgetScopes=["All spending","Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities"] as const;
 type Cadence=typeof cadences[number];
@@ -32,13 +32,13 @@ export function periodFor(p:BudgetPlan,now:string):{start:string;end:string}|nul
 export function budgetStatus(l:Ledger,now:string){
  const entries=activeEntries(l);
  function spending(p:BudgetPlan,start:string,end:string){
-  return entries.filter(e=>e.date>=start&&e.date<end&&e.date<=now&&["Expense","Refund"].includes(e.kind)&&(p.scope==="All spending"||e.category===p.scope)).reduce((s,e)=>s+(e.kind==="Expense"?e.paise:-e.paise),0);
+  return entries.filter(e=>e.date>=start&&e.date<end&&e.date<=now).reduce((s,e)=>s+expenseAmount(e,p.scope==="All spending"?undefined:p.scope),0);
  }
  return l.budgetPlans.flatMap(p=>{
   const current=periodFor(p,now);if(!current)return [];
   const prior=periodFor(p,iso(ms(current.start)-DAY));
   // One preceding period only; no infinite accumulation or unrecorded cash.
-  const rollover=p.carryUnused&&prior&&entries.some(e=>e.date>=prior.start&&e.date<prior.end&&["Expense","Refund"].includes(e.kind))?Math.max(0,p.paise-Math.max(0,spending(p,prior.start,prior.end))):0;
+  const rollover=p.carryUnused&&prior&&entries.some(e=>e.date>=prior.start&&e.date<prior.end&&expenseParts(e).length>0)?Math.max(0,p.paise-Math.max(0,spending(p,prior.start,prior.end))):0;
   const limit=p.paise+rollover,spent=spending(p,current.start,current.end),duration=(ms(current.end)-ms(current.start))/DAY,elapsed=(ms(now)-ms(current.start))/DAY+1;
   const projected=elapsed>=Math.min(7,Math.ceil(duration/2))&&spent>=0?Math.ceil(spent*duration/elapsed):null;
   return [{...p,...current,rollover,limit,spent,remaining:limit-spent,projected,status:spent>limit?"Over limit":BigInt(spent)*10000n>=BigInt(limit)*BigInt(p.nearBps)?"Near limit":"On track"}];

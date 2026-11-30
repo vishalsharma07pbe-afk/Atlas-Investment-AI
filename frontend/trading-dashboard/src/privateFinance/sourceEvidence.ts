@@ -73,7 +73,7 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
  for(const rows of groups(l.captures).values()){
   const p=pair(rows);if(!p)continue;
   const [a,b]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
-  if(!aw||!bw||aw===bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
+  if(!aw||!bw||aw===bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
   matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind:"Self transfer",origin:"Approved source evidence"});
   reviewed.add(ai);reviewed.add(bi);
  }

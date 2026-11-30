@@ -1,4 +1,4 @@
-import {activeEntries,day,summarize,type Ledger} from "./ledger";
+import {activeEntries,day,expenseAmount,summarize,type Ledger} from "./ledger";
 import {doctor} from "./operations";
 import {wealth} from "./planning";
 export function recentMoney(ledger:Ledger,now:string){
@@ -11,7 +11,7 @@ export function recentMoney(ledger:Ledger,now:string){
  return months.map(month=>{
   const records=active.filter(e=>e.date.startsWith(month+"-")&&!e.kind.startsWith("Opening"));
   const income=records.filter(e=>e.kind==="Income").reduce((s,e)=>s+e.paise,0);
-  const spent=records.filter(e=>e.kind==="Expense").reduce((s,e)=>s+e.paise,0)-records.filter(e=>e.kind==="Refund").reduce((s,e)=>s+e.paise,0);
+  const spent=records.reduce((s,e)=>s+expenseAmount(e),0);
   return {month,income,spent,observations:records.length};
  });
 }

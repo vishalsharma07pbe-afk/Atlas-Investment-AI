@@ -1,4 +1,4 @@
-import {activeEntries,categories,postings,summarize,type Ledger} from "./ledger";
+import {activeEntries,categories,expenseParts,postings,summarize,type Ledger} from "./ledger";
 import {doctor,forecast,latestChecks,transferCandidates} from "./operations";
 import {effectiveGoals,goalPlan,wealth} from "./planning";
 export function monthSeries(l:Ledger,end:string,count=6){
@@ -14,7 +14,7 @@ export function dailySpending(l:Ledger,month:string){
  if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(month))return [];
  const last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).getUTCDate();
  const totals=Array.from({length:last},(_,i)=>({day:i+1,expense:0,refund:0,count:0}));
- for(const e of activeEntries(l)){if(!e.date.startsWith(month+"-")||!["Expense","Refund"].includes(e.kind))continue;const row=totals[Number(e.date.slice(8))-1];if(row){if(e.kind==="Expense")row.expense+=e.paise;else row.refund+=e.paise;row.count++;}}
+ for(const e of activeEntries(l)){if(!e.date.startsWith(month+"-"))continue;const parts=expenseParts(e),row=totals[Number(e.date.slice(8))-1];if(row&&parts.length){for(const p of parts){if(p.paise>0)row.expense+=p.paise;else row.refund-=p.paise;}row.count++;}}
  return totals;
 }
 export function cashHistory(l:Ledger,end:string){
@@ -31,11 +31,11 @@ export function protection(l:Ledger,now:string){
  // Calendar periods with records are not proof of complete spending history.
  const complete=months.every(m=>m.activity>0&&m.expenses>0);
  const essential=new Set(["Groceries","Home","Health","Bills","Travel","Education","Utilities","Transport","Insurance"]);
- const spending=activeEntries(l).filter(e=>months.some(m=>e.date.startsWith(m.month+"-"))&&essential.has(e.category)&&["Expense","Refund"].includes(e.kind)).reduce((n,e)=>n+(e.kind==="Expense"?e.paise:-e.paise),0);
+ const spending=activeEntries(l).filter(e=>months.some(m=>e.date.startsWith(m.month+"-"))).flatMap(expenseParts).filter(p=>essential.has(p.category)).reduce((n,p)=>n+p.paise,0);
  const avg=complete&&spending>0?Math.ceil(spending/3):null;
  const s=summarize(l,now.slice(0,7)),liquid=s.balances.cash+s.balances.online;
  const confirmed=latestChecks(l).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0);
- const unknownSpending=activeEntries(l).some(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review"&&months.some(m=>e.date.startsWith(m.month+"-")));
+ const unknownSpending=activeEntries(l).some(e=>expenseParts(e).some(p=>p.category==="Review")&&months.some(m=>e.date.startsWith(m.month+"-")));
  return {liquid,monthlyEssential:avg,monthsCovered:avg&&confirmed&&!unknownSpending&&s.unclassifiedCount===0&&s.moneyInTransit===0&&transferCandidates(l,1).length===0&&liquid>=0?liquid/avg:null,confirmed,unknownSpending};
 }
 export const questions=["Where did I spend my money?","Can I cover upcoming payments?","How much do I need to save for goals?","What is my recorded wealth?","How much emergency money do I have?","What should I review next?"] as const;

@@ -12,7 +12,7 @@ export function categorize(l:Ledger,e:Entry,category:Category,remember:boolean):
 export function recurringCandidates(l:Ledger,now:string){
  const groups=new Map<string,Entry[]>();
  for(const e of activeEntries(l)){
-  if(e.date>now||e.kind!=="Expense"&&e.kind!=="Income"||e.kind==="Expense"&&e.category==="Review")continue;
+  if(e.expenseSplit||e.date>now||e.kind!=="Expense"&&e.kind!=="Income"||e.kind==="Expense"&&e.category==="Review")continue;
   const k=[e.kind,e.method,e.kind==="Income"?e.incomeCategory??"Unclassified income":e.category,e.paise].join("/");
   const g=groups.get(k)??[];g.push(e);groups.set(k,g);
  }

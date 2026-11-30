@@ -1,4 +1,4 @@
-import {activeEntries,summarize,type Ledger} from "./ledger";
+import {activeEntries,expenseParts,summarize,type Ledger} from "./ledger";
 import {forecast,latestChecks,candidatePairs,transferCandidates} from "./operations";
 import {monthSeries,protection} from "./reports";
 import {sharedGoalPlan} from "./assetTerms";
@@ -12,7 +12,7 @@ export function integratedPlan(l:Ledger,now:string){
  // Recorded scenarios only. Three observed months and balance checks are
  // prerequisites, not proof of complete income or spending.
  const checks=latestChecks(l),checked=checks.every(c=>c.date===now&&c.difference===0);
- const unsettled=s.unclassifiedCount>0||s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>e.category==="Review"&&["Expense","Refund"].includes(e.kind))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
+ const unsettled=s.unclassifiedCount>0||s.moneyInTransit>0||l.captures.some(c=>c.status==="Pending")||active.some(e=>expenseParts(e).some(p=>p.category==="Review"))||candidatePairs(l,1).length>0||transferCandidates(l,1).length>0;
  const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
  const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>m.surplus))):null;
  const liquid=s.balances.cash+s.balances.online, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
