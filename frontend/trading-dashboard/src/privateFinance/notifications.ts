@@ -57,10 +57,8 @@ export function localAlerts(l:Ledger,now:string){
  const unique=new Map(rows.map(a=>[a.key,a]));
  return [...unique.values()].sort((a,b)=>a.priority-b.priority||a.date.localeCompare(b.date)||a.key.localeCompare(b.key)).slice(0,500);
 }
-export function unreadAlerts(l:Ledger,now:string){
- const seen=new Map(l.notificationReviews.map(s=>[s.key,s.revision]));
- return localAlerts(l,now).filter(a=>seen.get(a.key)!==a.revision);
-}
+export function unreadFromAlerts(l:Ledger,alerts:readonly LocalAlert[]){const seen=new Map(l.notificationReviews.map(s=>[s.key,s.revision]));return alerts.filter(a=>seen.get(a.key)!==a.revision);}
+export function unreadAlerts(l:Ledger,now:string){return unreadFromAlerts(l,localAlerts(l,now));}
 export function acknowledgeAlerts(l:Ledger,now:string,keys:string[]){
  const alerts=localAlerts(l,now),requested=new Set(keys),current=new Map(l.notificationReviews.map(s=>[s.key,s.revision]));
  for(const a of alerts)if(requested.has(a.key)){current.delete(a.key);current.set(a.key,a.revision);}

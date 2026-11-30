@@ -65,3 +65,7 @@
 .private-finance .pf-hero-link{background:transparent;border:1px solid #aec6dd;color:#f5f9ff;font-size:.82rem}
 @media(max-width:900px){.pf-hero-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:650px){.pf-hero-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.private-finance .pf-hero .pf-review{border-color:#ffffff30}
+.private-finance .pf-hero .pf-chart-heading{color:#f5f9ff}
+.private-finance:has([hidden].pf-fieldset) .pf-profile-tag{display:none}

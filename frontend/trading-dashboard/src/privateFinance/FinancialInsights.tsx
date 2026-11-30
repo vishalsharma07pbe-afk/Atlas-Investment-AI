@@ -1,8 +1,8 @@
 import {useMemo,useState} from "react";
 import {day,validate,type Ledger} from "./ledger";
 import {annualActivity,financialCalendar,spendingInsights} from "./financialInsights";
-export default function FinancialInsights({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void;onOpen:(id:string)=>void}){
- const now=day(),[horizon,setHorizon]=useState(30),[year,setYear]=useState(Number(now.slice(0,4))),[more,setMore]=useState(30);
+export default function FinancialInsights({ledger,show,onChange,onOpen,horizon,setHorizon,year,setYear}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void;onOpen:(id:string)=>void;horizon:number;setHorizon:(n:number)=>void;year:number;setYear:(n:number)=>void}){
+ const now=day(),[more,setMore]=useState(30);
  const rows=useMemo(()=>financialCalendar(ledger,now,horizon),[ledger,now,horizon]),insights=useMemo(()=>spendingInsights(ledger,now),[ledger,now]),annual=useMemo(()=>annualActivity(ledger,year),[ledger,year]);
  const go=onOpen;
  const scale=Math.max(1,...annual.months.flatMap(m=>[m.income,Math.abs(m.expenses)]));

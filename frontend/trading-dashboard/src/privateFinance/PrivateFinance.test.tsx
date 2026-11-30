@@ -52,3 +52,25 @@ it("keeps automatic source mounted while only the requested workflow is visible"
  fireEvent.click(screen.getByRole("button",{name:/Financial home/}));
  expect(source?.hidden).toBe(true);
 });
+
+it("searches only workspace names, preserves report filters and masks navigation and notifications",()=>{
+ vi.stubGlobal("isSecureContext",true);
+ render(<PrivateFinance/>);
+ fireEvent.click(screen.getByRole("button",{name:"Open test workspace"}));
+ fireEvent.click(screen.getByRole("button",{name:"Start a new vault"}));
+ fireEvent.change(screen.getByLabelText("Appearance"),{target:{value:"dark"}});
+ expect(document.querySelector("main")?.getAttribute("data-theme")).toBe("dark");
+ const search=screen.getByRole("searchbox",{name:"Find a workspace"});
+ fireEvent.change(search,{target:{value:"calendar reports"}});
+ fireEvent.click(screen.getByRole("button",{name:"Calendar & reports",exact:true}));
+ fireEvent.click(screen.getByRole("button",{name:"90 days",exact:true}));
+ fireEvent.click(screen.getByRole("button",{name:/Financial home/}));
+ fireEvent.click(screen.getByRole("button",{name:/Calendar & reports/}));
+ expect(screen.getByRole("button",{name:"90 days",exact:true}).getAttribute("aria-pressed")).toBe("true");
+ fireEvent.click(screen.getByRole("button",{name:"Hide amounts"}));
+ expect(screen.queryByRole("searchbox")).toBeNull();
+ expect(screen.queryByRole("button",{name:"Notifications"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"Show amounts"}));
+ expect(screen.getByRole("searchbox")).toBeTruthy();
+ fireEvent.change(screen.getByLabelText("Appearance"),{target:{value:"system"}});
+});
