@@ -1,6 +1,6 @@
 import {activeEntries,day,expenseParts,expenseAmount,type Category,type Ledger} from "./ledger";
 export const cadences=["Weekly","Monthly","Salary cycle","Annual"] as const;
-export const budgetScopes=["All spending","Combined spending","Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities"] as const;
+export const budgetScopes=["All spending","Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities"] as const;
 type Cadence=typeof cadences[number];
 export type BudgetPlan={id:string;scope:"All spending"|"Combined spending"|Exclude<Category,"Review">;cadence:Cadence;startsOn:string;paise:number;nearBps:number;carryUnused:boolean;groupCategories?:Exclude<Category,"Review">[]};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -12,9 +12,9 @@ export function validateBudgetPlans(v:unknown):BudgetPlan[]{
   const grouped=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"groupCategories");
   if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).sort().join(",")!==(grouped?"cadence,carryUnused,groupCategories,id,nearBps,paise,scope,startsOn":"cadence,carryUnused,id,nearBps,paise,scope,startsOn"))throw Error("Unexpected budget fields");
   const p=raw as Record<string,unknown>;
-  if(typeof p.id!=="string"||!UUID.test(p.id)||!budgetScopes.includes(p.scope as BudgetPlan["scope"])||!cadences.includes(p.cadence as Cadence)||!validDate(p.startsOn)||p.startsOn>day()||!n(p.paise,1,100000000000)||!n(p.nearBps,1,10000)||typeof p.carryUnused!=="boolean")throw Error("Invalid budget plan");
+  if(typeof p.id!=="string"||!UUID.test(p.id)||p.scope!=="Combined spending"&&!budgetScopes.includes(p.scope as typeof budgetScopes[number])||!cadences.includes(p.cadence as Cadence)||!validDate(p.startsOn)||p.startsOn>day()||!n(p.paise,1,100000000000)||!n(p.nearBps,1,10000)||typeof p.carryUnused!=="boolean")throw Error("Invalid budget plan");
   if(p.cadence==="Monthly"&&p.startsOn.slice(8)!=="01"||p.cadence==="Annual"&&p.startsOn.slice(5)!=="01-01")throw Error("Use the first day of the month or year");
-  if(grouped!==(p.scope==="Combined spending")||grouped&&(!Array.isArray(p.groupCategories)||p.groupCategories.length<2||p.groupCategories.length>12||new Set(p.groupCategories).size!==p.groupCategories.length||p.groupCategories.some(c=>!budgetScopes.slice(2).includes(c))))throw Error("Choose distinct expense categories");
+  if(grouped!==(p.scope==="Combined spending")||grouped&&(!Array.isArray(p.groupCategories)||p.groupCategories.length<2||p.groupCategories.length>12||new Set(p.groupCategories).size!==p.groupCategories.length||p.groupCategories.some(c=>!budgetScopes.slice(1).includes(c))))throw Error("Choose distinct expense categories");
   return {id:p.id,scope:p.scope as BudgetPlan["scope"],cadence:p.cadence as Cadence,startsOn:p.startsOn,paise:p.paise,nearBps:p.nearBps,carryUnused:p.carryUnused,...(grouped?{groupCategories:[...(p.groupCategories as Exclude<Category,"Review">[])].sort()}: {})};
  });
  if(new Set(plans.map(p=>p.id)).size!==plans.length||new Set(plans.map(p=>budgetKey(p))).size!==plans.length)throw Error("Duplicate budget plan");
