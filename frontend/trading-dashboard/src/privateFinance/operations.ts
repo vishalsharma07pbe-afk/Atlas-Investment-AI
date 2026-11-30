@@ -1,6 +1,7 @@
 // Private financial operations: no names, free text, network or provider access.
 import {activeEntries,categories,day,methods,isCreditMethod,isDebit,isReceipt,isUnclassified,expenseParts,pendingTransferEntries,postings,summarize,type Category,type ExpensePart,type Entry,type Ledger,type Method} from "./ledger";
 import {validateDetailRevisions,validateSourceRules,type DetailRevision,type SourceRule} from "./classification";
+import {readInboxKey,type InboxKey} from "./encryptedInbox";
 import {readSharedExpenses,type SharedExpense} from "./sharedExpenses";
 import {readHealthHistory,type HealthPoint} from "./healthHistory";
 import {readCreditBook,type CreditBook} from "./creditPlans";
@@ -24,7 +25,7 @@ export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
 export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Partial transfer"|"Reimbursement"|"Separate movements"|"Rejected source match";origin?:"Approved source evidence";allocation?:ExpensePart[]};
 export type SplitRevision={id:string;entryId:string;date:string;parts:ExpensePart[]|null};
-export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[];capitalActivities?:CapitalActivity[];settlements?:Settlement[];lotBook?:LotBook;settlementRules?:SettlementRule[];goalContributions?:GoalContribution[];evidenceState?:EvidenceState;creditBook?:CreditBook;healthHistory?:HealthPoint[];sharedExpenses?:SharedExpense[]};
+export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[];capitalActivities?:CapitalActivity[];settlements?:Settlement[];lotBook?:LotBook;settlementRules?:SettlementRule[];goalContributions?:GoalContribution[];evidenceState?:EvidenceState;creditBook?:CreditBook;healthHistory?:HealthPoint[];sharedExpenses?:SharedExpense[];inboxKey?:InboxKey};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
 function record(v:unknown,fields:string[]):Record<string,unknown>{
  if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==fields.length||fields.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected private fields");
@@ -47,6 +48,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
  const hasSplits=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"splits");
  const hasDetails=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"details"),hasSourceRules=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sourceRules");
  const hasCapital=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"capitalActivities");
+ const hasInboxKey=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"inboxKey");
  const hasSharedExpenses=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sharedExpenses");
  const hasHealthHistory=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"healthHistory");
  const hasCreditBook=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"creditBook");
@@ -55,7 +57,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
  const hasSettlementRules=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"settlementRules");
  const hasLotBook=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"lotBook");
  const hasSettlements=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"settlements");
- const o=record(raw,["rules","checks","commitments","matches",...(hasSettlements?["settlements"]:[]),...(hasSettlementRules?["settlementRules"]:[]),...(hasGoalContributions?["goalContributions"]:[]),...(hasEvidenceState?["evidenceState"]:[]),...(hasCreditBook?["creditBook"]:[]),...(hasHealthHistory?["healthHistory"]:[]),...(hasSharedExpenses?["sharedExpenses"]:[]),...(hasLotBook?["lotBook"]:[]),...(hasSplits?["splits"]:[]),...(hasDetails?["details"]:[]),...(hasSourceRules?["sourceRules"]:[]),...(hasCapital?["capitalActivities"]:[])]),byId=new Map(entries.map(e=>[e.id,e]));
+ const o=record(raw,["rules","checks","commitments","matches",...(hasSettlements?["settlements"]:[]),...(hasSettlementRules?["settlementRules"]:[]),...(hasGoalContributions?["goalContributions"]:[]),...(hasEvidenceState?["evidenceState"]:[]),...(hasCreditBook?["creditBook"]:[]),...(hasHealthHistory?["healthHistory"]:[]),...(hasSharedExpenses?["sharedExpenses"]:[]),...(hasInboxKey?["inboxKey"]:[]),...(hasLotBook?["lotBook"]:[]),...(hasSplits?["splits"]:[]),...(hasDetails?["details"]:[]),...(hasSourceRules?["sourceRules"]:[]),...(hasCapital?["capitalActivities"]:[])]),byId=new Map(entries.map(e=>[e.id,e]));
  const rules=bounded(o.rules,200,v=>{
   const r=record(v,["id","method","paise","category"]);
   if(!id(r.id)||!enumOf(r.method,methods)||!money(r.paise)||!enumOf(r.category,categories)||r.category==="Review")throw Error("Invalid category rule");
@@ -144,7 +146,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   }
   allocated.set(m.leftId,totals);
  }
- return {rules,checks,commitments,matches,...(hasSplits?{splits}:{}),...(hasDetails?{details:validateDetailRevisions(o.details,entries)}:{}),...(hasSourceRules?{sourceRules:validateSourceRules(o.sourceRules,methods)}:{}),...(hasCapital?{capitalActivities:validateCapitalActivities(o.capitalActivities,entries)}:{}),...(hasSettlements?{settlements:readSettlements(o.settlements,commitments)}:{}),...(hasSettlementRules?{settlementRules:readSettlementRules(o.settlementRules,commitments)}:{}),...(hasGoalContributions?{goalContributions:readGoalContributions(o.goalContributions)}:{}),...(hasEvidenceState?{evidenceState:readEvidenceState(o.evidenceState)}:{}),...(hasCreditBook?{creditBook:readCreditBook(o.creditBook)}:{}),...(hasHealthHistory?{healthHistory:readHealthHistory(o.healthHistory)}:{}),...(hasSharedExpenses?{sharedExpenses:readSharedExpenses(o.sharedExpenses)}:{}),...(hasLotBook?{lotBook:readLotBook(o.lotBook)}:{})};
+ return {rules,checks,commitments,matches,...(hasSplits?{splits}:{}),...(hasDetails?{details:validateDetailRevisions(o.details,entries)}:{}),...(hasSourceRules?{sourceRules:validateSourceRules(o.sourceRules,methods)}:{}),...(hasCapital?{capitalActivities:validateCapitalActivities(o.capitalActivities,entries)}:{}),...(hasSettlements?{settlements:readSettlements(o.settlements,commitments)}:{}),...(hasSettlementRules?{settlementRules:readSettlementRules(o.settlementRules,commitments)}:{}),...(hasGoalContributions?{goalContributions:readGoalContributions(o.goalContributions)}:{}),...(hasEvidenceState?{evidenceState:readEvidenceState(o.evidenceState)}:{}),...(hasCreditBook?{creditBook:readCreditBook(o.creditBook)}:{}),...(hasHealthHistory?{healthHistory:readHealthHistory(o.healthHistory)}:{}),...(hasSharedExpenses?{sharedExpenses:readSharedExpenses(o.sharedExpenses)}:{}),...(hasInboxKey?{inboxKey:readInboxKey(o.inboxKey)}:{}),...(hasLotBook?{lotBook:readLotBook(o.lotBook)}:{})};
 }
 // Rules match exact amount + payment method only, and only when the user
 // explicitly chooses to enable one. Never infer merchant identity.

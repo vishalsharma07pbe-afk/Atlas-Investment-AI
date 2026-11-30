@@ -18,9 +18,11 @@ import sys
 import tempfile
 if __package__:
     from .private_sanitized_source import Rejected, SUFFIX, private_directory, synchronize
+    from .private_encrypted_inbox import ENCRYPTED_SUFFIX, synchronize_encrypted, recipient_key
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from private_sanitized_source import Rejected, SUFFIX, private_directory, synchronize
+    from private_encrypted_inbox import ENCRYPTED_SUFFIX, synchronize_encrypted, recipient_key
 
 LABEL = "local.atlas.private-sanitized-source"
 LAUNCHCTL = "/bin/launchctl"
@@ -68,19 +70,24 @@ def atomic_write(path: Path, data: bytes, create_only=False):
             os.unlink(tmp)
 
 
-def checked_inputs(source: Path, output: Path):
-    if not source.is_absolute() or not output.is_absolute() or not output.name.endswith(SUFFIX):
+def checked_inputs(source: Path, output: Path, recipient=None):
+    suffix = ENCRYPTED_SUFFIX if recipient else SUFFIX
+    if not source.is_absolute() or not output.is_absolute() or not output.name.endswith(suffix):
         raise Rejected("Use absolute sanitized source and output paths")
     private_directory(source)
     private_directory(output.parent)
+    if recipient is not None:
+        if not recipient.is_absolute() or recipient.resolve() == output.resolve():
+            raise Rejected("Invalid recipient path")
+        recipient_key(recipient)
     if source.resolve() == output.parent.resolve():
         raise Rejected("Source and output must be separate")
 
 
-def agent_configuration(python: Path, runner: Path, source: Path, output: Path, status: Path, interval: int):
+def agent_configuration(python: Path, runner: Path, source: Path, output: Path, status: Path, interval: int, recipient=None):
     if not 30 <= interval <= 3600 or not all(p.is_absolute() for p in (python, runner, source, output, status)):
         raise Rejected("Invalid agent configuration")
-    checked_inputs(source, output)
+    checked_inputs(source, output, recipient)
     if status.parent.resolve() in {source.resolve(), output.parent.resolve()}:
         raise Rejected("Keep status in a separate private directory")
     return {
@@ -89,6 +96,7 @@ def agent_configuration(python: Path, runner: Path, source: Path, output: Path, 
             str(python), "-I", str(runner), "run-once",
             "--source-dir", str(source), "--output", str(output),
             "--status-file", str(status), "--confirm-presanitized",
+            *(["--recipient-key", str(recipient)] if recipient else []),
         ],
         "RunAtLoad": True,
         "StartInterval": interval,
@@ -100,16 +108,16 @@ def agent_configuration(python: Path, runner: Path, source: Path, output: Path, 
     }
 
 
-def run_once(source: Path, output: Path, status: Path):
+def run_once(source: Path, output: Path, status: Path, recipient=None):
     private_directory(status.parent)
     if status.name != "status.json" or status.parent.resolve() in {source.resolve(), output.parent.resolve()}:
         raise Rejected("Invalid status destination")
     try:
-        checked_inputs(source, output)
-        changed = synchronize(source, output)
+        checked_inputs(source, output, recipient)
+        changed = synchronize_encrypted(source, output, recipient) if recipient else synchronize(source, output)
         result = "UPDATED" if changed else "UNCHANGED"
         code = 0
-    except (OSError, Rejected, ValueError, RecursionError):
+    except (OSError, Rejected, ValueError, RecursionError, ImportError):
         result, code = "REJECTED_OR_UNAVAILABLE", 1
     # Generic health record only; never persist exception text, paths, event
     # identifiers, transaction amounts, or any source content here.
@@ -133,7 +141,7 @@ def safe_existing_file(path):
         raise Rejected("Unsafe local agent file")
 
 
-def install(home, source, output, interval, domain):
+def install(home, source, output, interval, domain, recipient=None):
     library, support, atlas, work, agents, plist = paths(home)
     owned_directory(home)
     for path in (library, support, atlas, agents):
@@ -141,11 +149,11 @@ def install(home, source, output, interval, domain):
     make_owned_directory(work, private=True)
     if os.path.lexists(plist) or loaded(domain):
         raise Rejected("Agent already installed; uninstall before replacing")
-    checked_inputs(source, output)
+    checked_inputs(source, output, recipient)
     runner = work / "private_source_agent.py"
-    config = agent_configuration(Path(sys.executable).resolve(), runner, source, output, work / "status.json", interval)
+    config = agent_configuration(Path(sys.executable).resolve(), runner, source, output, work / "status.json", interval, recipient)
     # Install only our known source files; no broad filesystem copy.
-    for name in ("private_source_agent.py", "private_sanitized_source.py"):
+    for name in ("private_source_agent.py", "private_sanitized_source.py", "private_encrypted_inbox.py"):
         content = Path(__file__).resolve().with_name(name).read_bytes()
         if len(content) > 200_000:
             raise Rejected("Unexpected worker size")
@@ -205,6 +213,7 @@ def main():
         command.add_argument("--source-dir", type=Path, required=True)
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--confirm-presanitized", action="store_true")
+        command.add_argument("--recipient-key", type=Path)
         if action == "install":
             command.add_argument("--interval", type=int, default=60)
         else:
@@ -216,12 +225,12 @@ def main():
         if args.action in {"install", "run-once"} and not args.confirm_presanitized:
             raise Rejected("Explicit pre-sanitized source confirmation required")
         if args.action == "run-once":
-            return run_once(args.source_dir, args.output, args.status_file)
+            return run_once(args.source_dir, args.output, args.status_file, args.recipient_key)
         if sys.platform != "darwin" or os.getuid() == 0:
             raise Rejected("Requires an unprivileged macOS user session")
         domain = "gui/" + str(os.getuid())
         if args.action == "install":
-            install(Path.home(), args.source_dir, args.output, args.interval, domain)
+            install(Path.home(), args.source_dir, args.output, args.interval, domain, args.recipient_key)
             print("Sanitized source agent installed")
             return 0
         if args.action == "uninstall":
@@ -229,7 +238,7 @@ def main():
             print("Agent removed; financial files retained")
             return 0
         return status(Path.home(), domain)
-    except (OSError, Rejected, ValueError, TypeError, subprocess.SubprocessError, RecursionError):
+    except (OSError, Rejected, ValueError, TypeError, subprocess.SubprocessError, RecursionError, ImportError):
         print("Private source agent operation rejected or unavailable", file=sys.stderr)
         return 1
 
