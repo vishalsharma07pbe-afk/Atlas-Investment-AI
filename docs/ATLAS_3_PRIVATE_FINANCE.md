@@ -88,3 +88,6 @@ Unified 30/60/90-day calendar derives dates from commitments, maturities, polici
 Home presents visual summaries, action inbox, quick cash and contextual navigation. Opening a workflow displays only that workspace with a return-to-home action; secondary forms do not render on the command center. Automatic payment file source remains mounted while navigating, but hidden and paused when the whole private workspace is masked or busy. This reduces clutter and repeated calculations; real browser/device usability and approved final visual acceptance are still required.
 
 The calendar and annual reporting module has its own focused workspace and remains integrated with action navigation.
+
+## Recorded wealth history
+Ledger v6 migrates exact v1–v5 payloads. Each financial edit captures today's recorded wealth components, updating only the same-day observation; no invented past prices or returns. Wealth workspace has dated 30/90/365/all trend views and explicit observation capture. Observations are partial, may include stale assets and reflect corrections/contributions as well as prices. No provider connection needed for this recorded trend. Live verified price history remains outstanding.

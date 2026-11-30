@@ -1,5 +1,6 @@
 import {useState} from "react";
 import AssetDetails from "./AssetDetails";
+import WealthTrend from "./WealthTrend";
 import PortfolioImport from "./PortfolioImport";
 import GoalLinks from "./GoalLinks";
 import {day,toPaise,type Ledger} from "./ledger";
@@ -24,6 +25,7 @@ export default function WealthPlan({ledger,balances,show,onChange}:{ledger:Ledge
  <section className="pf-panel"><h2>Explore savings growth</h2><label>Starting amount (₹)<input inputMode="decimal" value={principal} onChange={e=>setPrincipal(e.target.value)}/></label><label>Monthly savings (₹)<input inputMode="decimal" value={monthly} onChange={e=>setMonthly(e.target.value)}/></label><label>Assumed yearly interest (%)<input inputMode="decimal" value={rate} onChange={e=>setRate(e.target.value)}/></label><label>Months<input inputMode="numeric" value={months} onChange={e=>setMonths(e.target.value)}/></label>{scenario?<><small>Illustrative final amount</small><strong>{show(scenario.projected)}</strong><div className="pf-track"><i style={{width:Math.min(100,scenario.contributed/Math.max(1,scenario.projected)*100)+"%"}}/></div><div className="pf-review"><span>Your contributions</span><strong>{show(scenario.contributed)}</strong></div><div className="pf-review"><span>Estimated interest</span><strong>{show(scenario.interest)}</strong></div></>:<small>Enter savings and an assumed rate to compare a scenario.</small>}<small>Monthly compounding and end-month deposits. Not an FD/RD quote; taxes, fees and actual terms are excluded.</small></section></div>
  <GoalLinks ledger={ledger} show={show} onChange={onChange}/>
  <PortfolioImport ledger={ledger} show={show} onChange={onChange}/>
+ <WealthTrend ledger={ledger} show={show} onChange={onChange}/>
  <AssetDetails ledger={ledger} show={show} onChange={onChange}/>
  {error&&<p role="alert">{error}</p>}
  </>;

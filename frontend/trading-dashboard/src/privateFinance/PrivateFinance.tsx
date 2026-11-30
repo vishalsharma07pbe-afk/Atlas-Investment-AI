@@ -18,6 +18,7 @@ import {openVault,seal} from "./vault";
 import {browserStore,startAutoSave,resumeAutoSave,type AutoSession} from "./localVault";
 import {idleAction,PRIVATE_IDLE_MS} from "./idlePolicy";
 import {isWorkspace,workspaceTitles,type Workspace} from "./workspace";
+import {recordWealth} from "./wealthHistory";
 import "./private.css";
 
 export default function PrivateFinance(){
@@ -49,7 +50,7 @@ export default function PrivateFinance(){
  window.addEventListener("pointerdown",touch);window.addEventListener("keydown",touch);window.addEventListener("focus",tick);const timer=window.setInterval(tick,Math.min(15000,PRIVATE_IDLE_MS));return()=>{window.removeEventListener("pointerdown",touch);window.removeEventListener("keydown",touch);window.removeEventListener("focus",tick);window.clearInterval(timer);};},[!!ledger]);
  async function eraseLocal(){if(!autoSession||busy||autoState==="saving")return;if(!confirm("Delete this saved browser vault? Exported backups are not deleted. This cannot be undone."))return;setBusy(true);try{await autoSession.erase();lock();setHasLocal(false);setNotice("Saved browser vault deleted.");}catch{setNotice("Could not delete safely. Another session may have changed the vault.");setAutoState("error");}finally{setBusy(false);}}
  const show=(n:number)=>hidden?"••••":rupees(n);
- const commit=(next:Ledger)=>{currentLedger.current=next;setLedger(next);setDirty(true);setNotice("");};
+ const commit=(next:Ledger)=>{const observed=recordWealth(next);currentLedger.current=observed;setLedger(observed);setDirty(true);setNotice("");};
  async function load(file:File){
   setBusy(true);try{if(file.size>8000000)throw Error();setLedger(await openVault(await file.text(),pass));setDirty(false);setNotice("Vault opened");}catch{setNotice("Could not open vault. Check the file and passphrase.");}finally{setPass("");setBusy(false);}
  }
