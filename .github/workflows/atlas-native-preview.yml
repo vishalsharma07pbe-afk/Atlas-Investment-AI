@@ -1,0 +1,30 @@
+name: ATLAS native preview
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos-preview:
+    name: Native macOS compile and synthetic storage acceptance
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/trading-dashboard/package-lock.json
+      - working-directory: frontend/trading-dashboard
+        run: npm ci
+      - name: Compile, sign preview and run synthetic store test
+        run: bash scripts/build-native-preview.sh "$RUNNER_TEMP/atlas-native-preview"
+      - name: Preserve preview package and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas-native-synthetic-preview
+          path: |
+            ${{ runner.temp }}/atlas-native-preview/atlas-native-preview.zip
+            ${{ runner.temp }}/atlas-native-preview/atlas-native-preview.zip.sha256
+          if-no-files-found: error

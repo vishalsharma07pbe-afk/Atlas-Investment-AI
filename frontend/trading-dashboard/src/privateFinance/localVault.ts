@@ -1,5 +1,6 @@
 // Explicitly opted-in encrypted browser storage. No plaintext, passphrase,
 // CryptoKey, provider credentials, or financial indexes persist here.
+import {isNativeVault,nativeStore,nativeProfiles} from "./nativeStore";
 import {createVaultSession,openVaultSession} from "./vault";
 import type {Ledger} from "./ledger";
 const DB="atlas-private-encrypted-preview-v1",STORE="vault",KEY="encrypted";
@@ -18,6 +19,7 @@ function openDB():Promise<IDBDatabase>{
 }
 export function browserStoreForProfile(profileId:string):EncryptedStore{
  const key=profileStorageKey(profileId);
+ if(isNativeVault())return nativeStore(profileId);
  return {
  async read(){
   const db=await openDB();
@@ -43,6 +45,7 @@ export function browserStoreForProfile(profileId:string):EncryptedStore{
 }
 export const browserStore=browserStoreForProfile(DEFAULT_PROFILE);
 export async function listBrowserProfiles():Promise<string[]>{
+ if(isNativeVault())return nativeProfiles();
  const db=await openDB();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(STORE,"readonly"),req=tx.objectStore(STORE).getAllKeys();
