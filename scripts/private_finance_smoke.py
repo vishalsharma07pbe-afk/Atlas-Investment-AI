@@ -33,4 +33,5 @@ for asset in re.findall(r'(?:src|href)="(/assets/[^"]+)"', html):
 for path in ("/", "/api/v1/auth/me", "/intelligence/health", "/index.html"):
     req(path, expected=404)
 req("/private-finance.html", method="POST", expected=403)
+req("/private-finance.html?unexpected=1", expected=400)
 print("Private static compartment smoke passed")

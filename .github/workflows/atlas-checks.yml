@@ -121,6 +121,14 @@ jobs:
           container=$(docker compose -f docker-compose.private-finance.yml ps -q private-finance)
           test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
           test "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$container" | xargs docker network inspect -f '{{.Internal}}')" = true
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
+          relay=$(docker compose -f docker-compose.private-finance.yml ps -q private-entry)
+          test "$(docker inspect -f '{{(index (index .HostConfig.PortBindings "8080/tcp") 0).HostIp}}' "$relay")" = 127.0.0.1
+      - name: Private compartment diagnostics on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.private-finance.yml ps -a
+          docker compose -f docker-compose.private-finance.yml logs --no-color --tail=80
       - name: Clean up disposable container
         if: always()
         run: docker compose -f docker-compose.private-finance.yml down
