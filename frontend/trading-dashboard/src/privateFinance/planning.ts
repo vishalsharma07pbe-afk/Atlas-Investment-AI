@@ -8,7 +8,7 @@ export const goalKinds=["Emergency savings","Home","Car","Education","Retirement
 export type GoalKind=typeof goalKinds[number];
 export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null;terms?:AssetTerms|null;loanTerms?:LoanTerms|null;valuationEvidence?:{kind:"Signed metal reference";packHash:string};portfolioObservedAt?:string};
 export type GoalLink={assetId:string;shareBps:number};
-export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string;links?:GoalLink[];inflation?:{baseOn:string;annualBps:number}};
+export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string;links?:GoalLink[];inflation?:{baseOn:string;annualBps:number};priority?:1|2|3};
 const MAX=100000000000;
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const localDay=()=>{const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());return ["year","month","day"].map(t=>parts.find(p=>p.type===t)?.value).join("-");};
@@ -48,14 +48,15 @@ export function validateGoals(raw:unknown):Goal[]{
  if(!Array.isArray(raw)||raw.length>100)throw Error("Invalid goals");
  return ids(raw.map(value=>{
   const hasLinks=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"links");
-  const hasInflation=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"inflation");
-  const g=object(value,["id","kind","targetPaise","savedPaise","targetOn",...(hasLinks?["links"]:[]),...(hasInflation?["inflation"]:[])]);
+  const hasInflation=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"inflation"),hasPriority=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"priority");
+  const g=object(value,["id","kind","targetPaise","savedPaise","targetOn",...(hasLinks?["links"]:[]),...(hasInflation?["inflation"]:[]),...(hasPriority?["priority"]:[])]);
   if(typeof g.id!=="string"||!idPattern.test(g.id)||!kind(g.kind,goalKinds)||!amount(g.targetPaise)||g.targetPaise===0||!amount(g.savedPaise)||!date(g.targetOn))throw Error("Invalid goal");
   const links:GoalLink[]=[];
   if(hasLinks){if(!Array.isArray(g.links)||g.links.length>100)throw Error("Invalid goal links");for(const raw of g.links){const link=object(raw,["assetId","shareBps"]);if(typeof link.assetId!=="string"||!idPattern.test(link.assetId)||typeof link.shareBps!=="number"||!Number.isInteger(link.shareBps)||link.shareBps<1||link.shareBps>10000||links.some(x=>x.assetId===link.assetId))throw Error("Invalid goal allocation");links.push({assetId:link.assetId,shareBps:link.shareBps});}}
   let inflation:Goal["inflation"];
   if(hasInflation){const p=object(g.inflation,["baseOn","annualBps"]);if(!date(p.baseOn)||p.baseOn>localDay()||p.baseOn>g.targetOn||typeof p.annualBps!=="number"||!Number.isInteger(p.annualBps)||p.annualBps<0||p.annualBps>2000||g.kind==="Emergency savings")throw Error("Invalid future price assumption");inflation={baseOn:p.baseOn,annualBps:p.annualBps};}
-  const goal:Goal={id:g.id,kind:g.kind,targetPaise:g.targetPaise,savedPaise:g.savedPaise,targetOn:g.targetOn,...(hasLinks?{links}:{}),...(inflation?{inflation}:{})};
+  if(hasPriority&&g.priority!==1&&g.priority!==2&&g.priority!==3)throw Error("Invalid goal priority");
+  const goal:Goal={id:g.id,kind:g.kind,targetPaise:g.targetPaise,savedPaise:g.savedPaise,targetOn:g.targetOn,...(hasLinks?{links}:{}),...(inflation?{inflation}:{}),...(hasPriority?{priority:g.priority as 1|2|3}:{})};
   goalTarget(goal);return goal;
  }));
 }

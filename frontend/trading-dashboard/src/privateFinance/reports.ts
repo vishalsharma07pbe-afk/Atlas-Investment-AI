@@ -1,5 +1,6 @@
 import {activeEntries,categories,expenseParts,postings,summarize,type Ledger} from "./ledger";
-import {doctor,forecast,latestChecks,transferCandidates} from "./operations";
+import {walletCoverage} from "./walletCoverage";
+import {doctor,forecast,transferCandidates} from "./operations";
 import {effectiveGoals,goalPlan,wealth} from "./planning";
 export function monthSeries(l:Ledger,end:string,count=6){
  if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(end)||!Number.isInteger(count)||count<1||count>12)return [];
@@ -34,7 +35,7 @@ export function protection(l:Ledger,now:string){
  const spending=activeEntries(l).filter(e=>months.some(m=>e.date.startsWith(m.month+"-"))).flatMap(expenseParts).filter(p=>essential.has(p.category)).reduce((n,p)=>n+p.paise,0);
  const avg=complete&&spending>0?Math.ceil(spending/3):null;
  const s=summarize(l,now.slice(0,7)),liquid=s.balances.cash+s.balances.online;
- const confirmed=latestChecks(l).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0);
+ const confirmed=walletCoverage(l,now,false).checked;
  const unknownSpending=activeEntries(l).some(e=>expenseParts(e).some(p=>p.category==="Review")&&months.some(m=>e.date.startsWith(m.month+"-")));
  return {liquid,monthlyEssential:avg,monthsCovered:avg&&confirmed&&!unknownSpending&&s.unclassifiedCount===0&&s.moneyInTransit===0&&transferCandidates(l,1).length===0&&liquid>=0?liquid/avg:null,confirmed,unknownSpending};
 }

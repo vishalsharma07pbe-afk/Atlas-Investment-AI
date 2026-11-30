@@ -56,7 +56,7 @@ export function prioritizedGoals(l:Ledger,now:string,monthly:number,priorities:s
  int(monthly);int(months,1,720);
  const goals=effectiveGoals(l.goals,l.assets),plans=goals.map(g=>({...goalPlan(g,now),id:g.id,kind:g.kind,funded:0}));
  if(new Set(priorities).size!==priorities.length||priorities.some(id=>!plans.some(p=>p.id===id)))throw Error("Invalid goal priority");
- const rank=(id:string)=>{const i=priorities.indexOf(id);return i<0?priorities.length:i;};
+ const rank=(id:string)=>{const i=priorities.indexOf(id);return i<0?priorities.length+(goals.find(g=>g.id===id)?.priority??2):i;};
  let unused=0;
  for(let month=1;month<=months;month++){
  let available=monthly;

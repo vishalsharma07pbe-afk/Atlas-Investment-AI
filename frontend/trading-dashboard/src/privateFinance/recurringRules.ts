@@ -16,29 +16,33 @@ export function readSettlementRules(raw:unknown,commitments:Commitment[]):Settle
  return {id:r.id,commitmentId:r.commitmentId,sourceAlias:r.sourceAlias,signer:r.signer,method:r.method as Method,kind:r.kind,classification:r.classification,paise:c.paise};
  });
 }
-function facts(l:Ledger,entryId:string){
- const e=activeEntries(l).find(e=>e.id===entryId),capture=l.captures.find(c=>c.event.id===entryId),alias=capture?.evidence?.sourceAlias;
+function factReader(l:Ledger){
+ const entries=new Map(activeEntries(l).map(e=>[e.id,e])),captures=new Map(l.captures.map(c=>[c.event.id,c])),bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId])),assigned=new Map(l.walletState.assignments.map(a=>[a.entryId,a.legs[0]])),signers=new Map<string,Set<string>>();
+ for(const c of l.captures){const alias=c.evidence?.sourceAlias;if(!alias)continue;const values=signers.get(alias)??new Set<string>();values.add(c.signer??"");signers.set(alias,values);}
+ return (entryId:string)=>{
+ const e=entries.get(entryId),capture=captures.get(entryId),alias=capture?.evidence?.sourceAlias;
  if(!e||!capture||capture.status!=="Confirmed"||!capture.signer||!alias||capture.evidence?.transferAlias||e.expenseSplit||e.kind!=="Expense"&&e.kind!=="Income"||capture.event.kind!==e.kind)return null;
- const wallet=l.walletState.sourceBindings?.find(b=>b.sourceAlias===alias)?.walletId;
- if(!wallet||l.walletState.assignments.find(a=>a.entryId===entryId)?.legs[0]!==wallet||l.captures.some(c=>c.evidence?.sourceAlias===alias&&c.signer!==capture.signer))return null;
+ const wallet=bindings.get(alias);
+ if(!wallet||assigned.get(entryId)!==wallet||signers.get(alias)?.size!==1)return null;
  const classification=e.kind==="Expense"?e.category:e.incomeCategory??"Unclassified income";
  if(classification==="Review"||classification==="Unclassified income")return null;
  return {sourceAlias:alias,signer:capture.signer,method:e.method,kind:e.kind,classification,paise:e.paise,date:e.date};
+ };
 }
 export function approveSettlementRule(l:Ledger,settlementId:string){
- const s=l.operations.settlements?.find(s=>s.id===settlementId),c=l.operations.commitments.find(c=>c.id===s?.commitmentId),e=s?facts(l,s.entryId):null;
+ const s=l.operations.settlements?.find(s=>s.id===settlementId),c=l.operations.commitments.find(c=>c.id===s?.commitmentId),e=s?factReader(l)(s.entryId):null;
  if(!s||!c||!e||e.date!==s.dueOn||s.paise!==c.paise||e.paise!==s.paise||c.repeat==="Once")throw Error("Only an exact confirmed signed settlement can train a recurring rule");
  const {date,...pattern}=e;void date;
  const rule: SettlementRule={id:crypto.randomUUID(),commitmentId:c.id,...pattern};
  return validate({...l,operations:{...l.operations,settlementRules:[...(l.operations.settlementRules??[]).filter(r=>r.commitmentId!==c.id),rule]}});
 }
-function samePattern(a:NonNullable<ReturnType<typeof facts>>,r:SettlementRule){
+function samePattern(a:NonNullable<ReturnType<ReturnType<typeof factReader>>>,r:SettlementRule){
  return a.sourceAlias===r.sourceAlias&&a.signer===r.signer&&a.method===r.method&&a.kind===r.kind&&a.classification===r.classification&&a.paise===r.paise;
 }
 export function applyRecurringRules(l:Ledger,newIds:Set<string>,now=day()){
  if(!newIds.size||!l.operations.settlementRules?.length)return l;
  const settled=new Set((l.operations.settlements??[]).map(s=>s.entryId)),entries=activeEntries(l);
- const pool=entries.flatMap(e=>{const f=facts(l,e.id);return f?[{e,f}]:[];});
+ const facts=factReader(l),pool=entries.flatMap(e=>{const f=facts(e.id);return f?[{e,f}]:[];});
  const proposals:{r:SettlementRule;s:Omit<Settlement,"id">}[]=[];
  for(const p of commitmentProgress(l,now)){
  const r=l.operations.settlementRules.find(r=>r.commitmentId===p.commitment.id);
@@ -57,7 +61,8 @@ export function revokeSettlementRule(l:Ledger,commitmentId:string){
  return validate({...l,operations:{...l.operations,settlementRules:(l.operations.settlementRules??[]).filter(r=>r.commitmentId!==commitmentId)}});
 }
 export function subscriptionReviews(l:Ledger,now=day()){
- const progress=commitmentProgress(l,now),pool=activeEntries(l).flatMap(e=>{const f=facts(l,e.id);return f?[{e,f}]:[];});
+ if(!l.operations.settlementRules?.length)return [];
+ const progress=commitmentProgress(l,now),facts=factReader(l),pool=activeEntries(l).flatMap(e=>{const f=facts(e.id);return f?[{e,f}]:[];});
  return progress.flatMap(p=>{
  const r=l.operations.settlementRules?.find(r=>r.commitmentId===p.commitment.id);
  if(!r||p.commitment.kind!=="Subscription"||p.paid!==0)return [];
