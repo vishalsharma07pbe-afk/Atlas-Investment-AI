@@ -43,3 +43,14 @@ it("rejects invalid aliases and preserves strict v4 CSV and legacy import bounda
  expect(importSanitized(setup(),parseSanitizedCsv(header+"\n"+Object.values(r).map(v=>v??"").join(","))).captures[0].evidence).toEqual({sourceAlias:a,transferAlias:t});
  expect(()=>importSanitized(setup(),{...packet([r]),schema_version:3})).toThrow();
 });
+
+it("pauses automation for an approved alias that begins reporting conflicting funding types",()=>{
+ const base=importSanitized(setup(),packet([row(1,"Expense",a,null),row(2,"Income",b,null)]));
+ const l=approveSource(approveSource(base,a,wa),b,wb);
+ const credit={...row(4,"Income",b),method:"UPI"};
+ const debit=row(3,"Expense",a);
+ const conflicting={...row(5,"Expense",a,null),method:"Credit card"};
+ const next=importSanitized(l,packet([debit,credit,conflicting]));
+ expect(next.operations.matches).toHaveLength(0);
+ expect(next.walletState.assignments.some(x=>x.entryId===id(3))).toBe(false);
+});

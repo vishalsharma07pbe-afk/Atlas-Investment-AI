@@ -32,7 +32,7 @@ export function sourceReview(l:Ledger){
   const accountKinds=new Set(rows.flatMap(c=>walletLegs(c.event).map(([a])=>a)));
   const account=accountKinds.size===1?[...accountKinds][0]:null;
   const walletId=bindings.get(alias)??null;
-  return {alias,account,walletId,count:rows.length,last:rows.map(c=>c.event.date).sort().at(-1)??"",eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
+  return {alias,account,walletId,count:rows.length,last:rows.reduce((last,c)=>c.event.date>last?c.event.date:last,""),eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
  });
 }
 export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledger{
@@ -48,12 +48,13 @@ export function revokeSource(l:Ledger,sourceAlias:string):Ledger{
 export function reconcileSourceEvidence(l:Ledger):Ledger{
  const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
  if(!bindings.size)return l;
+ const sourceKinds=new Map(sourceReview(l).map(r=>[r.alias,r.account]));
  const wallets=new Map(l.walletState.wallets.map(w=>[w.id,w])),active=new Map(activeEntries(l).map(e=>[e.id,e])),assignments=new Map(l.walletState.assignments.map(a=>[a.entryId,a]));
  const eligible=new Map<string,string>();
  for(const c of l.captures){
   if(c.status!=="Confirmed"||!c.evidence||!active.has(c.event.id))continue;
   const walletId=bindings.get(c.evidence.sourceAlias),w=walletId?wallets.get(walletId):null,legs=walletLegs(c.event);
-  if(!walletId||!w||legs.length!==1||legs[0][0]!==w.account)continue;
+  if(!walletId||!w||sourceKinds.get(c.evidence.sourceAlias)!==w.account||legs.length!==1||legs[0][0]!==w.account)continue;
   const prior=assignments.get(c.event.id);
   if(prior&&prior.legs[0]!==null&&prior.legs[0]!==walletId)continue;
   eligible.set(c.event.id,walletId);
@@ -75,6 +76,5 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
 export function undoSourceMatch(l:Ledger,id:string):Ledger{
  const m=l.operations.matches.find(x=>x.id===id&&x.origin==="Approved source evidence");
  if(!m)throw Error("Unknown automatic match");
- const {origin,...previous}=m;
- return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===id?{...previous,kind:"Separate movements"}:x)}});
+ return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===id?{id:m.id,leftId:m.leftId,rightId:m.rightId,kind:"Separate movements"}:x)}});
 }
