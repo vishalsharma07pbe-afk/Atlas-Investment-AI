@@ -42,6 +42,7 @@ class CommitteeTest(unittest.TestCase):
                 self.assertNotIn("987654321",prompt)
                 self.assertNotIn("do not transmit",prompt)
                 self.assertIn("GROWTH_AND_VALUATION",prompt)
+                self.assertIn('"GROWTH_AND_VALUATION":"PRIORITIZE_REVIEW"',prompt)
                 v={"candidate":"S1","decision":"PRIORITIZE_REVIEW" if p=="OLLAMA" else "DEFER_REVIEW",
                    "reason":"GROWTH_AND_VALUATION" if p=="OLLAMA" else "LIMITED_EVIDENCE"}
                 return {"status":"MODEL_GROUNDED","provider":p,"response":{"findings":[{"statement":json.dumps(v),"evidence_ids":["S1"]}]}}
@@ -115,17 +116,21 @@ class CommitteeTest(unittest.TestCase):
         calls=[]
         def runner(prompt,ids,providers):
             p=providers[0];calls.append(p)
-            if p=="OLLAMA" and calls.count(p)==1:
-                return {"status":"MODEL_UNAVAILABLE","attempts":[{"provider":p,"status":"FAILED","reason":"PROVIDER_TIMEOUT"}]}
+            if p in ("OLLAMA","GROQ") and calls.count(p)==1:
+                reason="PROVIDER_TIMEOUT" if p=="OLLAMA" else "RATE_LIMITED"
+                return {"status":"MODEL_UNAVAILABLE","attempts":[{"provider":p,"status":"FAILED","reason":reason}]}
             return {"status":"MODEL_GROUNDED","provider":p,"response":{"findings":[
                 {"statement":json.dumps({"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}),"evidence_ids":["S1"]}]}}
-        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=["GEMINI","OLLAMA"]):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=["GEMINI","OLLAMA","GROQ"]):
             def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
             self.assertTrue(c.refresh(report,connect,instant,runner))
             self.assertFalse(c.refresh(report,connect,instant+timedelta(minutes=29),runner))
             self.assertTrue(c.refresh(report,connect,instant+timedelta(minutes=30),runner))
-            self.assertEqual(calls,["GEMINI","OLLAMA","OLLAMA"])
+            self.assertEqual(calls,["GEMINI","OLLAMA","GROQ","OLLAMA"])
             self.assertEqual(c.attach(report,connect,instant+timedelta(minutes=30))["committee"]["reviewed_providers"],2)
+            self.assertFalse(c.refresh(report,connect,instant+timedelta(hours=5,minutes=59),runner))
+            self.assertTrue(c.refresh(report,connect,instant+timedelta(hours=6),runner))
+            self.assertEqual(calls,["GEMINI","OLLAMA","GROQ","OLLAMA","GROQ"])
 
     def test_authorized_website_tri_is_in_committee_evidence(self):
         report={"status":"RESEARCH_AVAILABLE","stocks":[],"funds":[{"category":"SMALL_CAP","items":[

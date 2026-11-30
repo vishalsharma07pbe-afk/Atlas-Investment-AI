@@ -1,6 +1,6 @@
 import unittest
 from datetime import date
-from app import decision_quality as q
+from app import decision_quality as q, fund_mandates
 
 TODAY=date(2026,11,28)
 def stock():
@@ -12,12 +12,16 @@ def stock():
         "valuation_scenario":{"status":"OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO","qualified":False,"isin":"INE002A01018","price_date":"2026-11-27","scenarios":[{"case":"BASE","upside_downside_percent":15}]}}
 
 def fund():
-    return {"identifier":"123456","tier":"DRIVER_SUPPORTED","qualified":False,"nav_date":"2026-11-27","score":95,"action":"COMPARE_FOR_SIP",
+    segments=[{"from_close":"2023-11-27","through_close":"2026-11-27","published_on":"2023-11-01",
+               "benchmark":"NIFTY 100 TRI","transport":"LOCAL_EXPORT","source_sha256":"a"*64}]
+    return {"identifier":"123456","isin_growth":"INF179K01BB2","tier":"DRIVER_SUPPORTED","qualified":False,"nav_date":"2026-11-27","score":95,"action":"COMPARE_FOR_SIP",
         "observed_facts":{"historical_cagr_percent":15},
         "growth_outlook":{"status":"UNCALIBRATED_UNDERLYING_GROWTH_SCENARIO","coverage_percent":80,"revenue_yoy_percent":12,"profit_yoy_percent":15},
         "fund_evidence":{"weekly_drawdown_percent":-20,"annualized_volatility_percent":15,"ter_status":"REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED",
             "ter_percent":.7,"ter_date":"2026-11-27","ter_basis":"AMFI_WEBSITE_OPERATOR_CROSSWALK",
-            "benchmark_context":{"basis":"MATCHED_LOCAL_TRI_EXPORT","three_year_difference_pp":2,"rolling_outperformance_percent":70}}}
+            "benchmark_context":{"basis":fund_mandates.BASIS,"benchmark_scope":fund_mandates.SCOPE,
+                "benchmark":"NIFTY 100 TRI","mandate_segments":segments,"mandate_series_id":fund_mandates.series_id(segments),
+                "mandate_scheme_code":"123456","mandate_isin":"INF179K01BB2","three_year_difference_pp":2,"rolling_outperformance_percent":70}}}
 
 class FinalDecisionQualityTest(unittest.TestCase):
     def test_unknown_is_not_adverse_or_a_positive_override(self):

@@ -7,6 +7,7 @@ of scores across assets or evidence tiers, no probability or return estimates.
 from collections import Counter
 from datetime import date
 from math import isfinite
+from . import fund_mandates
 
 VERSION="FINAL-DECISION-QUALITY-1"
 NOTICE="Evidence readiness and adverse findings, not return probability. Strongest cases remain conditional research; no execution or investment qualification."
@@ -62,7 +63,9 @@ def stock(row,today):
 def fund(row,today):
     f=obj(row.get("fund_evidence"));g=obj(row.get("growth_outlook"));b=obj(f.get("benchmark_context"));facts=obj(row.get("observed_facts"))
     ter=f.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED" and num(f.get("ter_percent"),0,100) and fresh(f.get("ter_date"),today,0,7 if f.get("ter_basis")=="AMFI_WEBSITE_OPERATOR_CROSSWALK" else 90)
-    tri=b.get("basis") in ("MATCHED_LOCAL_TRI_EXPORT","MATCHED_AUTHORIZED_DIRECT_TRI_CSV","MATCHED_AUTHORIZED_WEBSITE_TRI") and num(b.get("three_year_difference_pp"),-1e6,1e6) and num(b.get("rolling_outperformance_percent"),0,100)
+    tri = (bool(row.get("isin_growth")) and b.get("basis") == fund_mandates.BASIS
+           and fund_mandates.valid_context(b, row.get("identifier"), row.get("nav_date"), row.get("isin_growth"))
+           and num(b.get("three_year_difference_pp"), -1e6, 1e6) and num(b.get("rolling_outperformance_percent"), 0, 100))
     growth=g.get("status")=="UNCALIBRATED_UNDERLYING_GROWTH_SCENARIO" and num(g.get("coverage_percent"),70,100.5) and all(num(g.get(k),-50,100) for k in ("revenue_yoy_percent","profit_yoy_percent"))
     checks={"CURRENT_NAV":fresh(row.get("nav_date"),today,0,7),
         "MATCHED_PEER_HISTORY":num(row.get("score"),50,100) and num(facts.get("historical_cagr_percent"),.00001,1e6),

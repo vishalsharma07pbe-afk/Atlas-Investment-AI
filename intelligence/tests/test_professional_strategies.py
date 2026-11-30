@@ -57,6 +57,10 @@ class ProfessionalStrategiesTest(unittest.TestCase):
         self.assertEqual(normalize([{**row,"operator_reviewed":False}]),{})
         self.assertEqual(normalize([row,{**row,"actual_eps":13}]),{})
         self.assertEqual(normalize([{**row,"consensus_eps":"10"}]),{})
+        nonmatch=normalize([{**row,"actual_eps":9}])
+        self.assertIn(row["isin"],nonmatch)
+        self.assertIsNone(p.pead(nonmatch[row["isin"]],now))
+        self.assertEqual(p.catalog({},expectations_available=True)["PEAD"]["status"],"NO_MATCH_OR_INSUFFICIENT_EVIDENCE")
 
     def test_strategy_risk_geometry_requires_adjustment_and_calendar(self):
         start=date(2025,1,1)

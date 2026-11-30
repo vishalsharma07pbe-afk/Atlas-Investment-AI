@@ -37,6 +37,28 @@ class IntegratedValuationTests(unittest.TestCase):
         missing=deepcopy(annual);missing["cash_flow_ytd"]["reported_components_cr"].pop("lease_payments_cr")
         self.assertEqual(v.calculate(review,missing,share,price,[],DAY)["reason"],"CASH_DEBT_RECONCILIATION_REQUIRED")
         self.assertEqual(v.calculate(review,annual,share,None,[],DAY)["reason"],"CURRENT_RAW_PRICE_REQUIRED")
+    def test_official_annual_archive_reaches_valuation_without_index_permission(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        review,annual,share,price=inputs()
+        instant = datetime(2026,11,29,5,tzinfo=timezone.utc)
+        annual.update(status="REPORTED_ANNUAL_FILING", retrieved_at=instant.isoformat(),
+                      acquisition_method=v.filings.ANNUAL_ARCHIVE_METHOD)
+        share["retrieved_at"] = instant.isoformat()
+        row = {"isin":ISIN,"as_of":"2026-11-27"}
+        evidence = [(None,{**row,"independent_annual_financial_evidence":annual,"independent_pledge_evidence":share})]
+        with (patch.object(v.iv,"permitted",return_value=True),
+              patch.object(v.filings,"index_permitted",return_value=False),
+              patch.object(v.filings,"permitted",return_value=True),
+              patch.object(v.pledge,"permitted",return_value=True),
+              patch.object(v,"reviews",return_value={ISIN:review}),
+              patch.object(v.company_venues,"valuation_price",return_value=price)):
+            v.attach([row],evidence,{"_valuation_action_events":{}},instant)
+            self.assertEqual(row["automated_valuation"]["status"],"RECONCILED_CONDITIONAL_SCENARIOS")
+            annual["acquisition_method"] = v.filings.ANNUAL_INDEX_METHOD
+            v.attach([row],evidence,{"_valuation_action_events":{}},instant)
+            self.assertEqual(row["automated_valuation"]["reason"],"ANNUAL_FILING_REQUIRED")
+
     def test_split_exact_factor_and_unsupported_event(self):
         review,annual,share,price=inputs()
         event={"date":"2026-11-10","action_type":"SPLIT"}

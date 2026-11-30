@@ -22,6 +22,17 @@ class DurableResearchJobsTests(unittest.TestCase):
     def states(self,definitions,instant=None):
         return {r["job"]:r for r in jobs.status(self.connect,definitions,self.clock if instant is None else instant)["jobs"]}
 
+    def test_stalled_source_does_not_block_equity_scan_or_duplicate_source_work(self):
+        definitions = {"COMPANY_EVIDENCE": 0, "SECTION:NSE": 1, "SECTION:BSE": 2}
+        first = jobs.claim(self.connect, definitions, self.clock, "RESEARCH")
+        scan = jobs.claim(self.connect, definitions, self.clock+1, "LOCAL_SCANS")
+        self.assertEqual(first[0], "COMPANY_EVIDENCE")
+        self.assertEqual(scan[0], "SECTION:NSE")
+        self.assertIsNone(jobs.claim(self.connect, definitions, self.clock+2, "LOCAL_SCANS"))
+        self.assertIsNone(jobs.claim(self.connect, definitions, self.clock+2, "RESEARCH"))
+        self.assertTrue(jobs.finish(self.connect, *scan, self.clock+3, 900, "PASS_COMPLETED"))
+        self.assertEqual(jobs.claim(self.connect, definitions, self.clock+4, "LOCAL_SCANS")[0], "SECTION:BSE")
+
     def test_priority_claim_and_persisted_cadence(self):
         definitions={"LOW":20,"HIGH":0}
         job,token=jobs.claim(self.connect,definitions,self.clock)

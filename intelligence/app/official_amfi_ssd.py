@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import csv,io,json,os,re,sqlite3,stat,subprocess,sys,time
 import httpx
 from . import nav_catalog, fund_local_evidence as local
+from .entitlement_registry import within_source_grant
 
 MAX_BYTES=2_000_000
 DIRECTORY_URL="https://raw.githubusercontent.com/captn3m0/india-mutual-funds-info/main/amfi_funds.csv"
@@ -62,13 +63,14 @@ def parse_text(text):
             fields[active][-1]+=" "+line.strip()
     def direct(field,pattern):
         # Each exact Direct Growth label must lead to one matching identifier.
-        matches=re.findall(DIRECT+"("+pattern+r")(?![A-Za-z0-9])"," ".join(fields[field]),re.I)
+        matches=set(re.findall(DIRECT+"("+pattern+r")(?![A-Za-z0-9])"," ".join(fields[field]),re.I))
         if len(matches)!=1:raise ValueError("SSD_DIRECT_IDENTITY")
-        return matches[0]
+        return next(iter(matches))
     isin=direct("isin",r"INF[A-Z0-9]{9}")
     code=direct("amfi",r"[1-9][0-9]{5,8}")
-    sebi=" ".join(fields["sebi"]).strip()
-    sebi=re.sub(r"\s*/\s*","/",sebi)
+    codes={re.sub(r"\s*/\s*","/",value.strip()) for value in fields["sebi"]}
+    if len(codes)!=1:raise ValueError("SSD_SEBI_CODE")
+    sebi=next(iter(codes))
     if not re.fullmatch(r"[A-Z0-9]+(?:/[A-Z0-9]+){5,9}",sebi) or len(sebi)>120:raise ValueError("SSD_SEBI_CODE")
     if not re.fullmatch(r"INF[A-Z0-9]{9}",isin):raise ValueError("SSD_ISIN")
     return {"nsdl_scheme_code":sebi,"scheme_code":int(code),"isin_growth":isin,"plan":"DIRECT","option":"GROWTH"}
@@ -105,9 +107,13 @@ def _table(db):
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),until REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_attempt(
       amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,next_due REAL NOT NULL,status TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ssd_diagnostics(
+      url TEXT PRIMARY KEY,attempted_at REAL NOT NULL,reason TEXT NOT NULL)""")
 
 def permitted():
-    return os.getenv("ATLAS_MF_AMFI_TER_AUTO_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+    return (within_source_grant("AMFI_TER")
+            and os.getenv("ATLAS_MF_AMFI_TER_AUTO_ENABLED","false").lower()=="true"
+            and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true")
 
 def automatic_permitted():
     from . import fund_disclosures
@@ -248,14 +254,33 @@ def identity_rows(db,instant):
     return {k:v for k,v in out.items() if k not in conflicts}
 
 
-def acquisition_diagnostics(instant):
-    out={"identity_count":0,"directory_status":"NOT_ATTEMPTED"}
+SSD_DIAGNOSTIC_CODES={"DOCUMENT_NOT_FOUND","ACCESS_DENIED","RATE_LIMITED","HTTP_REJECTED",
+                      "TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","PDF_RESPONSE_INVALID",
+                      "IDENTITY_MISMATCH","EXTRACTION_FAILED","AVAILABLE"}
+
+
+def acquisition_diagnostics(instant, sources=None):
+    out={"identity_count":0,"directory_status":"NOT_ATTEMPTED","ssd_failure_counts":{},
+         "ssd_attempt_counts":{},"publisher_cooldown_active":False}
+    if not permitted():return out
     try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
-            _directory_table(db)
+            _table(db);_directory_table(db)
             out["identity_count"]=len(identity_rows(db,instant))
             row=db.execute("SELECT status FROM official_amfi_ssd_directory WHERE singleton=1").fetchone()
             if row and row["status"] in ("RUNNING","AVAILABLE","UNAVAILABLE"):out["directory_status"]=row["status"]
+            block=db.execute("SELECT until FROM official_amfi_ter_cooldown WHERE singleton=1").fetchone()
+            out["publisher_cooldown_active"]=bool(block and block[0]>instant.timestamp())
+            for doc in db.execute("""SELECT s.url,s.status,d.reason FROM official_amfi_ssd s
+                    LEFT JOIN official_amfi_ssd_diagnostics d ON s.url=d.url AND s.attempted_at=d.attempted_at
+                    WHERE s.attempted_at BETWEEN ? AND ?""", (instant.timestamp()-30*86400,instant.timestamp())):
+                if sources is not None and doc["url"] not in sources:continue
+                status=doc["status"]
+                if status in ("RUNNING","AVAILABLE","UNAVAILABLE"):
+                    out["ssd_attempt_counts"][status]=out["ssd_attempt_counts"].get(status,0)+1
+                reason=doc["reason"]
+                if status=="UNAVAILABLE" and reason in SSD_DIAGNOSTIC_CODES:
+                    out["ssd_failure_counts"][reason]=out["ssd_failure_counts"].get(reason,0)+1
     except (ValueError,TypeError,KeyError,AttributeError,sqlite3.Error,OSError):pass
     return out
 
@@ -311,6 +336,10 @@ def mapping(sources,instant,*,expected=None):
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         _table(db)
         rows=db.execute("SELECT * FROM official_amfi_ssd WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",(ts-30*86400,ts)).fetchall()
+    return _match_documents(rows, sources, expected)
+
+
+def _match_documents(rows, sources, expected):
     candidates=[]
     for row in rows:
         if sources.get(row["url"])!=row["amc_id"] or not re.fullmatch(r"[a-f0-9]{64}",row["source_hash"] or ""):continue
@@ -339,20 +368,22 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None
         rows={r["url"]:r for r in db.execute("SELECT * FROM official_amfi_ssd")}
         last_doc=max((r["attempted_at"] for r in rows.values()),default=0)
         last_ter=db.execute("SELECT max(attempted_at) FROM official_amfi_ter_attempt").fetchone()[0] or 0
-        usable=any(r["status"]=="AVAILABLE" and r["attempted_at"]>=ts-30*86400 and sources.get(u)==r["amc_id"] for u,r in rows.items())
-        # Alternate document acquisition and TER downloads once an identity
-        # exists. Never hold an idle turn if there is no due TER request.
-        mapped_amcs={r["amc_id"] for u,r in rows.items() if r["status"]=="AVAILABLE" and r["attempted_at"]>=ts-30*86400 and sources.get(u)==r["amc_id"]}
+        # Yield only to an AMC the TER reader can actually use. Cached but
+        # ambiguous documents and revoked identity mappings cannot justify a turn.
+        available = [row for row in rows.values()
+                     if row["status"] == "AVAILABLE" and ts - 30 * 86400 <= row["attempted_at"] <= ts]
+        mapped, _ = _match_documents(available, sources, expected)
+        mapped_amcs = {amc for amc, _ in mapped}
         ter_attempts={r["amc_id"]:r["next_due"] for r in db.execute("SELECT amc_id,next_due FROM official_amfi_ter_attempt")}
         due_ter=any(ter_attempts.get(a,0)<=ts for a in mapped_amcs)
-        if usable and last_doc>last_ter and due_ter:return False
+        if last_doc>last_ter and due_ter:return False
         due=[u for u,a in sources.items() if u not in rows or rows[u]["amc_id"]!=a or rows[u]["attempted_at"]<=ts-(7*86400 if rows[u]["status"]=="AVAILABLE" else 86400)]
         if not due:return False
         rank={u:i for i,u in enumerate(sources)}
         url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,rank[u] if expected is not None else u));amc=sources[url]
         db.execute("INSERT OR REPLACE INTO official_amfi_ssd VALUES(?,?,?,'RUNNING',NULL,NULL)",(url,amc,ts))
         db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
-    result=None;digest=None;cooldown=0
+    result=None;digest=None;cooldown=0;reason=None
     try:
         raw=loader(url)
         if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):
@@ -362,12 +393,17 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None
         # Keep the normal shared 15-minute budget and per-document retry.
         cooldown=0 if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (404,410) else ts+21600
         if isinstance(error,httpx.HTTPStatusError):
+            reason={401:"ACCESS_DENIED",403:"ACCESS_DENIED",404:"DOCUMENT_NOT_FOUND",
+                    410:"DOCUMENT_NOT_FOUND",429:"RATE_LIMITED"}.get(error.response.status_code,"HTTP_REJECTED")
             from email.utils import parsedate_to_datetime
             hint=error.response.headers.get("Retry-After","")
             try:
                 retry=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
                 if retry.tzinfo is not None:cooldown=max(cooldown,retry.timestamp())
             except (ValueError,TypeError,OverflowError):pass
+        elif isinstance(error,httpx.TimeoutException):reason="TRANSPORT_TIMEOUT"
+        elif isinstance(error,(OSError,httpx.HTTPError)):reason="TRANSPORT_UNAVAILABLE"
+        else:reason="PDF_RESPONSE_INVALID"
     else:
         # A valid PDF with an unsupported layout is not a publisher outage.
         # Retry that document tomorrow, leaving other authorized documents
@@ -376,10 +412,14 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None
             result=extractor(raw)
             if expected is not None and (result["scheme_code"],result["isin_growth"]) not in expected.get(url,set()):raise ValueError("SSD_OFFICIAL_IDENTITY_MISMATCH")
             digest=sha256(raw).hexdigest()
-        except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError):result=None
+        except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError) as error:
+            reason="IDENTITY_MISMATCH" if str(error)=="SSD_OFFICIAL_IDENTITY_MISMATCH" else "EXTRACTION_FAILED"
+            result=None
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
-        db.execute("UPDATE official_amfi_ssd SET status=?,source_hash=?,payload=? WHERE url=? AND attempted_at=? AND status='RUNNING'",
-          ("AVAILABLE" if result else "UNAVAILABLE",digest,json.dumps(result) if result else None,url,ts))
+        updated=db.execute("UPDATE official_amfi_ssd SET status=?,source_hash=?,payload=? WHERE url=? AND attempted_at=? AND status='RUNNING'",
+          ("AVAILABLE" if result else "UNAVAILABLE",digest,json.dumps(result) if result else None,url,ts)).rowcount
+        if updated:
+            db.execute("INSERT OR REPLACE INTO official_amfi_ssd_diagnostics VALUES(?,?,?)",(url,ts,reason or "AVAILABLE"))
         if cooldown:db.execute("UPDATE official_amfi_ter_cooldown SET until=MAX(until,?) WHERE singleton=1",(cooldown,))
     return True
 

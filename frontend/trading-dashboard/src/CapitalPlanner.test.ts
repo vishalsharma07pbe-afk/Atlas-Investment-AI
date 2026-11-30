@@ -2,9 +2,12 @@ import {describe,it,expect} from "vitest";
 import {makeCapitalPlan,type OwnerReview} from "./CapitalPlanner";
 import type {InvestmentAnalysis} from "./InvestmentAnalystPanel";
 const now=Date.parse("2026-11-28T05:00:00Z");
-const stock={id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE",as_of:"2026-11-27",close:100,tier:"ADJUSTED_JOINT",horizon:"ELITE",score:80,reasons:[],limitations:[],qualified:false as const,action:"RESEARCH_FOR_ENTRY",risk:"MEDIUM",price_plan:{reference:100,stop_scenario:96,target_scenario:108,reward_risk:2,notice:"Scenario only"}};
-const fund={identifier:"123456",name:"Fund",nav_date:"2026-11-27",score:80,tier:"DRIVER_SUPPORTED",action:"COMPARE_FOR_SIP",relative_risk:"AT_OR_BELOW_PEER_MEDIAN_DOWNSIDE",reasons:[],limitations:[],qualified:false as const};
-const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-11-28",stocks:[stock],funds:[{category:"LARGE_CAP",items:[fund]}],next_steps:[],notice:"Research"};
+const quality={methodology:"FINAL-DECISION-QUALITY-1",state:"PRIORITY_RESEARCH",supported_checks:["CURRENT_COMPLETED_SESSION"],missing_checks:[],adverse_findings:[],evidence_checks_met:1,evidence_checks_total:1,qualified:false as const,notice:"Evidence"};
+const stock={decision_quality:quality,id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE",as_of:"2026-11-27",close:100,tier:"ADJUSTED_JOINT",horizon:"ELITE",score:80,reasons:[],limitations:[],qualified:false as const,action:"RESEARCH_FOR_ENTRY",risk:"MEDIUM",price_plan:{reference:100,stop_scenario:96,target_scenario:108,reward_risk:2,notice:"Scenario only"}};
+const fund={decision_quality:quality,identifier:"123456",name:"Fund",nav_date:"2026-11-27",score:80,tier:"DRIVER_SUPPORTED",action:"COMPARE_FOR_SIP",relative_risk:"AT_OR_BELOW_PEER_MEDIAN_DOWNSIDE",reasons:[],limitations:[],qualified:false as const};
+const policy={methodology:"FINAL-DECISION-QUALITY-1",qualified:false as const,counts:{PRIORITY_RESEARCH:2,EVIDENCE_INCOMPLETE:0,REVIEW_REQUIRED:0},notice:"Research"};
+const gate={methodology:"CAPITAL-ELIGIBILITY-1",status:"EVALUATED",issued_at:new Date(now-60000).toISOString(),expires_at:new Date(now+540000).toISOString(),eligible:["S:"+stock.isin,"F:"+fund.identifier]};
+const report:InvestmentAnalysis={performance_protection:{methodology:"ALLOCATION-PROTECTION-1",qualified:false,status:"NO_OBSERVED_HOLD",held_scopes:[],notice:"Research"},decision_quality:policy,capital_eligibility:gate,methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-11-28",stocks:[stock],funds:[{category:"LARGE_CAP",items:[fund]}],next_steps:[],notice:"Research"};
 const empty:OwnerReview={generated_at:"2026-11-28T04:59:00Z",holding_count:0,holdings:[],investment_analysis:{scope:"OWNER_LOCAL",recent_weight_coverage:false}};
 describe("local conditional capital planner",()=>{
  it("preserves capital and never fills unsupported categories",()=>{
@@ -76,4 +79,15 @@ it("enforces explicit category and stock holds even with positive candidate acti
  expect(makeCapitalPlan(r,empty,100000,"HIGH",60,now).planned).toBe(0);
  const unheld=makeCapitalPlan(report,empty,100000,"HIGH",60,now);
  expect(unheld.estimatedDoubleStopRisk).toBe(2*unheld.estimatedStockStopRisk);
+});
+
+
+it("requires current backend eligibility for every identity and rejects old reports",()=>{
+ for(const capital_eligibility of [undefined,{...gate,methodology:"NEW_VERSION"},{...gate,status:"WITHHELD"},
+  {...gate,expires_at:new Date(now).toISOString()},{...gate,issued_at:new Date(now+1).toISOString()},
+  {...gate,eligible:[]}]){
+   expect(makeCapitalPlan({...report,capital_eligibility},empty,100000,"HIGH",60,now).planned).toBe(0);
+ }
+ expect(makeCapitalPlan({...report,decision_quality:undefined},empty,100000,"HIGH",60,now).planned).toBe(0);
+ expect(makeCapitalPlan({...report,decision_quality:{...policy,methodology:"UNKNOWN"}},empty,100000,"HIGH",60,now).planned).toBe(0);
 });

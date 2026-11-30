@@ -63,6 +63,31 @@ class AIFailoverTests(unittest.TestCase):
         with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value=response) as post:
             self.assertEqual(ai._generate("GROQ","prompt"),"{}")
         self.assertEqual(post.call_args.args[2]["response_format"],{"type":"json_object"})
+    def test_typed_committee_reviews_check_exact_reference_for_each_provider(self):
+        import json
+        from unittest.mock import call
+        providers = ["OLLAMA", "CHATGPT_PLAN", "GEMINI", "GROQ"]
+        valid = {"decisions": [{"candidate": "S1", "decision": "DEFER_REVIEW",
+                                "reason": "LIMITED_EVIDENCE", "evidence_id": "S1"}]}
+        with patch.object(ai, "_order", return_value=providers), patch.object(ai, "_enabled", return_value=True), \
+                patch.object(ai, "_record_success"), patch.object(ai.ai_budgets, "reserve", return_value=True) as reserve, \
+                patch.object(ai, "_generate", return_value=json.dumps(valid)) as generate:
+            for provider in providers:
+                self.assertEqual(ai.committee_research("Review evidence", ["S1"], [provider])["provider"], provider)
+            self.assertEqual(reserve.call_args_list, [call(p) for p in providers])
+            properties = generate.call_args.args[2]["properties"]["decisions"]["items"]["properties"]
+            self.assertEqual(properties["candidate"]["enum"], ["S1"])
+            self.assertEqual(properties["evidence_id"]["enum"], ["S1"])
+            valid["decisions"][0]["evidence_id"] = "S2"
+            generate.return_value = json.dumps(valid)
+            self.assertEqual(ai.committee_research("Review evidence", ["S1"], ["GROQ"])["attempts"][0]["reason"],
+                             "UNSUPPORTED_CITATION")
+            reserve.return_value = False
+            generate.reset_mock()
+            self.assertEqual(ai.committee_research("Review evidence", ["S1"], ["GEMINI"])["attempts"][0]["status"],
+                             "BUDGET_EXHAUSTED")
+            generate.assert_not_called()
+
     def test_groq_grounded_research_receives_exact_schema(self):
         import json
         answer={"answer":"Review","findings":[{"statement":"Evidence","evidence_ids":["S1"]}],

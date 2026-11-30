@@ -11,7 +11,7 @@ import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -44,11 +44,151 @@ class LiveFeedsDatabaseIntegrationTest {
  @Autowired DiscoveryQuoteScheduler quoteScreen;
  @Autowired ExchangeCalendarSync exchangeCalendar;
  @Autowired MockMvc mvc;
+ @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
  @MockitoBean FeedHttp http;
  @MockitoBean VersionedVaultReader vault;
  @AfterEach void clear(){SecurityContextHolder.clearContext();reset(http,vault);}
  private void user(UUID id){
   SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(id,null,List.of()));
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void ownerResearchMandateIsIsolatedVersionedAndRevocable() throws Exception {
+  UUID owner=UUID.randomUUID(), other=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test'),(?,?,'test')",
+      owner,owner+"@example.test",other,other+"@example.test");
+  String endpoint="/api/v1/portfolio/capital-plan";
+  LocalDate day=LocalDate.now(MarketCalendarService.IST);
+  String request="""
+    {"revision":0,"mandate":{"goal":"Retirement reserve","risk":"MODERATE","horizonMonths":60,
+    "cash":100000,"reserve":20000,"maxPositionPercent":25,"maxStopRiskBps":50,
+    "assets":["MUTUAL_FUND"],"exclusions":[],"consent":true,"cashDate":"%s","validThrough":"%s"}}
+    """.formatted(day,day.plusMonths(3));
+  user(owner);
+  mvc.perform(put(endpoint).contentType("application/json").content(request))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1)).andExpect(jsonPath("$.active").value(true))
+    .andExpect(jsonPath("$.plan.planned").value(0));
+  mvc.perform(put(endpoint).contentType("application/json").content(request)).andExpect(status().isConflict());
+  user(other);
+  mvc.perform(get(endpoint)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(0))
+    .andExpect(jsonPath("$.mandate").doesNotExist());
+  mvc.perform(delete(endpoint).param("revision","1")).andExpect(status().isConflict());
+  user(owner);
+  mvc.perform(delete(endpoint).param("revision","1")).andExpect(status().isOk())
+    .andExpect(jsonPath("$.revision").value(2)).andExpect(jsonPath("$.active").value(false))
+    .andExpect(jsonPath("$.plan.status").value("MANDATE_REVOKED"));
+ }
+ @Test
+ void backgroundPlanPersistsAndWithholdsAfterHoldingsChange() throws Exception {
+  UUID owner=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+  var reviews=mock(PortfolioReviewService.class);
+  LocalDate day=LocalDate.now(MarketCalendarService.IST);
+  Instant now=Instant.now();
+  String emptyJournal="d41d8cd98f00b204e9800998ecf8427e";
+  when(reviews.current(owner)).thenReturn(Map.of("generated_at",now.toString(),"holdings",List.of(),
+      "holding_count",0,"journal_revision",emptyJournal,"investment_analysis",Map.of("scope","OWNER_LOCAL")));
+  String overview="""
+    {"investment_analyst":{"research_date":"%s","capital_eligibility":{"status":"EVALUATED",
+     "methodology":"CAPITAL-ELIGIBILITY-1","issued_at":"%s","expires_at":"%s","eligible":["F:123456"]},
+     "funds":[{"category":"LARGE_CAP","items":[{"identifier":"123456","name":"Test fund","nav_date":"%s",
+     "action":"COMPARE_FOR_SIP","relative_risk":"AT_OR_BELOW_PEER_MEDIAN_DOWNSIDE"}]}]}}
+    """.formatted(day,now.minusSeconds(15),now.plusSeconds(300),day);
+  byte[] body=overview.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  var requests = new java.util.concurrent.CountDownLatch(2);
+  var workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+  server.setExecutor(workers);
+  server.createContext("/api/v1/intelligence/research/overview",exchange->{
+    try(exchange){
+      requests.countDown();
+      try {
+        if (!requests.await(3,java.util.concurrent.TimeUnit.SECONDS)) {
+          exchange.sendResponseHeaders(503,-1);
+          return;
+        }
+      } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      exchange.sendResponseHeaders(200,body.length);
+      exchange.getResponseBody().write(body);
+    }
+  });
+  server.start();
+  try {
+    var actions=new OwnerResearchActions(db);
+    var service=new OwnerCapitalService(db,mapper,reviews,actions,"http://127.0.0.1:"+server.getAddress().getPort(),true);
+    service.save(owner,0,new CapitalMandate("Long-term research","MODERATE",60,100000,20000,25,75,
+        Set.of("MUTUAL_FUND"),Set.of(),day.minusDays(1),day.plusMonths(3),true));
+    try (var schedulers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var first = schedulers.submit(service::refreshDue);
+      var second = schedulers.submit(service::refreshDue);
+      first.get(12,java.util.concurrent.TimeUnit.SECONDS);
+      second.get(12,java.util.concurrent.TimeUnit.SECONDS);
+    }
+    verify(reviews,times(1)).current(owner);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(20000);
+    service.refreshDue();
+    assertThat(db.queryForObject("SELECT count(*) FROM portfolio_capital_plans WHERE user_id=?",Integer.class,owner)).isEqualTo(1);
+    long expiredPlan=((Number)service.current(owner).get("planId")).longValue();
+    db.update("UPDATE portfolio_capital_plans SET expires_at=clock_timestamp()-interval '1 second' WHERE user_id=?",owner);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isZero();
+    assertThatThrownBy(()->service.acknowledge(owner,expiredPlan,"F:123456")).hasMessageContaining("expired");
+    db.update("UPDATE portfolio_research_mandates SET last_planned_at=clock_timestamp()-interval '3 minutes' WHERE user_id=?",owner);
+    service.refreshDue();
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(20000);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/research_actions/0/rank").asInt()).isEqualTo(1);
+    long reviewedPlan=((Number)service.current(owner).get("planId")).longValue();
+    assertThatThrownBy(()->service.acknowledge(owner,reviewedPlan,"F:123457")).hasMessageContaining("unavailable");
+    service.acknowledge(owner,reviewedPlan,"F:123456");
+    service.acknowledge(owner,reviewedPlan,"F:123456");
+    assertThat(mapper.valueToTree(service.current(owner)).at("/acknowledgedActions").size()).isEqualTo(1);
+    db.update("""
+      INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,cash_amount)
+      VALUES(?,'CASH','CASH','WITHDRAWAL',?,10000)
+      """,owner,day);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isZero();
+    db.update("UPDATE portfolio_research_mandates SET last_planned_at=clock_timestamp()-interval '3 minutes' WHERE user_id=?",owner);
+    service.refreshDue();
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(17500);
+    assertThat(db.queryForObject("SELECT count(*) FROM user_notification_history WHERE user_id=? AND event_type='CAPITAL_RESEARCH_PLAN'",
+        Integer.class,owner)).isEqualTo(1);
+    db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost) VALUES (?,'FEEDTEST','EQUITY',1,100)",owner);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/status").asText()).isEqualTo("AWAITING_CURRENT_PLAN");
+    service.revoke(owner,1);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/status").asText()).isEqualTo("MANDATE_REVOKED");
+    UUID exact=recordFundPurchase(owner,day,"123456");
+    UUID wrong=recordFundPurchase(owner,day,"123457");
+    db.update("""
+      INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount)
+      VALUES(?,'123456','MUTUAL_FUND','BUY',?,2,50,200)
+      """,owner,day);
+    assertThat(actions.journalOptions(owner,reviewedPlan,"F:123456")).singleElement()
+        .satisfies(row->assertThat(row.get("id")).isEqualTo(exact));
+    assertThatThrownBy(()->actions.linkJournal(owner,reviewedPlan,"F:123456",wrong)).hasMessageContaining("does not match");
+    String journalRoute="/api/v1/portfolio/capital-plan/"+reviewedPlan+"/actions/F:123456/journal";
+    user(UUID.randomUUID());
+    mvc.perform(get(journalRoute)).andExpect(status().isNotFound());
+    user(owner);
+    mvc.perform(put(journalRoute).contentType("application/json").content("{\"transactionId\":\""+exact+"\"}"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedActions[0].status").value("OWNER_JOURNAL_LINKED"))
+        .andExpect(jsonPath("$.acknowledgedActions[0].journal_amount_status").value("PARTIAL_RECORDED_AMOUNT"));
+    actions.linkJournal(owner,reviewedPlan,"F:123456",exact);
+    db.update("DELETE FROM portfolio_transactions WHERE id=?",exact);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/acknowledgedActions/0/status").asText()).isEqualTo("JOURNAL_ENTRY_REMOVED");
+  } finally {
+    server.stop(0);
+    workers.shutdownNow();
+    db.update("DELETE FROM personal_holdings WHERE user_id=?",owner);
+    db.update("DELETE FROM atlas_users WHERE id=?",owner);
+  }
+ }
+ private UUID recordFundPurchase(UUID owner,LocalDate day,String scheme){
+  return db.queryForObject("""
+    INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount)
+    VALUES(?,?,'MUTUAL_FUND','BUY',?,2,50,100) RETURNING id
+    """,UUID.class,owner,scheme,day);
  }
  private long seedStock(){
   db.update("INSERT INTO instruments(exchange_id,symbol,series,source,isin,instrument_type) VALUES ((SELECT id FROM exchanges WHERE code='NSE'),'FEEDTEST','EQ','MANUAL_CSV','INE000A01001','EQ') ON CONFLICT DO NOTHING");

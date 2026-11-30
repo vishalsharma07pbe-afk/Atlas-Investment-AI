@@ -24,8 +24,11 @@ FIELDS=dict(base_expense_percent="D_BER",brokerage_percent="D_BrokerageCost",
     transaction_percent="D_TransactionCost",statutory_levies_percent="D_StatutoryLevies",ter_percent="D_TER")
 NOTICE="AMFI website response with operator-authorized identity crosswalk (manual or exact publisher scheme summary extraction); not independently authenticated identity or qualified ranking evidence."
 
+from .entitlement_registry import within_source_grant
+
+
 def permitted():
-    return os.getenv("ATLAS_MF_AMFI_TER_AUTO_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+    return within_source_grant("AMFI_TER") and os.getenv("ATLAS_MF_AMFI_TER_AUTO_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
 def crosswalk(today,path=PATH):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -58,6 +61,7 @@ def mapping_digest(digest,amc):
 def parse(raw,amc,month,today,mapping):
     if not 0<len(raw)<=MAX_BYTES:raise ValueError("RESPONSE_SIZE")
     obj=json.loads(raw,object_pairs_hook=local.unique,parse_constant=lambda x: (_ for _ in ()).throw(ValueError("NONFINITE")))
+    if not isinstance(obj,dict) or not {"data","meta"}<=obj.keys():raise ValueError("RESPONSE_ENVELOPE")
     rows=obj["data"];meta=obj["meta"]
     if (not isinstance(rows,list) or not isinstance(meta,dict) or type(meta.get("total")) is not int
         or meta["total"]!=len(rows) or not 0<=len(rows)<=PAGE_SIZE or meta.get("page")!=1
@@ -99,10 +103,42 @@ def _table(db):
         amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,next_due REAL NOT NULL,status TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_cooldown(
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),until REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_diagnostics(
+      amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,reason TEXT NOT NULL)""")
+
+
+TER_CONTRACT_FAILURES = {
+    "RESPONSE_SIZE":"RESPONSE_SIZE_INVALID","RESPONSE_ENVELOPE":"RESPONSE_ENVELOPE_INVALID",
+    "RESPONSE_INCOMPLETE":"RESPONSE_PAGINATION_INCOMPLETE","RESPONSE_SCOPE":"RESPONSE_AMC_OR_MONTH_MISMATCH",
+    "RESPONSE_IDENTITY":"RESPONSE_SCHEME_IDENTITY_INVALID","RESPONSE_SCHEME_TYPE":"RESPONSE_SCHEME_TYPE_MISMATCH",
+    "RESPONSE_DATE":"RESPONSE_DATE_INVALID","DUPLICATE_RESPONSE_DATE":"RESPONSE_DATE_DUPLICATE",
+    "RESPONSE_COST":"RESPONSE_COST_INVALID","RESPONSE_COST_MISMATCH":"RESPONSE_COST_COMPONENT_MISMATCH",
+}
+TER_FAILURES = frozenset(("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED",
+                          "TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID",
+                          "RESPONSE_NOT_JSON","RESPONSE_REQUIRED_FIELD_MISSING",*TER_CONTRACT_FAILURES.values()))
+
+
+def failure_reason(error):
+    if isinstance(error, httpx.HTTPStatusError):
+        return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(
+            error.response.status_code,"HTTP_REJECTED")
+    if isinstance(error, httpx.TimeoutException):
+        return "TRANSPORT_TIMEOUT"
+    if isinstance(error, (httpx.HTTPError,OSError)):
+        return "TRANSPORT_UNAVAILABLE"
+    if isinstance(error,(json.JSONDecodeError,UnicodeError)):
+        return "RESPONSE_NOT_JSON"
+    if isinstance(error,KeyError):
+        return "RESPONSE_REQUIRED_FIELD_MISSING"
+    if isinstance(error,ValueError):
+        return TER_CONTRACT_FAILURES.get(str(error),"RESPONSE_SCHEMA_OR_SCOPE_INVALID")
+    return "RESPONSE_SCHEMA_OR_SCOPE_INVALID"
+
 
 def _download(amc,month):
     deadline=time.monotonic()+30;raw=bytearray()
-    with httpx.Client(timeout=12,follow_redirects=False,headers={"Accept":"application/json","User-Agent":"ATLAS-Research/1.0"}) as client:
+    with httpx.Client(timeout=12,follow_redirects=False,trust_env=False,headers={"Accept":"application/json","User-Agent":"ATLAS-Research/1.0"}) as client:
         with client.stream("GET",URL,params={"MF_ID":amc,"Month":month,"strCat":"-1","strType":1,"page":1,"pageSize":PAGE_SIZE}) as response:
             response.raise_for_status()
             for part in response.iter_bytes():
@@ -152,11 +188,13 @@ def refresh(instant=None,loader=_download,path=PATH):
           ON CONFLICT(amc_id) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING'""",(amc,ts,ts+1800))
         db.execute("""INSERT INTO official_amfi_ter_cooldown VALUES(1,?)
           ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)""",(ts+INTERVAL,))
+    reason = None
     try:
         items=parse(loader(amc,month),amc,month,today,mapping)
         status="AVAILABLE" if items else ("NO_CURRENT_MATCHES" if month==today.strftime("%m-%Y") else "NO_PRIOR_MATCHES");delay=86400;block=0
-    except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError) as error:
+    except (OSError,httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError) as error:
         items={};status="UNAVAILABLE";delay=21600;block=ts+delay
+        reason = failure_reason(error)
         if isinstance(error,httpx.HTTPStatusError):
             hint=error.response.headers.get("Retry-After","")
             try:
@@ -168,6 +206,8 @@ def refresh(instant=None,loader=_download,path=PATH):
         updated=db.execute("UPDATE official_amfi_ter_attempt SET status=?,next_due=? WHERE amc_id=? AND attempted_at=? AND status='RUNNING'",
             (status,ts+delay,amc,ts)).rowcount
         if updated:
+            db.execute("INSERT OR REPLACE INTO official_amfi_ter_diagnostics VALUES(?,?,?)",
+                       (amc, ts, reason or status))
             # New successful snapshot replaces this AMC; a failed attempt
             # does not redate or destroy the last successful evidence.
             if status!="UNAVAILABLE":
@@ -195,7 +235,7 @@ def refresh(instant=None,loader=_download,path=PATH):
 
 def read(today,path=PATH):
     out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE,
-         "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{}}
+         "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{},"failure_counts":{},"publisher_cooldown_active":False}
     if not permitted():return out
     out["status"]="AWAITING_CURRENT_MAPPED_RESPONSE"
     try:
@@ -203,7 +243,9 @@ def read(today,path=PATH):
     except FileNotFoundError:
         try:
             sources=ssd.sources(path.with_name("amfi-ssd-sources.json"))
-            mapping,digest=ssd.mapping(sources,datetime.combine(today,datetime.max.time(),IST))
+            instant=min(datetime.now(timezone.utc),datetime.combine(today,datetime.max.time(),IST))
+            mapping,digest=ssd.mapping(sources,instant)
+            out.update(ssd.acquisition_diagnostics(instant,sources))
         except FileNotFoundError:
             if not ssd.automatic_permitted():
                 out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
@@ -212,7 +254,7 @@ def read(today,path=PATH):
                 sources,expected=ssd.automatic_sources(instant)
                 mapping,digest=ssd.mapping(sources,instant,expected=expected)
                 out["directory_lead_count"]=len(sources)
-                out.update(ssd.acquisition_diagnostics(instant))
+                out.update(ssd.acquisition_diagnostics(instant,sources))
             except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
                 out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
         except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
@@ -228,10 +270,16 @@ def read(today,path=PATH):
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db:
             _table(db)
             amcs={key[0] for key in mapping}
-            for row in db.execute("SELECT amc_id,status FROM official_amfi_ter_attempt"):
+            cooldown = db.execute("SELECT until FROM official_amfi_ter_cooldown WHERE singleton=1").fetchone()
+            out["publisher_cooldown_active"] = bool(cooldown and cooldown[0]>datetime.now(timezone.utc).timestamp())
+            for row in db.execute("""SELECT a.amc_id,a.status,d.reason FROM official_amfi_ter_attempt a
+                LEFT JOIN official_amfi_ter_diagnostics d ON a.amc_id=d.amc_id AND a.attempted_at=d.attempted_at"""):
                 if row["amc_id"] in amcs and row["status"] in ("RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"):
                     status=row["status"]
                     out["attempt_counts"][status]=out["attempt_counts"].get(status,0)+1
+                    reason = row["reason"]
+                    if status=="UNAVAILABLE" and reason in TER_FAILURES:
+                        out["failure_counts"][reason] = out["failure_counts"].get(reason,0)+1
             for row in db.execute("SELECT * FROM official_amfi_ter_cache"):
                 if row["mapping_hash"]!=mapping_digest(digest,row["amc_id"]):continue
                 code=row["scheme_code"];expected=identities.get(code)

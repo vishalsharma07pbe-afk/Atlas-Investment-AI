@@ -34,8 +34,11 @@ NOTICE=("Publisher monthly factsheet observations, reconciled to the exact AMFI 
         "Base expense ratio is not total expense ratio. Named holdings/asset allocations are not independent exact-ISIN portfolio evidence. "
         "Current benchmark is not a verified historical mandate. No forward forecast or qualification promotion.")
 
+from .entitlement_registry import within_source_grant
+
+
 def permitted():
-    return os.getenv("ATLAS_MF_OFFICIAL_AMC_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+    return within_source_grant("AMC_FACTSHEET") and os.getenv("ATLAS_MF_OFFICIAL_AMC_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
 def month(url,today):
     if not isinstance(url,str) or len(url)>250:raise ValueError("SOURCE_URL")

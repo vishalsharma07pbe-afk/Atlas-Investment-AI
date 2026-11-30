@@ -30,8 +30,11 @@ NOTICE=("Issuer-reported Regulation 31 quarterly aggregate, separately sourced f
         "Percentages use promoter shares held, not total company capital. This is a dated filing observation, "
         "not verified current encumbrance, independent audit, absence of later revisions or investment clearance.")
 
+from .entitlement_registry import within_source_grant
+
+
 def permitted():
-    return os.getenv("ATLAS_NSE_PLEDGE_FILINGS_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+    return within_source_grant("NSE_SHAREHOLDING") and os.getenv("ATLAS_NSE_PLEDGE_FILINGS_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
 def archive_url(url):
     if not isinstance(url,str) or len(url)>300:return None
@@ -260,13 +263,15 @@ def acquisition_diagnostics(connect,instant):
     import sqlite3
     from . import nse_financial_filings
     from . import independent_valuation
+    annual_links = (nse_financial_filings.annual_manifest(instant.astimezone(IST).date())
+                    if nse_financial_filings.permitted() else {})
     out={"valuation_enabled":independent_valuation.permitted(),"lanes":{}}
     try:
         with closing(connect()) as db:
             tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for lane,label,allowed,age in ((FILING_TABLES[0],"shareholding",permitted(),7),
                     (FILING_TABLES[1],"quarterly",nse_financial_filings.permitted(),1),
-                    (FILING_TABLES[2],"annual",nse_financial_filings.index_permitted(),30)):
+                    (FILING_TABLES[2],"annual",bool(annual_links) or nse_financial_filings.index_permitted(),30)):
                 d={"enabled":allowed,"fresh_receipts":0,"attempt_counts":{},"failure_counts":{}}
                 out["lanes"][label]=d
                 if not allowed or lane not in tables:continue

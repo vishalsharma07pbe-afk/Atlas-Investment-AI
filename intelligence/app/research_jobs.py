@@ -1,7 +1,7 @@
 """Persistent bounded scheduler ledger for existing research functions.
 
-One active claim per SQLite database. A finite lease recovers interrupted
-attempts; this is a local single-worker coordinator, not a distributed exactly-
+One active claim per processing group. A finite lease recovers interrupted
+attempts; this is a local coordinator, not a distributed exactly-
 once execution guarantee. Existing provider-specific claims remain authoritative.
 No private identities, inputs, results, or raw exception messages are stored.
 """
@@ -40,7 +40,19 @@ def _table(db):
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),core_streak INTEGER NOT NULL)""")
 
 
-def claim(connect,jobs,instant):
+LOCAL_SCANS = frozenset(("SECTION:NSE", "SECTION:BSE"))
+
+
+def claim(connect, jobs, instant, group=None):
+    # A local scan only reads stored prices. Keep provider and AI work serialized
+    # under existing budgets while allowing a price scan to finish independently.
+    if group not in (None, "LOCAL_SCANS", "RESEARCH"):
+        raise ValueError("INVALID_JOB_GROUP")
+    if group is not None:
+        jobs = {j: priority for j, priority in jobs.items()
+                if (j in LOCAL_SCANS) == (group == "LOCAL_SCANS")}
+    if not jobs:
+        return None
     with closing(connect()) as db, db:
         _table(db)
         db.execute("BEGIN IMMEDIATE")
@@ -50,7 +62,8 @@ def claim(connect,jobs,instant):
         db.execute("""UPDATE research_job_state SET status='INTERRUPTED',claim_id=NULL,lease_until=NULL,
             next_due=?,interrupted=interrupted+1,error_code='LEASE_EXPIRED'
             WHERE status='RUNNING' AND lease_until<=?""",(instant,instant))
-        if db.execute("SELECT 1 FROM research_job_state WHERE status='RUNNING' LIMIT 1").fetchone():
+        running = db.execute("SELECT job FROM research_job_state WHERE status='RUNNING'").fetchall()
+        if any(group is None or (row["job"] in LOCAL_SCANS) == (group == "LOCAL_SCANS") for row in running):
             return None
         rows=db.execute("""SELECT job FROM research_job_state WHERE next_due<=?
                            ORDER BY next_due,priority,job""",(instant,)).fetchall()
@@ -63,8 +76,9 @@ def claim(connect,jobs,instant):
         # Alternate bounded core recovery with all other due work. Keep the
         # oldest-due order inside each lane, never shorten a job's cadence.
         job=core[0] if core and (not other or streak<2) else other[0]
-        db.execute("INSERT OR REPLACE INTO research_job_rotation VALUES(1,?)",
-                   (min(2,streak+1) if job in CORE_JOBS else 0,))
+        if group != "LOCAL_SCANS":
+            db.execute("INSERT OR REPLACE INTO research_job_rotation VALUES(1,?)",
+                       (min(2,streak+1) if job in CORE_JOBS else 0,))
         token=uuid4().hex
         db.execute("""UPDATE research_job_state SET status='RUNNING',attempted_at=?,lease_until=?,
                       claim_id=?,error_code=NULL WHERE job=?""",(instant,instant+LEASE_SECONDS,token,job))
@@ -132,6 +146,9 @@ def status(connect,jobs,instant):
         if state=="RUNNING" and row["lease_until"]<=instant:
             state="INTERRUPTED"
         items.append({"job":job,"status":state,
+            "processing_group":"LOCAL_SCANS" if job in LOCAL_SCANS else "RESEARCH",
+            "active_seconds":max(0,int(instant-row["attempted_at"])) if state=="RUNNING" else None,
+            "overdue_seconds":max(0,int(instant-row["next_due"])) if row and row["next_due"]>0 and state!="RUNNING" else None,
             "attempted_at":_stamp(row["attempted_at"]) if row else None,
             "last_completed_at":_stamp(row["last_completed_at"]) if row else None,
             "next_due_at":_stamp(row["next_due"]) if row and row["next_due"]>0 and state!="RUNNING" else None,
@@ -139,4 +156,4 @@ def status(connect,jobs,instant):
             "interrupted_attempts":row["interrupted"] if row else 0,
             "error_code":"LEASE_EXPIRED" if state=="INTERRUPTED" else row["error_code"] if row else None})
     return {"status":"PERSISTED_LOCAL_JOB_LEDGER","jobs":items,
-            "notice":"PASS_COMPLETED means the scheduled function returned, not that a provider supplied evidence. Source readiness and provider-specific states remain authoritative. Expired claims are retried; one local worker is supported."}
+            "notice":"PASS_COMPLETED means the scheduled function returned, not that a provider supplied evidence. Source readiness and provider-specific states remain authoritative. Expired claims are retried. Stored equity scans and other research have separate bounded workers."}

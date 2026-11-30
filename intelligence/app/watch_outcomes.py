@@ -20,6 +20,7 @@ OUTCOME_EVIDENCE_VERSION = "WATCH-SESSION-EVIDENCE-2"
 RISK_PATH_VERSION = "WATCH-CLOSE-PATH-1"
 BENCHMARK_VERSION = "WATCH-PRICE-INDEX-1"
 
+STUDY_HORIZONS = ("FIP", "MULTI_STRATEGY", "ANALYST_DECISION", "RANKING_CHALLENGER", "STOCK_POLICY_SHADOW_1")
 HORIZONS = {"SWING": 14, "SHORT_TERM": 60, "LONG_TERM": 180}
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -164,9 +165,9 @@ def evaluate(row, payload, today, calendar=None, *, action_report=None, instant=
         return "EVIDENCE_GAP",None
     start=publication.astimezone(IST).date()
     maturity=date.fromisoformat(row["maturity_date"])
-    if row["horizon"] not in (*HORIZONS,"FIP","MULTI_STRATEGY","ANALYST_DECISION","RANKING_CHALLENGER"):
+    if row["horizon"] not in (*HORIZONS, *STUDY_HORIZONS):
         return "EVIDENCE_GAP",None
-    if maturity!=start+timedelta(days=60 if row["horizon"] in ("FIP","MULTI_STRATEGY","ANALYST_DECISION","RANKING_CHALLENGER") else HORIZONS[row["horizon"]]):
+    if maturity!=start+timedelta(days=60 if row["horizon"] in STUDY_HORIZONS else HORIZONS[row["horizon"]]):
         return "EVIDENCE_GAP",None
     if today<=maturity:
         return "PENDING", None

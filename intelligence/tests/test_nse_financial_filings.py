@@ -181,6 +181,99 @@ class FinancialFilingTests(unittest.TestCase):
                     f.attach(snapshot,connect,later,path=manifest)
                     self.assertNotIn("independent_annual_financial_evidence",item)
 
+    def test_index_retains_annual_lead_when_latest_quarter_is_unusable(self):
+        from datetime import datetime, timezone, timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3
+        instant = datetime(2026,11,27,5,tzinfo=timezone.utc)
+        march = date(2026,3,31)
+        index = {"page": 1, "totalCount": 2, "data": [
+            {"symbol": "TEST", "qe_Date": "30-Sep-2026", "consolidated": "Standalone"},
+            {"symbol": "TEST", "qe_Date": "31-Mar-2026", "consolidated": "Consolidated", "ixbrl": URL}]}
+        candidate = {"isin": ISIN, "exchange": "NSE", "id": 1, "symbol": "TEST", "as_of": "2026-11-26"}
+        snapshot = {"enabled": True, "scope": "PUBLIC_MARKET_RESEARCH_ONLY",
+                    "sections": [{"section": "NSE", "status": "READY", "result": {
+                        "discovery_coverage": {"calendar_status": "PUBLISHED_SESSION",
+                                               "calendar_checked_on": TODAY.isoformat(),
+                                               "expected_session": candidate["as_of"]},
+                        "venue_observations": [dict(candidate)], "horizons": {"SWING": {"candidates": [candidate]}}}}]}
+        annual = {"isin": ISIN, "period": march.isoformat(), "source_url": URL, "source_sha256": "c"*64,
+                  "scope": "CONSOLIDATED", "units": "INR_CRORE", "year_to_date_start": "2025-04-01",
+                  "year_to_date_audit_status": "Audited",
+                  "cash_flow_ytd": {"period_basis": "FULL_FISCAL_YEAR", "component_sign_basis": "AS_REPORTED",
+                                    "operating_cash_flow_cr": 100}}
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db = sqlite3.connect(Path(folder) / "research.db")
+                db.row_factory = sqlite3.Row
+                return db
+            path = Path(folder) / "financial-links.json"
+            with patch.object(f, "permitted", return_value=True), patch.object(f, "index_permitted", return_value=True), \
+                    patch.object(f, "fetch", return_value=json.dumps(index).encode()) as fetched:
+                self.assertFalse(f.refresh(snapshot, connect, instant, path=path))
+                later = instant + timedelta(minutes=15)
+                path.with_name("annual-financial-links.json").write_text("[invalid")
+                self.assertTrue(f.refresh(snapshot, connect, later, path=path, annual_loader=lambda *args: annual))
+                fetched.assert_called_once()
+                f.attach(snapshot, connect, later, path)
+                self.assertNotIn("independent_financial_evidence", candidate)
+                self.assertEqual(candidate["independent_annual_financial_evidence"]["acquisition_method"], f.ANNUAL_INDEX_METHOD)
+                with connect() as db:
+                    db.execute("UPDATE nse_annual_financial_filings SET payload=json_set(payload,'$.index_sha256',?)", ("d"*64,))
+                f.attach(snapshot, connect, later, path)
+                self.assertNotIn("independent_annual_financial_evidence", candidate)
+
+    def test_explicit_annual_archive_is_independent_of_quarter_and_revocable(self):
+        from datetime import datetime, timezone, timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3
+        instant = datetime(2026,11,27,5,tzinfo=timezone.utc)
+        march = date(2026,3,31)
+        candidate = {"isin": ISIN, "exchange": "NSE", "id": 1, "symbol": "TEST", "as_of": "2026-11-26"}
+        snapshot = {"enabled": True, "scope": "PUBLIC_MARKET_RESEARCH_ONLY",
+                    "sections": [{"section": "NSE", "status": "READY", "result": {
+                        "discovery_coverage": {"calendar_status": "PUBLISHED_SESSION",
+                                               "calendar_checked_on": TODAY.isoformat(),
+                                               "expected_session": candidate["as_of"]},
+                        "venue_observations": [dict(candidate)], "horizons": {"SWING": {"candidates": [candidate]}}}}]}
+        annual = {"isin": ISIN, "period": march.isoformat(), "source_url": URL, "source_sha256": "c"*64,
+                  "scope": "CONSOLIDATED", "units": "INR_CRORE", "year_to_date_start": "2025-04-01",
+                  "year_to_date_audit_status": "Audited",
+                  "cash_flow_ytd": {"period_basis": "FULL_FISCAL_YEAR", "component_sign_basis": "AS_REPORTED",
+                                    "operating_cash_flow_cr": 100}}
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db = sqlite3.connect(Path(folder) / "research.db")
+                db.row_factory = sqlite3.Row
+                return db
+            path = Path(folder) / "financial-links.json"
+            manifest = path.with_name("annual-financial-links.json")
+            manifest.write_text(json.dumps([{"isin": ISIN, "period": march.isoformat(), "url": URL}]))
+            with patch.object(f, "permitted", return_value=True), patch.object(f, "index_permitted", return_value=False):
+                private = {**snapshot, "scope": "PRIVATE_PORTFOLIO"}
+                self.assertFalse(f.refresh(private, connect, instant, path=path,
+                                           annual_loader=lambda *args: self.fail("private request")))
+                self.assertTrue(f.refresh(snapshot, connect, instant, path=path, annual_loader=lambda *args: annual))
+                f.attach(snapshot, connect, instant, path)
+                self.assertNotIn("independent_financial_evidence", candidate)
+                self.assertEqual(candidate["independent_annual_financial_evidence"]["acquisition_method"],
+                                 f.ANNUAL_ARCHIVE_METHOD)
+                self.assertFalse(f.refresh(snapshot, connect, instant+timedelta(minutes=1), path=path,
+                                           annual_loader=lambda *args: self.fail("publisher cooldown")))
+                self.assertTrue(f.refresh(snapshot, connect, instant+timedelta(minutes=16), path=path,
+                                          annual_loader=lambda *args: self.fail("current annual receipt should be reused")))
+                manifest.write_text("[invalid")
+                self.assertFalse(f.refresh(snapshot, connect, instant+timedelta(minutes=16), path=path,
+                                           annual_loader=lambda *args: self.fail("invalid manifest should not be fetched")))
+                f.attach(snapshot, connect, instant, path)
+                self.assertEqual(snapshot["independent_financial_filings"]["annual_manifest_status"], "INVALID")
+                self.assertNotIn("independent_annual_financial_evidence", candidate)
+                manifest.unlink()
+                f.attach(snapshot, connect, instant, path)
+                self.assertNotIn("independent_annual_financial_evidence", candidate)
+
     def test_profit_reconciliation_keeps_total_and_parent_bases_distinct(self):
         e=f.parse(html(),ISIN,PERIOD,TODAY)
         company={"isin":ISIN,"quarterly_financials":{"latest_period":PERIOD.isoformat(),

@@ -290,8 +290,49 @@ RESEARCH_SCHEMA = {
 }
 
 
-def grounded_research(prompt, evidence_ids, providers=None, *, background=False):
-    """Call configured models and reject any finding without a supplied citation."""
+COMMITTEE_SCHEMA = {
+    "type": "object",
+    "properties": {"decisions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {
+        "type": "object", "properties": {
+            "candidate": {"type": "string"},
+            "decision": {"type": "string", "enum": ["PRIORITIZE_REVIEW", "DEFER_REVIEW"]},
+            "reason": {"type": "string"},
+            "evidence_id": {"type": "string"},
+        }, "required": ["candidate", "decision", "reason", "evidence_id"],
+        "additionalProperties": False,
+    }}},
+    "required": ["decisions"], "additionalProperties": False,
+}
+
+
+def _check_research(parsed, allowed):
+    if (not isinstance(parsed, dict)
+            or set(parsed) != {"answer", "findings", "uncertainties", "follow_up_questions"}
+            or not isinstance(parsed.get("findings"), list) or not 1 <= len(parsed["findings"]) <= 8):
+        raise AIProviderError("INVALID_RESEARCH_RESPONSE")
+    for finding in parsed["findings"]:
+        cited = finding.get("evidence_ids") if isinstance(finding, dict) else None
+        if (not isinstance(cited, list) or not 1 <= len(cited) <= 5
+                or any(not isinstance(item, str) or item not in allowed for item in cited)):
+            raise AIProviderError("UNSUPPORTED_CITATION")
+
+
+def _check_committee(parsed, allowed):
+    if not isinstance(parsed, dict) or set(parsed) != {"decisions"}:
+        raise AIProviderError("INVALID_RESEARCH_RESPONSE")
+    decisions = parsed["decisions"]
+    if not isinstance(decisions, list) or not 1 <= len(decisions) <= 4:
+        raise AIProviderError("INVALID_RESEARCH_RESPONSE")
+    for row in decisions:
+        if (not isinstance(row, dict) or set(row) != {"candidate", "decision", "reason", "evidence_id"}
+                or not all(isinstance(value, str) and 0 < len(value) <= 64 for value in row.values())
+                or row["decision"] not in ("PRIORITIZE_REVIEW", "DEFER_REVIEW")):
+            raise AIProviderError("INVALID_RESEARCH_RESPONSE")
+        if row["candidate"] not in allowed or row["evidence_id"] != row["candidate"]:
+            raise AIProviderError("UNSUPPORTED_CITATION")
+
+
+def _run_grounded(prompt, evidence_ids, providers, background, schema, schema_name, check):
     if not isinstance(prompt, str) or not prompt or len(prompt) > 12000 or BLOCKED.search(prompt):
         raise ValueError("SENSITIVE_OR_OVERSIZED_RESEARCH_PROMPT")
     allowed = set(evidence_ids)
@@ -307,16 +348,9 @@ def grounded_research(prompt, evidence_ids, providers=None, *, background=False)
             if not reserved:
                 attempts.append({"provider": provider, "status": "BUDGET_EXHAUSTED"})
                 continue
-            answer = _generate(provider, prompt, RESEARCH_SCHEMA, "atlas_grounded_research")
+            answer = _generate(provider, prompt, schema, schema_name)
             parsed = json.loads(answer)
-            if set(parsed) != {"answer", "findings", "uncertainties", "follow_up_questions"}:
-                raise AIProviderError("INVALID_RESEARCH_RESPONSE")
-            if not isinstance(parsed["findings"], list) or not parsed["findings"]:
-                raise AIProviderError("INVALID_RESEARCH_RESPONSE")
-            for finding in parsed["findings"]:
-                cited = finding.get("evidence_ids") if isinstance(finding, dict) else None
-                if not cited or not isinstance(cited, list) or any(item not in allowed for item in cited):
-                    raise AIProviderError("UNSUPPORTED_CITATION")
+            check(parsed, allowed)
             _record_success(provider)
             return {"status": "MODEL_GROUNDED", "provider": provider,
                     "response": parsed, "attempts": attempts,
@@ -327,6 +361,26 @@ def grounded_research(prompt, evidence_ids, providers=None, *, background=False)
             attempts.append({"provider": provider, "status": "FAILED", "reason": "INVALID_RESEARCH_RESPONSE"})
     return {"status": "MODEL_UNAVAILABLE", "provider": None, "response": None,
             "attempts": attempts, "personal_data_forwarded": False}
+
+def grounded_research(prompt, evidence_ids, providers=None, *, background=False):
+    """Call configured models and reject findings without a supplied citation."""
+    return _run_grounded(prompt, evidence_ids, providers, background, RESEARCH_SCHEMA,
+                         "atlas_grounded_research", _check_research)
+
+
+def committee_research(prompt, evidence_ids, providers=None):
+    """Use a typed decision object and the existing provider permission and budget path."""
+    from copy import deepcopy
+    ids = list(evidence_ids)
+    if not 1 <= len(ids) <= 50 or any(not isinstance(value, str) or not re.fullmatch(r"[A-Z0-9_]{1,40}", value) for value in ids):
+        raise ValueError("INVALID_COMMITTEE_EVIDENCE_IDS")
+    schema = deepcopy(COMMITTEE_SCHEMA)
+    properties = schema["properties"]["decisions"]["items"]["properties"]
+    for field in ("candidate", "evidence_id"):
+        properties[field]["enum"] = sorted(set(ids))
+    return _run_grounded(prompt, ids, providers, False, schema,
+                         "atlas_committee_decisions", _check_committee)
+
 
 def background_grounded_research(prompt,evidence_ids,providers=None):
     return grounded_research(prompt,evidence_ids,providers,background=True)

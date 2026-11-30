@@ -29,8 +29,11 @@ NOTICE=("Scheduled download of configured authorized publisher CSVs. No discover
         "explicit gross total-return column and exact index/date identity required. "
         "HTTP source provenance is not proof of historical benchmark mandates or investment qualification.")
 
+from .entitlement_registry import within_source_grant
+
+
 def permitted():
-    return os.getenv("ATLAS_MF_OFFICIAL_TRI_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+    return within_source_grant("NIFTY_TRI") and os.getenv("ATLAS_MF_OFFICIAL_TRI_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
 def valid_url(value):
     if not isinstance(value,str) or len(value)>500:return False
@@ -104,9 +107,26 @@ def _table(db):
       source_hash TEXT NOT NULL,observations TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_tri_cooldown(
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_tri_publisher_lease(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT NOT NULL, lease_until TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_tri_direct_diagnostics(
+      benchmark TEXT PRIMARY KEY, attempted_at TEXT NOT NULL, reason TEXT NOT NULL)""")
     db.execute("""INSERT OR IGNORE INTO official_tri_last_good
       SELECT benchmark,url,attempted_at,source_hash,observations
       FROM official_tri_downloads WHERE status='AVAILABLE' AND source_hash IS NOT NULL AND observations IS NOT NULL""")
+
+def _claim_publisher(db, instant):
+    from uuid import uuid4
+    token = uuid4().hex
+    changed = db.execute("""INSERT INTO official_tri_publisher_lease VALUES(1,?,?)
+        ON CONFLICT(singleton) DO UPDATE SET token=excluded.token,lease_until=excluded.lease_until
+        WHERE lease_until<=?""", (token, (instant+timedelta(minutes=3)).isoformat(), instant.isoformat())).rowcount
+    return token if changed else None
+
+
+def _finish_publisher(db, token):
+    return db.execute("DELETE FROM official_tri_publisher_lease WHERE singleton=1 AND token=?", (token,)).rowcount
+
 
 def _retry_until(error,instant):
     # Shared publisher cooldown: rotating to another index must not evade 429.
@@ -134,23 +154,35 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
         return refresh_website(instant,connect=connect) if website_permitted() else False
     except (OSError,ValueError,TypeError,KeyError):return False
     if not links:return False
-    with nav_catalog._LOCK,closing(connect()) as db,db:
+    with nav_catalog._LOCK, closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         _table(db)
-        old={r["benchmark"]:r for r in db.execute("SELECT * FROM official_tri_downloads")}
-        cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
-        if cooldown and datetime.fromisoformat(cooldown["blocked_until"])>instant:
+        old = {r["benchmark"]: r for r in db.execute("SELECT * FROM official_tri_downloads")}
+        cooldown = db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
+        if cooldown and datetime.fromisoformat(cooldown[0]) > instant:
             return False
-    due=[name for name in links if name not in old or old[name]["url"]!=links[name] or old[name]["attempted_at"]<=(instant-timedelta(seconds=INTERVAL)).isoformat()]
+        due = [name for name in links if name not in old or old[name]["url"] != links[name]
+               or old[name]["attempted_at"] <= (instant-timedelta(seconds=INTERVAL)).isoformat()]
+        if due:
+            token = _claim_publisher(db, instant)
+            if token is None:
+                return False
     if not due:return bool(read(instant,path=path,connect=connect)["indices"])
     # One publisher request per scheduler pass, round-robin by last attempt.
     name=min(due,key=lambda k:(old[k]["attempted_at"] if k in old else "",k))
-    url=links[name];observations=None;digest=None;blocked_until=None
+    url=links[name];observations=None;digest=None;blocked_until=None;reason=None
     try:
         raw=loader(url);observations=parse(raw,name,today);digest=sha256(raw).hexdigest()
     except (OSError,ValueError,TypeError,KeyError,UnicodeError,httpx.HTTPError,csv.Error) as error:
         blocked_until=_retry_until(error,instant)
+        reason=website_failure(error)
     with nav_catalog._LOCK,closing(connect()) as db,db:
+        db.execute("BEGIN IMMEDIATE")
         _table(db)
+        if not _finish_publisher(db, token):
+            return False
+        db.execute("INSERT OR REPLACE INTO official_tri_direct_diagnostics VALUES(?,?,?)",
+                   (name, instant.isoformat(), reason or "AVAILABLE"))
         db.execute("""INSERT INTO official_tri_downloads VALUES(?,?,?,?,?,?)
          ON CONFLICT(benchmark) DO UPDATE SET url=excluded.url,attempted_at=excluded.attempted_at,
           status=excluded.status,source_hash=excluded.source_hash,observations=excluded.observations
@@ -168,7 +200,7 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
     return observations is not None
 
 def read(instant,*,path=PATH,connect=None):
-    out={"status":"DISABLED_OR_NOT_AUTHORIZED","indices":{},"provenance":{},"configured_count":0,"last_good_count":0,"failed_count":0,"publisher_blocked_until":None,"notice":NOTICE}
+    out={"status":"DISABLED_OR_NOT_AUTHORIZED","indices":{},"provenance":{},"configured_count":0,"last_good_count":0,"failed_count":0,"publisher_blocked_until":None,"failure_counts":{},"notice":NOTICE}
     if not permitted():return out
     out["status"]="AWAITING_AUTHORIZED_SOURCE"
     connect=connect or nav_catalog._connect
@@ -182,10 +214,17 @@ def read(instant,*,path=PATH,connect=None):
         with nav_catalog._LOCK,closing(connect()) as db,db:
             _table(db);rows=db.execute("SELECT * FROM official_tri_downloads WHERE status='AVAILABLE'").fetchall()
             archives=db.execute("SELECT benchmark,url FROM official_tri_last_good").fetchall()
-            failures=db.execute("SELECT benchmark,url FROM official_tri_downloads WHERE status='UNAVAILABLE'").fetchall()
+            failures=db.execute("""SELECT d.benchmark,d.url,e.reason FROM official_tri_downloads d
+                LEFT JOIN official_tri_direct_diagnostics e
+                  ON e.benchmark=d.benchmark AND e.attempted_at=d.attempted_at
+                WHERE d.status='UNAVAILABLE'""").fetchall()
             cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
         out["last_good_count"]=sum(links.get(r["benchmark"])==r["url"] for r in archives)
         out["failed_count"]=sum(links.get(r["benchmark"])==r["url"] for r in failures)
+        for failure in failures:
+            if links.get(failure["benchmark"]) == failure["url"] and failure["reason"] in FAILURE_CODES:
+                counts = out["failure_counts"]
+                counts[failure["reason"]] = counts.get(failure["reason"], 0) + 1
         if cooldown and datetime.fromisoformat(cooldown["blocked_until"])>instant:
             out["publisher_blocked_until"]=cooldown["blocked_until"]
         today=instant.astimezone(IST).date()
@@ -243,6 +282,10 @@ def combine(loaded,downloaded,operator_csv=None):
             old=indices.get(name,{})
             if any(abs(old[d]-series[d])>max(.000001,abs(series[d])*1e-8) for d in old.keys() & series.keys()):
                 indices.pop(name,None);provenance.pop(name,None);local_provenance.pop(name,None);conflicts.add(name);continue
+            # Preserve the full compatible local series when the new source
+            # simply returns a shorter strict subset. Never splice histories.
+            if old.keys() > series.keys():
+                continue
             indices[name]=series
             local_provenance.pop(name,None)
             source_provenance[name]=source["provenance"][name]
@@ -261,7 +304,7 @@ WEBSITE_EPOCH=date(2000,1,1)
 CHUNK_DAYS=360
 
 def website_permitted():
-    return permitted() and os.getenv("ATLAS_MF_TRI_WEBSITE_ENABLED","false").lower()=="true"
+    return permitted() and within_source_grant("NIFTY_TRI_WEBSITE") and os.getenv("ATLAS_MF_TRI_WEBSITE_ENABLED","false").lower()=="true"
 
 def website_windows(today):
     # Stable 360-day chunks, four preceding chunks plus current partial.
@@ -308,6 +351,10 @@ def fetch_website(name,start,end):
                 if len(raw)>MAX_BYTES:raise ValueError("TRI_WEBSITE_SIZE")
     return bytes(raw)
 
+FAILURE_CODES = frozenset(("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED",
+                           "TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID"))
+
+
 def website_failure(error):
     if isinstance(error,httpx.HTTPStatusError):
         return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(error.response.status_code,"HTTP_REJECTED")
@@ -353,6 +400,9 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
                 if previous is None or (not current and previous["status"]=="AVAILABLE" and previous["end_date"]!=end.isoformat()) or previous["attempted_at"]<=(instant-period).isoformat():
                     due.append((previous["attempted_at"] if previous else "",name,start,end))
         if due:
+            token = _claim_publisher(db, instant)
+            if token is None:
+                return False
             _,name,start,end=min(due)
             stamp=instant.isoformat()
             db.execute("""INSERT INTO official_tri_website_chunks VALUES(?,?,?,?,'RUNNING',NULL,NULL)
@@ -368,7 +418,10 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
         blocked=_retry_until(error,instant) or (instant+timedelta(hours=6)).isoformat()
         reason=website_failure(error)
     with nav_catalog._LOCK,closing(connect()) as db,db:
+        db.execute("BEGIN IMMEDIATE")
         website_table(db)
+        if not _finish_publisher(db, token):
+            return False
         updated=db.execute("""UPDATE official_tri_website_chunks SET status=?,source_hash=?,observations=?
             WHERE benchmark=? AND start_date=? AND attempted_at=? AND status='RUNNING'""",
             ("AVAILABLE" if points else "UNAVAILABLE",digest,json.dumps(points,allow_nan=False) if points else None,name,start.isoformat(),stamp)).rowcount

@@ -17,6 +17,7 @@ class SSDTests(unittest.TestCase):
         self.assertEqual(result["scheme_code"],146549)
         self.assertEqual(result["isin_growth"],"INF174V01721")
         self.assertEqual(result["nsdl_scheme_code"],"MAHM/O/E/LCF/18/09/0009")
+        self.assertEqual(s.parse_text(TEXT+"\n"+TEXT),result)
         for bad in (TEXT.replace("Direct - Growth - 146549","Direct - IDCW - 146549"),TEXT.replace("30 SEBI Codes MAHM/O/E /LCF/18/09/0009","30 SEBI Codes NA"),TEXT.replace("Direct - Growth - 146549","Direct - Growth - 146549, Direct - Growth - 146552")):
             with self.assertRaises(ValueError):s.parse_text(bad)
         self.assertFalse(s.valid_url("https://portal.amfiindia.com.evil.test/spages/SSD_11826.pdf"))
@@ -35,6 +36,9 @@ class SSDTests(unittest.TestCase):
                 self.assertTrue(s.refresh_one(sources,NOW+timedelta(minutes=15),loader,fail))
                 self.assertEqual(calls,[URL,other])
                 self.assertEqual(s.mapping(sources,NOW+timedelta(hours=1)),({},{}))
+                diagnostic=s.acquisition_diagnostics(NOW+timedelta(minutes=16),sources)
+                self.assertEqual(diagnostic["ssd_failure_counts"],{"EXTRACTION_FAILED":2})
+                self.assertTrue(diagnostic["publisher_cooldown_active"])
 
     def test_document_then_ter_shared_budget_and_exact_matching(self):
         with tempfile.TemporaryDirectory() as d:
@@ -88,6 +92,25 @@ class SSDTests(unittest.TestCase):
                 self.assertTrue(s.refresh_one(sources,NOW+timedelta(minutes=15),loader,lambda raw:s.parse_text(TEXT)))
                 self.assertEqual(calls,[URL,other])
 
+    def test_stale_identity_does_not_block_another_document_for_ter_turn(self):
+        other = "https://portal.amfiindia.com/spages/SSD_14008.pdf"
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db = sqlite3.connect(Path(folder) / "nav.sqlite")
+                db.row_factory = sqlite3.Row
+                return db
+            sources = {URL: 9, other: 10}
+            expected = {URL: {(146549, "INF174V01721")}, other: {(146549, "INF174V01721")}}
+            calls = []
+            def loader(url):
+                calls.append(url)
+                return b"%PDF-test"
+            with patch.object(s, "permitted", return_value=True), patch.object(s.nav_catalog, "_connect", side_effect=connect):
+                self.assertTrue(s.refresh_one(sources, NOW, loader, lambda _: s.parse_text(TEXT), expected=expected))
+                expected[URL] = {(146549, "INF174V01697")}
+                self.assertTrue(s.refresh_one(sources, NOW+timedelta(minutes=15), loader, lambda _: s.parse_text(TEXT), expected=expected))
+                self.assertEqual(calls, [URL, other])
+
     def test_backend_identity_join_without_python_nav_catalog(self):
         from app import fund_disclosures as fd
         with tempfile.TemporaryDirectory() as d:
@@ -109,7 +132,10 @@ class SSDTests(unittest.TestCase):
                 s.refresh_identities(NOW,loader)
                 self.assertEqual(calls,["LARGE_CAP","MID_CAP","SMALL_CAP"])
                 self.assertEqual(s.automatic_sources(NOW),({URL:9},{URL:{(146549,row["isin_growth"])}}))
-                self.assertEqual(s.acquisition_diagnostics(NOW),{"identity_count":1,"directory_status":"AVAILABLE"})
+                diagnostic=s.acquisition_diagnostics(NOW)
+                self.assertEqual(diagnostic["identity_count"],1)
+                self.assertEqual(diagnostic["directory_status"],"AVAILABLE")
+                self.assertEqual(diagnostic["ssd_attempt_counts"],{})
                 with connect() as db:
                     payload["isin"]="INF174V01697"
                     db.execute("UPDATE fund_disclosure_snapshot SET payload=?",(json.dumps(payload),))

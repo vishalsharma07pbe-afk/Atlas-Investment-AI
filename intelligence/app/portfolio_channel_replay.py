@@ -51,6 +51,9 @@ def simulate(histories,*,capital=1000000,bps=30):
                 if c.close<=max(channel,p["stop"]):result[k]=("EXIT",None)
                 elif p["units"]<4 and c.close>=p["last_add"]+.5*p["n"]:result[k]=("ADD",p["n"])
             else:
+                # The full price rule requires a strict 55-session breakout.
+                # Reject non-breakouts before calculating unrelated indicators.
+                if c.close<=max(x.high for x in window[-56:-1]):continue
                 f=price_features(window,[x.date for x in window])
                 if f and "TURTLE_LONG_BREAKOUT" in price_lanes(f):
                     a=channel_risk_inputs(window)
@@ -135,4 +138,5 @@ def from_cache(payloads,today):
         if len({cohort[k][-i].date for k in names})!=1:break
         common=i
     if common<316:return None
-    return _cached_result(json.dumps({k:pack(cohort[k][-common:]) for k in names},separators=(",",":")))
+    result=_cached_result(json.dumps({k:pack(cohort[k][-common:]) for k in names},separators=(",",":")))
+    return result.copy() if result is not None else None

@@ -228,7 +228,7 @@ def quality_ranks(reports,classifications,today):
             result[isin]=round(mean(ranks),2)
     return result
 
-def pead(event,instant):
+def verified_earnings_surprise(event,instant):
     """Contract for genuine surprise evidence; no model-generated consensus,
     no latest-quarter growth substitution. Only real pre-release estimates."""
     try:
@@ -238,9 +238,14 @@ def pead(event,instant):
             and type(event.get("analyst_count")) is int and event["analyst_count"]>=3
             and captured.tzinfo and release.tzinfo and captured<release<instant<=release+timedelta(days=30)
             and release-captured<=timedelta(days=90) and n(expected,.01,1e6) and n(actual,.01,1e6)):return None
-        surprise=100*(actual/expected-1)
-        return round(surprise,4) if n(surprise,5,100) else None
+        return 100*(actual/expected-1)
     except (ValueError,TypeError,KeyError,OverflowError):return None
+
+
+def pead(event,instant):
+    surprise=verified_earnings_surprise(event,instant)
+    return round(surprise,4) if n(surprise,5,100) else None
+
 
 def catalog(counts,expectations_available=False):
     from .multi_strategy import LANES
