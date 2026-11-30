@@ -31,7 +31,7 @@ export default function PrivateAnswers({ledger,show,onOpen,paused=false,disabled
  }
  function clear(){controller.current?.abort();setInput("");setTurns([]);setRouting(false);setStatus("");}
  if(paused)return null;
- return <section className="pf-agent" aria-label="Personal Financial and Wealth Intelligence">
+ return <section className={"pf-agent"+(turns.length?" pf-agent-active":" pf-agent-idle")} aria-label="Personal Financial and Wealth Intelligence">
   <header className="pf-agent-intro"><span className="pf-agent-orb" aria-hidden="true">✦</span><div><small>YOUR PRIVATE FINANCIAL AGENT</small><h2>How can I help you with your money?</h2><p>Review, understand and plan your financial life. Calculations use your recorded test data, locally.</p></div></header>
   <section className="pf-agent-brief" aria-label="Your financial briefing"><div className="pf-agent-section-title"><h3>What deserves your attention</h3><button type="button" className="pf-secondary" onClick={()=>void ask("review my finances")} disabled={disabled||routing}>Review finances</button></div>
    {priorities.length?priorities.map(a=><article className="pf-agent-action" key={a.code}><span className="pf-agent-action-mark" aria-hidden="true">{a.priority===1?"!":"↗"}</span><div><strong>{a.label}</strong><small>{a.reason}</small>{a.amount!==undefined&&<strong>{show(a.amount)}</strong>}</div><button type="button" className="pf-secondary" onClick={()=>onOpen(a.target)}>Review</button></article>):<p>No priority found from the recorded information. This is not a complete financial health assessment.</p>}
