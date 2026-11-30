@@ -3,13 +3,14 @@ import {useState} from "react";
 import ExchangePicker from "./ExchangePicker";
 
 type Row={id:number;symbol:string;exchange:string;as_of:string;close:number;change_1d_percent:number;momentum_20d_percent:number;relative_volume_20:number|null;rsi_14:number;trend:string;atr_percent_of_close:number;flags:string[]};
-type Overview={status:string;universe_size:number;eligible_count:number;skipped:Record<string,number>;breadth:{advancing:number;declining:number;unchanged:number};top_gainers:Row[];top_losers:Row[];momentum_leaders:Row[];volume_leaders:Row[];anomaly_watch:Row[];notice:string};
+type Overview={status:string;universe_size:number;eligible_count:number;skipped:Record<string,number>;breadth:{advancing:number;declining:number;unchanged:number};sample_movements?:Row[];top_gainers:Row[];top_losers:Row[];momentum_leaders:Row[];volume_leaders:Row[];anomaly_watch:Row[];notice:string};
 
 export default function MarketIntelligence(){
   const [exchange,setExchange]=useState("");
   const [result,setResult]=useState<Overview|null>(null);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(false);
+  const [period,setPeriod]=useState<"1d"|"20d">("1d");
   async function run(){
     setLoading(true);setError("");setResult(null);
     try{
@@ -36,6 +37,6 @@ export default function MarketIntelligence(){
       {error&&<p role="alert" className="error">{error}</p>}
       {result&&<div role="status" className="muted tiny"><p>Eligible: {result.eligible_count}/{result.universe_size}. Advancing: {result.breadth.advancing} · Declining: {result.breadth.declining} · Unchanged: {result.breadth.unchanged}.</p><p>Excluded: {Object.entries(result.skipped).map(([k,v])=>k.replace(/_/g," ")+": "+v).join(" · ")}.</p><p>{result.notice}</p></div>}
     </section>
-    {result&&<><section className="panel glass" aria-label="Market sample visualizations"><EvidenceBars title="Observed daily breadth · sampled instruments" unit="" neutral rows={[{label:"Advancing",value:result.breadth.advancing},{label:"Declining",value:result.breadth.declining},{label:"Unchanged",value:result.breadth.unchanged}]}/><MarketTiles title="Daily price movement · selected sample" period="1-day change" items={[...result.top_gainers,...result.top_losers].map(r=>({key:r.exchange+":"+r.id,label:r.symbol,exchange:r.exchange,date:r.as_of,value:r.change_1d_percent}))}/><EvidenceBars title="Relative volume leaders (times)" unit="×" neutral rows={result.volume_leaders.slice(0,8).map(r=>({label:r.symbol,value:r.relative_volume_20}))}/></section>{table("Top gainers in sample",result.top_gainers)}{table("Top decliners in sample",result.top_losers)}{table("Momentum leaders",result.momentum_leaders)}{table("Relative volume leaders",result.volume_leaders)}{table("Anomaly watch · heuristic candidates",result.anomaly_watch)}</>}
+    {result&&<><section className="panel glass" aria-label="Market sample visualizations"><EvidenceBars title="Observed daily breadth · sampled instruments" unit="" neutral rows={[{label:"Advancing",value:result.breadth.advancing},{label:"Declining",value:result.breadth.declining},{label:"Unchanged",value:result.breadth.unchanged}]}/><div role="group" aria-label="Market heatmap period"><button type="button" aria-pressed={period==="1d"} onClick={()=>setPeriod("1d")}>1D</button><button type="button" aria-pressed={period==="20d"} onClick={()=>setPeriod("20d")}>20D</button></div><MarketTiles title={result.sample_movements?"All eligible instruments · bounded market sample":"Selected market movers · legacy sample"} period={period==="1d"?"1-day change":"20-session change"} items={(result.sample_movements??[...result.top_gainers,...result.top_losers]).map(r=>({key:r.exchange+":"+r.id,label:r.symbol,exchange:r.exchange,date:r.as_of,value:period==="1d"?r.change_1d_percent:r.momentum_20d_percent}))}/><EvidenceBars title="Relative volume leaders (times)" unit="×" neutral rows={result.volume_leaders.slice(0,8).map(r=>({label:r.symbol,value:r.relative_volume_20}))}/></section>{table("Top gainers in sample",result.top_gainers)}{table("Top decliners in sample",result.top_losers)}{table("Momentum leaders",result.momentum_leaders)}{table("Relative volume leaders",result.volume_leaders)}{table("Anomaly watch · heuristic candidates",result.anomaly_watch)}</>}
   </div>;
 }
