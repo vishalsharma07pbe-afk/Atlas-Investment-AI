@@ -12,7 +12,7 @@ SECURITY_HEADERS={
     "X-Frame-Options":"DENY",
     "Referrer-Policy":"strict-origin-when-cross-origin",
     "Permissions-Policy":"camera=(), microphone=(), geolocation=(), payment=()",
-    "Content-Security-Policy":"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    "Content-Security-Policy":"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-src http://localhost:5181 http://127.0.0.1:5181; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 }
 
 PRIVATE_SECURITY_HEADERS={

@@ -10,6 +10,7 @@ import AdvancedSection from "./AdvancedSection";
 import PortfolioSummary from "./PortfolioSummary";
 import {portfolioPacket} from "./portfolioSnapshot";
 import PortfolioPublisher from "./PortfolioPublisher";
+import FinanceMode from "./FinanceMode";
 import AutonomousOverview from "./AutonomousOverview";
 import {AuthGate,type AuthIdentity} from "./AuthGate";
 import StockExplorer from "./StockExplorer";
@@ -291,7 +292,6 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         {(tab===6?healthLoadError:portfolioLoadError)&&<div className="error glass" role="status">{tab===6?healthLoadError:portfolioLoadError} <button type="button" onClick={()=>void (tab===6?loadHealth():load())}>Retry now</button></div>}
 
         {tab === 0 ? <>
-          <section className="panel glass" aria-label="Private money workspace"><div className="sectionhead"><div><h2>Your money</h2><small className="muted">Spending, cash and limits · local preview</small></div><a className="secondary" href="/private-finance.html" rel="noreferrer">Open private money →</a><button className="secondary" type="button" disabled={!portfolioPacket(holdings,analysis)} onClick={()=>{const p=portfolioPacket(holdings,analysis);if(!p||!confirm("Export only the recorded total and oldest price date? Use synthetic holdings for the private preview."))return;const url=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="atlas-portfolio-summary.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export portfolio summary</button><a className="secondary" href="http://127.0.0.1:5181/private-finance.html" target="_blank" rel="noopener noreferrer">Isolated local preview ↗</a></div><PortfolioPublisher packet={portfolioPacket(holdings,analysis)}/></section>
           <div className="terminal-overview-grid"><PortfolioSummary analysis={analysis} holdings={holdings} feedConnected={feedState?.transport_connected===true} onOpen={()=>navigate(9)}/><PortfolioVisuals holdings={holdings}/></div>
           <PortfolioDoctor compact revision={portfolioRevision} onOpenPortfolio={()=>navigate(9)} onSettings={()=>navigate(6)}/>
           <AutonomousOverview onPortfolio={()=>navigate(9)} onFunds={()=>navigate(1)} onSettings={()=>navigate(6)} onHorizon={navigateHorizon} onOpenStock={navigateElite}><ResearchHome holdings={holdings} revision={portfolioRevision} onReviewHoldings={()=>navigate(9)} onOpenExplorer={()=>navigate(7)} onOpenDataHealth={()=>navigate(6)}/></AutonomousOverview>
@@ -355,6 +355,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         <footer>ATLAS · Local-first investment research · Not financial advice · No automated trading</footer>
       </main>
     </div>
+    <FinanceMode key={identity.id} theme={appearance.theme} connections={<><small>Optional local aggregate transfer. No private records are returned to research.</small><button className="secondary" type="button" disabled={!portfolioPacket(holdings,analysis)} onClick={()=>{const p=portfolioPacket(holdings,analysis);if(!p||!confirm("Export only the recorded total and oldest price date? Use synthetic holdings for the private preview."))return;const url=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="atlas-portfolio-summary.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export portfolio summary</button><PortfolioPublisher packet={portfolioPacket(holdings,analysis)}/></>}/>
   </div>;
 }
 
