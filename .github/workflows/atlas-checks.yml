@@ -145,6 +145,19 @@ jobs:
           python3 -m playwright install --with-deps chromium
       - name: Verify private browser workflows and responsive layouts
         run: python3 scripts/private_browser_smoke.py --disposable-ci-stack
+      - name: Verify integrated Finance Mode overlay in Chromium
+        run: |
+          cd frontend/trading-dashboard
+          npm ci
+          npm run dev -- --port 5173 --strictPort > /tmp/atlas-finance-fixture.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5173/scripts/finance-overlay-fixture.html >/dev/null && break
+            sleep 1
+          done
+          cd ../..
+          python3 scripts/finance_overlay_browser_smoke.py
       - name: Private compartment diagnostics on failure
         if: failure()
         run: |
