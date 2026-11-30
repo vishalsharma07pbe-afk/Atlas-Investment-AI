@@ -34,3 +34,26 @@ it("imports a strict v3 typed income and excludes it once a transfer is confirme
  expect(activeEntries(done).find(e=>e.id===id(1))?.incomeCategory).toBeUndefined();
  expect(done.entries[0].incomeCategory).toBe("Salary");
 });
+
+import {applyImport} from "./ingestion";
+import {approveNewSourceWallet,revokeSource} from "./sourceEvidence";
+import {rememberIncomeRule,revokeIncomeRule} from "./incomeRules";
+it("learns exact signed income classifications only after owner approval and preserves postings",()=>{
+ const alias=id(20),other=id(21),signer="a".repeat(64);
+ const row=(n:number,sourceAlias=alias,paise=100000,incomeCategory:string|null=null)=>({...v3,id:id(n),sourceAlias,paise,incomeCategory,transferAlias:null});
+ const packet=(...entries:unknown[])=>({schema_version:4,currency:"INR",entries});
+ const base=applyImport(emptyLedger(),packet(row(1)),signer);
+ expect(()=>rememberIncomeRule(classifyIncome(base,id(1),"Salary"),id(1))).toThrow();
+ const approved=approveNewSourceWallet(base,alias),classified=classifyIncome(approved,id(1),"Salary");
+ const learned=rememberIncomeRule(classified,id(1));
+ const next=applyImport(learned,packet(row(2),row(3,other),row(4,alias,99999)),signer);
+ expect(activeEntries(next).map(e=>e.incomeCategory??"Unclassified income")).toEqual(["Salary","Salary","Unclassified income","Unclassified income"]);
+ expect(summarize(next,"2025-01").income).toBe(399999);
+ expect(next.entries[1].incomeCategory??"Unclassified income").toBe("Unclassified income");
+ expect(validate(next)).toEqual(next);
+ const revoked=revokeIncomeRule(next,next.operations.incomeRules![0].id);
+ expect(activeEntries(applyImport(revoked,packet(row(5)),signer)).at(-1)?.incomeCategory??"Unclassified income").toBe("Unclassified income");
+ expect(activeEntries(applyImport(revokeSource(next,alias),packet(row(6)),signer)).at(-1)?.incomeCategory??"Unclassified income").toBe("Unclassified income");
+ const conflict=applyImport(learned,packet(row(7,alias,100000,"Bonus"),row(8)),signer);
+ expect(activeEntries(conflict).find(e=>e.id===id(8))?.incomeCategory??"Unclassified income").toBe("Unclassified income");
+});

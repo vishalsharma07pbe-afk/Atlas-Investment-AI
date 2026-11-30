@@ -280,3 +280,6 @@ Failed split credits do not reserve principal, so a separately identified confir
 
 ## P0/P1 reconciliation and cash forecast consistency
 Cash-flow confirmation uses the same dated liquid-wallet reconciliation gate as planning, including individual allocations and holds. Earlier unpaid commitments remain flagged without suppressing later recurring dates; existing conservative same-day outflow ordering is regression-tested. Budget carry-forward is withheld when the preceding period contains unclassified money movements or unresolved relevant categories, with an explicit workspace status. Synthetic regression tests added; CI and device acceptance pending.
+
+## P0 owner-approved income learning
+The local encrypted ledger supports optional, revocable income classification rules trained explicitly from a typed signed confirmed receipt on an approved anonymous wallet. Rules match source alias, exporter signer, payment method and exact amount; new unclassified income receipts only are eligible. Conflicting known classifications, unsigned or locally resolved pending records, transfer correlation, mixed source types and revoked ownership suppress automation. The original receipt and postings are unchanged; only a typed append-only classification correction is added. Synthetic tests added; new CI pending.

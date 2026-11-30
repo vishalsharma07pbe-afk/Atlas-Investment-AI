@@ -1,4 +1,5 @@
 import {applyRecurringRules} from "./recurringRules";
+import {applyIncomeRules} from "./incomeRules";
 // Strict-mode payment import. No raw statement, receipt or email parser.
 // Sources must supply already-sanitized fields with a random stable event ID.
 import {addEntries,entry,isCreditMethod,validate,type Entry,type Ledger} from "./ledger";
@@ -81,7 +82,7 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
   base={...base,walletState:{...base.walletState,assignments:base.walletState.assignments.filter(a=>!identified.has(a.entryId))}};
  }
  const newIds=new Set(ready.map(c=>c.event.id));
- return applyRecurringRules(applySourceRules(reconcileSourceEvidence(validate({...base,captures:next})),newIds),newIds);
+ return applyRecurringRules(applyIncomeRules(applySourceRules(reconcileSourceEvidence(validate({...base,captures:next})),newIds),newIds),newIds);
 }
 export function applyImport(l:Ledger,payload:unknown,signer?:string):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);
