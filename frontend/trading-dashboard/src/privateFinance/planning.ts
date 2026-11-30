@@ -1,0 +1,67 @@
+// Pure private planning models. Only generic asset and goal classes; no identities.
+// Recorded asset values are not provider quotes and are excluded from investment recommendations.
+export const assetKinds=["Existing stocks & funds (total)","Fixed deposit","Recurring deposit","PPF","EPF","NPS","Physical gold","Physical silver","Other physical metal","Bonds outside portfolio","Property","Other asset","Other debt"] as const;
+export type AssetKind=typeof assetKinds[number];
+export const goalKinds=["Emergency savings","Home","Car","Education","Retirement","Travel","Other"] as const;
+export type GoalKind=typeof goalKinds[number];
+export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null};
+export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string};
+const MAX=100000000000;
+const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const localDay=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+function date(v:unknown):v is string{
+ if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;
+ const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.valueOf())&&d.toISOString().slice(0,10)===v;
+}
+function amount(v:unknown):v is number{return typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=MAX;}
+function kind<T extends string>(v:unknown,list:readonly T[]):v is T{return typeof v==="string"&&list.includes(v as T);}
+function object(v:unknown,fields:string[]):Record<string,unknown>{
+ if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!==[...fields].sort().join(","))throw Error("Unexpected planning fields");
+ return v as Record<string,unknown>;
+}
+function ids<T extends {id:string}>(rows:T[]):T[]{
+ if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error("Duplicate record");return rows;
+}
+export function validateAssets(raw:unknown):Asset[]{
+ if(!Array.isArray(raw)||raw.length>500)throw Error("Invalid assets");
+ const rows=ids(raw.map(value=>{
+  const a=object(value,["id","kind","valuePaise","valuedOn","maturityOn"]);
+  if(typeof a.id!=="string"||!idPattern.test(a.id)||!kind(a.kind,assetKinds)||!amount(a.valuePaise)||!date(a.valuedOn)||a.valuedOn>localDay()||(a.maturityOn!==null&&(!date(a.maturityOn)||!["Fixed deposit","Recurring deposit","Bonds outside portfolio","PPF"].includes(a.kind))))throw Error("Invalid recorded value");
+  return {id:a.id,kind:a.kind,valuePaise:a.valuePaise,valuedOn:a.valuedOn,maturityOn:a.maturityOn as string|null};
+ }));
+ if(rows.filter(a=>a.kind==="Existing stocks & funds (total)").length>1)throw Error("Only one existing portfolio total");
+ return rows;
+}
+export function validateGoals(raw:unknown):Goal[]{
+ if(!Array.isArray(raw)||raw.length>100)throw Error("Invalid goals");
+ return ids(raw.map(value=>{
+  const g=object(value,["id","kind","targetPaise","savedPaise","targetOn"]);
+  if(typeof g.id!=="string"||!idPattern.test(g.id)||!kind(g.kind,goalKinds)||!amount(g.targetPaise)||g.targetPaise===0||!amount(g.savedPaise)||!date(g.targetOn))throw Error("Invalid goal");
+  return {id:g.id,kind:g.kind,targetPaise:g.targetPaise,savedPaise:g.savedPaise,targetOn:g.targetOn};
+ }));
+}
+export function wealth(assets:Asset[],balances:{cash:number;online:number;card:number}){
+ const byKind:Partial<Record<AssetKind,number>>={};
+ for(const a of assets)byKind[a.kind]=(byKind[a.kind]??0)+a.valuePaise;
+ const otherDebt=byKind["Other debt"]??0;
+ const noncash=assets.filter(a=>a.kind!=="Other debt").reduce((s,a)=>s+a.valuePaise,0);
+ return {byKind,noncash,otherDebt,recordedNet:balances.cash+balances.online+balances.card+noncash-otherDebt,oldest:assets.map(a=>a.valuedOn).sort()[0]??null};
+}
+export function goalPlan(g:Goal,now:string){
+ if(!date(now))throw Error("Invalid planning date");
+ const months=Math.max(0,(Number(g.targetOn.slice(0,4))-Number(now.slice(0,4)))*12+Number(g.targetOn.slice(5,7))-Number(now.slice(5,7))-(Number(g.targetOn.slice(8))<Number(now.slice(8))?1:0));
+ const remaining=Math.max(0,g.targetPaise-g.savedPaise);
+ return {remaining,months,monthly:remaining===0?0:months===0?null:Math.ceil(remaining/months),progress:Math.min(1,g.savedPaise/g.targetPaise)};
+}
+// Hypothetical nominal rates, not an actual bank quote. Equal whole months and
+// end-of-month contributions; integer rational arithmetic, round final result only.
+export function depositScenario(principal:number,monthly:number,annualBps:number,months:number){
+ if(!amount(principal)||!amount(monthly)||!Number.isInteger(annualBps)||annualBps<0||annualBps>3000||!Number.isInteger(months)||months<1||months>480)throw Error("Invalid scenario");
+ const base=120000n,rate=base+BigInt(annualBps);
+ let numerator=BigInt(principal),denominator=1n;
+ for(let i=0;i<months;i++){numerator=numerator*rate+BigInt(monthly)*denominator*base;denominator*=base;}
+ const rounded=(numerator+denominator/2n)/denominator;
+ if(rounded>BigInt(Number.MAX_SAFE_INTEGER))throw Error("Scenario outside range");
+ const contributed=principal+monthly*months;
+ return {contributed,projected:Number(rounded),interest:Number(rounded)-contributed};
+}

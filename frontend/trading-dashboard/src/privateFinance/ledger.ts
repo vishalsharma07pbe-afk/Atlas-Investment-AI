@@ -8,8 +8,9 @@ export type Method=typeof methods[number];
 export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category};
 export type Budget={month:string;category:Category;paise:number};
 export type Correction={id:string;entryId:string;date:string;action:"Category"|"Void";category:Category|null};
-export type Ledger={version:1;entries:Entry[];budgets:Budget[];corrections:Correction[]};
-export const emptyLedger=():Ledger=>({version:1,entries:[],budgets:[],corrections:[]});
+import {validateAssets,validateGoals,type Asset,type Goal} from "./planning";
+export type Ledger={version:1;entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
+export const emptyLedger=():Ledger=>({version:1,entries:[],budgets:[],corrections:[],assets:[],goals:[]});
 const MAX=100000000000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -47,7 +48,7 @@ export function entry(value:unknown):Entry{
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
- const l=exact(value,["version","entries","budgets","corrections"]);
+ const l=exact(value,["version","entries","budgets","corrections","assets","goals"]);
  if(l.version!==1||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
  const entries=l.entries.map(entry);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
@@ -69,7 +70,7 @@ export function validate(value:unknown):Ledger{
   seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
  });
  if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
- return {version:1,entries,budgets,corrections};
+ return {version:1,entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoals(l.goals)};
 }
 export function addEntries(l:Ledger,items:unknown[]):Ledger{
  if(items.length>1000)throw Error("Import limit exceeded");
