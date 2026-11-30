@@ -222,3 +222,6 @@ Explicit confirmed pending debits can reconcile several actual unclassified cred
 
 ## P1 pre-ledger opening lots and pure split/consolidation
 Typed opening acquisition records (date, original units, confirmed cost) do not post new cash activity or valuation. Pure confirmed unit ratios apply chronologically to eligible lots, preserving cost and rejecting same-day ambiguity, fractional micro-unit entitlements, inconsistent basis or dependent undo. Bonus, mergers, demergers, fractional cash and verified provider corporate actions require separate evidence; no assumption of complete tax basis.
+
+## P0/P1 owner-approved recurring automation
+Only a fully matched, exact-date and exact-amount signed payment on an approved anonymous wallet can train a future recurrence pattern. A new confirmed import may settle a unique matching expected occurrence; all existing same-date candidates and competing rules are checked, no new money posting is generated, and undo revokes the rule. Changed subscription amounts on the same typed source remain review-only and do not silently revise budgets or terms. Source rules are explicit consent, not verified merchant identity. Calendar alert revisions include changed remaining amounts.
