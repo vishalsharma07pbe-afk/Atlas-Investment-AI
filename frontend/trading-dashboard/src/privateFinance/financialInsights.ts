@@ -18,7 +18,7 @@ function earlierMonths(now:string,n:number){return Array.from({length:n},(_,i)=>
 function median(a:number[]){const s=[...a].sort((x,y)=>x-y),m=Math.floor(s.length/2);return s.length%2?s[m]:Math.round((s[m-1]+s[m])/2);}
 export function spendingInsights(l:Ledger,now:string){
  const month=now.slice(0,7),records=activeEntries(l),prior=earlierMonths(now,3),history=prior.map(m=>summarize(l,m));
- const eligible=prior.every(m=>records.some(e=>e.kind==="Expense"&&e.date.startsWith(m+"-"))&&!records.some(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review"&&e.date.startsWith(m+"-")));
+ const eligible=!records.some(e=>e.kind==="Unclassified debit"||e.kind==="Unclassified credit")&&prior.every(m=>records.some(e=>e.kind==="Expense"&&e.date.startsWith(m+"-"))&&!records.some(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review"&&e.date.startsWith(m+"-")));
  const suggestions:{category:Category;paise:number}[]=eligible?categories.filter(c=>c!=="Review"&&!l.budgets.some(b=>b.category===c&&b.month===month)).flatMap(category=>{
   const values=history.map(s=>s.spending[category]);if(values.some(x=>x<=0))return [];
   return [{category,paise:median(values)}];

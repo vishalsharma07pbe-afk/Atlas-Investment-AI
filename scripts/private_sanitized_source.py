@@ -24,7 +24,7 @@ MAX_FILES = 128
 SUFFIX = ".atlas-payments.json"
 FIELDS = {"id", "date", "paise", "kind", "method", "category", "source", "status", "confidence"}
 KINDS = {"Expense", "Income", "Refund", "Cash withdrawal", "Cash deposit", "Opening cash",
-         "Opening online", "Opening card debt", "Investment", "Debt payment", "Credit card payment"}
+         "Opening online", "Opening card debt", "Investment", "Debt payment", "Credit card payment", "Unclassified debit", "Unclassified credit"}
 METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank", "NEFT", "RTGS", "IMPS", "Net banking", "Cheque", "Wallet payment", "Prepaid card", "Bank auto debit", "Credit card UPI"}
 CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Transport", "Fitness", "Entertainment", "Subscriptions", "Insurance", "Financial fees", "Taxes", "Gifts", "Donations", "Personal care", "Family support", "Professional", "Pets", "Utilities", "Review"}
 INCOME_CATEGORIES = {"Salary", "Bonus", "Business income", "Freelance income", "Interest income", "Dividend income", "Rental income", "Pension income", "Government benefits", "Gift received", "Royalty income", "Other income", "Unclassified income"}
@@ -85,12 +85,12 @@ def validate_packet(value, today=None):
             raise Rejected("Invalid wallet movement")
         if kind == "Opening card debt" and method != "Credit card":
             raise Rejected("Invalid card opening")
-        if method in {"Credit card", "Credit card UPI"} and kind not in {"Expense", "Refund", "Opening card debt"}:
+        if method in {"Credit card", "Credit card UPI"} and kind not in {"Expense", "Refund", "Opening card debt", "Unclassified debit", "Unclassified credit"}:
             raise Rejected("Invalid card movement")
         source_alias, transfer_alias = e.get("sourceAlias"), e.get("transferAlias")
-        if source_alias is not None and (type(source_alias) is not str or not UUID.fullmatch(source_alias) or source_alias == e["id"] or kind not in {"Expense", "Income", "Refund"}):
+        if source_alias is not None and (type(source_alias) is not str or not UUID.fullmatch(source_alias) or source_alias == e["id"] or kind not in {"Expense", "Income", "Refund", "Unclassified debit", "Unclassified credit"}):
             raise Rejected("Invalid anonymous source")
-        if transfer_alias is not None and (source_alias is None or type(transfer_alias) is not str or not UUID.fullmatch(transfer_alias) or transfer_alias in {source_alias, e["id"]} or kind not in {"Expense", "Income"} or method in {"Credit card", "Credit card UPI"} or e["category"] != "Review" or e.get("incomeCategory") not in {None, "Unclassified income"}):
+        if transfer_alias is not None and (source_alias is None or type(transfer_alias) is not str or not UUID.fullmatch(transfer_alias) or transfer_alias in {source_alias, e["id"]} or kind not in {"Expense", "Income", "Unclassified debit", "Unclassified credit"} or method in {"Credit card", "Credit card UPI"} or e["category"] != "Review" or e.get("incomeCategory") not in {None, "Unclassified income"}):
             raise Rejected("Invalid transfer evidence")
         rows.append(dict(e))
     return rows

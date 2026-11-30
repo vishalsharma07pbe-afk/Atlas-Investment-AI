@@ -23,7 +23,7 @@ function capture(v:unknown):Capture{
  let evidence:SourceEvidence|undefined;
  if(hasEvidence){
   const e=exact(c.evidence,["sourceAlias","transferAlias"]);
-  if(!alias(e.sourceAlias)||e.sourceAlias===event.id||!["Expense","Income","Refund"].includes(event.kind)||e.transferAlias!==null&&(!alias(e.transferAlias)||e.transferAlias===e.sourceAlias||e.transferAlias===event.id||isCreditMethod(event.method)||!["Expense","Income"].includes(event.kind)||event.category!=="Review"||event.incomeCategory!==undefined&&event.incomeCategory!=="Unclassified income"))throw Error("Invalid anonymous source evidence");
+  if(!alias(e.sourceAlias)||e.sourceAlias===event.id||!["Expense","Income","Refund","Unclassified debit","Unclassified credit"].includes(event.kind)||e.transferAlias!==null&&(!alias(e.transferAlias)||e.transferAlias===e.sourceAlias||e.transferAlias===event.id||isCreditMethod(event.method)||!["Expense","Income","Unclassified debit","Unclassified credit"].includes(event.kind)||event.category!=="Review"||event.incomeCategory!==undefined&&event.incomeCategory!=="Unclassified income"))throw Error("Invalid anonymous source evidence");
   evidence={sourceAlias:e.sourceAlias,transferAlias:e.transferAlias};
  }
  return {event,source:c.source,status:c.status,confidence:c.confidence,...(evidence?{evidence}:{})};

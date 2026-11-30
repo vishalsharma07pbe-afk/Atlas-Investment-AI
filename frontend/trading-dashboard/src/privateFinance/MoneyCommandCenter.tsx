@@ -24,7 +24,7 @@ export default function MoneyCommandCenter({ledger,show,onOpen}:{ledger:Ledger;s
  return <section className="pf-command" aria-label="Financial command center">
  <div className="pf-hero">
   <div className="pf-hero-top"><div><small>Recorded wealth</small><strong className="pf-hero-value">{hasRecords?show(w.recordedNet):"—"}</strong><small>{hasRecords?"Partial · recorded values, not a verified net worth":"Add your first balance or asset"}</small></div><span className="pf-private-status">▣ Local preview</span></div>
-  <div className="pf-hero-summary">{[["Money in",s.income],["Money spent",s.expenses],["Invested",s.invested],["Cash flow",s.cashFlow]].map(([label,value])=><div key={label}><small>{label}</small><strong>{active.some(e=>e.date.startsWith(now.slice(0,7)+"-"))?show(Number(value)):"—"}</strong></div>)}</div>
+  {s.unclassifiedCount>0&&<small>{s.unclassifiedCount} unresolved money movements · totals are provisional.</small>}<div className="pf-hero-summary">{[["Money in",s.income],["Money spent",s.expenses],["Invested",s.invested],["Cash flow",s.cashFlow]].map(([label,value])=><div key={label}><small>{label}</small><strong>{active.some(e=>e.date.startsWith(now.slice(0,7)+"-"))?show(Number(value)):"—"}</strong></div>)}</div>
   {s.moneyInTransit>0&&<div className="pf-review"><span>Money in transit · not spendable</span><strong>{show(s.moneyInTransit)}</strong></div>}
   <div className="pf-hero-chart" aria-label="Six months of recorded income and spending">
    <div className="pf-chart-heading"><strong>Money in &amp; out</strong><span><i className="pf-key-in"/> In <i className="pf-key-out"/> Spent</span></div>

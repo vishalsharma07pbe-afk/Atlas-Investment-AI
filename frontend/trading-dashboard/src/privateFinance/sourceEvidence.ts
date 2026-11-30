@@ -1,7 +1,7 @@
 // Only explicit owner-approved random aliases and exporter-reported correlation
 // tokens. No names, raw references, account numbers or network. A UUID is not
 // proof of ownership or authenticity; the user must approve the source first.
-import {activeEntries,isCreditMethod,validate,type Ledger} from "./ledger";
+import {activeEntries,isCreditMethod,isDebit,isReceipt,validate,type Ledger} from "./ledger";
 import {walletLegs,walletSourceLabel} from "./wallets";
 import type {Capture} from "./ingestion";
 import type {Match} from "./operations";
@@ -13,7 +13,7 @@ function groups(captures:Capture[]){
 }
 function pair(rows:Capture[]):[Capture,Capture]|null{
  if(rows.length!==2||rows.some(c=>c.status!=="Confirmed"||!c.evidence))return null;
- const a=rows.find(c=>c.event.kind==="Expense"),b=rows.find(c=>c.event.kind==="Income");
+ const a=rows.find(c=>isDebit(c.event.kind)),b=rows.find(c=>isReceipt(c.event.kind));
  if(!a||!b||a.evidence!.sourceAlias===b.evidence!.sourceAlias||a.event.paise!==b.event.paise||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||isCreditMethod(b.event.method))return null;
  return [a,b];
 }
@@ -73,7 +73,7 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
  for(const rows of groups(l.captures).values()){
   const p=pair(rows);if(!p)continue;
   const [a,b]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
-  if(!aw||!bw||aw===bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||!["Expense","Transfer out"].includes(debit.kind)||credit.kind!=="Income"||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
+  if(!aw||!bw||aw===bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
   matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind:"Self transfer",origin:"Approved source evidence"});
   reviewed.add(ai);reviewed.add(bi);
  }

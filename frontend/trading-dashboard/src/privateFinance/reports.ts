@@ -36,7 +36,7 @@ export function protection(l:Ledger,now:string){
  const s=summarize(l,now.slice(0,7)),liquid=s.balances.cash+s.balances.online;
  const confirmed=latestChecks(l).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0);
  const unknownSpending=activeEntries(l).some(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review"&&months.some(m=>e.date.startsWith(m.month+"-")));
- return {liquid,monthlyEssential:avg,monthsCovered:avg&&confirmed&&!unknownSpending&&s.moneyInTransit===0&&transferCandidates(l,1).length===0&&liquid>=0?liquid/avg:null,confirmed,unknownSpending};
+ return {liquid,monthlyEssential:avg,monthsCovered:avg&&confirmed&&!unknownSpending&&s.unclassifiedCount===0&&s.moneyInTransit===0&&transferCandidates(l,1).length===0&&liquid>=0?liquid/avg:null,confirmed,unknownSpending};
 }
 export const questions=["Where did I spend my money?","Can I cover upcoming payments?","How much do I need to save for goals?","What is my recorded wealth?","How much emergency money do I have?","What should I review next?"] as const;
 export type Question=typeof questions[number];

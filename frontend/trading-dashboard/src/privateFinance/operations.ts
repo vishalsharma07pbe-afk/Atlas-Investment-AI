@@ -1,5 +1,5 @@
 // Private financial operations: no names, free text, network or provider access.
-import {activeEntries,categories,day,methods,isCreditMethod,pendingTransferEntries,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
+import {activeEntries,categories,day,methods,isCreditMethod,isDebit,isReceipt,isUnclassified,pendingTransferEntries,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -11,7 +11,7 @@ export type WalletKind=typeof walletTypes[number];
 export type Rule={id:string;method:Method;paise:number;category:Category};
 export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
-export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Separate movements";origin?:"Approved source evidence"};
+export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Reimbursement"|"Separate movements";origin?:"Approved source evidence"};
 export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[]};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
 function record(v:unknown,fields:string[]):Record<string,unknown>{
@@ -54,17 +54,17 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
  const matches=bounded(o.matches,5000,v=>{
   const hasOrigin=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"origin");
   const m=record(v,["id","leftId","rightId","kind",...(hasOrigin?["origin"]:[])]);
-  if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Separate movements"] as const))throw Error("Invalid match");
+  if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Transfer reversal","Reimbursement","Separate movements"] as const))throw Error("Invalid match");
   if(hasOrigin&&(m.kind!=="Self transfer"||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
   const a=byId.get(m.leftId),b=byId.get(m.rightId);
   if(!a||!b)throw Error("Missing match target");
   const key=[a.id,b.id].sort().join("/");
   if(pairs.has(key))throw Error("Already reviewed");pairs.add(key);
-  if(m.kind==="Self transfer"||m.kind==="Separate movements"){
-   if(a.kind!=="Expense"||b.kind!=="Income"||isCreditMethod(a.method)||isCreditMethod(b.method)||!validTransferDates(a.date,b.date)||a.paise!==b.paise)throw Error("Invalid transfer candidate");
-   if(m.kind==="Self transfer"&&(voided.has(a.id)||voided.has(b.id)))throw Error("Transfer requires two active movements");
-  }else if(m.kind==="Refund"){
-   if(voided.has(a.id)||voided.has(b.id)||a.kind!=="Expense"||b.kind!=="Refund"||a.date>b.date||a.method!==b.method)throw Error("Invalid refund link");
+  if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Separate movements"){
+   if(!isDebit(a.kind)||!isReceipt(b.kind)||isCreditMethod(a.method)||isCreditMethod(b.method)||!validTransferDates(a.date,b.date)||a.paise!==b.paise)throw Error("Invalid transfer candidate");
+   if(m.kind!=="Separate movements"&&(voided.has(a.id)||voided.has(b.id)))throw Error("Transfer requires two active movements");
+  }else if(m.kind==="Refund"||m.kind==="Reimbursement"){
+   if(voided.has(a.id)||voided.has(b.id)||a.kind!=="Expense"||a.date>b.date||(m.kind==="Refund"?(b.kind!=="Refund"||a.method!==b.method):(!isReceipt(b.kind)||isCreditMethod(b.method))))throw Error("Invalid refund or reimbursement link");
    if(removed.has(b.id))throw Error("Refund already linked");
    removed.add(b.id);
    const total=(refundTotals.get(a.id)??0)+b.paise;
@@ -77,8 +77,8 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   return {id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind,...(hasOrigin?{origin:"Approved source evidence" as const}:{})};
  });
  const transferIds=new Set<string>();
- for(const m of matches.filter(m=>m.kind==="Self transfer"))for(const id of [m.leftId,m.rightId]){if(transferIds.has(id))throw Error("Movement already linked to a transfer");transferIds.add(id);}
- if(matches.some(m=>(m.kind==="Refund"||m.kind==="Duplicate")&&(transferIds.has(m.leftId)||transferIds.has(m.rightId))))throw Error("Resolve existing reconciliation before linking transfer");
+ for(const m of matches.filter(m=>m.kind==="Self transfer"||m.kind==="Transfer reversal"))for(const id of [m.leftId,m.rightId]){if(transferIds.has(id))throw Error("Movement already linked to a transfer");transferIds.add(id);}
+ if(matches.some(m=>(m.kind==="Refund"||m.kind==="Reimbursement"||m.kind==="Duplicate")&&(transferIds.has(m.leftId)||transferIds.has(m.rightId))))throw Error("Resolve existing reconciliation before linking transfer");
  return {rules,checks,commitments,matches};
 }
 // Rules match exact amount + payment method only, and only when the user
@@ -90,7 +90,7 @@ export function candidatePairs(ledger:Ledger,limit=40):[Entry,Entry][]{
  const known=new Set(ledger.operations.matches.map(m=>[m.leftId,m.rightId].sort().join("/")));
  const groups=new Map<string,Entry[]>(),out:[Entry,Entry][]=[];
  for(const e of activeEntries(ledger)){
-  if(!["Expense","Income","Refund","Investment","Debt payment","Credit card payment"].includes(e.kind))continue;
+  if(!["Expense","Income","Refund","Investment","Debt payment","Credit card payment","Unclassified debit","Unclassified credit"].includes(e.kind))continue;
   const k=[e.date,e.paise,e.method,e.kind].join("/");
   const prior=groups.get(k)??[];
   for(const p of prior){if(!known.has([p.id,e.id].sort().join("/"))){out.push([p,e]);if(out.length>=limit)return out;}}
@@ -105,12 +105,12 @@ function validTransferDates(debit:string,credit:string){const d=days(debit,credi
 export function transferCandidates(ledger:Ledger,limit=40):[Entry,Entry][]{
  if(!Number.isInteger(limit)||limit<1||limit>1000)throw Error("Invalid candidate limit");
  const known=new Set(ledger.operations.matches.map(m=>[m.leftId,m.rightId].sort().join("/")));
- const excluded=new Set(ledger.operations.matches.filter(m=>m.kind==="Refund"||m.kind==="Duplicate"||m.kind==="Self transfer").flatMap(m=>[m.leftId,m.rightId]));
+ const excluded=new Set(ledger.operations.matches.filter(m=>m.kind==="Refund"||m.kind==="Reimbursement"||m.kind==="Duplicate"||m.kind==="Self transfer"||m.kind==="Transfer reversal").flatMap(m=>[m.leftId,m.rightId]));
  const credits=new Map<string,Entry[]>(),debits:Entry[]=[],out:[Entry,Entry][]=[];
  for(const e of activeEntries(ledger)){
   if(isCreditMethod(e.method)||excluded.has(e.id))continue;
-  if(e.kind==="Expense"||e.kind==="Transfer out")debits.push(e);
-  if(e.kind==="Income"){const k=e.date+"/"+e.paise;const rows=credits.get(k)??[];rows.push(e);credits.set(k,rows);}
+  if(isDebit(e.kind)||e.kind==="Transfer out")debits.push(e);
+  if(isReceipt(e.kind)){const k=e.date+"/"+e.paise;const rows=credits.get(k)??[];rows.push(e);credits.set(k,rows);}
  }
  for(const a of debits)for(let offset=0;offset<=TRANSFER_WINDOW_DAYS;offset++)for(const b of credits.get(addDays(a.date,offset)+"/"+a.paise)??[]){
   if(!known.has([a.id,b.id].sort().join("/"))){out.push([a,b]);if(out.length>=limit)return out;}
@@ -174,6 +174,7 @@ export function doctor(ledger:Ledger,now:string){
  const alerts:{kind:"Review"|"Attention"|"Information";label:string;count?:number}[]=[];
  const review=activeEntries(ledger).filter(e=>["Expense","Refund"].includes(e.kind)&&e.category==="Review").length;
  if(review)alerts.push({kind:"Review",label:"Payments need a category",count:review});
+ const uncertain=activeEntries(ledger).filter(e=>isUnclassified(e.kind)).length;if(uncertain)alerts.push({kind:"Review",label:"Money movements need classification",count:uncertain});
  const pairs=candidatePairs(ledger);if(pairs.length)alerts.push({kind:"Review",label:"Possible duplicate payments",count:pairs.length});
  const transfers=transferCandidates(ledger);if(transfers.length)alerts.push({kind:"Review",label:"Possible self-transfers need confirmation",count:transfers.length});
  const transit=pendingTransferEntries(ledger);if(transit.length)alerts.push({kind:"Attention",label:"Money in transit needs confirmation",count:transit.length});
