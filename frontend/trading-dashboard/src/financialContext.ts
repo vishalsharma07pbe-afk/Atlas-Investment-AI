@@ -36,7 +36,7 @@ export function portfolioContext(holdings:HoldingInput[],summary:PortfolioInput|
   if(v===null)unpriced++;else{market+=v;if(h.asset_type==="EQUITY")equity+=v;else fund+=v;}
   if(p===null)pnlComplete=false;else pnl+=p;
   const t=h.price_as_of?Date.parse(h.price_as_of):NaN;
-  if(!Number.isFinite(t)||t>+now||t<+now-7*86400000)dated=false;
+  if(!Number.isFinite(t)||t>+now||t<+now-(h.asset_type==="EQUITY"?5:7)*86400000)dated=false;
   rows.push({id:h.id,symbol:h.symbol,asset_type:h.asset_type,invested:h.invested,market_value:h.market_value,unrealized_pnl:h.unrealized_pnl,price_as_of:h.price_as_of});
  }
  const consistent=(p:number,n:unknown,signed=false)=>{const a=money(n,signed);return a!==null&&Math.abs(a-p)<=holdings.length;};
@@ -63,15 +63,19 @@ export function financeIntent(raw:string):FinanceIntent|null{
  return null;
 }
 
-export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null};
-export function checkedResearchContext(raw:unknown,expected:number,now=new Date()):ResearchContext|null{
+export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null;journalStatus:string|null;journalReconciled:number|null;holdingIds:string};
+export function checkedResearchContext(raw:unknown,expectedIds:readonly number[],now=new Date()):ResearchContext|null{
  if(!raw||typeof raw!=="object")return null;
- const p=raw as Record<string,unknown>,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=expected;
- if(!Number.isSafeInteger(expected)||expected<0||p.holding_count!==expected||!count(p.attention_count)||!count(p.data_gap_count)||typeof p.generated_at!=="string")return null;
+ const p=raw as Record<string,unknown>,expected=expectedIds.length,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=expected;
+ const holdingIds=expectedIds.slice().sort((a,b)=>a-b).join(",");
+ if(!Array.isArray(p.holdings)||p.holdings.length!==expected||p.holdings.some(h=>!h||typeof h!=="object"||!Number.isSafeInteger(h.id))||p.holdings.map(h=>h.id).sort((a,b)=>a-b).join(",")!==holdingIds)return null;
+ if(new Set(expectedIds).size!==expected||p.holding_count!==expected||!count(p.attention_count)||!count(p.data_gap_count)||typeof p.generated_at!=="string")return null;
  const t=Date.parse(p.generated_at);
  if(!Number.isFinite(t)||t>+now+5000||t<+now-300000)return null;
  const synthesis=p.portfolio_reassessment&&typeof p.portfolio_reassessment==="object"?p.portfolio_reassessment as Record<string,unknown>:null;
  const opportunities=p.opportunity_context&&typeof p.opportunity_context==="object"?p.opportunity_context as Record<string,unknown>:null;
  const status=opportunities?.status;
- return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null};
+ const lots=p.journal_lot_reconciliation&&typeof p.journal_lot_reconciliation==="object"?p.journal_lot_reconciliation as Record<string,unknown>:null;
+ const lotStatus=lots?.status;
+ return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null,journalStatus:typeof lotStatus==="string"&&/^[A-Z_]{1,80}$/.test(lotStatus)?lotStatus:null,journalReconciled:lots&&count(lots.reconciled_count)?lots.reconciled_count:null,holdingIds};
 }
