@@ -28,3 +28,5 @@ Feature branch `feature/atlas-private-accounting-automation`; no direct main wri
 
 ## P2 module 16 — owner-directed implementation
 P0/P1 remain incomplete; owner explicitly redirected priority to P2. Only module 16 changed. Property register, mortgage links, state directory and cost review, dated due-diligence status, funding comparison, rental/exit scenarios implemented in private workspace; tests added. Exact prior 10-item checklist was not recoverable; blueprint scope used instead. Pending CI, state-specific independent rule review, verified external valuation/legal/tax evidence and review of remaining engineering gaps. Modules 17–19 not started.
+
+Module 16 follow-up: official registration/valuation sources now part of signed evidence collection; independent signed exact-jurisdiction standard fee schedule interface and UI, plus reuse of existing narrow AY 2026–27 property gain rule. No real schedule provisioned. Public source full retrieval timed out during authoring; no rates inferred. Previous property UI+source integration React tests passed at 22dca2c; latest revision pending. No other P2 modules started.
