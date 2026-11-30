@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {depositScenario,goalPlan,validateAssets,validateGoals,wealth} from "./planning";
+import {depositScenario,goalPlan,goalTarget,validateAssets,validateGoals,wealth} from "./planning";
 const id="00000000-0000-4000-8000-000000000001";
 describe("private planning",()=>{
  it("calculates zero-rate savings exactly and rounds nominal interest once",()=>{
@@ -18,4 +18,15 @@ describe("private planning",()=>{
   expect(goalPlan(g,"2026-01-01").monthly).toBe(50000);
   expect(goalPlan(g,"2027-01-02").monthly).toBeNull();
  });
+});
+
+it("keeps inflation target anchored and leaves prior nominal goals unchanged",()=>{
+ const base={id:"00000000-0000-4000-8000-000000000010",kind:"Home" as const,targetPaise:1000000,savedPaise:100000,targetOn:"2027-01-01"};
+ const g=validateGoals([{...base,inflation:{baseOn:"2025-01-01",annualBps:600}}])[0];
+ expect(goalTarget(g)).toBeGreaterThan(1120000);
+ expect(goalPlan(g,"2026-01-01").target).toBe(goalPlan(g,"2026-06-01").target);
+ expect(goalPlan(g,"2026-01-01").remaining).toBe(goalTarget(g)-100000);
+ expect(goalTarget(base)).toBe(1000000);
+ expect(()=>validateGoals([{...g,kind:"Emergency savings"}])).toThrow();
+ expect(()=>validateGoals([{...g,inflation:{...g.inflation,identity:"forbidden"}}])).toThrow();
 });
