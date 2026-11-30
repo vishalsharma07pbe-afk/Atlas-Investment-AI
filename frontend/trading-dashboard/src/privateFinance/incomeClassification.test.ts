@@ -52,8 +52,8 @@ it("learns exact signed income classifications only after owner approval and pre
  expect(next.entries[1].incomeCategory??"Unclassified income").toBe("Unclassified income");
  expect(validate(next)).toEqual(next);
  const revoked=revokeIncomeRule(next,next.operations.incomeRules![0].id);
- expect(activeEntries(applyImport(revoked,packet(row(5)),signer)).at(-1)?.incomeCategory??"Unclassified income").toBe("Unclassified income");
- expect(activeEntries(applyImport(revokeSource(next,alias),packet(row(6)),signer)).at(-1)?.incomeCategory??"Unclassified income").toBe("Unclassified income");
+ expect(activeEntries(applyImport(revoked,packet(row(5)),signer)).find(e=>e.id===id(5))?.incomeCategory??"Unclassified income").toBe("Unclassified income");
+ expect(activeEntries(applyImport(revokeSource(next,alias),packet(row(6)),signer)).find(e=>e.id===id(6))?.incomeCategory??"Unclassified income").toBe("Unclassified income");
  const conflict=applyImport(learned,packet(row(7,alias,100000,"Bonus"),row(8)),signer);
  expect(activeEntries(conflict).find(e=>e.id===id(8))?.incomeCategory??"Unclassified income").toBe("Unclassified income");
 });
