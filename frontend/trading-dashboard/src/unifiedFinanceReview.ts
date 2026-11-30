@@ -1,4 +1,4 @@
-import {day,summarize,type Ledger} from "./privateFinance/ledger";
+import {activeEntries,day,summarize,type Ledger} from "./privateFinance/ledger";
 import {wealth,type Asset} from "./privateFinance/planning";
 import {agentAnswers,type AgentRequest} from "./privateFinance/financialAgent";
 import {taxReview} from "./privateFinance/taxPreparation";
@@ -21,9 +21,10 @@ export function portfolioProjection(ledger:Ledger,source:Source<PortfolioContext
 export function combinedReview(ledger:Ledger,portfolio:Source<PortfolioContext>,sips:Source<SipPlan[]>,now=day()):LocalAnswer[]{
  const s=summarize(ledger,now.slice(0,7)),projected=portfolioProjection(ledger,portfolio),sip=sipContext(sips);
  const w=projected?wealth(projected.assets,s.balances,s.moneyInTransit):null;
+ const rows=activeEntries(ledger).filter(e=>e.date.startsWith(now.slice(0,7)+"-"));
  return [{
   title:"Combined recorded financial position",
-  rows:[{label:"Recorded monthly income",amount:s.income},{label:"Recorded monthly expenses",amount:s.expenses},{label:"Recorded investment outflows (not added to wealth)",amount:s.invested},{label:"Saved SIP plans (not necessarily paid)",...(sip?{amount:sip.monthlyPaise}:{text:"Unavailable"})},{label:"Combined recorded net value",...(w?{amount:w.recordedNet}:{text:"Needs current portfolio evidence"})},{label:"Unclassified movements",text:String(s.unclassifiedCount)}],
+  rows:[{label:"Recorded monthly income",...(rows.some(e=>e.kind==="Income")?{amount:s.income}:{text:"No income records"})},{label:"Recorded monthly expenses",...(rows.some(e=>e.kind==="Expense"||e.kind==="Refund")?{amount:s.expenses}:{text:"No expense records"})},{label:"Recorded investment outflows (not added to wealth)",...(rows.some(e=>e.kind==="Investment")?{amount:s.invested}:{text:"No investment records"})},{label:"Saved SIP plans (not necessarily paid)",...(sip?{amount:sip.monthlyPaise}:{text:"Unavailable"})},{label:"Combined recorded net value",...(w?{amount:w.recordedNet}:{text:"Needs current portfolio evidence"})},{label:"Unclassified movements",text:String(s.unclassifiedCount)}],
   note:"Includes existing ATLAS portfolio once, other dated assets and recorded balances. Source coverage is incomplete until reconciled. SIP plans may overlap recorded investment outflows and are not subtracted twice.",workspace:"review",action:"pf-intelligence"
  }];
 }
@@ -44,7 +45,7 @@ export function combinedAnswers(request:AgentRequest,ledger:Ledger,portfolio:Sou
 }
 export function combinedTax(ledger:Ledger,now=day()):LocalAnswer[]{
  if(!ledger.taxFacts.length)return [{title:"Tax preparation",rows:[],note:"No confirmed annual tax facts. Review salary, interest, dividends, realized gains, deductions and tax credits before calculating tax.",workspace:"review",action:"pf-guidance"}];
- return ledger.taxFacts.map(f=>{
+ return ledger.taxFacts.map<LocalAnswer>(f=>{
   const t=taxReview(ledger,f,now);
   return {title:"Tax preparation · "+f.period,rows:[{label:"Recorded income receipts (not taxable income)",amount:t.receipts.recorded},...(t.estimate?[{label:"Old regime estimated tax",amount:t.estimate.old.tax},{label:"New regime estimated tax",amount:t.estimate.modern.tax},{label:"Remaining under lower estimate",amount:t.estimate.lower==="Old"?t.estimate.old.remaining:t.estimate.modern.remaining}]:[])],note:t.estimate?"Scoped ordinary-income estimate · "+t.estimate.ruleVersion+". Realized special-rate gains and filing eligibility require separate review.":t.reason,workspace:"review",action:"pf-guidance"};
  });
