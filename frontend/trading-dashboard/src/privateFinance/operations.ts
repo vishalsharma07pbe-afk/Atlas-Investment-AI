@@ -1,6 +1,7 @@
 // Private financial operations: no names, free text, network or provider access.
 import {activeEntries,categories,day,methods,isCreditMethod,isDebit,isReceipt,isUnclassified,expenseParts,pendingTransferEntries,postings,summarize,type Category,type ExpensePart,type Entry,type Ledger,type Method} from "./ledger";
 import {validateDetailRevisions,validateSourceRules,type DetailRevision,type SourceRule} from "./classification";
+import {commitmentDate,commitmentProgress,readSettlements,settledAmount,type Settlement} from "./commitmentSettlement";
 import {validateCapitalActivities,type CapitalActivity} from "./capitalActivities";
 import {cardOverview} from "./wallets";
 import {protectionOverview} from "./protection";
@@ -16,7 +17,7 @@ export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
 export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Reimbursement"|"Separate movements"|"Rejected source match";origin?:"Approved source evidence";allocation?:ExpensePart[]};
 export type SplitRevision={id:string;entryId:string;date:string;parts:ExpensePart[]|null};
-export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[];capitalActivities?:CapitalActivity[]};
+export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[];capitalActivities?:CapitalActivity[];settlements?:Settlement[]};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
 function record(v:unknown,fields:string[]):Record<string,unknown>{
  if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==fields.length||fields.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected private fields");
@@ -39,7 +40,8 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
  const hasSplits=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"splits");
  const hasDetails=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"details"),hasSourceRules=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sourceRules");
  const hasCapital=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"capitalActivities");
- const o=record(raw,["rules","checks","commitments","matches",...(hasSplits?["splits"]:[]),...(hasDetails?["details"]:[]),...(hasSourceRules?["sourceRules"]:[]),...(hasCapital?["capitalActivities"]:[])]),byId=new Map(entries.map(e=>[e.id,e]));
+ const hasSettlements=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"settlements");
+ const o=record(raw,["rules","checks","commitments","matches",...(hasSettlements?["settlements"]:[]),...(hasSplits?["splits"]:[]),...(hasDetails?["details"]:[]),...(hasSourceRules?["sourceRules"]:[]),...(hasCapital?["capitalActivities"]:[])]),byId=new Map(entries.map(e=>[e.id,e]));
  const rules=bounded(o.rules,200,v=>{
   const r=record(v,["id","method","paise","category"]);
   if(!id(r.id)||!enumOf(r.method,methods)||!money(r.paise)||!enumOf(r.category,categories)||r.category==="Review")throw Error("Invalid category rule");
@@ -123,7 +125,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   }
   allocated.set(m.leftId,totals);
  }
- return {rules,checks,commitments,matches,...(hasSplits?{splits}:{}),...(hasDetails?{details:validateDetailRevisions(o.details,entries)}:{}),...(hasSourceRules?{sourceRules:validateSourceRules(o.sourceRules,methods)}:{}),...(hasCapital?{capitalActivities:validateCapitalActivities(o.capitalActivities,entries)}:{})};
+ return {rules,checks,commitments,matches,...(hasSplits?{splits}:{}),...(hasDetails?{details:validateDetailRevisions(o.details,entries)}:{}),...(hasSourceRules?{sourceRules:validateSourceRules(o.sourceRules,methods)}:{}),...(hasCapital?{capitalActivities:validateCapitalActivities(o.capitalActivities,entries)}:{}),...(hasSettlements?{settlements:readSettlements(o.settlements,commitments)}:{})};
 }
 // Rules match exact amount + payment method only, and only when the user
 // explicitly chooses to enable one. Never infer merchant identity.
@@ -184,13 +186,13 @@ function occurrence(start:string,offset:number,repeat:Commitment["repeat"]){
 export function upcoming(ledger:Ledger,now:string,horizon:number){
  if(!validDay(now)||!Number.isInteger(horizon)||horizon<1||horizon>90)throw Error("Invalid horizon");
  const end=addDays(now,horizon),rows:{id:string;kind:CommitmentKind;date:string;paise:number;inflow:boolean}[]=[];
- for(const c of ledger.operations.commitments){
-  if(c.nextOn<now)continue;
-  // Overdue items are listed separately; never silently shift or book them.
-  for(let i=0;i<4;i++){
-   const date=i===0?c.nextOn:occurrence(c.nextOn,i,c.repeat);
+ for(const progress of commitmentProgress(ledger,now)){
+  const c=progress.commitment;if(progress.dueOn<now)continue;
+  for(let i=progress.index;i<progress.index+4;i++){
+   const date=commitmentDate(c,i);
    if(date>end||i>0&&c.repeat==="Once")break;
-   if(date>=now)rows.push({id:c.id,kind:c.kind,date,paise:c.paise,inflow:c.kind==="Salary"||c.kind==="Other income"});
+   const remaining=c.paise-settledAmount(ledger,c.id,date,now);
+   if(date>=now&&remaining>0)rows.push({id:c.id,kind:c.kind,date,paise:remaining,inflow:c.kind==="Salary"||c.kind==="Other income"});
   }
  }
  return rows.sort((a,b)=>a.date.localeCompare(b.date)||Number(a.inflow)-Number(b.inflow)||a.id.localeCompare(b.id));
@@ -199,11 +201,11 @@ export function advance(c:Commitment):Commitment|null{
  return c.repeat==="Once"?null:{...c,nextOn:occurrence(c.nextOn,1,c.repeat)};
 }
 export function forecast(ledger:Ledger,now:string,horizon:number){
- const balances=summarize(ledger,now.slice(0,7)).balances,start=balances.cash+balances.online;
+ const start=activeEntries(ledger).filter(e=>e.date<=now).reduce((n,e)=>n+postings(e).filter(([a])=>a==="cash"||a==="online").reduce((s,[,p])=>s+p,0),0);
  const rows=upcoming(ledger,now,horizon);
  let projected=start,minimum=start,inflow=0,outflow=0;
  for(const r of rows){if(r.inflow){projected+=r.paise;inflow+=r.paise;}else{projected-=r.paise;outflow+=r.paise;}minimum=Math.min(minimum,projected);}
- const overdue=ledger.operations.commitments.filter(c=>c.nextOn<now);
+ const overdue=commitmentProgress(ledger,now).filter(p=>p.dueOn<now).map(p=>({...p.commitment,nextOn:p.dueOn,paise:p.remaining}));
  return {start,projected,minimum,inflow,outflow,rows,overdue,confirmed:latestChecks(ledger).filter(c=>c.wallet!=="Card debt").every(c=>c.date===now&&c.difference===0)};
 }
 export function budgetRunRate(ledger:Ledger,month:string,now:string){

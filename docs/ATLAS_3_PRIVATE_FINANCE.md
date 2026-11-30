@@ -201,3 +201,6 @@ python3 scripts/private_source_agent.py install --source-dir "$HOME/atlas-saniti
 python3 scripts/private_source_agent.py status
 python3 scripts/private_source_agent.py uninstall
 ```
+
+## P1 expected-versus-actual cash flow
+Typed local settlement links allocate existing eligible non-credit money movements to scheduled occurrences. Each recorded entry can be linked once; partial actuals reduce remaining forecast, fully matched occurrences advance from the original calendar anchor. Overdue unresolved occurrences remain visible; ledger corrections that invalidate settlement are rejected until undo. Forecast starts from balances as of its date. No automatic debit, inferred receipt, or new transaction is posted. Source coverage is still not verified.

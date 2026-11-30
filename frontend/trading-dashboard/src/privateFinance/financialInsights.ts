@@ -1,5 +1,6 @@
 import {activeEntries,categories,expenseParts,summarize,type Ledger,type Category} from "./ledger";
 import {upcoming} from "./operations";
+import {commitmentProgress} from "./commitmentSettlement";
 import {effectiveGoals,goalPlan} from "./planning";
 import {protectionOverview} from "./protection";
 import {cardOverview} from "./wallets";
@@ -7,7 +8,7 @@ export type CalendarRow={key:string;date:string;label:string;amount:number|null;
 export function financialCalendar(l:Ledger,now:string,horizon=30){
  const end=new Date(Date.parse(now+"T00:00:00Z")+horizon*86400000).toISOString().slice(0,10);
  const rows:CalendarRow[]=upcoming(l,now,horizon).map(x=>({key:"commitment/"+x.id+"/"+x.date,date:x.date,label:x.kind,amount:x.paise,type:x.inflow?"Expected income":"Expected payment",target:"pf-intelligence"}));
- for(const c of l.operations.commitments.filter(c=>c.nextOn<now))rows.push({key:"overdue/"+c.id,date:c.nextOn,label:c.kind,amount:c.paise,type:c.kind==="Salary"||c.kind==="Other income"?"Expected income":"Expected payment",target:"pf-intelligence"});
+ for(const p of commitmentProgress(l,now).filter(p=>p.dueOn<now)){const c=p.commitment;rows.push({key:"overdue/"+c.id,date:p.dueOn,label:c.kind,amount:p.remaining,type:c.kind==="Salary"||c.kind==="Other income"?"Expected income":"Expected payment",target:"pf-intelligence"});}
  for(const a of l.assets)if(a.maturityOn&&a.maturityOn<=end)rows.push({key:"asset/"+a.id,date:a.maturityOn,label:a.kind,amount:null,type:"Maturity",target:"pf-wealth"});
  const p=protectionOverview(l,now);
  for(const a of p.policies)if(a.renewalOn<=end)rows.push({key:"policy/"+a.id,date:a.renewalOn,label:a.kind,amount:a.premium,type:"Insurance",target:"pf-protection"});

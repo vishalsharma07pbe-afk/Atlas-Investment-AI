@@ -26,6 +26,7 @@ import {validateBudgetPlans,type BudgetPlan} from "./budgetPlans";
 import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
 import {validateReviewStamps,type ReviewStamp} from "./notifications";
 import {emptyWalletState,validateWalletState,routeEntry,type WalletState} from "./wallets";
+import {validateSettlementLinks} from "./commitmentSettlement";
 import {validateCapitalLinks,type CapitalActivity} from "./capitalActivities";
 import {validateSourceMatches} from "./sourceEvidence";
 export type Ledger={version:10;walletState:WalletState;notificationReviews:ReviewStamp[];taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
@@ -110,7 +111,8 @@ export function validate(value:unknown):Ledger{
  const captures=legacy||prior||v3?[]:validateCaptures(l.captures,entries);
  validateSourceMatches(captures,operations.matches);
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
- return {version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets,goals:validateGoalLinks(validateGoals(l.goals),assets),operations};
+ const result:Ledger={version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets,goals:validateGoalLinks(validateGoals(l.goals),assets),operations};
+ validateSettlementLinks(result);return result;
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
