@@ -15,8 +15,9 @@ import {applyImport,validateCaptures,type Capture} from "./ingestion";
 import {validatePolicies,type Policy} from "./protection";
 import {validateHistory,type WealthPoint} from "./wealthHistory";
 import {validateBudgetPlans,type BudgetPlan} from "./budgetPlans";
-export type Ledger={version:7;budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
-export const emptyLedger=():Ledger=>({version:7,budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
+import {validateTaxFacts,type TaxFacts} from "./taxPreparation";
+export type Ledger={version:8;taxFacts:TaxFacts[];budgetPlans:BudgetPlan[];wealthHistory:WealthPoint[];policies:Policy[];captures:Capture[];operations:Operations;journeys:JourneyProgress[];entries:Entry[];budgets:Budget[];corrections:Correction[];assets:Asset[];goals:Goal[]};
+export const emptyLedger=():Ledger=>({version:8,taxFacts:[],budgetPlans:[],wealthHistory:[],policies:[],captures:[],operations:emptyOperations(),journeys:[],entries:[],budgets:[],corrections:[],assets:[],goals:[]});
 const MAX=100000000000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -54,9 +55,9 @@ export function entry(value:unknown):Entry{
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
- const legacy=isObject(value)&&value.version===1,prior=isObject(value)&&value.version===2,v3=isObject(value)&&value.version===3,v4=isObject(value)&&value.version===4,v5=isObject(value)&&value.version===5,v6=isObject(value)&&value.version===6;
- const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:prior?["version","entries","budgets","corrections","assets","goals","operations"]:v3?["version","entries","budgets","corrections","assets","goals","operations","journeys"]:v4?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures"]:v5?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies"]:v6?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory"]:["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans"]);
- if((l.version!==1&&l.version!==2&&l.version!==3&&l.version!==4&&l.version!==5&&l.version!==6&&l.version!==7)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
+ const legacy=isObject(value)&&value.version===1,prior=isObject(value)&&value.version===2,v3=isObject(value)&&value.version===3,v4=isObject(value)&&value.version===4,v5=isObject(value)&&value.version===5,v6=isObject(value)&&value.version===6,v7=isObject(value)&&value.version===7;
+ const l=exact(value,legacy?["version","entries","budgets","corrections","assets","goals"]:prior?["version","entries","budgets","corrections","assets","goals","operations"]:v3?["version","entries","budgets","corrections","assets","goals","operations","journeys"]:v4?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures"]:v5?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies"]:v6?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory"]:v7?["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans"]:["version","entries","budgets","corrections","assets","goals","operations","journeys","captures","policies","wealthHistory","budgetPlans","taxFacts"]);
+ if((l.version!==1&&l.version!==2&&l.version!==3&&l.version!==4&&l.version!==5&&l.version!==6&&l.version!==7&&l.version!==8)||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
  const entries=l.entries.map(entry);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
 
@@ -77,7 +78,7 @@ export function validate(value:unknown):Ledger{
   seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
  });
  if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
- return {version:7,budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
+ return {version:8,taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures:legacy||prior||v3?[]:validateCaptures(l.captures,entries),journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets:validateAssets(l.assets),goals:validateGoalLinks(validateGoals(l.goals),validateAssets(l.assets)),operations:legacy?emptyOperations():validateOperations(l.operations,entries,voided)};
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
