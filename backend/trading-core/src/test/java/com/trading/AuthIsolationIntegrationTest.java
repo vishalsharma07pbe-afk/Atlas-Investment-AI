@@ -793,4 +793,31 @@ class AuthIsolationIntegrationTest {
     mvc.perform(put(path+"/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isConflict());
     mvc.perform(put(path+"/recipient").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(register)).andExpect(status().isConflict());
   }
+
+  @Test void inboxPublisherCannotReadOwnerDataAndIsRevokedOnRotation()throws Exception{
+    String a=create("publisher-a-"+UUID.randomUUID()+"@example.test"),b=create("publisher-b-"+UUID.randomUUID()+"@example.test");
+    String path="/api/v1/finance/inbox",header="X-Atlas-Inbox-Publisher";
+    var generator=java.security.KeyPairGenerator.getInstance("RSA");generator.initialize(3072);
+    byte[] pub=generator.generateKeyPair().getPublic().getEncoded();
+    var encoder=java.util.Base64.getEncoder();
+    String hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(pub));
+    String register=mapper.writeValueAsString(Map.of("revision",0,"publicSpki",encoder.encodeToString(pub)));
+    mvc.perform(put(path+"/recipient").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(register)).andExpect(status().isOk());
+    mvc.perform(post(path+"/publisher").header("Authorization",b)).andExpect(status().isConflict());
+    mvc.perform(get(path+"/publisher/recipient")).andExpect(status().isUnauthorized());
+    String token=mapper.readTree(mvc.perform(post(path+"/publisher").header("Authorization",a)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("token").asText();
+    mvc.perform(get(path+"/publisher/recipient").header(header,token)).andExpect(status().isOk()).andExpect(jsonPath("$.recipient").value(hash)).andExpect(jsonPath("$.envelope").doesNotHaveJsonPath());
+    mvc.perform(get(path).header(header,token)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/v1/portfolio/holdings").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    String envelope=mapper.writeValueAsString(Map.of("version",1,"type","atlas.private.encrypted.payments.v1","recipient",hash,
+      "nonce",encoder.encodeToString(new byte[12]),"wrappedKey",encoder.encodeToString(new byte[384]),"ciphertext",encoder.encodeToString(new byte[32])));
+    String publish=mapper.writeValueAsString(Map.of("revision",1,"envelope",envelope));
+    mvc.perform(put(path+"/publisher/snapshot").header(header,token).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2)).andExpect(jsonPath("$.envelope").doesNotHaveJsonPath());
+    mvc.perform(put(path+"/publisher/snapshot").header(header,token).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isConflict());
+    String rotated=mapper.readTree(mvc.perform(post(path+"/publisher").header("Authorization",a)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("token").asText();
+    mvc.perform(get(path+"/publisher/recipient").header(header,token)).andExpect(status().isUnauthorized());
+    mvc.perform(get(path+"/publisher/recipient").header(header,rotated)).andExpect(status().isOk());
+    mvc.perform(delete(path+"/recipient").header("Authorization",a).param("revision","2")).andExpect(status().isOk());
+    mvc.perform(get(path+"/publisher/recipient").header(header,rotated)).andExpect(status().isUnauthorized());
+  }
 }
