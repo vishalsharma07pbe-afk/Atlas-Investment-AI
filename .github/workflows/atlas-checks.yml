@@ -95,6 +95,8 @@ jobs:
         run: python3 -m compileall -q intelligence/app intelligence/tests scripts tests
       - name: Test production operations safeguards
         run: python3 -m unittest tests.test_p3_operations -v
+      - name: Verify strict local payment adapter
+        run: python3 -m unittest tests.test_private_sanitized_source -v
       - name: Validate production Compose without real credentials
         env:
           ATLAS_IMAGE_NAMESPACE: example
