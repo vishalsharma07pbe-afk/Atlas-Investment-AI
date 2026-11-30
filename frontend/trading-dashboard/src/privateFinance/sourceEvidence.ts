@@ -11,17 +11,25 @@ function groups(captures:Capture[]){
  for(const c of captures){const key=c.evidence?.transferAlias;if(!key)continue;const list=result.get(key)??[];list.push(c);result.set(key,list);}
  return result;
 }
-function pair(rows:Capture[]):[Capture,Capture]|null{
+type AutomaticKind="Self transfer"|"Transfer with fee"|"Transfer reversal"|"Card settlement";
+function pair(rows:Capture[]):[Capture,Capture,AutomaticKind]|null{
  if(rows.length!==2||rows.some(c=>c.status!=="Confirmed"||!c.evidence))return null;
  const a=rows.find(c=>isDebit(c.event.kind)),b=rows.find(c=>isReceipt(c.event.kind));
- if(!a||!b||a.signer!==b.signer||a.evidence!.sourceAlias===b.evidence!.sourceAlias||a.event.paise!==b.event.paise||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||isCreditMethod(b.event.method))return null;
- return [a,b];
+ if(!a||!b||a.signer!==b.signer||gap(a.event.date,b.event.date)<0||gap(a.event.date,b.event.date)>7||isCreditMethod(a.event.method)||a.evidence!.relation!==b.evidence!.relation)return null;
+ const relation=a.evidence!.relation,same=a.evidence!.sourceAlias===b.evidence!.sourceAlias;
+ if(!relation)return !same&&a.event.paise===b.event.paise&&!isCreditMethod(b.event.method)?[a,b,"Self transfer"]:null;
+ // New explicit relations must be authenticated by the separately pinned exporter.
+ if(!a.signer||a.event.kind!=="Unclassified debit"||b.event.kind!=="Unclassified credit")return null;
+ if(relation==="Fee transfer"&&!same&&!isCreditMethod(b.event.method)&&a.event.paise>b.event.paise)return [a,b,"Transfer with fee"];
+ if(relation==="Returned transfer"&&same&&!isCreditMethod(b.event.method)&&a.event.paise===b.event.paise)return [a,b,"Transfer reversal"];
+ if(relation==="Card repayment"&&!same&&isCreditMethod(b.event.method)&&a.event.paise===b.event.paise)return [a,b,"Card settlement"];
+ return null;
 }
 export function validateSourceMatches(captures:Capture[],matches:Match[]){
  const byId=new Map(captures.map(c=>[c.event.id,c])),g=groups(captures);
  for(const m of matches.filter(m=>m.origin==="Approved source evidence")){
   const a=byId.get(m.leftId),key=a?.evidence?.transferAlias,p=key?pair(g.get(key)??[]):null;
-  if(!p||p[0].event.id!==m.leftId||p[1].event.id!==m.rightId)throw Error("Conflicting source evidence; undo automatic match before importing");
+  if(!p||p[0].event.id!==m.leftId||p[1].event.id!==m.rightId||p[2]!==m.kind)throw Error("Conflicting source evidence; undo automatic match before importing");
  }
 }
 export function sourceReview(l:Ledger){
@@ -73,9 +81,10 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
  const reviewed=new Set(matches.flatMap(m=>[m.leftId,m.rightId]));
  for(const rows of groups(l.captures).values()){
   const p=pair(rows);if(!p)continue;
-  const [a,b]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
-  if(!aw||!bw||aw===bw||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
-  matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind:"Self transfer",origin:"Approved source evidence"});
+  const [a,b,kind]=p,ai=a.event.id,bi=b.event.id,aw=eligible.get(ai),bw=eligible.get(bi),debit=active.get(ai),credit=active.get(bi);
+  if(!aw||!bw||(kind==="Transfer reversal"?aw!==bw:aw===bw)||reviewed.has(ai)||reviewed.has(bi)||!debit||!credit||debit.expenseSplit||!(isDebit(debit.kind)||debit.kind==="Transfer out")||!isReceipt(credit.kind)||debit.category!=="Review"||credit.incomeCategory&&credit.incomeCategory!=="Unclassified income")continue;
+  if(kind!=="Self transfer"&&(debit.kind!=="Unclassified debit"&&debit.kind!=="Transfer out"||credit.kind!=="Unclassified credit"))continue;
+  matches.push({id:crypto.randomUUID(),leftId:ai,rightId:bi,kind,origin:"Approved source evidence"});
   reviewed.add(ai);reviewed.add(bi);
  }
  return validate({...l,walletState:{...l.walletState,assignments:[...assignments.values()]},operations:{...l.operations,matches}});
@@ -84,5 +93,5 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
 export function undoSourceMatch(l:Ledger,id:string):Ledger{
  const m=l.operations.matches.find(x=>x.id===id&&x.origin==="Approved source evidence");
  if(!m)throw Error("Unknown automatic match");
- return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===id?{id:m.id,leftId:m.leftId,rightId:m.rightId,kind:"Separate movements"}:x)}});
+ return validate({...l,operations:{...l.operations,matches:l.operations.matches.map(x=>x.id===id?{id:m.id,leftId:m.leftId,rightId:m.rightId,kind:m.kind==="Self transfer"?"Separate movements":"Rejected source match"}:x)}});
 }

@@ -94,3 +94,10 @@ class TestStrictSource(unittest.TestCase):
             self.assertEqual(merged["schema_version"],5)
             self.assertEqual(len(merged["entries"]),1001)
             self.assertFalse(synchronize(source,target))
+
+    def test_v6_explicit_relations(self):
+        row = {**ROW, "kind":"Unclassified credit", "method":"Credit card", "category":"Review", "incomeCategory":None, "sourceAlias":"00000000-0000-4000-8000-000000000010", "transferAlias":"00000000-0000-4000-8000-000000000011", "relation":"Card repayment"}
+        def v6(r): return {"schema_version":6,"currency":"INR","entries":[r]}
+        self.assertEqual(validate_packet(v6(row)), [row])
+        for bad in [{**row,"relation":None},{**row,"relation":"Fee transfer"},{**row,"relation":"private reference"},{**row,"transferAlias":None},{**row,"kind":"Expense"}]:
+            with self.assertRaises(Rejected): validate_packet(v6(bad))

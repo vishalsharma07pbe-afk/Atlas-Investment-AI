@@ -12,7 +12,7 @@ export type WalletKind=typeof walletTypes[number];
 export type Rule={id:string;method:Method;paise:number;category:Category};
 export type BalanceCheck={id:string;wallet:WalletKind;date:string;paise:number};
 export type Commitment={id:string;kind:CommitmentKind;paise:number;nextOn:string;repeat:"Once"|"Monthly"|"Yearly"};
-export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Reimbursement"|"Separate movements";origin?:"Approved source evidence";allocation?:ExpensePart[]};
+export type Match={id:string;leftId:string;rightId:string;kind:"Different payments"|"Duplicate"|"Refund"|"Self transfer"|"Transfer reversal"|"Transfer with fee"|"Card settlement"|"Card settlement duplicate"|"Reimbursement"|"Separate movements"|"Rejected source match";origin?:"Approved source evidence";allocation?:ExpensePart[]};
 export type SplitRevision={id:string;entryId:string;date:string;parts:ExpensePart[]|null};
 export type Operations={rules:Rule[];checks:BalanceCheck[];commitments:Commitment[];matches:Match[];splits?:SplitRevision[];details?:DetailRevision[];sourceRules?:SourceRule[]};
 export const emptyOperations=():Operations=>({rules:[],checks:[],commitments:[],matches:[]});
@@ -59,8 +59,8 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   const hasOrigin=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"origin");
   const hasAllocation=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"allocation");
   const m=record(v,["id","leftId","rightId","kind",...(hasOrigin?["origin"]:[]),...(hasAllocation?["allocation"]:[])]);
-  if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Transfer reversal","Transfer with fee","Card settlement","Card settlement duplicate","Reimbursement","Separate movements"] as const))throw Error("Invalid match");
-  if(hasOrigin&&(m.kind!=="Self transfer"||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
+  if(!id(m.id)||!id(m.leftId)||!id(m.rightId)||m.leftId===m.rightId||!enumOf(m.kind,["Different payments","Duplicate","Refund","Self transfer","Transfer reversal","Transfer with fee","Card settlement","Card settlement duplicate","Reimbursement","Separate movements","Rejected source match"] as const))throw Error("Invalid match");
+  if(hasOrigin&&(!["Self transfer","Transfer with fee","Transfer reversal","Card settlement"].includes(m.kind)||m.origin!=="Approved source evidence"))throw Error("Invalid match origin");
   const a=byId.get(m.leftId),b=byId.get(m.rightId);
   if(!a||!b)throw Error("Missing match target");
   const key=[a.id,b.id].sort().join("/");
@@ -68,6 +68,8 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Separate movements"){
    if(!isDebit(a.kind)||!isReceipt(b.kind)||isCreditMethod(a.method)||isCreditMethod(b.method)||!validTransferDates(a.date,b.date)||(m.kind==="Transfer with fee"?a.paise<=b.paise:a.paise!==b.paise))throw Error("Invalid transfer candidate");
    if(m.kind!=="Separate movements"&&(voided.has(a.id)||voided.has(b.id)))throw Error("Transfer requires two active movements");
+  }else if(m.kind==="Rejected source match"){
+   if(!isDebit(a.kind)||!isReceipt(b.kind)||!validTransferDates(a.date,b.date))throw Error("Invalid rejected movement relation");
   }else if(m.kind==="Card settlement"||m.kind==="Card settlement duplicate"){
    if(!((m.kind==="Card settlement"&&isDebit(a.kind))||(m.kind==="Card settlement duplicate"&&a.kind==="Credit card payment"))||isCreditMethod(a.method)||b.kind!=="Unclassified credit"||!isCreditMethod(b.method)||a.paise!==b.paise||!validTransferDates(a.date,b.date)||voided.has(a.id)||(m.kind==="Card settlement"?voided.has(b.id):!voided.has(b.id)))throw Error("Invalid card settlement");
   }else if(m.kind==="Refund"||m.kind==="Reimbursement"){

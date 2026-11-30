@@ -7,7 +7,9 @@ export const captureSources=["Sanitized statement","Sanitized payment notice","S
 export const captureStates=["Confirmed","Pending","Failed"] as const;
 export type CaptureSource=typeof captureSources[number];
 export type CaptureState=typeof captureStates[number];
-export type SourceEvidence={sourceAlias:string;transferAlias:string|null};
+export const relations=["Fee transfer","Returned transfer","Card repayment"] as const;
+export type Relation=typeof relations[number];
+export type SourceEvidence={sourceAlias:string;transferAlias:string|null;relation?:Relation};
 export type Capture={event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed";evidence?:SourceEvidence;signer?:string};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function alias(v:unknown):v is string{return typeof v==="string"&&UUID.test(v);}
@@ -25,9 +27,11 @@ function capture(v:unknown):Capture{
  const event=entry(c.event);if(event.kind==="Wallet transfer")throw Error("Wallet transfers require local allocation");
  let evidence:SourceEvidence|undefined;
  if(hasEvidence){
-  const e=exact(c.evidence,["sourceAlias","transferAlias"]);
-  if(!alias(e.sourceAlias)||e.sourceAlias===event.id||!["Expense","Income","Refund","Unclassified debit","Unclassified credit"].includes(event.kind)||e.transferAlias!==null&&(!alias(e.transferAlias)||e.transferAlias===e.sourceAlias||e.transferAlias===event.id||isCreditMethod(event.method)||!["Expense","Income","Unclassified debit","Unclassified credit"].includes(event.kind)||event.category!=="Review"||event.incomeCategory!==undefined&&event.incomeCategory!=="Unclassified income"))throw Error("Invalid anonymous source evidence");
-  evidence={sourceAlias:e.sourceAlias,transferAlias:e.transferAlias};
+  const hasRelation=!!c.evidence&&typeof c.evidence==="object"&&Object.prototype.hasOwnProperty.call(c.evidence,"relation");
+  const e=exact(c.evidence,["sourceAlias","transferAlias",...(hasRelation?["relation"]:[])]);
+  if(!alias(e.sourceAlias)||e.sourceAlias===event.id||!["Expense","Income","Refund","Unclassified debit","Unclassified credit"].includes(event.kind)||e.transferAlias!==null&&(!alias(e.transferAlias)||e.transferAlias===e.sourceAlias||e.transferAlias===event.id||!hasRelation&&isCreditMethod(event.method)||!["Expense","Income","Unclassified debit","Unclassified credit"].includes(event.kind)||event.category!=="Review"||event.incomeCategory!==undefined&&event.incomeCategory!=="Unclassified income"))throw Error("Invalid anonymous source evidence");
+  if(hasRelation&&(!member(e.relation,relations)||e.transferAlias===null||!["Unclassified debit","Unclassified credit"].includes(event.kind)|| (e.relation==="Card repayment"?(isCreditMethod(event.method)!==(event.kind==="Unclassified credit")):isCreditMethod(event.method))))throw Error("Invalid explicit movement relation");
+  evidence={sourceAlias:e.sourceAlias,transferAlias:e.transferAlias,...(hasRelation?{relation:e.relation as Relation}:{})};
  }
  return {event,source:c.source,status:c.status,confidence:c.confidence,...(evidence?{evidence}:{}),...(hasSigner?{signer:c.signer as string}:{})};
 }
@@ -42,10 +46,11 @@ export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
  });
 }
 function fromRow(v:unknown,version=2,signer?:string):Capture{
- const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version>=3?["incomeCategory"]:[]),...(version>=4?["sourceAlias","transferAlias"]:[])]);
- const {source,status,confidence,incomeCategory,sourceAlias,transferAlias,...event}=r;
+ const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version>=3?["incomeCategory"]:[]),...(version>=4?["sourceAlias","transferAlias"]:[]),...(version===6?["relation"]:[])]);
+ const {source,status,confidence,incomeCategory,sourceAlias,transferAlias,relation,...event}=r;
+ if(version===6&&relation!==null&&(sourceAlias===null||transferAlias===null))throw Error("Explicit relation requires anonymous correlation");
  if(version>=4&&sourceAlias===null&&transferAlias!==null)throw Error("Transfer evidence requires an anonymous source");
- return capture({event:{...event,...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version>=4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias}}:{}),...(signer?{signer}:{})});
+ return capture({event:{...event,...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version>=4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias,...(version===6&&relation!==null?{relation}:{})}}:{}),...(signer?{signer}:{})});
 }
 function merge(l:Ledger,incoming:Capture[]):Ledger{
  if(incoming.length>10000)throw Error("Import batch too large");
@@ -78,9 +83,9 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
 }
 export function applyImport(l:Ledger,payload:unknown,signer?:string):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);
- if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>(e.schema_version===5?10000:1000))throw Error("Unsupported import envelope");
+ if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>(e.schema_version===5||e.schema_version===6?10000:1000))throw Error("Unsupported import envelope");
  if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:exact(v,["id","date","paise","kind","method","category"]),source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported",...(signer?{signer}:{})})));
- if(e.schema_version!==2&&e.schema_version!==3&&e.schema_version!==4&&e.schema_version!==5)throw Error("Unsupported import version");
+ if(e.schema_version!==2&&e.schema_version!==3&&e.schema_version!==4&&e.schema_version!==5&&e.schema_version!==6)throw Error("Unsupported import version");
  const version=e.schema_version;
  return merge(l,e.entries.map(v=>fromRow(v,version,signer)));
 }
