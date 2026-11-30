@@ -246,3 +246,6 @@ Floating-rate repayment models accept explicit future resets, preserve principal
 
 ## P1 combined spending limits
 One local budget may cover 2–12 distinct closed-taxonomy categories, with normalized identity, shared cap and existing recurrence/rollover/alert logic. Each expense allocation is counted once within the group; overlapping group and individual caps must not be added. Unclassified movements or relevant unknown categories suppress projected spending and show partial status. No shared profile access or new financial posting is introduced.
+
+## P1 goal-linked funding budgets
+Goal-specific monthly savings targets use dated actual cash earmarks (not receipt dates), preserve undated legacy allocations separately, and surface outstanding targets near month end in the local notification inbox. No spending, new wealth, or automatic transfer is created. User-confirmed budget targets persist with the goal and survive editing.
