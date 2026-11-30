@@ -32,9 +32,15 @@ def profile(python, source, output_dir, work, recipient=None, runtime=None):
     def subpath(p): return "(subpath " + json.dumps(str(p)) + ")"
     # Metadata permits traversal, not reading file contents. No user home
     # subtree, network access, arbitrary subprocess or global writes granted.
-    read_dirs = ["/System/Library", "/usr/lib", "/usr/share", "/Library/Apple",
-                 "/private/var/db/timezone", str(source),str(output_dir),str(work),*map(str,prefixes)]
-    read_files = [python,"/dev/null","/dev/random","/dev/urandom","/private/etc/localtime",
+    # Loading signed executable images is a distinct Seatbelt permission,
+    # not implied by file-read*. Restrict it to OS and Python runtime paths;
+    # the approved financial source and output directories remain data-only.
+    executable_dirs = ["/System/Library", "/usr/lib",
+                       "/System/Cryptexes/OS", "/System/Volumes/Preboot/Cryptexes/OS",
+                       *map(str,prefixes)]
+    read_dirs = [*executable_dirs, "/usr/share", "/Library/Apple",
+                 "/private/var/db/timezone", str(source),str(output_dir),str(work)]
+    read_files = [python,"/","/dev/null","/dev/random","/dev/urandom","/private/etc/localtime",
                   "/private/etc/hosts","/private/etc/resolv.conf"]
     if recipient is not None:
         read_files.append(Path(recipient).resolve())
@@ -42,12 +48,14 @@ def profile(python, source, output_dir, work, recipient=None, runtime=None):
         "(version 1)","(deny default)","(deny network*)","(allow sysctl-read)",
         "(allow file-read-metadata)",
         "(allow process-exec " + literal(python) + ")",
+        "(allow process-info-pidinfo (target self))",
+        "(allow file-map-executable " + " ".join(subpath(p) for p in sorted(set(executable_dirs))) + " " + literal(python) + ")",
         "(allow file-read* " + " ".join(subpath(p) for p in sorted(set(read_dirs))) + " " + " ".join(literal(p) for p in read_files) + ")",
         "(allow file-write* " + subpath(output_dir) + " " + subpath(work) + " " + literal("/dev/null") + ")",
     ])+"\n"
 
 
-def probe(python, source, output_dir, work, recipient=None):
+def probe(python, source, output_dir, work, recipient=None, *, synthetic_diagnostics=False):
     """Check the actual boundary without opening any owner data or contacting a remote host."""
     if sys.platform != "darwin" or not SANDBOX.is_file():
         raise ValueError("macOS sandbox unavailable")
@@ -65,32 +73,34 @@ def probe(python, source, output_dir, work, recipient=None):
         rule=profile(python,allowed,out,worker,None)
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as server:
             server.bind(("127.0.0.1",0));server.listen(1)
-            code="""import pathlib,socket,sys
+            code="""import errno,pathlib,socket,sys
 good,bad,out,port=sys.argv[1:]
 assert pathlib.Path(good).read_text()=="synthetic"
 pathlib.Path(out).write_text("synthetic")
-try:
- pathlib.Path(bad).read_text()
-except OSError:
- pass
-else:
- raise SystemExit(31)
-try:
- pathlib.Path(good).write_text("forbidden")
-except OSError:
- pass
-else:
- raise SystemExit(32)
-try:
+def denied(action, unexpected):
+ try:
+  action()
+ except OSError as e:
+  if e.errno not in (errno.EPERM,errno.EACCES):
+   raise
+ else:
+  raise SystemExit(unexpected)
+denied(lambda: pathlib.Path(bad).read_text(),31)
+denied(lambda: pathlib.Path(good).write_text("forbidden"),32)
+def connect():
  with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as s:
-  s.settimeout(2);s.connect(("127.0.0.1",int(port)))
-except OSError:
- pass
-else:
- raise SystemExit(33)
+  s.settimeout(2)
+  s.connect(("127.0.0.1",int(port)))
+denied(connect,33)
 """
             r=subprocess.run([str(SANDBOX),"-p",rule,str(python),"-I","-B","-c",code,str(good),str(forbidden),str(out/"result"),str(server.getsockname()[1])],
-                             stdin=subprocess.DEVNULL,capture_output=True,timeout=15,check=False)
+                             stdin=subprocess.DEVNULL,capture_output=True,timeout=15,check=False,
+                             cwd=worker,env={"PATH":"/usr/bin:/bin","HOME":str(worker),"TMPDIR":str(worker),"LC_ALL":"C"})
             if r.returncode!=0 or not (out/"result").is_file():
+                # CI uses only disposable synthetic inputs. Installed agents
+                # never emit runtime exception text or file paths.
+                if synthetic_diagnostics:
+                    print("Synthetic sandbox exit:",r.returncode,file=sys.stderr)
+                    print(r.stderr.decode("utf-8",errors="replace")[:2000],file=sys.stderr)
                 raise ValueError("Synthetic sandbox boundary probe rejected")
     return profile(python,source,output_dir,work,recipient)

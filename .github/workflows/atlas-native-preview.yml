@@ -23,6 +23,9 @@ jobs:
         run: npm ci
       - name: Compile, sign preview and run synthetic store test
         run: bash scripts/build-native-preview.sh "$RUNNER_TEMP/atlas-native-preview"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Verify disposable background-worker sandbox
         run: python3 scripts/private_source_sandbox_smoke.py
       - name: Preserve preview package and checksum

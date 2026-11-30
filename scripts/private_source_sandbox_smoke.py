@@ -20,10 +20,10 @@ def main():
         for name in ("private_source_agent.py","private_sanitized_source.py","private_encrypted_inbox.py","private_source_sandbox.py"):
             dest=work/name;dest.write_bytes(Path(__file__).with_name(name).read_bytes());dest.chmod(0o600)
         python=Path(sys.executable).resolve()
-        sb=work/"worker.sb";sb.write_text(probe(python,source,out,work));sb.chmod(0o600)
+        sb=work/"worker.sb";sb.write_text(probe(python,source,out,work,synthetic_diagnostics=True));sb.chmod(0o600)
         target=out/("combined"+SUFFIX)
         config=agent_configuration(python,work/"private_source_agent.py",source,target,work/"status.json",60,sandbox_profile=sb)
-        subprocess.run(config["ProgramArguments"],check=True,timeout=30)
+        subprocess.run(config["ProgramArguments"],check=True,timeout=30,cwd=config["WorkingDirectory"])
         assert json.loads(target.read_text())["entries"]==[row]
         assert json.loads((work/"status.json").read_text())["state"]=="UPDATED"
         print("Synthetic macOS worker file and network isolation probe passed")
