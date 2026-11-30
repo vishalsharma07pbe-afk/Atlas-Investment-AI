@@ -119,7 +119,7 @@ def extract(provider, message, rules, key, today):
             "method": method, "category": "Review", "source": "Sanitized payment notice",
             "status": "Pending", "confidence": "Reported"}
 
-def gmail_messages(label, token, fetch=request):
+def gmail_messages(label, token, fetch=request, approved_senders=None):
     if not isinstance(label, str) or not re.fullmatch(r"Label_[A-Za-z0-9_-]{1,100}", label):
         raise Rejected("Select a dedicated Gmail user label, not a whole mailbox")
     base = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
@@ -135,24 +135,35 @@ def gmail_messages(label, token, fetch=request):
             if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identity) or identity in seen or len(seen) >= LIMIT:
                 raise Rejected("Source scope exceeds supported cumulative batch")
             seen.add(identity)
-            # Metadata first: no attachments or body fetched outside selected label.
-            item = fetch(base + "/" + identity + "?format=full&fields=id,labelIds,payload(mimeType,headers,body(data),parts,filename)", token)
-            if item.get("id") != identity or label not in item.get("labelIds", []):
+            # Inspect sender/subject before retrieving any body. The label is
+            # checked again on the body request to fail closed on scope changes.
+            meta = fetch(base + "/" + identity + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=id,labelIds,payload(headers)", token)
+            if meta.get("id") != identity or label not in meta.get("labelIds", []):
                 raise Rejected("Source label changed during scan")
+            def metadata(item):
+                headers = item.get("payload", {}).get("headers", [])
+                senders = [h.get("value") for h in headers if str(h.get("name")).lower() == "from"]
+                subjects = [h.get("value") for h in headers if str(h.get("name")).lower() == "subject"]
+                if len(senders) != 1 or not isinstance(senders[0], str) or len(subjects) > 1 or subjects and not isinstance(subjects[0], str):
+                    return None
+                return parseaddr(senders[0])[1].lower(), subjects[0] if subjects else ""
+            selected = metadata(meta)
+            if not selected or approved_senders is not None and selected[0] not in approved_senders or SECURITY.search(selected[1]):
+                continue
+            item = fetch(base + "/" + identity + "?format=full&fields=id,labelIds,payload(mimeType,headers,body(data),parts,filename)", token)
+            if item.get("id") != identity or label not in item.get("labelIds", []) or metadata(item) != selected:
+                raise Rejected("Source selection changed during scan")
             p = item.get("payload", {})
             if p.get("mimeType") != "text/plain" or p.get("parts") or p.get("filename"):
                 continue
-            headers = p.get("headers", [])
-            senders = [h.get("value") for h in headers if str(h.get("name")).lower() == "from"]
-            subjects = [h.get("value") for h in headers if str(h.get("name")).lower() == "subject"]
             data = p.get("body", {}).get("data")
-            if len(senders) != 1 or not isinstance(senders[0], str) or len(subjects) > 1 or not isinstance(data, str) or len(data) > 6000:
+            if not isinstance(data, str) or len(data) > 6000:
                 continue
             try:
                 body = base64.b64decode(data + "=" * (-len(data) % 4), altchars=b"-_", validate=True).decode("utf-8")
             except (ValueError, UnicodeError):
                 continue
-            yield {"id": identity, "sender": parseaddr(senders[0])[1], "subject": subjects[0] if subjects else "", "body": body}
+            yield {"id": identity, "sender": selected[0], "subject": selected[1], "body": body}
         next_page = page.get("nextPageToken")
         if not next_page:
             return
@@ -160,11 +171,11 @@ def gmail_messages(label, token, fetch=request):
             raise Rejected("Invalid mail pagination")
         query["pageToken"] = next_page
 
-def outlook_messages(folder, token, fetch=request):
+def outlook_messages(folder, token, fetch=request, approved_senders=None):
     if not isinstance(folder, str) or not re.fullmatch(r"[A-Za-z0-9_+=/-]{20,512}", folder):
         raise Rejected("Select a dedicated Outlook folder ID")
     base = "https://graph.microsoft.com/v1.0/me/mailFolders/" + urllib.parse.quote(folder, safe="") + "/messages"
-    query = urllib.parse.urlencode({"$select": "id,from,subject,body,hasAttachments,parentFolderId", "$top": 50})
+    query = urllib.parse.urlencode({"$select": "id,from,subject,hasAttachments,parentFolderId", "$top": 50})
     url = base + "?" + query
     seen, pages = set(), set()
     while url:
@@ -182,10 +193,16 @@ def outlook_messages(folder, token, fetch=request):
             seen.add(identity)
             if row.get("parentFolderId") != folder:
                 raise Rejected("Source folder changed during scan")
-            if row.get("hasAttachments") is not False or str(row.get("body", {}).get("contentType")).lower() != "text":
+            sender = row.get("from", {}).get("emailAddress", {}).get("address")
+            subject = row.get("subject", "")
+            if not isinstance(sender, str) or not isinstance(subject, str) or row.get("hasAttachments") is not False or approved_senders is not None and sender.lower() not in approved_senders or SECURITY.search(subject):
                 continue
-            yield {"id": identity, "sender": row.get("from", {}).get("emailAddress", {}).get("address"),
-                   "subject": row.get("subject", ""), "body": row.get("body", {}).get("content")}
+            details = fetch("https://graph.microsoft.com/v1.0/me/messages/" + urllib.parse.quote(identity,safe="") + "?" + urllib.parse.urlencode({"$select":"id,from,subject,body,hasAttachments,parentFolderId"}), token, headers={"Prefer": 'outlook.body-content-type="text", IdType="ImmutableId"'})
+            if details.get("id") != identity or details.get("parentFolderId") != folder or details.get("from", {}).get("emailAddress", {}).get("address") != sender or details.get("subject", "") != subject:
+                raise Rejected("Source selection changed during scan")
+            if details.get("hasAttachments") is not False or str(details.get("body", {}).get("contentType")).lower() != "text":
+                continue
+            yield {"id": identity, "sender": sender, "subject": subject, "body": details.get("body", {}).get("content")}
         url = page.get("@odata.nextLink")
         if url:
             if not isinstance(url, str) or len(url) > 8192:
@@ -205,9 +222,9 @@ def collect(config, key, tokens, sms=(), fetch=request, today=None):
         exact(settings, expected)
         rules = checked_rules(settings["rules"])
         if provider == "gmail":
-            messages = gmail_messages(settings["folder"], tokens.get(provider), fetch)
+            messages = gmail_messages(settings["folder"], tokens.get(provider), fetch, {r[0] for r in rules})
         elif provider == "outlook":
-            messages = outlook_messages(settings["folder"], tokens.get(provider), fetch)
+            messages = outlook_messages(settings["folder"], tokens.get(provider), fetch, {r[0] for r in rules})
         else:
             messages = sms
         for i, message in enumerate(messages):
@@ -259,6 +276,8 @@ def main():
     # platform bridge, passed on stdin only when configured. No phone access here.
     try:
         from pathlib import Path
+        if os.environ.get("ATLAS_FINANCE_SOURCE_PREVIEW") != "synthetic":
+            raise Rejected("Synthetic source preview authorization required")
         config = json.loads(Path(os.environ["ATLAS_FINANCE_SOURCE_CONFIG"]).read_text(encoding="utf-8"))
         key = base64.b64decode(os.environ["ATLAS_FINANCE_EVENT_KEY"], validate=True)
         sms = json.loads(sys.stdin.read(MAX_RESPONSE + 1)) if "sms" in config else []
