@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {day,emptyLedger,validate} from "./ledger";
+import {emptyLedger,validate} from "./ledger";
 import {startJourney,reviewJourneyStep,updateJourney,journeyStatus,journeyReminders,removeJourney} from "./journeyEngine";
 import {template,templateKeys} from "./journeyCatalog";
 import {financialCalendar} from "./financialInsights";
@@ -8,7 +8,7 @@ import {sourceKeys} from "./knowledge";
 const now="2026-11-30";
 function start(k:"banking"|"fraud"|"property"|"tax"="banking"){const l=startJourney(emptyLedger(),k,k==="property"?"Delhi":"India — national",now,now);return {l,id:l.operations.journeyCases![0].id};}
 it("covers mandatory workflow domains, preserves old checklist without inflating new progress, supports multiple cases",()=>{
- expect(templateKeys).toHaveLength(12);expect(template("inheritance").stateRequired).toBe(true);
+ expect(templateKeys).toHaveLength(13);expect(template("inheritance").stateRequired).toBe(true);
  const legacy=validate({...emptyLedger(),journeys:[{journey:"ITR preparation",version:1,checked:["ais"]}]});
  let l=startJourney(legacy,"tax","India — national",null,now);
  expect(journeyStatus(l,l.operations.journeyCases![0],now)).toMatchObject({completed:0,legacy:["ais"]});

@@ -1,7 +1,7 @@
 // Versioned resumable private cases. No free-form data or original documents.
 import {day,validate,type Ledger} from "./ledger";
 import {privateId,privateDate,privateOption,strictObject} from "./familyFinance";
-import {catalog,template,templateKeys,journeyJurisdictions,type TemplateKey} from "./journeyCatalog";
+import {template,templateKeys,journeyJurisdictions,type TemplateKey} from "./journeyCatalog";
 import {evidenceGate,ruleBundleVersion} from "./knowledgeGate";
 export const stepStates=["Reviewed","Completed externally","Not applicable — confirmed externally","Issue found"] as const;
 export type StepState=typeof stepStates[number];
@@ -17,7 +17,7 @@ export function readJourneyCases(raw:unknown):JourneyCase[]{
   const k=privateOption(x.template,templateKeys),t=template(k),startedOn=maxDate(x.startedOn),reviewOn=x.reviewOn===null?null:privateDate(x.reviewOn),jurisdiction=privateOption(x.jurisdiction,journeyJurisdictions);
   if(x.version!==t.version||typeof x.archived!=="boolean"||typeof x.revision!=="number"||!Number.isSafeInteger(x.revision)||x.revision<1||x.revision>1000000||reviewOn!==null&&reviewOn<startedOn||t.stateRequired&&jurisdiction==="India — national"||!t.stateRequired&&jurisdiction!=="India — national"||!Array.isArray(x.reviews)||x.reviews.length>t.steps.length)throw Error("Invalid journey case");
   const reviews=x.reviews.map(v=>{const r=strictObject(v,["id","state","on","bundle","indexHash"]),s=t.steps.find(s=>s.id===r.id),state=privateOption(r.state,stepStates),on=maxDate(r.on);
-   if(!s||on<startedOn||typeof r.bundle!=="string"||!/^ATLAS-PRIVATE-RULES-20\d\d-\d\d-\d\d-v[1-9]\d*$/.test(r.bundle)||state==="Not applicable — confirmed externally"&&s.kind!=="Conditional review"||state==="Completed externally"&&s.kind!=="External action")throw Error("Invalid step review");
+   if(!s||on<startedOn||typeof r.bundle!=="string"||!/^ATLAS-PRIVATE-RULES-20\d\d-\d\d-\d\d-v[1-9]\d*$/.test(r.bundle)||state==="Not applicable — confirmed externally"&&s.kind!=="Conditional review"||state==="Completed externally"&&s.kind!=="External action"||state==="Reviewed"&&s.kind==="External action")throw Error("Invalid step review");
    return {id:s.id,state,on,bundle:r.bundle,indexHash:hash(r.indexHash)};
   });
   if(new Set(reviews.map(r=>r.id)).size!==reviews.length)throw Error("Duplicate step review");
@@ -47,11 +47,11 @@ export function journeyStatus(l:Ledger,c:JourneyCase,now=day()){
  const t=template(c.template),index=l.operations.evidenceState?.hash??null;
  const steps=t.steps.map(s=>{
   const r=c.reviews.find(r=>r.id===s.id),gate=evidenceGate(l,[s.source],now),fresh=!!r&&age(r.on,now)>=0&&age(r.on,now)<=30&&r.bundle===ruleBundleVersion&&r.indexHash===index;
-  const done=gate.allowed&&fresh&&!!r&&(r.state==="Not applicable — confirmed externally"||s.kind==="External action"?r.state==="Completed externally"||r.state==="Not applicable — confirmed externally":r.state==="Reviewed");
+  const done=gate.allowed&&fresh&&!!r&&(r.state==="Not applicable — confirmed externally"||(s.kind==="External action"?r.state==="Completed externally":r.state==="Reviewed"));
   return {...s,review:r,gate,fresh,done,issue:r?.state==="Issue found"};
  });
  const completed=steps.filter(s=>s.done).length,issues=steps.filter(s=>s.issue).length,blocked=steps.filter(s=>!s.gate.allowed).length;
- const next=steps.find(s=>s.urgent&&!s.done)??steps.find(s=>s.issue)??steps.find(s=>!s.done);
+ const next=c.eligibility==="Not eligible"?undefined:steps.find(s=>s.urgent&&s.review?.state!=="Completed externally")??steps.find(s=>s.issue)??steps.find(s=>!s.done);
  const finished=completed===steps.length&&c.eligibility==="Confirmed externally"&&!issues&&!blocked;
  const legacy=t.legacy?l.journeys.find(j=>j.journey===t.legacy)?.checked??[]:[];
  return {steps,completed,total:steps.length,issues,blocked,next,finished,legacy,eligibility:c.eligibility};

@@ -1,11 +1,42 @@
 // Closed public templates. No identifiers or private text in cases, links or source queries.
 // Guidance to confirm current rules externally, not automated eligibility, legal advice or submission.
 import {journeys,type JourneyKey,type SourceKey} from "./knowledge";
-import {jurisdictions} from "./propertyIntelligence";
+import {jurisdictions} from "./jurisdictions";
 export type JourneyStep={id:string;title:string;source:SourceKey;kind:"Required review"|"Conditional review"|"External action";document:string;detail:string;urgent?:true};
 export type JourneyTemplate={title:string;scope:string;eligibility:string;costs:string;target:string;version:number;steps:readonly JourneyStep[];legacy?:JourneyKey;stateRequired?:true};
 const step=(id:string,title:string,source:SourceKey,kind:JourneyStep["kind"],document:string,detail:string,urgent?:true):JourneyStep=>({id,title,source,kind,document,detail,...(urgent?{urgent}:{})});
-const legacy=(key:JourneyKey,eligibility:string,costs:string,target:string,stateRequired?:true):JourneyTemplate=>({title:key,scope:journeys[key].scope,eligibility,costs,target,version:1,legacy:key,...(stateRequired?{stateRequired}:{}),steps:journeys[key].steps.map(s=>step(s.id,s.text,s.source,s.type==="External action"?"External action":s.type.startsWith("Conditional")?"Conditional review":"Required review","Confirm the applicable official record; keep originals outside ATLAS.","Review source and confirm applicable requirements externally."))});
+const legacyDocuments:Record<JourneyKey,Record<string,{document:string;detail:string;source?:SourceKey}>>={
+ "ITR preparation":{
+ period:{document:"Official applicable return-form instructions",detail:"Confirm income year, residency, income classes, and form eligibility with the portal or qualified adviser."},
+ salary:{document:"Applicable salary certificate and computation",detail:"Check salary, allowances and withholding. Keep employer and tax identifiers outside ATLAS."},
+ ais:{document:"AIS, Form 26AS and independent records",detail:"Reconcile income and credits; investigate discrepancies rather than treating the statements as complete."},
+ other:{document:"Relevant interest, dividend, gain or rental records",detail:"Use the tax workspace for supported components; complex income needs professional assessment."},
+ deductions:{document:"Applicable deduction evidence",detail:"Confirm regime-specific eligibility; do not assume deductions."},
+ compare:{document:"Reviewed tax computation",detail:"Compare supported regimes and confirm official calculation."},
+ filing:{document:"Applicable return and payment acknowledgment",detail:"File and pay directly through the official portal only."},
+ verify:{document:"Official verification acknowledgment",detail:"Confirm actual verification status and keep acknowledgment externally."}},
+ "Buy a property":{
+ budget:{document:"Recorded affordability and acquisition-cost estimates",detail:"Use the property module; maintain emergency reserves and compare financing."},
+ registration:{document:"Project registration and disclosures, if applicable",detail:"Verify applicability directly with state RERA and independent counsel."},
+ title:{document:"Title chain, seller authority and encumbrance review",detail:"Independent lawyer must assess original records; ATLAS cannot certify title."},
+ plan:{document:"Sanctioned plans, land use and applicable approvals",detail:"Confirm actual property type and local rules."},
+ completion:{document:"Applicable completion or occupancy certificate",detail:"Confirm document requirements and authenticity externally."},
+ agreement:{document:"Draft agreement and payment terms",detail:"Have counsel review obligations and risks."},
+ cost:{document:"Official state duty and registration assessment",detail:"Use the property module's applicable state and assessed costs; do not guess rates.",source:"propertyRegistration"},
+ transfer:{document:"Registered conveyance and applicable post-transfer records",detail:"Complete formalities independently; record only sanitized asset values."}},
+ "Protect bank savings":{
+ bank:{document:"Official DICGC coverage information",detail:"Confirm the institution is covered; no account identifiers needed."},
+ sum:{document:"Owner-confirmed aggregate deposit and interest amounts",detail:"Review deposits in the same right and capacity; do not combine unrelated ownership."},
+ term:{document:"Official deposit terms",detail:"Check interest, taxation, premature withdrawal and maturity."},
+ options:{document:"Official eligible alternative product terms",detail:"Compare access, protection and suitability, not return alone."}},
+ "Prepare for retirement":{
+ expenses:{document:"Retirement spending assumptions and horizon",detail:"Use inflation-adjusted scenarios, not a guaranteed corpus."},
+ epf:{document:"Official EPF participation and contribution records",detail:"Confirm eligibility and actual balance externally."},
+ nps:{document:"Official NPS sector and exit terms",detail:"Check applicable access rules and market risk; no guaranteed pension."},
+ savings:{document:"Applicable scheme access, tax and maturity terms",detail:"Confirm lock-in and reserve needs."},
+ review:{document:"Portfolio risk and diversification review",detail:"Use existing research and wealth workspaces; no automatic allocation."}}
+};
+const legacy=(key:JourneyKey,eligibility:string,costs:string,target:string,stateRequired?:true):JourneyTemplate=>({title:key,scope:journeys[key].scope,eligibility,costs,target,version:1,legacy:key,...(stateRequired?{stateRequired}:{}),steps:journeys[key].steps.map(s=>{const d=legacyDocuments[key][s.id];if(!d)throw Error("Missing journey review definition");return step(s.id,s.text,d.source??s.source,s.type==="External action"?"External action":s.type.startsWith("Conditional")?"Conditional review":"Required review",d.document,d.detail);})});
 export const catalog={
  tax:legacy("ITR preparation","Confirm applicable tax year, residency, income classes and return form with the tax portal or a qualified adviser.","Confirm actual tax, filing charges and any late-payment consequences; no assumed fee.","pf-guidance"),
  property:legacy("Buy a property","Confirm state, property type, ownership structure and applicable RERA/registration requirements with counsel.","Use the jurisdiction-specific property workspace and actual assessed costs.","pf-guidance",true),

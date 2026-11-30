@@ -6,7 +6,7 @@ import {PropertyDecisions} from "./DecisionScenarios";
 import {evidenceGate} from "./knowledgeGate";
 import PublicEvidenceStatus from "./PublicEvidenceStatus";
 import TaxPreparation from "./TaxPreparation";
-import {day,toPaise,validate,type Ledger} from "./ledger";
+import {day,toPaise,type Ledger} from "./ledger";
 import {compareTax,depositProtection,sourceKeys,reviewedOn,reviewBy,researchPaths,sources,taxAges,taxPeriods,taxSources,type SourceKey,type TaxAge,type TaxPeriod} from "./knowledge";
 import {loanScenario,metalScenario,propertyScenario,retirementScenario,termDeposit} from "./calculators";
 const zero=(v:string)=>/^0(?:\.0{1,2})?$/.test(v)?0:toPaise(v);
