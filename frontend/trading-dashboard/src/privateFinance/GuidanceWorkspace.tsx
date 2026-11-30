@@ -1,4 +1,5 @@
 import {useState} from "react";
+import ProgressiveDetails from "./ProgressiveDetails";
 import SchemePlanningWorkspace from "./SchemePlanningWorkspace";
 import {PpfReview} from "./StatutoryReviewWorkspace";
 import PropertyWorkspace from "./PropertyWorkspace";
@@ -65,8 +66,8 @@ function Calculators({show}:{show:(n:number)=>string}){
 export default function GuidanceWorkspace({ledger,show,onChange,onOpen}:{ledger:Ledger;show:(n:number)=>string;onChange:(next:Ledger)=>void;onOpen:(id:string)=>void}){
  const globalEvidence=evidenceGate(ledger,sourceKeys,day());
  return <section className="pf-panel pf-wealth"><h2>Plan your next financial step</h2><small>{globalEvidence.allowed?"Public reference pack reviewed "+reviewedOn:"Reference pack has blocked sources; dependent outputs withheld."} · Review by {reviewBy}</small>
- <details><summary>Official information updates</summary><PublicEvidenceStatus ledger={ledger} onChange={onChange}/></details>
- <details><summary>Property intelligence</summary><PropertyWorkspace ledger={ledger} show={show} onChange={onChange}/><PropertyDecisions ledger={ledger} show={show}/></details>
+ <ProgressiveDetails title="Official information updates"><PublicEvidenceStatus ledger={ledger} onChange={onChange}/></ProgressiveDetails>
+ <ProgressiveDetails title="Property intelligence"><PropertyWorkspace ledger={ledger} show={show} onChange={onChange}/><PropertyDecisions ledger={ledger} show={show}/></ProgressiveDetails>
  <TaxPreparation ledger={ledger} show={show} onChange={onChange}/><PpfReview ledger={ledger} show={show}/><SchemePlanningWorkspace ledger={ledger} show={show}/>
- <details><summary>Compare hypothetical tax and investment alternatives</summary><div className="pf-columns"><Tax ledger={ledger} show={show}/><Invest ledger={ledger} show={show}/></div></details><div className="pf-columns"><Calculators show={show}/><section className="pf-panel"><h2>Financial journeys</h2><p>Resume a saved financial checklist, or start a new guided case.</p><button type="button" onClick={()=>onOpen("pf-journeys")}>Open financial journeys</button></section></div></section>;
+ <ProgressiveDetails title="Compare hypothetical tax and investment alternatives"><div className="pf-columns"><Tax ledger={ledger} show={show}/><Invest ledger={ledger} show={show}/></div></ProgressiveDetails><div className="pf-columns"><Calculators show={show}/><section className="pf-panel"><h2>Financial journeys</h2><p>Resume a saved financial checklist, or start a new guided case.</p><button type="button" onClick={()=>onOpen("pf-journeys")}>Open financial journeys</button></section></div></section>;
 }

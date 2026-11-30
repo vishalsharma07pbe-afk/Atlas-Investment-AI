@@ -62,11 +62,11 @@ it("searches only workspace names, preserves report filters and masks navigation
  expect(document.querySelector("main")?.getAttribute("data-theme")).toBe("dark");
  const search=screen.getByRole("searchbox",{name:"Find a workspace"});
  fireEvent.change(search,{target:{value:"calendar reports"}});
- fireEvent.click(screen.getByRole("button",{name:"Calendar & reports",exact:true}));
- fireEvent.click(screen.getByRole("button",{name:"90 days",exact:true}));
+ fireEvent.click(screen.getByRole("button",{name:"Calendar & reports"}));
+ fireEvent.click(screen.getByRole("button",{name:"90 days"}));
  fireEvent.click(screen.getByRole("button",{name:/Financial home/}));
  fireEvent.click(screen.getByRole("button",{name:/Calendar & reports/}));
- expect(screen.getByRole("button",{name:"90 days",exact:true}).getAttribute("aria-pressed")).toBe("true");
+ expect(screen.getByRole("button",{name:"90 days"}).getAttribute("aria-pressed")).toBe("true");
  fireEvent.click(screen.getByRole("button",{name:"Hide amounts"}));
  expect(screen.queryByRole("searchbox")).toBeNull();
  expect(screen.queryByRole("button",{name:"Notifications"})).toBeNull();

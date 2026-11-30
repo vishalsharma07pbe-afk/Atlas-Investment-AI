@@ -69,3 +69,10 @@
 .private-finance .pf-hero .pf-review{border-color:#ffffff30}
 .private-finance .pf-hero .pf-chart-heading{color:#f5f9ff}
 .private-finance:has([hidden].pf-fieldset) .pf-profile-tag{display:none}
+
+.pf-comparison{display:grid;gap:8px;padding:12px;border:1px solid var(--pf-border);border-radius:12px}
+.pf-comparison-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;align-items:center;min-width:0}
+.pf-signed-track{grid-column:1/-1;position:relative;height:9px;background:var(--pf-track);border-radius:8px;overflow:hidden}
+.pf-signed-track::after{content:"";position:absolute;left:50%;height:100%;width:1px;background:var(--pf-muted)}
+.pf-signed-track i{position:absolute;height:100%;border-radius:5px;background:#387fc8}.pf-signed-track .pf-positive{left:50%}.pf-signed-track .pf-negative{right:50%;background:#bf3131}
+.private-finance svg{max-width:100%}.private-finance form,.private-finance details,.private-finance label{min-width:0}
