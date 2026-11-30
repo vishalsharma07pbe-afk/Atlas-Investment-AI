@@ -24,3 +24,19 @@ it("saves new journal entry",async()=>{
   fireEvent.click(screen.getByRole("button",{name:"Save research note"}));
   await waitFor(()=>expect(mock.mock.calls.some(c=>c[1]?.method==="POST")).toBe(true));
 });
+
+it("searches note fields together with the status filter without another API call",async()=>{
+  const mock=vi.fn().mockResolvedValue({ok:true,json:async()=>({entries:[
+    {id:"1",symbol:"TEST",thesis:"First thesis",evidence:"Balance sheet",risks:"",source_url:"",status:"IDEA",updated_at:"2026-01-01"},
+    {id:"2",symbol:"MOCK",thesis:"Second thesis",evidence:"Balance sheet",risks:"",source_url:"",status:"CLOSED",updated_at:"2026-01-01"}]})});
+  vi.stubGlobal("fetch",mock);
+  render(<ResearchJournal/>);
+  await screen.findByText("First thesis");
+  fireEvent.change(screen.getByLabelText("Search research notes"),{target:{value:"BALANCE SHEET"}});
+  fireEvent.change(screen.getByLabelText("Filter journal status"),{target:{value:"CLOSED"}});
+  expect(screen.queryByText("First thesis")).toBeNull();
+  expect(screen.getByText("Second thesis")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search research notes"),{target:{value:"missing"}});
+  expect(screen.getByText("No notes match the current filters.")).toBeTruthy();
+  expect(mock).toHaveBeenCalledTimes(1);
+});
