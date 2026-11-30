@@ -71,3 +71,6 @@ The first private-only image build passed; the runtime smoke failed with connect
 
 ## One-way existing portfolio aggregate
 The existing portfolio page can export a user-approved minimized aggregate (INR paise and oldest valuation date only, fixed schema), withheld for incomplete, unpriced, unsupported, inconsistent, future-dated or over-seven-day-old holdings. Private wealth imports the exact bounded envelope after explicit consent and replaces the single existing stock/fund total, rejects older values, and treats replay as unchanged. No holding identities, raw records or requests from the vault to public market APIs. This is a manual local bridge, not automatic live valuation, and remains synthetic-only pending end-to-end privacy and source acceptance.
+
+## Goal-to-asset linking
+Optional strictly validated percentage allocations reference existing local asset UUIDs, capped cumulatively at 100% across goals. Goal progress recalculates from dated asset values without adding assets to wealth or mutating independent cash earmarks. Invalid/debt links and emergency-goal noncash links are rejected. Asset removal requires unlinking first; existing unlinked records remain compatible. No assumption that linked assets are immediately saleable or that recorded valuations are current. Actual contribution matching and liquidation-aware optimization remain pending.

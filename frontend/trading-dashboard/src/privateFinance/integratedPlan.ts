@@ -2,7 +2,7 @@ import {activeEntries,summarize,type Ledger} from "./ledger";
 import {forecast,latestChecks,candidatePairs} from "./operations";
 import {monthSeries,protection} from "./reports";
 import {sharedGoalPlan} from "./assetTerms";
-import {goalPlan} from "./planning";
+import {effectiveGoals,goalPlan,linkedGoalValue} from "./planning";
 const days=(a:string,b:string)=>Math.round((Date.parse(b+"T00:00:00Z")-Date.parse(a+"T00:00:00Z"))/86400000);
 export function integratedPlan(l:Ledger,now:string){
  const s=summarize(l,now.slice(0,7)),f=forecast(l,now,30),p=protection(l,now),active=activeEntries(l);
@@ -16,8 +16,9 @@ export function integratedPlan(l:Ledger,now:string){
  const observed=months.every(m=>m.activity>0&&m.income>0&&m.expenses>0);
  const monthly=observed&&checked&&!unsettled?Math.max(0,Math.min(...months.map(m=>m.surplus))):null;
  const liquid=s.balances.cash+s.balances.online, earmarked=l.goals.reduce((a,g)=>a+g.savedPaise,0);
- const goalFunding=monthly===null?null:sharedGoalPlan(l.goals,now,monthly,Math.max(0,liquid));
- const required=l.goals.map(g=>goalPlan(g,now)).filter(g=>g.remaining>0);
+ const linked=effectiveGoals(l.goals,l.assets),linkedValue=l.goals.reduce((n,g)=>n+linkedGoalValue(g,l.assets),0);
+ const goalFunding=monthly===null?null:sharedGoalPlan(linked,now,monthly,Math.max(0,liquid)+linkedValue);
+ const required=linked.map(g=>goalPlan(g,now)).filter(g=>g.remaining>0);
  const reserveGoal=l.goals.filter(g=>g.kind==="Emergency savings").reduce((n,g)=>n+g.targetPaise,0);
  // A conservative cash boundary, not investment advice: withhold without
  // checked balances, expense history, an explicit reserve target and review.

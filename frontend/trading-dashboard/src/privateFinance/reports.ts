@@ -1,6 +1,6 @@
 import {activeEntries,categories,postings,summarize,type Ledger} from "./ledger";
 import {doctor,forecast,latestChecks} from "./operations";
-import {goalPlan,wealth} from "./planning";
+import {effectiveGoals,goalPlan,wealth} from "./planning";
 export function monthSeries(l:Ledger,end:string,count=6){
  if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(end)||!Number.isInteger(count)||count<1||count>12)return [];
  const y=Number(end.slice(0,4)),m=Number(end.slice(5))-1;
@@ -46,7 +46,7 @@ export function answerQuestion(q:Question,l:Ledger,now:string,month=now.slice(0,
  switch(q){
  case "Where did I spend my money?":return {title:"Recorded spending",rows:categories.filter(c=>s.spending[c]!==0).sort((a,b)=>s.spending[b]-s.spending[a]).map(c=>({label:c,amount:s.spending[c]})),note:"Net expenses after refunds, including spending needing review. Missing payments are not estimated.",workspace:"money"};
  case "Can I cover upcoming payments?":{const f=forecast(l,now,30);return {title:"Next 30 days",rows:[{label:"Expected payments",amount:f.outflow},{label:"Expected income",amount:f.inflow},{label:"Lowest projected balance",amount:f.minimum}],note:(f.confirmed?"Today's recorded balances match user checks. ":"Starting balances not fully checked. ")+(f.overdue.length?"Overdue items excluded and need review. ":"")+"Expected receipts are not guaranteed.",workspace:"review"};}
- case "How much do I need to save for goals?":return {title:"Monthly goal savings",rows:l.goals.map(g=>{const p=goalPlan(g,now);return p.monthly===null?{label:g.kind,text:"Review deadline"}:{label:g.kind,amount:p.monthly};}),note:"No growth assumed. Shared allocations may overlap; this is not a suitability assessment.",workspace:"wealth"};
+ case "How much do I need to save for goals?":return {title:"Monthly goal savings",rows:effectiveGoals(l.goals,l.assets).map(g=>{const p=goalPlan(g,now);return p.monthly===null?{label:g.kind,text:"Review deadline"}:{label:g.kind,amount:p.monthly};}),note:"No future growth assumed. Linked assets use dated recorded values and may be illiquid; independent cash earmarks still need confirmation.",workspace:"wealth"};
  case "What is my recorded wealth?":{const w=wealth(l.assets,s.balances);return {title:"Recorded wealth",rows:[{label:"Recorded net value",amount:w.recordedNet},{label:"Other assets",amount:w.noncash},{label:"Other debt",amount:w.otherDebt}],note:"Manual dated valuations and recorded ledger balances, not verified net worth.",workspace:"wealth"};}
  case "How much emergency money do I have?":{const p=protection(l,now);return {title:"Emergency money",rows:[{label:"Recorded cash and online money",amount:p.liquid},p.monthsCovered===null?{label:"Months of recorded essential spending",text:"Not enough checked information"}:{label:"Months of recorded essential spending",text:p.monthsCovered.toFixed(1)}],note:"Three previous calendar months of recorded essential categories only; completeness and future costs are not certified.",workspace:"review"};}
  case "What should I review next?":return {title:"Your attention list",rows:doctor(l,now).alerts.map(a=>({label:a.label,text:a.count===undefined?a.kind:String(a.count)})),note:"Calculated locally from recorded information; an empty list is not a financial health certificate.",workspace:"review"};

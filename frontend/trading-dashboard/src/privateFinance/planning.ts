@@ -6,7 +6,8 @@ export type AssetKind=typeof assetKinds[number];
 export const goalKinds=["Emergency savings","Home","Car","Education","Retirement","Travel","Other"] as const;
 export type GoalKind=typeof goalKinds[number];
 export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null;terms?:AssetTerms|null};
-export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string};
+export type GoalLink={assetId:string;shareBps:number};
+export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string;links?:GoalLink[]};
 const MAX=100000000000;
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const localDay=()=>{const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());return ["year","month","day"].map(t=>parts.find(p=>p.type===t)?.value).join("-");};
@@ -37,9 +38,12 @@ export function validateAssets(raw:unknown):Asset[]{
 export function validateGoals(raw:unknown):Goal[]{
  if(!Array.isArray(raw)||raw.length>100)throw Error("Invalid goals");
  return ids(raw.map(value=>{
-  const g=object(value,["id","kind","targetPaise","savedPaise","targetOn"]);
+  const hasLinks=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"links");
+  const g=object(value,hasLinks?["id","kind","targetPaise","savedPaise","targetOn","links"]:["id","kind","targetPaise","savedPaise","targetOn"]);
   if(typeof g.id!=="string"||!idPattern.test(g.id)||!kind(g.kind,goalKinds)||!amount(g.targetPaise)||g.targetPaise===0||!amount(g.savedPaise)||!date(g.targetOn))throw Error("Invalid goal");
-  return {id:g.id,kind:g.kind,targetPaise:g.targetPaise,savedPaise:g.savedPaise,targetOn:g.targetOn};
+  const links:GoalLink[]=[];
+  if(hasLinks){if(!Array.isArray(g.links)||g.links.length>100)throw Error("Invalid goal links");for(const raw of g.links){const link=object(raw,["assetId","shareBps"]);if(typeof link.assetId!=="string"||!idPattern.test(link.assetId)||typeof link.shareBps!=="number"||!Number.isInteger(link.shareBps)||link.shareBps<1||link.shareBps>10000||links.some(x=>x.assetId===link.assetId))throw Error("Invalid goal allocation");links.push({assetId:link.assetId,shareBps:link.shareBps});}}
+  return {id:g.id,kind:g.kind,targetPaise:g.targetPaise,savedPaise:g.savedPaise,targetOn:g.targetOn,...(hasLinks?{links}:{})};
  }));
 }
 export function wealth(assets:Asset[],balances:{cash:number;online:number;card:number}){
@@ -66,4 +70,24 @@ export function depositScenario(principal:number,monthly:number,annualBps:number
  if(rounded>BigInt(Number.MAX_SAFE_INTEGER))throw Error("Scenario outside range");
  const contributed=principal+monthly*months;
  return {contributed,projected:Number(rounded),interest:Number(rounded)-contributed};
+}
+
+export function validateGoalLinks(goals:Goal[],assets:Asset[]){
+ const byId=new Map(assets.map(a=>[a.id,a])),allocated=new Map<string,number>();
+ for(const g of goals)for(const link of g.links??[]){
+  const a=byId.get(link.assetId);
+  if(!a||a.kind==="Other debt")throw Error("Goal link requires a recorded asset");
+  // Emergency reserves must be liquid money, not property, securities or deposits.
+  if(g.kind==="Emergency savings")throw Error("Emergency goal uses separately recorded liquid savings");
+  const total=(allocated.get(a.id)??0)+link.shareBps;if(total>10000)throw Error("Asset allocated above 100%");allocated.set(a.id,total);
+ }
+ return goals;
+}
+export function linkedGoalValue(g:Goal,assets:Asset[]){
+ const byId=new Map(assets.map(a=>[a.id,a]));
+ return (g.links??[]).reduce((sum,link)=>sum+Math.floor((byId.get(link.assetId)?.valuePaise??0)*link.shareBps/10000),0);
+}
+// Never change stored independent earmarks; valuation-driven progress is derived.
+export function effectiveGoals(goals:Goal[],assets:Asset[]):Goal[]{
+ return goals.map(g=>({...g,savedPaise:g.savedPaise+linkedGoalValue(g,assets)}));
 }

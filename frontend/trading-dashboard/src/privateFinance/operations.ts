@@ -1,6 +1,6 @@
 // Private financial operations: no names, free text, network or provider access.
 import {activeEntries,categories,day,methods,postings,summarize,type Category,type Entry,type Ledger,type Method} from "./ledger";
-import {goalPlan} from "./planning";
+import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const commitmentTypes=["Salary","Other income","Rent","Utilities","Subscription","Insurance","Loan payment","Investment contribution","Other bill"] as const;
@@ -158,7 +158,7 @@ export function doctor(ledger:Ledger,now:string){
  if(maturing)alerts.push({kind:"Review",label:"Asset maturity dates need review",count:maturing});
  const stale=ledger.assets.filter(a=>days(a.valuedOn,now)>30).length;
  if(stale)alerts.push({kind:"Information",label:"Recorded asset values are older than 30 days",count:stale});
- const goals=ledger.goals.map(g=>goalPlan(g,now)),unfunded=goals.filter(g=>g.remaining>0&&g.monthly===null).length;
+ const goals=effectiveGoals(ledger.goals,ledger.assets).map(g=>goalPlan(g,now)),unfunded=goals.filter(g=>g.remaining>0&&g.monthly===null).length;
  if(unfunded)alerts.push({kind:"Attention",label:"Goal deadlines need review",count:unfunded});
  return {alerts,goalMonthly:goals.reduce((a,g)=>a+(g.monthly??0),0),goalUnknown:unfunded,confirmed:f.confirmed};
 }
