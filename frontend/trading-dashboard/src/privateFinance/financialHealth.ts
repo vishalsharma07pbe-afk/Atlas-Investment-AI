@@ -2,6 +2,7 @@
 import {activeEntries,expenseParts,postings,summarize,type Ledger} from "./ledger";
 import {integratedPlan} from "./integratedPlan";
 import {openDisputes} from "./disputes";
+import {sharedExpenseOverview} from "./sharedExpenses";
 import {budgetStatus} from "./budgetPlans";
 import {forecast,latestChecks} from "./operations";
 import {cardOverview} from "./wallets";
@@ -43,6 +44,8 @@ export function financialHealth(l:Ledger,now:string){
  if(!p.earmarksCovered)add({code:"earmarks",priority:1,label:"Review overallocated goal cash",reason:"Recorded independent goal earmarks exceed liquid cash.",target:"pf-wealth"});
  if(openDisputes(l,now).length)add({code:"disputes",priority:1,label:"Review disputed payments",reason:"Actual postings remain recorded; unresolved disputes block checked planning capacity.",target:"pf-capture"});
  if(!p.checked||p.unsettled)add({code:"coverage",priority:1,label:"Reconcile recorded finances",reason:"Balance checks, unknown movements, pending payments and classification must be resolved before estimating capacity.",target:"pf-intelligence"});
+ const shared=sharedExpenseOverview(l,now).filter(r=>!r.closed&&(r.overdue||r.needsReview||r.remaining>0&&r.dueOn===now));
+ if(shared.length)add({code:"shared",priority:shared.some(r=>r.needsReview)?1:2,label:"Review expected reimbursements",reason:shared.length+" shared expense allocations need review. Unreceived amounts are not available cash.",target:"pf-intelligence"});
  if(f.overdue.length)add({code:"overdue",priority:1,label:"Review overdue commitments",reason:"Unsettled expected payments or receipts are excluded from the forward scenario.",target:"pf-intelligence"});
  if(f.minimum<0)add({code:"shortfall",priority:1,label:"Recorded cash-flow shortfall",reason:"The expected 30-day scenario reaches a negative balance.",target:"pf-intelligence",amount:-f.minimum});
  if(p.reserve===null)add({code:"reserve-missing",priority:2,label:"Set an emergency reserve target",reason:"No user-confirmed emergency target is recorded.",target:"pf-wealth"});

@@ -292,3 +292,6 @@ Both local file pollers compare SHA-256 content digests. The encrypted inbox che
 
 ### Opt-in local financial improvement observations
 Financial Doctor now supports an encrypted, owner-controlled automatic observation preference. While the vault is unlocked and visible, it records the current day if absent and refreshes that day's observation after ledger changes. Disabled by default; disabling preserves existing observations. Missing dates are never backfilled and incomplete balance or dispute evidence still withholds capacity comparisons. Manual recording remains available. No network calls or additional source permissions are introduced.
+
+### P1 shared expense review automation
+Due-today, overdue and refund/allocation-conflict reminders now appear in local notifications and Financial Doctor. Acknowledgements revive when severity, reimbursement, refund or expectation changes. Closed or removed tracking is excluded; expected reimbursement never contributes to income, balances or investable cash. No recipient identity or payment request is created.

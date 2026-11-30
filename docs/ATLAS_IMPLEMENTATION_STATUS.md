@@ -22,3 +22,6 @@ Inspect local git status/branch and safe runtime state; reconcile current code w
 - Exact next executable step:
 - Engineering / operational / authorized-data / policy / effectiveness status:
 No implementation, test, or runtime claims beyond verified evidence.
+
+## ATLAS 3.0 P0/P1 checkpoint — 2026-11-30, PR #313
+Feature branch `feature/atlas-private-accounting-automation`; no direct main writes. Current slice: PF01–PF05, PF07 and PF10 (partial). Implemented wallet coverage/forecast consistency, guarded budget carry, signed income learning, disputed-payment lifecycle, encrypted inbox freshness and concurrent merge, opt-in Financial Doctor observations and shared-expense review automation. See `ATLAS_3_PRIVATE_FINANCE.md` for detailed constraints and test anchors. CI at `b090151` passed application and security workflows; newer revisions require their own checks. No real user records, runtime or independent acceptance inspected. Next: complete remaining independently implementable P0 cross-source/lifecycle and owner boundary requirements; then remaining P1 tax, scheme, research, knowledge and local assistant gaps. Do not mark P0/P1 complete from preview functionality or CI alone; P2 is not started by this slice.

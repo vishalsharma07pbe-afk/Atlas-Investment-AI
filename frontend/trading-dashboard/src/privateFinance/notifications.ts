@@ -3,6 +3,7 @@
 import {activeEntries,expenseParts,pendingTransferEntries,summarize,type Ledger} from "./ledger";
 import {goalFundingBudgets} from "./goalEarmarks";
 import {openDisputes} from "./disputes";
+import {sharedExpenseOverview} from "./sharedExpenses";
 import {budgetStatus,budgetLabel} from "./budgetPlans";
 import {candidatePairs,transferCandidates,forecast,latestChecks} from "./operations";
 import {financialCalendar,spendingInsights} from "./financialInsights";
@@ -12,7 +13,7 @@ export type ReviewStamp={key:string;revision:string};
 export type LocalAlert=ReviewStamp&{label:string;detail:string;target:string;priority:number;date:string};
 const uid="[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
 const datePattern="20\\d\\d-\\d\\d-\\d\\d",monthPattern="20\\d\\d-\\d\\d";
-const keyPattern=new RegExp("^(?:(?:category|pending|unusual|transit|nature|dispute):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|card/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|goalbudget:"+uid+":"+monthPattern+"|cashflow:"+monthPattern+"|evidence:review)$");
+const keyPattern=new RegExp("^(?:(?:category|pending|unusual|transit|nature|dispute|shared):"+uid+"|(?:duplicate|transfer):"+uid+":"+uid+"|balance:(?:Cash|Online|Card debt)|budget:"+monthPattern+":(?:Food|Groceries|Home|Travel|Shopping|Health|Education|Bills|Other|Transport|Fitness|Entertainment|Subscriptions|Insurance|Financial fees|Taxes|Gifts|Donations|Personal care|Family support|Professional|Pets|Utilities)|recurring:"+uid+":"+datePattern+"|calendar:(?:commitment/"+uid+"/"+datePattern+"|card/"+uid+"/"+datePattern+"|(?:overdue|asset|policy|loan|goal)/"+uid+")|goalbudget:"+uid+":"+monthPattern+"|cashflow:"+monthPattern+"|evidence:review)$");
 const revisionPattern=/^[0-9:.\-]{1,80}$/;
 export function validateReviewStamps(v:unknown):ReviewStamp[]{
  if(!Array.isArray(v)||v.length>2000)throw Error("Invalid notification history");
@@ -33,6 +34,11 @@ export function localAlerts(l:Ledger,now:string){
  for(const e of activeEntries(l))if(e.kind==="Unclassified debit"||e.kind==="Unclassified credit")push("nature:"+e.id,e.date+":"+e.paise,"Money movement needs classification",e.date,"pf-money",2,e.date);
  for(const e of activeEntries(l))if(expenseParts(e).some(p=>p.category==="Review"))push("category:"+e.id,e.date+":"+e.paise,"Payment needs a category",e.date,"pf-money",2,e.date);
  for(const d of openDisputes(l,now))push("dispute:"+d.entry.id,d.event.date+":"+d.revision,"Disputed payment needs review",d.entry.date,"pf-capture",1,d.openedOn);
+ for(const r of sharedExpenseOverview(l,now)){
+ if(r.closed||!r.needsReview&&!r.overdue&&!(r.remaining>0&&r.dueOn!==null&&r.dueOn===now))continue;
+ const severity=r.needsReview?3:r.overdue?2:1;
+ push("shared:"+r.id,[severity,r.expectedPaise,r.received,r.refund,r.remaining,r.dueOn??"0"].join(":"),r.needsReview?"Shared expense allocation needs review":r.overdue?"Expected reimbursement overdue":"Expected reimbursement due today","Expected only · not available cash","pf-intelligence",r.needsReview?1:2,r.dueOn??r.date);
+ }
  for(const c of l.captures.filter(c=>c.status==="Pending"))push("pending:"+c.event.id,c.event.date+":"+c.event.paise,"Pending payment to check",c.event.date,"pf-capture",2,c.event.date);
  for(const [a,b] of candidatePairs(l,40))push("duplicate:"+[a.id,b.id].sort().join(":"),a.date+":"+a.paise,"Possible duplicate payment",a.date,"pf-intelligence",2,a.date);
  for(const [a,b] of transferCandidates(l,40))push("transfer:"+a.id+":"+b.id,a.date+":"+a.paise,"Possible self-transfer",a.date,"pf-intelligence",2,a.date);
