@@ -1,6 +1,6 @@
 // Anonymous wallet allocation is a projection of the existing balanced ledger.
 // Never collect names, account numbers, card suffixes, UPI IDs or balances from banks.
-import {activeEntries,day,postings,entry,validate,methods,type Ledger,type Entry,type Method} from "./ledger";
+import {activeEntries,day,postings,entry,validate,resolveMatch,methods,type Ledger,type Entry,type Method} from "./ledger";
 export const accounts=["cash","online","card"] as const;
 export type Account=typeof accounts[number];
 // Source type is optional for older anonymous wallets; no institution or identifier is stored.
@@ -17,7 +17,9 @@ type Assignment={entryId:string;legs:(string|null)[]};
 type Route={method:Method;account:Account;walletId:string};
 type Check={walletId:string;date:string;paise:number};
 export type SourceBinding={sourceAlias:string;walletId:string};
-export type WalletState={wallets:Wallet[];assignments:Assignment[];routes:Route[];checks:Check[];sourceBindings?:SourceBinding[]};
+export type CardStatement={walletId:string;asOf:string;dueOn:string;balancePaise:number;minimumPaise:number};
+export type CardTerms={walletId:string;limitPaise:number;billingDay:number};
+export type WalletState={wallets:Wallet[];assignments:Assignment[];routes:Route[];checks:Check[];sourceBindings?:SourceBinding[];cardTerms?:CardTerms[];cardStatements?:CardStatement[]};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const validId=(v:unknown):v is string=>typeof v==="string"&&UUID.test(v);
 function date(v:unknown):v is string{if(typeof v!=="string"||!/^20\d\d-\d\d-\d\d$/.test(v))return false;const d=new Date(v+"T00:00:00Z");return Number.isFinite(+d)&&d.toISOString().slice(0,10)===v&&v<=day();}
@@ -29,7 +31,8 @@ export const emptyWalletState=():WalletState=>({wallets:[],assignments:[],routes
 export function walletLegs(e:Entry):[Account,number][]{return postings(e).filter((p):p is [Account,number]=>account(p[0]));}
 export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<string>){
  const hasBindings=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"sourceBindings");
- const v=exact(raw,["wallets","assignments","routes","checks",...(hasBindings?["sourceBindings"]:[])]);
+ const hasTerms=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"cardTerms"),hasStatements=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"cardStatements");
+ const v=exact(raw,["wallets","assignments","routes","checks",...(hasBindings?["sourceBindings"]:[]),...(hasTerms?["cardTerms"]:[]),...(hasStatements?["cardStatements"]:[])]);
  const wallets=unique(list(v.wallets,100).map((x):Wallet=>{
   const typed=!!x&&typeof x==="object"&&Object.prototype.hasOwnProperty.call(x,"sourceType");
   const a=exact(x,typed?["id","account","sourceType"]:["id","account"]);
@@ -71,7 +74,12 @@ export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<strin
   return {sourceAlias:b.sourceAlias,walletId:b.walletId};
  }),b=>b.sourceAlias):[];
  if(new Set(sourceBindings.map(b=>b.walletId)).size!==sourceBindings.length)throw Error("Choose distinct wallets for source approvals");
- return {wallets,assignments,routes,checks,...(hasBindings?{sourceBindings}:{})};
+ const isCard=(id:unknown):id is string=>validId(id)&&wallets.some(w=>w.id===id&&w.account==="card"&&(!w.sourceType||w.sourceType==="Credit card"||w.sourceType==="Unspecified credit"));
+ const amount=(v:unknown,minimum=0):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=minimum&&v<=100000000000;
+ const futureDate=(v:unknown):v is string=>typeof v==="string"&&/^20\d\d-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
+ const cardTerms=hasTerms?unique(list(v.cardTerms,100).map((x):CardTerms=>{const r=exact(x,["walletId","limitPaise","billingDay"]);if(!isCard(r.walletId)||!amount(r.limitPaise,1)||!amount(r.billingDay,1)||r.billingDay>31)throw Error("Invalid card terms");return {walletId:r.walletId,limitPaise:r.limitPaise,billingDay:r.billingDay};}),x=>x.walletId):[];
+ const cardStatements=hasStatements?unique(list(v.cardStatements,2000).map((x):CardStatement=>{const r=exact(x,["walletId","asOf","dueOn","balancePaise","minimumPaise"]);if(!isCard(r.walletId)||!date(r.asOf)||!futureDate(r.dueOn)||r.dueOn<=r.asOf||!amount(r.balancePaise)||!amount(r.minimumPaise)||r.minimumPaise>r.balancePaise)throw Error("Invalid card statement");return {walletId:r.walletId,asOf:r.asOf,dueOn:r.dueOn,balancePaise:r.balancePaise,minimumPaise:r.minimumPaise};}),x=>x.walletId+"/"+x.asOf):[];
+ return {wallets,assignments,routes,checks,...(hasBindings?{sourceBindings}:{}),...(hasTerms?{cardTerms}:{}),...(hasStatements?{cardStatements}:{})};
 }
 export function routeEntry(state:WalletState,e:Entry):Assignment|null{
  const legs=walletLegs(e).map(([a])=>state.routes.find(r=>r.method===e.method&&r.account===a)?.walletId??null);
@@ -109,5 +117,33 @@ export function walletReview(l:Ledger){
   const check=l.walletState.checks.filter(c=>c.walletId===w.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const recorded=check?walletBalances(l,check.date).wallets.find(x=>x.id===w.id)?.paise??0:null;
   return {...w,check:check??null,difference:check&&recorded!==null?check.paise-(w.account==="card"?-recorded:recorded):null};
+ });
+}
+
+/** Pair a bank debit with the matching card credit, or remove a duplicate card
+ * credit when the original entry already posted both sides. User confirmation
+ * and explicit card allocation are necessary; no account numbers. */
+export function reconcileCardPayment(l:Ledger,debitId:string,creditId:string,walletId:string){
+ const debit=activeEntries(l).find(e=>e.id===debitId),credit=activeEntries(l).find(e=>e.id===creditId),wallet=l.walletState.wallets.find(w=>w.id===walletId&&w.account==="card");
+ if(!debit||!credit||!wallet||credit.kind!=="Unclassified credit")throw Error("Choose card payment records");
+ const duplicate=debit.kind==="Credit card payment";
+ const a=l.walletState.assignments.find(a=>a.entryId===debitId),b=l.walletState.assignments.find(a=>a.entryId===creditId);
+ if(b?.legs[0]&&b.legs[0]!==walletId||duplicate&&a?.legs[1]&&a.legs[1]!==walletId)throw Error("Conflicting card allocation");
+ const assignments=[...l.walletState.assignments.filter(a=>a.entryId!==creditId&&(!duplicate||a.entryId!==debitId)),{entryId:creditId,legs:[walletId]},...(duplicate?[{entryId:debitId,legs:[a?.legs[0]??null,walletId]}]:[])];
+ const base=validate({...l,walletState:{...l.walletState,assignments}});
+ return resolveMatch(base,{id:crypto.randomUUID(),leftId:debitId,rightId:creditId,kind:duplicate?"Card settlement duplicate":"Card settlement"});
+}
+export function cardOverview(l:Ledger,now=day()){
+ const state=l.walletState,balances=walletBalances(l,now),assignments=new Map(state.assignments.map(a=>[a.entryId,a.legs]));
+ const active=activeEntries(l).filter(e=>e.date<=now);
+ return balances.wallets.filter(w=>w.account==="card").map(w=>{
+  const terms=state.cardTerms?.find(t=>t.walletId===w.id)??null;
+  const statement=state.cardStatements?.filter(s=>s.walletId===w.id&&s.asOf<=now).sort((a,b)=>b.asOf.localeCompare(a.asOf))[0]??null;
+  const outstanding=Math.max(0,-w.paise);
+  const recordedAtStatement=statement?Math.max(0,-(walletBalances(l,statement.asOf).wallets.find(x=>x.id===w.id)?.paise??0)):null;
+  const statementDifference=statement&&recordedAtStatement!==null?statement.balancePaise-recordedAtStatement:null;
+  const payments=statement?active.filter(e=>e.date>statement.asOf&&(e.kind==="Credit card payment"||e.kind==="Transfer in"&&e.cardSettlement)).reduce((n,e)=>n+walletLegs(e).reduce((sum,[account,p],i)=>sum+(account==="card"&&p>0&&assignments.get(e.id)?.[i]===w.id?p:0),0),0):0;
+  // Payments are recorded after the statement, not issuer-confirmed allocation.
+  return {...w,terms,statement,outstanding,recordedAtStatement,statementDifference,payments,statementRemaining:statement&&statementDifference===0?Math.max(0,statement.balancePaise-payments):null,minimumRemaining:statement&&statementDifference===0?Math.max(0,statement.minimumPaise-payments):null,utilization:terms?outstanding/terms.limitPaise:null,availableCredit:terms?Math.max(0,terms.limitPaise-outstanding):null};
  });
 }

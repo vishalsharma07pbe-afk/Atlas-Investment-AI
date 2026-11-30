@@ -12,7 +12,7 @@ export type Method=typeof methods[number];
 export function isUnclassified(kind:Kind){return kind==="Unclassified debit"||kind==="Unclassified credit";}
 export function isDebit(kind:Kind){return kind==="Expense"||kind==="Unclassified debit";}
 export function isReceipt(kind:Kind){return kind==="Income"||kind==="Unclassified credit";}
-export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category;incomeCategory?:IncomeCategory;expenseSplit?:ExpensePart[];transferFeePaise?:number};
+export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category;incomeCategory?:IncomeCategory;expenseSplit?:ExpensePart[];transferFeePaise?:number;cardSettlement?:true};
 export type ExpensePart={category:Category;paise:number};
 export type Budget={month:string;category:Category;paise:number};
 export type Correction={id:string;entryId:string;date:string;action:"Category"|"Income category"|"Void"|"Transfer pending"|"Restore transfer"|"Confirm nature"|"Restore nature";category:Category|IncomeCategory|null};
@@ -103,7 +103,7 @@ export function validate(value:unknown):Ledger{
  const operations=legacy?emptyOperations():validateOperations(l.operations,entries,voided);
  const splitIds=new Set((operations.splits??[]).reduce((m,s)=>{if(s.parts===null)m.delete(s.entryId);else m.set(s.entryId,s);return m;},new Map<string,NonNullable<Operations["splits"]>[number]>()).keys());
  if([...splitIds].some(id=>pending.has(id)))throw Error("Remove active split before transfer");
- if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Reimbursement"||m.kind==="Duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
+ if(operations.matches.some(m=>(m.kind==="Refund"||m.kind==="Reimbursement"||m.kind==="Duplicate"||m.kind==="Card settlement duplicate")&&(pending.has(m.leftId)||pending.has(m.rightId))))throw Error("Restore pending transfer before other reconciliation");
  const captures=legacy||prior||v3?[]:validateCaptures(l.captures,entries);
  validateSourceMatches(captures,operations.matches);
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
@@ -144,7 +144,7 @@ export function activeEntries(l:Ledger):Entry[]{
  for(const s of l.operations.splits??[]){const e=byId.get(s.entryId);if(e){if(s.parts)e.expenseSplit=s.parts;else delete e.expenseSplit;}}
  for(const m of l.operations.matches){
   if(m.kind==="Refund"||m.kind==="Reimbursement"){const original=byId.get(m.leftId),refund=byId.get(m.rightId);if(original&&refund){refund.kind="Refund";refund.category=original.category;delete refund.incomeCategory;}}
-  if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";if(m.kind==="Transfer with fee")debit.transferFeePaise=debit.paise-credit.paise;debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
+  if(m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement"){const debit=byId.get(m.leftId),credit=byId.get(m.rightId);if(debit&&credit){debit.kind="Transfer out";credit.kind="Transfer in";if(m.kind==="Transfer with fee")debit.transferFeePaise=debit.paise-credit.paise;if(m.kind==="Card settlement"){debit.cardSettlement=true;credit.cardSettlement=true;}debit.category="Review";credit.category="Review";delete credit.incomeCategory;}}
  }
  return active;
 }
@@ -161,7 +161,7 @@ export function classifyIncome(l:Ledger,entryId:string,category:IncomeCategory):
 // User-confirmed pending transfers are recorded receivables, never inferred from
 // an unexplained debit. The original source entry is retained for reconciliation.
 export function pendingTransferEntries(l:Ledger):Entry[]{
- const linked=new Set(l.operations.matches.filter(m=>m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee").map(m=>m.leftId));
+ const linked=new Set(l.operations.matches.filter(m=>m.kind==="Self transfer"||m.kind==="Transfer reversal"||m.kind==="Transfer with fee"||m.kind==="Card settlement").map(m=>m.leftId));
  return activeEntries(l).filter(e=>e.kind==="Transfer out"&&!linked.has(e.id));
 }
 export function markTransferPending(l:Ledger,entryId:string):Ledger{
@@ -173,7 +173,7 @@ export function restorePendingTransfer(l:Ledger,entryId:string):Ledger{
  return correct(l,{id:crypto.randomUUID(),entryId,date:day(),action:"Restore transfer",category:null});
 }
 export function resolveMatch(l:Ledger,m:import("./operations").Match):Ledger{
- const corrections=m.kind==="Duplicate"?[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Void",category:null}]:l.corrections;
+ const corrections=m.kind==="Duplicate"||m.kind==="Card settlement duplicate"?[...l.corrections,{id:crypto.randomUUID(),entryId:m.rightId,date:day(),action:"Void",category:null}]:l.corrections;
  return validate({...l,corrections,operations:{...l.operations,matches:[...l.operations.matches,m]}});
 }
 // Each record maps to equal and opposite entries. Opening balances and transfers
@@ -230,7 +230,7 @@ export function summarize(l:Ledger,month:string){
   const parts=expenseParts(e);for(const part of parts)spending[part.category]+=part.paise;if(parts.some(p=>p.category==="Review"))review++;
   if(e.kind==="Investment")invested+=e.paise;
   if(e.kind==="Debt payment")debt+=e.paise;
-  if(e.kind==="Credit card payment")cardPaid+=e.paise;
+  if(e.kind==="Credit card payment"||e.kind==="Transfer in"&&e.cardSettlement)cardPaid+=e.paise;
  }
  const expenses=Object.values(spending).reduce((a,b)=>a+b,0);
  return {balances,spending,income,incomeBreakdown,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,unclassifiedDebit,unclassifiedCredit,unclassifiedCount,surplus:income-expenses-invested-debt,
