@@ -1,31 +1,85 @@
 name: ATLAS release images
 
+# Public release is deliberately never triggered by a tag push alone.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Immutable release tag to publish
+        description: Exact existing release tag (dispatch from this tag)
+        required: true
+        type: string
+      expected_sha:
+        description: Exact independently approved main commit SHA
         required: true
         type: string
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
+  actions: read
 
 concurrency:
-  group: atlas-release-${{ github.ref }}
+  group: atlas-public-release
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    environment: atlas-public-release
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      sha: ${{ steps.identity.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require explicit opt-in and exact immutable tag identity
+        id: identity
+        shell: bash
+        env:
+          ENABLED: ${{ vars.ATLAS_PUBLIC_RELEASE_ENABLED }}
+          TAG: ${{ inputs.tag }}
+          EXPECTED: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+          [[ "$EXPECTED" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_REF" == "refs/tags/$TAG" && "$GITHUB_SHA" == "$EXPECTED" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED" && "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$EXPECTED" ]]
+          git merge-base --is-ancestor "$EXPECTED" origin/main
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$EXPECTED" >> "$GITHUB_OUTPUT"
+      - name: Require exact main CI and independent signed approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.identity.outputs.tag }}
+          SHA: ${{ steps.identity.outputs.sha }}
+          APPROVAL_B64: ${{ secrets.ATLAS_RELEASE_APPROVAL_B64 }}
+          SIGNATURE_B64: ${{ secrets.ATLAS_RELEASE_SIGNATURE_B64 }}
+          REVIEW_KEY_B64: ${{ secrets.ATLAS_RELEASE_REVIEW_PUBLIC_KEY_B64 }}
+          REVIEW_FINGERPRINT: ${{ vars.ATLAS_RELEASE_REVIEW_FINGERPRINT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$APPROVAL_B64" | base64 --decode > "$dir/approval.json"
+          printf '%s' "$SIGNATURE_B64" | base64 --decode > "$dir/approval.sig"
+          printf '%s' "$REVIEW_KEY_B64" | base64 --decode > "$dir/reviewer.pem"
+          python3 scripts/release_readiness.py --repo "$GITHUB_REPOSITORY" --commit "$SHA" --event push --mode public-release --tag "$TAG" --approval "$dir/approval.json" --signature "$dir/approval.sig" --review-key "$dir/reviewer.pem" --review-fingerprint "$REVIEW_FINGERPRINT"
   verify:
+    needs: authorize
     uses: ./.github/workflows/atlas-checks.yml
 
   publish:
-    needs: verify
+    needs: [authorize, verify]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -41,42 +95,61 @@ jobs:
             file: frontend/trading-dashboard/Dockerfile.production
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve immutable image tag
-        id: release
-        shell: bash
+      - name: Reject an already published tag
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ needs.authorize.outputs.tag }}
         run: |
-          value="${{ inputs.tag || github.ref_name }}"
-          if [[ ! "$value" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "Release tag must be SemVer-like and begin with v" >&2
+          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "Existing release tag; refusing overwrite" >&2
             exit 1
           fi
-          echo "tag=$value" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ steps.release.outputs.tag }}
+          tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ needs.authorize.outputs.tag }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Record exact image digest
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+          TAG: ${{ needs.authorize.outputs.tag }}
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s\n' "$SHA $TAG $IMAGE $DIGEST" > release-digest.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-digest-${{ matrix.image }}
+          path: release-digest.txt
+          if-no-files-found: error
 
   release-contract:
-    needs: publish
+    needs: [authorize, publish]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
       - name: Validate production Compose using non-secret placeholders
         env:
           ATLAS_IMAGE_NAMESPACE: ${{ github.repository_owner }}
-          ATLAS_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          ATLAS_RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
           POSTGRES_DB: atlas
           POSTGRES_USER: atlas
           POSTGRES_PASSWORD: ci-placeholder-not-a-production-secret
@@ -84,4 +157,3 @@ jobs:
           ATLAS_VAULT_MASTER_KEY: Y2ktcGxhY2Vob2xkZXIta2V5LW11c3QtYmUtcm90YXRlZA==
           INTERNAL_SERVICE_TOKEN: ci-placeholder-internal-token-at-least-32-chars
         run: docker compose -f docker-compose.production.yml config --quiet
-

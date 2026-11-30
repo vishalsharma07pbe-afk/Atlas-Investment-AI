@@ -102,7 +102,7 @@ jobs:
       - name: Install pinned local inbox crypto dependency
         run: python3 -m pip install -r scripts/requirements-private-source.txt
       - name: Verify strict local payment adapter
-        run: python3 -m unittest tests.test_private_sanitized_source tests.test_private_source_agent tests.test_private_encrypted_inbox tests.test_public_finance_evidence tests.test_private_local_router -v
+        run: python3 -m unittest tests.test_private_sanitized_source tests.test_private_source_agent tests.test_private_encrypted_inbox tests.test_public_finance_evidence tests.test_private_local_router tests.test_release_readiness -v
       - name: Validate optional local-model Compose contract
         env:
           ATLAS_LOCAL_MODEL: synthetic-test
