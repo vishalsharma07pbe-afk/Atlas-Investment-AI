@@ -1,14 +1,15 @@
 // Private finance domain: no network, free-text identities or provider credentials.
 export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Review"] as const;
-export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Investment","Debt payment"] as const;
-export const methods=["Cash","UPI","Card","Bank"] as const;
+export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment"] as const;
+export const methods=["Cash","UPI","Debit card","Credit card","Bank"] as const;
 export type Category=typeof categories[number];
 export type Kind=typeof kinds[number];
 export type Method=typeof methods[number];
 export type Entry={id:string;date:string;paise:number;kind:Kind;method:Method;category:Category};
 export type Budget={month:string;category:Category;paise:number};
-export type Ledger={version:1;entries:Entry[];budgets:Budget[]};
-export const emptyLedger=():Ledger=>({version:1,entries:[],budgets:[]});
+export type Correction={id:string;entryId:string;date:string;action:"Category"|"Void";category:Category|null};
+export type Ledger={version:1;entries:Entry[];budgets:Budget[];corrections:Correction[]};
+export const emptyLedger=():Ledger=>({version:1,entries:[],budgets:[],corrections:[]});
 const MAX=100000000000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isObject=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -41,21 +42,34 @@ export function entry(value:unknown):Entry{
  if(typeof e.id!=="string"||!UUID.test(e.id)||!validDate(e.date)||!money(e.paise)||!oneOf(e.kind,kinds)||!oneOf(e.method,methods)||!oneOf(e.category,categories))throw Error("Invalid sanitized payment");
  if(!["Expense","Refund"].includes(e.kind)&&e.category!=="Review")throw Error("Category applies only to spending or refunds");
  if(["Cash withdrawal","Cash deposit","Opening cash","Opening online"].includes(e.kind)&&e.method!=="Cash")throw Error("Use the cash movement type");
+ if(e.kind==="Opening card debt"&&e.method!=="Credit card")throw Error("Opening card debt requires credit card");
+ if(e.method==="Credit card"&&!["Expense","Refund","Opening card debt"].includes(e.kind))throw Error("Unsupported card movement");
  return {id:e.id,date:e.date,paise:e.paise,kind:e.kind,method:e.method,category:e.category};
 }
 export function validate(value:unknown):Ledger{
- const l=exact(value,["version","entries","budgets"]);
- if(l.version!==1||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000)throw Error("Unsupported ledger");
+ const l=exact(value,["version","entries","budgets","corrections"]);
+ if(l.version!==1||!Array.isArray(l.entries)||l.entries.length>10000||!Array.isArray(l.budgets)||l.budgets.length>1000||!Array.isArray(l.corrections)||l.corrections.length>20000)throw Error("Unsupported ledger");
  const entries=l.entries.map(entry);
  if(new Set(entries.map(e=>e.id)).size!==entries.length)throw Error("Duplicate payment ID");
- if(["Opening cash","Opening online"].some(k=>entries.filter(e=>e.kind===k).length>1))throw Error("Only one opening amount per wallet");
+
  const budgets=l.budgets.map(raw=>{
   const b=exact(raw,["month","category","paise"]);
   if(typeof b.month!=="string"||!/^20\d\d-(0[1-9]|1[0-2])$/.test(b.month)||!oneOf(b.category,categories)||b.category==="Review"||!money(b.paise))throw Error("Invalid budget");
   return {month:b.month,category:b.category,paise:b.paise};
  });
  if(new Set(budgets.map(b=>b.month+"/"+b.category)).size!==budgets.length)throw Error("Duplicate budget");
- return {version:1,entries,budgets};
+ const targets=new Map(entries.map(e=>[e.id,e])),seen=new Set<string>(),voided=new Set<string>();
+ const corrections:Correction[]=l.corrections.map(raw=>{
+  const c=exact(raw,["id","entryId","date","action","category"]);
+  if(typeof c.id!=="string"||!UUID.test(c.id)||seen.has(c.id)||typeof c.entryId!=="string"||!validDate(c.date)||!oneOf(c.action,["Category","Void"] as const))throw Error("Invalid correction");
+  const target=targets.get(c.entryId);
+  if(!target||voided.has(target.id)||c.date<target.date)throw Error("Invalid correction target");
+  if(c.action==="Void"){if(c.category!==null)throw Error("Invalid void");voided.add(target.id);}
+  else if(!["Expense","Refund"].includes(target.kind)||!oneOf(c.category,categories))throw Error("Invalid category change");
+  seen.add(c.id);return {id:c.id,entryId:c.entryId,date:c.date,action:c.action,category:c.category as Category|null};
+ });
+ if(["Opening cash","Opening online","Opening card debt"].some(k=>entries.filter(e=>e.kind===k&&!voided.has(e.id)).length>1))throw Error("Only one active opening amount per wallet");
+ return {version:1,entries,budgets,corrections};
 }
 export function addEntries(l:Ledger,items:unknown[]):Ledger{
  if(items.length>1000)throw Error("Import limit exceeded");
@@ -67,13 +81,21 @@ export function addEntries(l:Ledger,items:unknown[]):Ledger{
  }
  return validate({...l,entries:[...byId.values()]});
 }
+export function activeEntries(l:Ledger):Entry[]{
+ const choices=new Map<string,Category>(),voided=new Set<string>();
+ for(const c of l.corrections){if(c.action==="Void")voided.add(c.entryId);else if(c.category!==null)choices.set(c.entryId,c.category);}
+ return l.entries.filter(e=>!voided.has(e.id)).map(e=>({...e,category:choices.get(e.id)??e.category}));
+}
+export function correct(l:Ledger,c:Correction):Ledger{return validate({...l,corrections:[...l.corrections,c]});}
 // Each record maps to equal and opposite entries. Opening balances and transfers
 // do not affect income or spending. Investment outflow is not a market valuation.
 export function postings(e:Entry):[string,number][]{
- const p=e.paise, wallet=e.method==="Cash"?"cash":"online";
+ const p=e.paise, wallet=e.method==="Cash"?"cash":e.method==="Credit card"?"card":"online";
  switch(e.kind){
  case "Opening cash":return [["cash",p],["opening",-p]];
  case "Opening online":return [["online",p],["opening",-p]];
+ case "Opening card debt":return [["card",-p],["opening",p]];
+ case "Credit card payment":return [[wallet,-p],["card",p]];
  case "Cash withdrawal":return [["online",-p],["cash",p]];
  case "Cash deposit":return [["cash",-p],["online",p]];
  case "Income":return [[wallet,p],["income",-p]];
@@ -84,18 +106,20 @@ export function postings(e:Entry):[string,number][]{
  }
 }
 export function summarize(l:Ledger,month:string){
- const balances={cash:0,online:0};
+ const balances={cash:0,online:0,card:0};
  const spending:Record<Category,number>=Object.fromEntries(categories.map(c=>[c,0])) as Record<Category,number>;
- let income=0,invested=0,debt=0,review=0;
- for(const e of l.entries){
-  for(const [account,p] of postings(e)){if(account==="cash"||account==="online")balances[account]+=p;}
+ let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0;
+ for(const e of activeEntries(l)){
+  for(const [account,p] of postings(e)){if(account==="cash"||account==="online"||account==="card")balances[account]+=p;
+   if(e.date.startsWith(month+"-")&&(account==="cash"||account==="online")&&!e.kind.startsWith("Opening"))cashFlow+=p;}
   if(!e.date.startsWith(month+"-"))continue;
   if(e.kind==="Income")income+=e.paise;
   if(e.kind==="Expense"||e.kind==="Refund"){spending[e.category]+=(e.kind==="Expense"?1:-1)*e.paise;if(e.category==="Review")review++;}
   if(e.kind==="Investment")invested+=e.paise;
   if(e.kind==="Debt payment")debt+=e.paise;
+  if(e.kind==="Credit card payment")cardPaid+=e.paise;
  }
  const expenses=Object.values(spending).reduce((a,b)=>a+b,0);
- return {balances,spending,income,expenses,invested,debt,review,surplus:income-expenses-invested-debt,
+ return {balances,spending,income,expenses,invested,debt,review,cardPaid,cashFlow,surplus:income-expenses-invested-debt,
   budgets:l.budgets.filter(b=>b.month===month).map(b=>({...b,spent:spending[b.category],status:spending[b.category]>b.paise?"Over limit":spending[b.category]>=b.paise*.9?"Near limit":"On track"}))};
 }

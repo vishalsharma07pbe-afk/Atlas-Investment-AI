@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {addEntries,emptyLedger,postings,summarize,toPaise,validate,type Entry} from "./ledger";
+import {activeEntries,addEntries,correct,emptyLedger,postings,summarize,toPaise,validate,type Entry} from "./ledger";
 const date="2025-01-01";
 function e(n:number,kind:Entry["kind"],paise:number,method:Entry["method"]="Cash",category:Entry["category"]="Review"):Entry{return {id:"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),date,kind,paise,method,category};}
 describe("private ledger",()=>{
@@ -17,6 +17,20 @@ describe("private ledger",()=>{
   rows.forEach(r=>expect(postings(r).reduce((sum,p)=>sum+p[1],0)).toBe(0));
   const l=validate({...addEntries(emptyLedger(),rows),budgets:[{month:"2025-01",category:"Food",paise:12000}]});
   const s=summarize(l,"2025-01");
-  expect(s.balances).toEqual({cash:37000,online:80000});expect(s.expenses).toBe(13000);expect(s.income).toBe(50000);expect(s.invested).toBe(20000);expect(s.budgets[0].status).toBe("Over limit");
+  expect(s.balances).toEqual({cash:37000,online:80000,card:0});expect(s.expenses).toBe(13000);expect(s.income).toBe(50000);expect(s.invested).toBe(20000);expect(s.budgets[0].status).toBe("Over limit");
+ });
+ it("separates card charges from repayment and keeps imported records immutable",()=>{
+  const rows=[e(1,"Opening online",100000),e(2,"Expense",20000,"Credit card","Review"),e(3,"Credit card payment",20000,"Bank")];
+  let l=addEntries(emptyLedger(),rows);
+  expect(summarize(l,"2025-01").balances).toEqual({cash:0,online:80000,card:0});
+  expect(summarize(l,"2025-01").expenses).toBe(20000);
+  l=correct(l,{id:e(4,"Income",1).id,entryId:rows[1].id,date,action:"Category",category:"Food"});
+  expect(activeEntries(l)[1].category).toBe("Food");
+  expect(addEntries(l,rows).entries.length).toBe(3);
+  expect(l.entries[1].category).toBe("Review");
+  l=correct(l,{id:e(5,"Income",1).id,entryId:rows[1].id,date,action:"Void",category:null});
+  expect(summarize(l,"2025-01").expenses).toBe(0);
+  expect(l.entries.length).toBe(3);
+  expect(()=>correct(l,{id:e(6,"Income",1).id,entryId:rows[1].id,date,action:"Category",category:"Food"})).toThrow();
  });
 });
