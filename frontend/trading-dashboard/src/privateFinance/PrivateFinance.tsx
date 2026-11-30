@@ -4,6 +4,7 @@ import WealthPlan from "./WealthPlan";
 import ProtectionWorkspace from "./ProtectionWorkspace";
 import {DebtDecisions} from "./DecisionScenarios";
 import MoneyIntelligence from "./MoneyIntelligence";
+import BudgetWorkspace from "./BudgetWorkspace";
 import GuidanceWorkspace from "./GuidanceWorkspace";
 import DecisionWorkspace from "./DecisionWorkspace";
 import CaptureReview from "./CaptureReview";
@@ -82,7 +83,7 @@ export default function PrivateFinance(){
  </>}
  {workspace==="pf-calendar"&&<FinancialInsights ledger={ledger} show={show} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>}
  {workspace==="pf-ask"&&<PrivateAnswers ledger={ledger} show={show} onOpen={openWorkspace}/>}
- {workspace==="pf-money"&&<section id="pf-money" className="pf-context"><h2 tabIndex={-1}>Money activity</h2>
+ {workspace==="pf-money"&&<section id="pf-money" className="pf-context"><h2 tabIndex={-1}>Money activity</h2><BudgetWorkspace ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>
  {(()=>{const s=summarize(ledger,month),active=activeEntries(ledger);return <>
  <label className="pf-month">Month<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label>
  <div className="pf-grid">{[["Money received",s.income],["Money spent",s.expenses],["New investments",s.invested],["Cash flow this month",s.cashFlow],["Recorded cash",s.balances.cash],["Recorded online money",s.balances.online],["Recorded card debt",-s.balances.card]].map(([n,v])=><section className="pf-panel" key={n}><small>{n}</small><strong>{show(Number(v))}</strong></section>)}</div>

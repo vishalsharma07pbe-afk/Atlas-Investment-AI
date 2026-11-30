@@ -141,6 +141,7 @@ export function budgetRunRate(ledger:Ledger,month:string,now:string){
  // A simple scenario from recorded spending, not a claim of completeness.
  return s.budgets.map(b=>({...b,projection:elapsed>=7&&b.spent>=0?Math.ceil(b.spent*lastDay/elapsed):null}));
 }
+import {budgetStatus} from "./budgetPlans";
 export function doctor(ledger:Ledger,now:string){
  const checks=latestChecks(ledger),s=summarize(ledger,now.slice(0,7)),f=forecast(ledger,now,30);
  const alerts:{kind:"Review"|"Attention"|"Information";label:string;count?:number}[]=[];
@@ -151,6 +152,8 @@ export function doctor(ledger:Ledger,now:string){
  if(gaps)alerts.push({kind:"Attention",label:"Recorded balances need matching",count:gaps});
  if(checks.some(c=>c.date===null||days(c.date,now)>7))alerts.push({kind:"Information",label:"Confirm your current money and card balance"});
  const exceeded=s.budgets.filter(b=>b.status==="Over limit").length;if(exceeded)alerts.push({kind:"Attention",label:"Spending limits exceeded",count:exceeded});
+ const advanced=budgetStatus(ledger,now),advancedAttention=advanced.filter(b=>b.status!=="On track"||b.projected!==null&&b.projected>b.limit).length;
+ if(advancedAttention)alerts.push({kind:"Attention",label:"Recurring spending limits need review",count:advancedAttention});
  const projected=budgetRunRate(ledger,now.slice(0,7),now).filter(b=>b.projection!==null&&b.projection>b.paise&&b.spent<=b.paise).length;
  if(projected)alerts.push({kind:"Attention",label:"Current spending pace may exceed limits",count:projected});
  if(f.overdue.length)alerts.push({kind:"Review",label:"Upcoming items are overdue for review",count:f.overdue.length});
