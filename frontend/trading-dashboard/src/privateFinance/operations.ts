@@ -58,7 +58,7 @@ export function validateOperations(raw:unknown,entries:Entry[],voided:Set<string
   const key=[a.id,b.id].sort().join("/");
   if(pairs.has(key))throw Error("Already reviewed");pairs.add(key);
   if(m.kind==="Refund"){
-   if(a.kind!=="Expense"||b.kind!=="Refund"||a.date>b.date||a.method!==b.method)throw Error("Invalid refund link");
+   if(voided.has(a.id)||voided.has(b.id)||a.kind!=="Expense"||b.kind!=="Refund"||a.date>b.date||a.method!==b.method)throw Error("Invalid refund link");
    if(removed.has(b.id))throw Error("Refund already linked");
    removed.add(b.id);
    const total=(refundTotals.get(a.id)??0)+b.paise;

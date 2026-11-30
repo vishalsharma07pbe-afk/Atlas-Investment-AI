@@ -44,3 +44,6 @@ The private workspace now has a recorded-wealth hero, current month money flow, 
 
 ## Private answers and reports
 Fixed, local financial question intents calculate answers from the ledger, matched balances, goals and upcoming commitments; no free-text payload or external inference. The spending calendar shows actual daily expenses and refunds. Emergency coverage is withheld when prior periods lack activity, categories are unknown, or today's liquid balances are not matched. These are partial recorded-data scenarios, not verified financial advice or a general language model.
+
+## Security and accounting regression tests
+Production gateway smoke now asserts the private document's no-network CSP, no-referrer policy, anti-framing and no-store headers and rejects POST to the static preview. This verifies HTTP configuration, not actual OS/browser egress isolation. Linked refunds cannot point to voided expense/refund events, preventing orphaned accounting records. Link removal/reconciliation correction UI remains pending.

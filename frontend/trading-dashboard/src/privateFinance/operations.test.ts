@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {activeEntries,addEntries,emptyLedger,resolveMatch,validate,summarize,type Entry} from "./ledger";
+import {activeEntries,addEntries,emptyLedger,resolveMatch,correct,validate,summarize,type Entry} from "./ledger";
 import {balanceAt,budgetRunRate,candidatePairs,forecast,latestChecks,ruleCategory,doctor} from "./operations";
 const date="2025-01-10";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -31,6 +31,8 @@ describe("private money workflows",()=>{
   l=resolveMatch(l,{id:id(4),leftId:id(1),rightId:id(2),kind:"Refund"});
   expect(activeEntries(l)[1].category).toBe("Food");
   expect(()=>resolveMatch(l,{id:id(5),leftId:id(1),rightId:id(3),kind:"Refund"})).toThrow();
+  expect(()=>correct(l,{id:id(6),entryId:id(1),date,action:"Void",category:null})).toThrow();
+  expect(()=>correct(l,{id:id(7),entryId:id(2),date,action:"Void",category:null})).toThrow();
  });
  it("reconciles counted money without inventing spending and forecasts schedules",()=>{
   let l=addEntries(emptyLedger(),[e(1,"Opening cash",100000),e(2,"Expense",10000,"Food")]);
