@@ -13,6 +13,8 @@ import FinancialOverview from "./FinancialOverview";
 import FinancialInsights from "./FinancialInsights";
 import PrivateAnswers from "./PrivateAnswers";
 import AutomationInbox from "./AutomationInbox";
+import Notifications from "./Notifications";
+import {unreadAlerts} from "./notifications";
 import {categorize} from "./automation";
 import AutoSource from "./AutoSource";
 import {mergeSource} from "./sourceRefresh";
@@ -70,7 +72,7 @@ export default function PrivateFinance(){
  }
  if(!local)return <main><h1>Private money</h1><p>Available only on a secure local ATLAS installation.</p><a href="/">Back to ATLAS</a></main>;
  return <main className="private-finance">
- <header><a href={isolated?"http://127.0.0.1:5173/":"/"} rel="noreferrer" onClick={e=>{if(dirty&&!confirm("Leave without exporting your changes?"))e.preventDefault();}}>ATLAS / Home</a><div><button onClick={()=>setHidden(!hidden)}>{hidden?"Show amounts":"Hide amounts"}</button>{ledger&&<button disabled={busy||autoState==="saving"} onClick={()=>{if(!dirty||confirm("Lock without saving your changes?"))lock();}}>Lock</button>}</div></header>
+ <header><a href={isolated?"http://127.0.0.1:5173/":"/"} rel="noreferrer" onClick={e=>{if(dirty&&!confirm("Leave without exporting your changes?"))e.preventDefault();}}>ATLAS / Home</a><div>{ledger&&!hidden&&<button type="button" aria-label="Notifications" onClick={()=>openWorkspace("pf-notifications")}>Notifications · {unreadAlerts(ledger,day()).length}</button>}<button onClick={()=>setHidden(!hidden)}>{hidden?"Show amounts":"Hide amounts"}</button>{ledger&&<button disabled={busy||autoState==="saving"} onClick={()=>{if(!dirty||confirm("Lock without saving your changes?"))lock();}}>Lock</button>}</div></header>
  <h1 ref={heading} tabIndex={-1}>{ledger?workspaceTitles[workspace]:"Your money"}</h1><p className="pf-muted">{isolated?"Isolated local preview":"Local engineering preview"} · use synthetic records until security review</p>
  {hidden&&<section className="pf-panel" role="status"><h2>Private details hidden</h2><small>Show amounts to resume your workspace.</small></section>}
  <fieldset disabled={busy} hidden={hidden} className="pf-fieldset">
@@ -81,6 +83,7 @@ export default function PrivateFinance(){
  <AutomationInbox ledger={ledger} show={show} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>
  <FinancialOverview ledger={ledger} show={show} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>
  </>}
+ <Notifications ledger={ledger} visible={workspace==="pf-notifications"} paused={busy||hidden} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>
  {workspace==="pf-calendar"&&<FinancialInsights ledger={ledger} show={show} onChange={next=>commit(validate(next))} onOpen={openWorkspace}/>}
  {workspace==="pf-ask"&&<PrivateAnswers ledger={ledger} show={show} onOpen={openWorkspace} paused={hidden||busy}/>}
  {workspace==="pf-money"&&<section id="pf-money" className="pf-context"><h2 tabIndex={-1}>Money activity</h2><BudgetWorkspace ledger={ledger} show={show} onChange={next=>commit(validate(next))}/>
