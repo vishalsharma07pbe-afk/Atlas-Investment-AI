@@ -2,7 +2,8 @@ import {activeEntries,categories,expenseParts,summarize,type Ledger,type Categor
 import {upcoming} from "./operations";
 import {effectiveGoals,goalPlan} from "./planning";
 import {protectionOverview} from "./protection";
-export type CalendarRow={key:string;date:string;label:string;amount:number|null;type:"Expected income"|"Expected payment"|"Maturity"|"Insurance"|"Loan"|"Goal";target:string};
+import {cardOverview} from "./wallets";
+export type CalendarRow={key:string;date:string;label:string;amount:number|null;type:"Expected income"|"Expected payment"|"Maturity"|"Insurance"|"Loan"|"Goal"|"Card statement";target:string};
 export function financialCalendar(l:Ledger,now:string,horizon=30){
  const end=new Date(Date.parse(now+"T00:00:00Z")+horizon*86400000).toISOString().slice(0,10);
  const rows:CalendarRow[]=upcoming(l,now,horizon).map(x=>({key:"commitment/"+x.id+"/"+x.date,date:x.date,label:x.kind,amount:x.paise,type:x.inflow?"Expected income":"Expected payment",target:"pf-intelligence"}));
@@ -11,6 +12,7 @@ export function financialCalendar(l:Ledger,now:string,horizon=30){
  const p=protectionOverview(l,now);
  for(const a of p.policies)if(a.renewalOn<=end)rows.push({key:"policy/"+a.id,date:a.renewalOn,label:a.kind,amount:a.premium,type:"Insurance",target:"pf-protection"});
  for(const a of p.loans)if(a.terms&&a.terms.nextDue<=end)rows.push({key:"loan/"+a.id,date:a.terms.nextDue,label:a.terms.kind+" loan",amount:a.scenario?.emi??null,type:"Loan",target:"pf-protection"});
+ for(const c of cardOverview(l,now))if(c.statement&&c.statement.dueOn<=end&&(c.statementRemaining===null||c.statementRemaining>0))rows.push({key:"card/"+c.id+"/"+c.statement.asOf,date:c.statement.dueOn,label:c.statementRemaining===null?"Card statement needs reconciliation":"Card statement payment",amount:c.statementRemaining,type:"Card statement",target:"pf-money"});
  for(const goal of effectiveGoals(l.goals,l.assets))if(goal.targetOn<=end&&goalPlan(goal,now).remaining>0)rows.push({key:"goal/"+goal.id,date:goal.targetOn,label:goal.kind,amount:goalPlan(goal,now).remaining,type:"Goal",target:"pf-wealth"});
  return rows.sort((a,b)=>a.date.localeCompare(b.date)||a.key.localeCompare(b.key));
 }

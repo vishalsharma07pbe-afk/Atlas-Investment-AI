@@ -140,10 +140,13 @@ export function cardOverview(l:Ledger,now=day()){
   const terms=state.cardTerms?.find(t=>t.walletId===w.id)??null;
   const statement=state.cardStatements?.filter(s=>s.walletId===w.id&&s.asOf<=now).sort((a,b)=>b.asOf.localeCompare(a.asOf))[0]??null;
   const outstanding=Math.max(0,-w.paise);
+  // Unknown card-side movements or unallocated card activity make issuer-style
+  // remaining-balance estimates unsafe even if a historical check matched.
+  const cardActivityUncertain=active.some(e=>walletLegs(e).some(([account],i)=>account==="card"&&(assignments.get(e.id)?.[i]===null||assignments.get(e.id)?.[i]===undefined||assignments.get(e.id)?.[i]===w.id&&["Unclassified debit","Unclassified credit"].includes(e.kind))));
   const recordedAtStatement=statement?Math.max(0,-(walletBalances(l,statement.asOf).wallets.find(x=>x.id===w.id)?.paise??0)):null;
   const statementDifference=statement&&recordedAtStatement!==null?statement.balancePaise-recordedAtStatement:null;
   const payments=statement?active.filter(e=>e.date>statement.asOf&&(e.kind==="Credit card payment"||e.kind==="Transfer in"&&e.cardSettlement)).reduce((n,e)=>n+walletLegs(e).reduce((sum,[account,p],i)=>sum+(account==="card"&&p>0&&assignments.get(e.id)?.[i]===w.id?p:0),0),0):0;
   // Payments are recorded after the statement, not issuer-confirmed allocation.
-  return {...w,terms,statement,outstanding,recordedAtStatement,statementDifference,payments,statementRemaining:statement&&statementDifference===0?Math.max(0,statement.balancePaise-payments):null,minimumRemaining:statement&&statementDifference===0?Math.max(0,statement.minimumPaise-payments):null,utilization:terms?outstanding/terms.limitPaise:null,availableCredit:terms?Math.max(0,terms.limitPaise-outstanding):null};
+  return {...w,terms,statement,outstanding,recordedAtStatement,statementDifference,payments,statementRemaining:statement&&statementDifference===0&&!cardActivityUncertain?Math.max(0,statement.balancePaise-payments):null,minimumRemaining:statement&&statementDifference===0&&!cardActivityUncertain?Math.max(0,statement.minimumPaise-payments):null,cardActivityUncertain,utilization:terms&&!cardActivityUncertain?outstanding/terms.limitPaise:null,availableCredit:terms&&!cardActivityUncertain?Math.max(0,terms.limitPaise-outstanding):null};
  });
 }

@@ -1,6 +1,7 @@
 // Private financial operations: no names, free text, network or provider access.
 import {activeEntries,categories,day,methods,isCreditMethod,isDebit,isReceipt,isUnclassified,expenseParts,pendingTransferEntries,postings,summarize,type Category,type ExpensePart,type Entry,type Ledger,type Method} from "./ledger";
 import {validateDetailRevisions,validateSourceRules,type DetailRevision,type SourceRule} from "./classification";
+import {cardOverview} from "./wallets";
 import {protectionOverview} from "./protection";
 import {effectiveGoals,goalPlan} from "./planning";
 const MAX=100000000000;
@@ -237,6 +238,8 @@ export function doctor(ledger:Ledger,now:string){
  const protection=protectionOverview(ledger,now);
  if(protection.duePolicies)alerts.push({kind:"Attention",label:"Insurance payments or renewals to review",count:protection.duePolicies});
  if(protection.dueLoans)alerts.push({kind:"Attention",label:"Loan payments to review",count:protection.dueLoans});
+ const cards=cardOverview(ledger,now).filter(c=>c.statement&&days(now,c.statement.dueOn)<=7&&(c.statementRemaining===null||c.statementRemaining>0));
+ if(cards.length)alerts.push({kind:"Attention",label:"Card statement payments or reconciliation need review",count:cards.length});
  const goals=effectiveGoals(ledger.goals,ledger.assets).map(g=>goalPlan(g,now)),unfunded=goals.filter(g=>g.remaining>0&&g.monthly===null).length;
  if(unfunded)alerts.push({kind:"Attention",label:"Goal deadlines need review",count:unfunded});
  return {alerts,goalMonthly:goals.reduce((a,g)=>a+(g.monthly??0),0),goalUnknown:unfunded,confirmed:f.confirmed};
