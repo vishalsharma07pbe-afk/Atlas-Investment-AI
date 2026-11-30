@@ -46,3 +46,22 @@ class TestPrivateSourceAgent(unittest.TestCase):
                 agent_configuration(Path("/usr/bin/python3"), work/"worker.py", source, target, health, 1)
             with self.assertRaises(Rejected):
                 agent_configuration(Path("/usr/bin/python3"), work/"worker.py", source, target, output/"status.json", 60)
+
+    def test_sandbox_configuration_is_scoped_and_rejects_overlapping_paths(self):
+        from scripts.private_source_sandbox import profile, SANDBOX
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source, output, work = [root / n for n in ("source","output","work")]
+            for p in (source,output,work):p.mkdir(mode=0o700)
+            python=Path("/usr/bin/python3")
+            sb=work/"worker.sb"
+            text=profile(python,source,output,work,runtime=[Path("/usr")])
+            self.assertIn("(deny network*)",text)
+            self.assertIn("(deny default)",text)
+            self.assertNotIn("(allow default)",text)
+            self.assertIn(str(source.resolve()),text)
+            self.assertIn(str(output.resolve()),text)
+            config=agent_configuration(python,work/"worker.py",source,output/"combined.atlas-payments.json",work/"status.json",60,sandbox_profile=sb)
+            self.assertEqual(config["ProgramArguments"][:3],[str(SANDBOX),"-f",str(sb)])
+            with self.assertRaises(ValueError):profile(python,source,source,work,runtime=[Path("/usr")])
+            with self.assertRaises(ValueError):profile(python,Path.home(),output,work,runtime=[Path("/usr")])

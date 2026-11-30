@@ -19,10 +19,12 @@ import tempfile
 if __package__:
     from .private_sanitized_source import Rejected, SUFFIX, private_directory, synchronize
     from .private_encrypted_inbox import ENCRYPTED_SUFFIX, synchronize_encrypted, recipient_key
+    from .private_source_sandbox import SANDBOX, probe
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from private_sanitized_source import Rejected, SUFFIX, private_directory, synchronize
     from private_encrypted_inbox import ENCRYPTED_SUFFIX, synchronize_encrypted, recipient_key
+    from private_source_sandbox import SANDBOX, probe
 
 LABEL = "local.atlas.private-sanitized-source"
 LAUNCHCTL = "/bin/launchctl"
@@ -84,7 +86,7 @@ def checked_inputs(source: Path, output: Path, recipient=None):
         raise Rejected("Source and output must be separate")
 
 
-def agent_configuration(python: Path, runner: Path, source: Path, output: Path, status: Path, interval: int, recipient=None):
+def agent_configuration(python: Path, runner: Path, source: Path, output: Path, status: Path, interval: int, recipient=None, sandbox_profile=None):
     if not 30 <= interval <= 3600 or not all(p.is_absolute() for p in (python, runner, source, output, status)):
         raise Rejected("Invalid agent configuration")
     checked_inputs(source, output, recipient)
@@ -93,7 +95,8 @@ def agent_configuration(python: Path, runner: Path, source: Path, output: Path, 
     return {
         "Label": LABEL,
         "ProgramArguments": [
-            str(python), "-I", str(runner), "run-once",
+            *([str(SANDBOX), "-f", str(sandbox_profile)] if sandbox_profile is not None else []),
+            str(python), "-I", "-B", str(runner), "run-once",
             "--source-dir", str(source), "--output", str(output),
             "--status-file", str(status), "--confirm-presanitized",
             *(["--recipient-key", str(recipient)] if recipient else []),
@@ -151,9 +154,14 @@ def install(home, source, output, interval, domain, recipient=None):
         raise Rejected("Agent already installed; uninstall before replacing")
     checked_inputs(source, output, recipient)
     runner = work / "private_source_agent.py"
-    config = agent_configuration(Path(sys.executable).resolve(), runner, source, output, work / "status.json", interval, recipient)
+    python = Path(sys.executable).resolve()
+    # No fallback for a new installed worker if the OS boundary cannot be demonstrated.
+    rules = probe(python, source, output.parent, work, recipient)
+    sandbox_profile = work / "source-worker.sb"
+    atomic_write(sandbox_profile, rules.encode("utf-8"))
+    config = agent_configuration(python, runner, source, output, work / "status.json", interval, recipient, sandbox_profile)
     # Install only our known source files; no broad filesystem copy.
-    for name in ("private_source_agent.py", "private_sanitized_source.py", "private_encrypted_inbox.py"):
+    for name in ("private_source_agent.py", "private_sanitized_source.py", "private_encrypted_inbox.py", "private_source_sandbox.py"):
         content = Path(__file__).resolve().with_name(name).read_bytes()
         if len(content) > 200_000:
             raise Rejected("Unexpected worker size")
