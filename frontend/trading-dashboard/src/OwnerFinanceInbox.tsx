@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {createInboxKey,decryptInbox,inboxRecipient,type InboxKey} from "./privateFinance/encryptedInbox";
 import type {Ledger} from "./privateFinance/ledger";
-const URL="/api/v1/finance/inbox";
+const ENDPOINT="/api/v1/finance/inbox";
 type Inbox={revision:number;publicSpki:string|null;recipient:string|null;envelope:string|null};
 function checked(raw:unknown):Inbox{
  if(!raw||typeof raw!=="object"||Object.keys(raw).sort().join(",")!=="envelope,publicSpki,recipient,revision")throw Error("Invalid inbox response");
@@ -10,7 +10,7 @@ function checked(raw:unknown):Inbox{
  return p;
 }
 async function request(path="",method="GET",body?:unknown,signal?:AbortSignal){
- const res=await fetch(URL+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",signal,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+ const res=await fetch(ENDPOINT+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",signal,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
  if(!res.ok)throw Error("Inbox request rejected");return checked(await res.json());
 }
 export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImport}:{ledger:Ledger;paused:boolean;saved:boolean;onRecipient:(key:InboxKey)=>void;onImport:(clear:string,publicSpki:string)=>void}){
@@ -54,7 +54,7 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImp
  }
  async function revoke(){
   if(!consent||paused||busy||!confirm("Revoke this inbox recipient and remove the pending encrypted source snapshot? Previously imported financial records remain."))return;setBusy(true);
-  try{const p=await request();if(latest.current.paused||!latest.current.consent)return;if(p.recipient){const next=await request("/recipient?revision="+p.revision,"DELETE");setInbox(next);}lastImported.current=null;setConsent(false);setStatus("Inbox revoked; imported records retained");}catch{setStatus("Revocation rejected; reopen inbox to check");}finally{setBusy(false);}
+  try{const p=await request();if(latest.current.paused||!latest.current.consent)return;if(p.recipient){const next=await request("/recipient?revision="+p.revision,"DELETE");setInbox(next);}generation.current++;lastImported.current=null;setConsent(false);setStatus("Inbox revoked; imported records retained");}catch{setStatus("Revocation rejected; reopen inbox to check");}finally{setBusy(false);}
  }
  async function publish(file:File){
   if(!key||!saved||!consent||paused||busy)return;setBusy(true);
