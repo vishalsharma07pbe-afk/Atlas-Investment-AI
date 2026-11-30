@@ -1,6 +1,6 @@
 // Bounded local question router, no network, storage, arbitrary tool calls,
 // generated financial facts, or model inference. A limited alternative to LLM.
-import {activeEntries,categories,summarize,type Ledger} from "./ledger";
+import {activeEntries,categories,incomeCategories,summarize,type Ledger} from "./ledger";
 import {budgetStatus} from "./budgetPlans";
 import {answerQuestion,questions,type Answer} from "./reports";
 import {integratedPlan} from "./integratedPlan";
@@ -23,7 +23,7 @@ export function routeQuestion(raw:string,now:string):Query|null{
  const matching=categories.filter(c=>c!=="Review"&&new RegExp("\\b"+c.toLowerCase()+"\\b").test(q));
  const category=matching.length===1?matching[0]:null;
  let tool:Tool|null=null;
- if(/^(where did i spend my money|how much did i spend(?: on (?:food|groceries|home|travel|shopping|health|education|bills|other))?|show (?:my )?(?:spending|expenses)|my expenses|spending)$/.test(q))tool="spending";
+ if(/^(where did i spend my money|how much did i spend|show (?:my )?(?:spending|expenses)|my expenses|spending)$/.test(q)||categories.some(c=>c!=="Review"&&q==="how much did i spend on "+c.toLowerCase()))tool="spending";
  else if(/^(how much (?:did i (?:earn|receive)|income did i receive)|show (?:my )?income|income|money received)$/.test(q))tool="income";
  else if(/^(what is my (?:recorded wealth|net worth)|show (?:my )?wealth|net worth|my wealth)$/.test(q))tool="wealth";
  else if(/^(how much do i need to save for goals|show (?:my )?goals|my goals|goal progress)$/.test(q))tool="goals";
@@ -41,7 +41,7 @@ export function localAnswer(q:Query,l:Ledger,now:string):LocalAnswer{
  const s=summarize(l,q.month),rows=activeEntries(l).filter(e=>e.date.startsWith(q.month+"-"));
  switch(q.tool){
  case "spending":{const ans=answerQuestion(questions[0],l,now,q.month);return {...ans,rows:q.category?ans.rows.filter(r=>r.label===q.category):ans.rows,title:q.category?q.category+" · "+q.month:"Recorded spending · "+q.month};}
- case "income":return {title:"Money received · "+q.month,rows:[rows.some(e=>e.kind==="Income")?{label:"Recorded income",amount:s.income}:{label:"Recorded income",text:"No income records"}],note:"Receipts are not necessarily taxable salary. Missing activity is not zero income.",workspace:"money"};
+ case "income":return {title:"Money received · "+q.month,rows:[rows.some(e=>e.kind==="Income")?{label:"Recorded income",amount:s.income}:{label:"Recorded income",text:"No income records"},...incomeCategories.filter(c=>s.incomeBreakdown[c]>0).map(c=>({label:c,amount:s.incomeBreakdown[c]}))],note:"Receipts are not necessarily taxable salary. Missing activity is not zero income.",workspace:"money"};
  case "investment":return {title:"Investment activity · "+q.month,rows:[rows.some(e=>e.kind==="Investment")?{label:"Recorded investment outflow",amount:s.invested}:{label:"Investment outflow",text:"No records"}],note:"Outflows are not portfolio performance. Current recorded assets are available under wealth.",workspace:"wealth"};
  case "wealth":return answerQuestion(questions[3],l,now);
  case "goals":return answerQuestion(questions[2],l,now);

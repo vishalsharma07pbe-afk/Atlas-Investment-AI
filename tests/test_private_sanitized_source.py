@@ -51,3 +51,21 @@ class TestStrictSource(unittest.TestCase):
                     {**ROW,"method":"Credit card","kind":"Income"},{**ROW,"source":"raw email"}]:
             with self.assertRaises(Rejected):
                 validate_packet(packet([row]))
+
+    def test_version_three_income_enum_and_mixed_batches(self):
+        income = {**ROW, "kind":"Income", "category":"Review", "incomeCategory":"Salary"}
+        self.assertEqual(validate_packet({"schema_version":3,"currency":"INR","entries":[income]})[0]["incomeCategory"], "Salary")
+        for invalid in [{**income, "incomeCategory":"employer identity"}, {**ROW, "incomeCategory":"Salary"}]:
+            with self.assertRaises(Rejected):
+                validate_packet({"schema_version":3,"currency":"INR","entries":[invalid]})
+        with tempfile.TemporaryDirectory() as temp:
+            source, out = Path(temp)/"source", Path(temp)/"out"
+            source.mkdir(mode=0o700); out.mkdir(mode=0o700)
+            target = out/"combined.atlas-payments.json"
+            for name, payload in [("a",packet([ROW])), ("b",{"schema_version":3,"currency":"INR","entries":[{**income,"id":"00000000-0000-4000-8000-000000000002"}]})]:
+                path=source/(name+".atlas-payments.json"); path.write_text(json.dumps(payload)); path.chmod(0o600)
+            self.assertTrue(synchronize(source,target))
+            merged=json.loads(target.read_text())
+            self.assertEqual(merged["schema_version"],3)
+            self.assertEqual([e["incomeCategory"] for e in merged["entries"]],[None,"Salary"])
+            self.assertFalse(synchronize(source,target))

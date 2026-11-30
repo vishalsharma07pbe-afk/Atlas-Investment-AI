@@ -27,10 +27,10 @@ export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
   known.add(id);return c;
  });
 }
-function fromRow(v:unknown):Capture{
- const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence"]);
- const {source,status,confidence,...event}=r;
- return capture({event,source,status,confidence});
+function fromRow(v:unknown,version=2):Capture{
+ const r=exact(v,["id","date","paise","kind","method","category","source","status","confidence",...(version===3?["incomeCategory"]:[])]);
+ const {source,status,confidence,incomeCategory,...event}=r;
+ return capture({event:{...event,...(version===3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence});
 }
 function merge(l:Ledger,incoming:Capture[]):Ledger{
  if(incoming.length>1000)throw Error("Import batch too large");
@@ -59,9 +59,10 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
 export function applyImport(l:Ledger,payload:unknown):Ledger{
  const e=exact(payload,["schema_version","currency","entries"]);
  if(e.currency!=="INR"||!Array.isArray(e.entries)||e.entries.length>1000)throw Error("Unsupported import envelope");
- if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:v,source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported"})));
- if(e.schema_version!==2)throw Error("Unsupported import version");
- return merge(l,e.entries.map(fromRow));
+ if(e.schema_version===1)return merge(l,e.entries.map(v=>capture({event:exact(v,["id","date","paise","kind","method","category"]),source:"Earlier sanitized import",status:"Confirmed",confidence:"Reported"})));
+ if(e.schema_version!==2&&e.schema_version!==3)throw Error("Unsupported import version");
+ const version=e.schema_version;
+ return merge(l,e.entries.map(v=>fromRow(v,version)));
 }
 // A deliberately narrow CSV dialect: fixed header, no quoted cells or arbitrary
 // text; every permitted enum and UUID fits the plain comma-separated format.
@@ -69,14 +70,15 @@ const columns=["id","date","paise","kind","method","category","source","status",
 export function parseSanitizedCsv(raw:string){
  if(raw.length>1000000||raw.includes("\u0000"))throw Error("Unsupported CSV");
  const lines=raw.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n").trimEnd().split("\n");
- if(lines.length<2||lines.length>1001||lines[0]!==columns.join(","))throw Error("Use the exact sanitized CSV header");
+ const v3Columns=[...columns,"incomeCategory"],version=lines[0]===v3Columns.join(",")?3:2,header=version===3?v3Columns:columns;
+ if(lines.length<2||lines.length>1001||lines[0]!==header.join(","))throw Error("Use the exact sanitized CSV header");
  const entries=lines.slice(1).map(line=>{
   const values=line.split(",");
-  if(values.length!==columns.length||!/^[0-9]{1,12}$/.test(values[2]))throw Error("Invalid sanitized row");
-  const row=Object.fromEntries(columns.map((key,i)=>[key,i===2?Number(values[i]):values[i]]));
-  fromRow(row);return row;
+  if(values.length!==header.length||!/^[0-9]{1,12}$/.test(values[2]))throw Error("Invalid sanitized row");
+  const row=Object.fromEntries(header.map((key,i)=>[key,i===2?Number(values[i]):key==="incomeCategory"&&values[i]===""?null:values[i]]));
+  fromRow(row,version);return row;
  });
- return {schema_version:2,currency:"INR",entries};
+ return {schema_version:version,currency:"INR",entries};
 }
 export function resolveCapture(l:Ledger,id:string,status:"Confirmed"|"Failed"):Ledger{
  const c=l.captures.find(c=>c.event.id===id);

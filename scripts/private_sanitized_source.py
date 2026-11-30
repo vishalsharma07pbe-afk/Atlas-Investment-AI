@@ -27,6 +27,7 @@ KINDS = {"Expense", "Income", "Refund", "Cash withdrawal", "Cash deposit", "Open
          "Opening online", "Opening card debt", "Investment", "Debt payment", "Credit card payment"}
 METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank", "NEFT", "RTGS", "IMPS", "Net banking", "Cheque", "Wallet payment", "Prepaid card", "Bank auto debit", "Credit card UPI"}
 CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Transport", "Fitness", "Entertainment", "Subscriptions", "Insurance", "Financial fees", "Taxes", "Gifts", "Donations", "Personal care", "Family support", "Professional", "Pets", "Utilities", "Review"}
+INCOME_CATEGORIES = {"Salary", "Bonus", "Business income", "Freelance income", "Interest income", "Dividend income", "Rental income", "Pension income", "Government benefits", "Gift received", "Royalty income", "Other income", "Unclassified income"}
 SOURCES = {"Sanitized statement", "Sanitized payment notice", "Sanitized receipt", "Sanitized manual export", "Earlier sanitized import"}
 STATES = {"Confirmed", "Pending", "Failed"}
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -52,13 +53,13 @@ def member(v, choices):
 def validate_packet(value, today=None):
     today = today or dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
     if (type(value) is not dict or set(value) != {"schema_version", "currency", "entries"}
-            or type(value["schema_version"]) is not int or value["schema_version"] != 2
+            or type(value["schema_version"]) is not int or value["schema_version"] not in {2, 3}
             or value["currency"] != "INR" or type(value["entries"]) is not list
             or len(value["entries"]) > MAX_ROWS):
         raise Rejected("Unsupported payment packet")
     rows = []
     for e in value["entries"]:
-        if type(e) is not dict or set(e) != FIELDS:
+        if type(e) is not dict or set(e) != (FIELDS | {"incomeCategory"} if value["schema_version"] == 3 else FIELDS):
             raise Rejected("Unexpected payment fields")
         if type(e["id"]) is not str or not UUID.fullmatch(e["id"]):
             raise Rejected("Invalid event ID")
@@ -76,6 +77,8 @@ def validate_packet(value, today=None):
         ]):
             raise Rejected("Invalid payment enum")
         kind, method = e["kind"], e["method"]
+        if e.get("incomeCategory") is not None and (kind != "Income" or not member(e["incomeCategory"], INCOME_CATEGORIES)):
+            raise Rejected("Invalid income category")
         if kind not in {"Expense", "Refund"} and e["category"] != "Review":
             raise Rejected("Invalid payment category")
         if kind in {"Cash withdrawal", "Cash deposit", "Opening cash", "Opening online"} and method != "Cash":
@@ -115,7 +118,7 @@ def merge_rows(existing, incoming):
     for row in [*existing, *incoming]:
         prior = merged.get(row["id"])
         if prior:
-            if any(prior[k] != row[k] for k in FIELDS - {"status", "confidence"}):
+            if any(prior[k] != row[k] for k in FIELDS - {"status", "confidence"}) or prior.get("incomeCategory") != row.get("incomeCategory"):
                 raise Rejected("Conflicting event identity")
             if prior["status"] == row["status"] or row["status"] == "Pending":
                 continue
@@ -148,9 +151,12 @@ def synchronize(source, output):
         for path in paths:
             incoming = read_packet(path)
             rows = merge_rows(rows, incoming)
+        version = 3 if any("incomeCategory" in row for row in rows) else 2
+        if version == 3:
+            rows = [{**row, "incomeCategory": row.get("incomeCategory")} for row in rows]
         if rows == prior and os.path.lexists(output):
             return False
-        payload = json.dumps({"schema_version": 2, "currency": "INR", "entries": rows},
+        payload = json.dumps({"schema_version": version, "currency": "INR", "entries": rows},
                              separators=(",", ":"), sort_keys=True).encode("utf-8")
         if len(payload) > MAX_BYTES:
             raise Rejected("Output too large")
