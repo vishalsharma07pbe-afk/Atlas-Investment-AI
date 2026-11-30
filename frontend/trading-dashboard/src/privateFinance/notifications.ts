@@ -1,7 +1,7 @@
 // Local notification inbox. Acknowledgement does not resolve a financial issue.
 // Only predefined codes, locally generated IDs and numeric revisions persist.
 import {activeEntries,expenseParts,pendingTransferEntries,summarize,type Ledger} from "./ledger";
-import {budgetStatus} from "./budgetPlans";
+import {budgetStatus,budgetLabel} from "./budgetPlans";
 import {candidatePairs,transferCandidates,forecast,latestChecks} from "./operations";
 import {financialCalendar,spendingInsights} from "./financialInsights";
 import {sourceKeys} from "./knowledge";
@@ -36,7 +36,7 @@ export function localAlerts(l:Ledger,now:string){
  for(const e of pendingTransferEntries(l))push("transit:"+e.id,e.date+":"+e.paise,"Money in transit needs confirmation",e.date,"pf-intelligence",1,e.date);
  for(const c of latestChecks(l))if(c.difference!==null&&c.difference!==0)push("balance:"+c.wallet,c.date+":"+c.difference,"Balance needs matching",c.wallet,"pf-intelligence",1,c.date!);
  for(const b of s.budgets)if(b.status!=="On track")push("budget:"+month+":"+b.category,(b.status==="Over limit"?"2":"1")+":"+b.paise,b.category+" spending limit",b.status,"pf-money",b.status==="Over limit"?1:3);
- for(const b of budgetStatus(l,now)){const status=b.status==="Over limit"?2:b.status==="Near limit"?1:b.projected!==null&&b.projected>b.limit?3:0;if(status)push("recurring:"+b.id+":"+b.start,status+":"+b.limit,b.scope+" spending limit",status===3?"May exceed limit":b.status,"pf-money",status===2?1:3);}
+ for(const b of budgetStatus(l,now)){const status=b.status==="Over limit"?2:b.status==="Near limit"?1:b.projected!==null&&b.projected>b.limit?3:0;if(status)push("recurring:"+b.id+":"+b.start,status+":"+b.limit,budgetLabel(b)+" spending limit",status===3?"May exceed limit":b.status,"pf-money",status===2?1:3);}
  for(const c of financialCalendar(l,now,7))push("calendar:"+c.key,c.date+":"+(c.date<now?2:c.date===now?1:0)+":"+(c.amount??-1),c.label,c.date+" · "+(c.date<now?"Overdue review":c.type),c.target,c.date<=now?1:3,c.date);
  for(const e of spendingInsights(l,now).unusual)push("unusual:"+e.id,e.date+":"+e.paise+":"+e.typical,"Unusual recorded spending",e.category+" · "+e.date,"pf-calendar",2,e.date);
  const f=forecast(l,now,30);

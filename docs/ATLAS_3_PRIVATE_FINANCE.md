@@ -243,3 +243,6 @@ Ask ATLAS validates all one to four supported local intents before dispatch; uns
 
 ## P1 floating credit and protection scenarios
 Floating-rate repayment models accept explicit future resets, preserve principal/interest conservation, compare payment vs term adjustment and withhold payoff when interest exceeds payment. Protection planning compares entered support duration, other obligations and independently available assets with explicitly selected distinct current term-life benefits; no inferred policy suitability or entitlement. Both are local deterministic scenarios with no new postings.
+
+## P1 combined spending limits
+One local budget may cover 2–12 distinct closed-taxonomy categories, with normalized identity, shared cap and existing recurrence/rollover/alert logic. Each expense allocation is counted once within the group; overlapping group and individual caps must not be added. Unclassified movements or relevant unknown categories suppress projected spending and show partial status. No shared profile access or new financial posting is introduced.
