@@ -95,6 +95,9 @@ jobs:
         run: python3 -m compileall -q intelligence/app intelligence/tests scripts tests
       - name: Test production operations safeguards
         run: python3 -m unittest tests.test_p3_operations -v
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install pinned local inbox crypto dependency
         run: python3 -m pip install -r scripts/requirements-private-source.txt
       - name: Verify strict local payment adapter

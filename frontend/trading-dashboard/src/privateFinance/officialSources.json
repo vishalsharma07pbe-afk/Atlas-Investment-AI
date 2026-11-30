@@ -108,5 +108,15 @@
     "publisher": "National Savings Institute",
     "title": "Public Provident Fund Scheme 2019, paragraphs 4, 11 and 12",
     "url": "https://www.nsiindia.gov.in/writereaddata/SchemeRules/PublicProvidentFundSchemeRule.pdf"
+  },
+  "propertyGains": {
+    "publisher": "Income Tax Department",
+    "title": "Capital gains: property and grandfathering",
+    "url": "https://www.incometaxindia.gov.in/w/capital-gain"
+  },
+  "itrBusiness": {
+    "publisher": "Income Tax Department",
+    "title": "AY 2026–27 individual business/profession return guidance",
+    "url": "https://www.incometax.gov.in/iec/foportal/help/individual-business-profession"
   }
 }

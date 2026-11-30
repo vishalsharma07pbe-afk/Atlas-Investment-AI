@@ -5,6 +5,9 @@ import {activeEntries,type Ledger} from "./ledger";
 export const reviewedRules={
  equityGains:{version:"ITA1961-AY2026-27-111A-112A-v1",from:"2025-04-01",through:"2026-03-31",sources:["capitalGains","capitalLosses","oldTax"] as const},
  ppf:{version:"PPF2019-paras4-11-v1",from:"2019-12-12",through:null,sources:["ppfScheme","savings"] as const},
+ propertyGain:{version:"ITA1961-AY2026-27-112-property-v1",from:"2025-04-01",through:"2026-03-31",sources:["propertyGains","oldTax"] as const},
+ capitalCarry:{version:"ITA1961-AY2026-27-74-v1",from:"2025-04-01",through:"2026-03-31",sources:["capitalLosses","oldTax"] as const},
+ returnRouting:{version:"ITA1961-AY2026-27-ITR-scope-v1",from:"2025-04-01",through:"2026-03-31",sources:["oldTax","itr","itrBusiness"] as const},
  depositCover:{version:"DICGC-5L-same-capacity-v1",from:"2020-02-04",through:null,sources:["dicgc"] as const}
 } as const;
 export type RuleId=keyof typeof reviewedRules;
