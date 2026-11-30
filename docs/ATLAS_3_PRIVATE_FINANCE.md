@@ -252,3 +252,6 @@ Goal-specific monthly savings targets use dated actual cash earmarks (not receip
 
 ## P1 financial improvement observations
 Explicit daily Financial Doctor review snapshots persist in the encrypted ledger, bounded to 3660 dates. Same-day review replaces only that date. Debt and monthly capacity deltas require two checked, settled observations; action counts are descriptive and no health score or historical backfill is invented. Incomplete coverage remains visible. The user chooses when to record a review; locked vaults are never accessed.
+
+## P1 consent-based anonymous shared expense tracking
+An explicitly agreed aggregate expected reimbursement can be tracked against one actual expense, with optional due date and close/reopen. Existing refund/reimbursement reconciliation supplies actual receipts; expectation does not post income, receivable, additional wealth or payment. Merchant refunds cap remaining exposure and changed shares require review. No participant identities, contact, requests for payment or profile sharing. Removing tracking preserves actual accounting.

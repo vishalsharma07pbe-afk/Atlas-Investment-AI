@@ -1,3 +1,4 @@
+import {sharedExpenseOverview} from "./sharedExpenses";
 // Private finance domain: no network, free-text identities or provider credentials.
 export const categories=["Food","Groceries","Home","Travel","Shopping","Health","Education","Bills","Other","Transport","Fitness","Entertainment","Subscriptions","Insurance","Financial fees","Taxes","Gifts","Donations","Personal care","Family support","Professional","Pets","Utilities","Review"] as const;
 export const kinds=["Expense","Income","Refund","Cash withdrawal","Cash deposit","Opening cash","Opening online","Opening card debt","Investment","Debt payment","Credit card payment","Wallet transfer","Unclassified debit","Unclassified credit"] as const;
@@ -116,7 +117,7 @@ export function validate(value:unknown):Ledger{
  validateSourceMatches(captures,operations.matches);
  const walletState=validateWalletState(legacy||prior||v3||v4||v5||v6||v7||v8||v9?emptyWalletState():l.walletState,entries,voided);
  const result:Ledger={version:10,walletState,notificationReviews:legacy||prior||v3||v4||v5||v6||v7||v8?[]:validateReviewStamps(l.notificationReviews),taxFacts:legacy||prior||v3||v4||v5||v6||v7?[]:validateTaxFacts(l.taxFacts),budgetPlans:legacy||prior||v3||v4||v5||v6?[]:validateBudgetPlans(l.budgetPlans),wealthHistory:legacy||prior||v3||v4||v5?[]:validateHistory(l.wealthHistory),policies:legacy||prior||v3||v4?[]:validatePolicies(l.policies),captures,journeys:legacy||prior?[]:validateProgress(l.journeys),entries,budgets,corrections,assets,goals:validateGoalLinks(validateGoals(l.goals),assets),operations};
- validateSettlementLinks(result);validateGoalContributions(result);validatePartialTransfers(result,pending);if(operations.creditBook)creditPlanOverview(result);if(operations.lotBook)inventory(result);return result;
+ validateSettlementLinks(result);if(operations.sharedExpenses)sharedExpenseOverview(result);validateGoalContributions(result);validatePartialTransfers(result,pending);if(operations.creditBook)creditPlanOverview(result);if(operations.lotBook)inventory(result);return result;
 }
 export function importSanitized(l:Ledger,payload:unknown):Ledger{
  return applyImport(l,payload);
