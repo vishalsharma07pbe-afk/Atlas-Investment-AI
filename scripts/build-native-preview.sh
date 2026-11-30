@@ -20,6 +20,15 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cd "$root/frontend/trading-dashboard"
 ATLAS_PRIVATE_AI_MODE=0 npm run build:private
 cp -R dist-private "$app/Contents/Resources/web"
+python3 - "$app/Contents/Resources/public-links.json" <<'PY'
+import json, pathlib, sys, urllib.parse
+catalog=json.loads(pathlib.Path("src/privateFinance/officialSources.json").read_text())
+links=sorted({v["url"] for v in catalog.values()})
+for link in links:
+    u=urllib.parse.urlsplit(link)
+    assert u.scheme=="https" and u.hostname and not u.username and not u.password and len(link)<2048
+pathlib.Path(sys.argv[1]).write_text(json.dumps(links,separators=(",",":")))
+PY
 cd "$root"
 cp native/macos/Info.plist "$app/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macosx13.0" native/macos/AtlasVaultStore.swift native/macos/StaticServer.swift native/macos/main.swift -o "$app/Contents/MacOS/ATLAS"

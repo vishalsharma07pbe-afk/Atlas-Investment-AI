@@ -19,6 +19,7 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     private var observer: NSObjectProtocol?
     private var resumeObserver: NSObjectProtocol?
     private let root = Bundle.main.resourceURL!.appendingPathComponent("web")
+    private var publicLinks=Set<String>()
     func applicationDidFinishLaunching(_ notification:Notification) {
         NSApp.setActivationPolicy(.regular)
         let menu=NSMenu(), item=NSMenuItem(), appMenu=NSMenu()
@@ -58,6 +59,9 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
     private func start() {
         do{
+            let data=try Data(contentsOf:Bundle.main.resourceURL!.appendingPathComponent("public-links.json"))
+            guard data.count<=100000,let links=try JSONSerialization.jsonObject(with:data) as? [String],!links.isEmpty,links.count<=500,links.allSatisfy({$0.hasPrefix("https://") && $0.count<2048}) else {throw VaultFailure.rejected}
+            publicLinks=Set(links)
             let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
             store=try AtlasVaultStore(root:support.appendingPathComponent("ATLAS-Native-Vault-v1",isDirectory:true))
             let s=try StaticServer(root:root);server=s
@@ -102,10 +106,10 @@ final class AtlasApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         if action.shouldPerformDownload && trusted(action.sourceFrame) && url.absoluteString.hasPrefix("blob:"+StaticServer.origin+"/"){decisionHandler(.download);return}
         // No external navigation in the WebView. The owner may explicitly open
         // official references using their usual browser, not an automatic request.
-        if trusted(action.sourceFrame),action.navigationType == .linkActivated,url.scheme=="https",url.user==nil,url.password==nil,
-           let h=url.host, h.hasSuffix(".gov.in") || h.hasSuffix(".org.in") {
-            let alert=NSAlert();alert.messageText="Open public reference outside ATLAS?";alert.informativeText="Your browser will contact the public website. No private ledger data is included."
-            alert.addButton(withTitle:"Open public website");alert.addButton(withTitle:"Cancel")
+        if trusted(action.sourceFrame),action.navigationType == .linkActivated,url.user==nil,url.password==nil,
+           publicLinks.contains(url.absoluteString) || url.absoluteString=="http://127.0.0.1:5173/" {
+            let alert=NSAlert();alert.messageText="Open destination outside the private workspace?";alert.informativeText=url.scheme=="http" ? "The existing research terminal must be running locally. No private ledger data is sent." : "Your browser will contact the selected public website. No private ledger data is included."
+            alert.addButton(withTitle:"Open in browser");alert.addButton(withTitle:"Cancel")
             if alert.runModal() == .alertFirstButtonReturn{NSWorkspace.shared.open(url)}
         }
         decisionHandler(.cancel)

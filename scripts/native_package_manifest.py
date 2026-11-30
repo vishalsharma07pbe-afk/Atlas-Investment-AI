@@ -20,7 +20,10 @@ def inventory(app,commit,arch,mode):
  require(len(out)>1 and "private-finance.html" in out)
  html=(root/"private-finance.html").read_text()
  require("connect-src 'none'" in html and "atlas-private-local-ai" not in html)
- return {"version":1,"commit":commit,"architecture":arch,"bundle":"local.atlas.private-preview","mode":mode,"web_sha256":out}
+ links=app/"Contents/Resources/public-links.json"
+ require(links.is_file() and not links.is_symlink() and links.stat().st_size<=100000)
+ values=json.loads(links.read_text());require(isinstance(values,list) and 1<=len(values)<=500 and len(set(values))==len(values) and all(isinstance(v,str) and v.startswith("https://") and len(v)<2048 for v in values))
+ return {"version":1,"commit":commit,"architecture":arch,"bundle":"local.atlas.private-preview","mode":mode,"web_sha256":out,"public_links_sha256":hashlib.sha256(links.read_bytes()).hexdigest()}
 def main():
  p=argparse.ArgumentParser();p.add_argument("action",choices=["write","verify"]);p.add_argument("app",type=pathlib.Path);p.add_argument("commit");p.add_argument("arch");p.add_argument("mode");a=p.parse_args()
  try:

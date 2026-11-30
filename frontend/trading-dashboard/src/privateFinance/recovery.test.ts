@@ -16,8 +16,11 @@ it("uses only opaque native bridge messages and fails closed when unavailable",a
  try{
  const postMessage=vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(true).mockResolvedValueOnce(["default"]);
  vi.stubGlobal("webkit",{messageHandlers:{atlasVault:{postMessage}}});
- expect(isNativeVault()).toBe(true);const s=nativeStore("default");expect(await s.read()).toBeNull();await s.replace(null,"ciphertext");
- expect(postMessage).toHaveBeenCalledWith({op:"replace",profile:"default",expected:null,next:"ciphertext"});
+ expect(isNativeVault()).toBe(true);const s=nativeStore("default");expect(await s.read()).toBeNull();
+ await expect(s.replace(null,JSON.stringify({private:"plaintext"}))).rejects.toThrow();expect(postMessage).toHaveBeenCalledTimes(1);
+ const raw=JSON.stringify({version:1,salt:"AAAAAAAAAAAAAAAAAAAAAA==",iv:"AAAAAAAAAAAAAAAA",ciphertext:"AAAAAAAAAAAAAAAAAAAAAA=="});
+ await s.replace(null,raw);
+ expect(postMessage).toHaveBeenCalledWith({op:"replace",profile:"default",expected:null,next:raw});
  expect(await nativeProfiles()).toEqual(["default"]);
  vi.stubGlobal("webkit",undefined);await expect(s.read()).rejects.toThrow();
  }finally{vi.unstubAllGlobals();}
