@@ -124,19 +124,26 @@ def exact(value, keys):
         raise Rejected("Unexpected configuration or message fields")
     return value
 
+# Closed exact public merchant tokens; never serialize a merchant or payee name.
+MERCHANTS = {"Food":["SWIGGY","ZOMATO"],"Shopping":["FLIPKART","AMAZON INDIA","MYNTRA"],"Groceries":["BIGBASKET","BLINKIT","ZEPTO"],"Travel":["IRCTC","MAKEMYTRIP","INDIGO"],"Transport":["UBER","OLA"]}
+MERCHANT_CATEGORY = {name: category for category, names in MERCHANTS.items() for name in names}
+MERCHANT_PATTERN = "(?P<merchant>" + "|".join(re.escape(name) for name in sorted(MERCHANT_CATEGORY, key=lambda n: (-len(n), n))) + ")"
+
 def rule_pattern(template):
     if not isinstance(template, str) or not 15 <= len(template) <= 180 or template.count("{amount}") != 1 or template.count("{date}") != 1:
         raise Rejected("Use exactly one amount and date placeholder")
+    if template.count("{merchant}") > 1:
+        raise Rejected("At most one allowlisted merchant")
     if template.count("{masked_id}")>1:
         raise Rejected("At most one discarded masked identifier")
-    parts = re.split(r"(\{amount\}|\{date\}|\{masked_id\})", template)
-    if any(not re.fullmatch(r"[A-Za-z ₹.,:;()/\-]*", p) for p in parts if p not in {"{amount}", "{date}", "{masked_id}"}):
+    parts = re.split(r"(\{amount\}|\{date\}|\{masked_id\}|\{merchant\})", template)
+    if any(not re.fullmatch(r"[A-Za-z ₹.,:;()/\-]*", p) for p in parts if p not in {"{amount}", "{date}", "{masked_id}", "{merchant}"}):
         raise Rejected("Template literals cannot contain identifiers or arbitrary patterns")
     if SECURITY.search(template):
         raise Rejected("Security message template prohibited")
     # This non-capturing slot accepts only a visibly masked suffix, never a
     # full account/card number, and cannot be used as an account identity.
-    return re.compile("".join(AMOUNT if p == "{amount}" else DATE if p == "{date}" else r"(?:[Xx*]{2,12}[0-9]{2,4})" if p == "{masked_id}" else re.escape(p) for p in parts))
+    return re.compile("".join(AMOUNT if p == "{amount}" else DATE if p == "{date}" else r"(?:[Xx*]{2,12}[0-9]{2,4})" if p == "{masked_id}" else MERCHANT_PATTERN if p == "{merchant}" else re.escape(p) for p in parts))
 
 def checked_rules(raw):
     if type(raw) is not list or not 1 <= len(raw) <= 50:
@@ -193,7 +200,7 @@ def extract(provider, message, rules, key, today, counts=None):
     count_reason(counts,"accepted")
     return {"id": stable_id(key, provider, m["id"]), "date": date.isoformat(), "paise": paise,
             "kind": "Unclassified debit" if direction == "debit" else "Unclassified credit",
-            "method": method, "category": "Review", "source": "Sanitized payment notice",
+            "method": method, "category": MERCHANT_CATEGORY.get(match.groupdict().get("merchant"), "Review") if direction == "debit" else "Review", "source": "Sanitized payment notice",
             "status": "Pending", "confidence": "Reported"}
 
 class SourceWindowLimit(Rejected):
