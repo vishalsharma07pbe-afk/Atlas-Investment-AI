@@ -367,7 +367,9 @@ class Controller:
         while not self.stop.is_set():
             try:self.cycle()
             except Exception:pass
-            self.wake.wait(300);self.wake.clear()
+            # Test-source only: bound the ordinary polling interval to one minute.
+            # Existing source windows, caps, failure backoff and consent still apply.
+            self.wake.wait(60);self.wake.clear()
     def close(self):
         self.stop.set();self.wake.set()
         with self.lock:server=self.sms_server;self.sms_server=None

@@ -10,7 +10,8 @@ PRIVATE = "http://127.0.0.1:5181"
 URL = HOST + "/scripts/finance-overlay-fixture.html"
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True)
+    webkit_scroll = os.environ.get("ATLAS_WEBKIT_SCROLL") == "1"
+    browser = (p.webkit if webkit_scroll else p.chromium).launch(headless=True)
     context = browser.new_context(viewport={"width":1440,"height":900},reduced_motion="reduce")
     page = context.new_page()
     unexpected = []
@@ -45,6 +46,29 @@ with sync_playwright() as p:
     context.route("**/*",route)
     page.on("pageerror",lambda _:errors.append("runtime exception"))
     try:
+        if webkit_scroll:
+            page.goto(URL+"?integrated=1",wait_until="domcontentloaded")
+            page.get_by_role("button",name="Open Personal AI").click()
+            page.get_by_role("button",name="Create your private workspace").click()
+            page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
+            page.get_by_role("button",name="Create financial records").click()
+            expect(page.locator(".pf-reference-home:not(.pf-reference-locked)")).to_be_visible(timeout=20000)
+            page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
+            for width,height in ((1100,650),(390,680)):
+                page.set_viewport_size({"width":width,"height":height})
+                surface=page.locator(".atlas-finance-scroll-surface")
+                expect(surface).to_be_visible()
+                surface.evaluate("el=>el.scrollTop=0")
+                assert surface.evaluate("el=>el.scrollHeight>el.clientHeight")
+                background=page.evaluate("scrollY")
+                box=surface.bounding_box()
+                page.mouse.move(box["x"]+box["width"]*.75,box["y"]+box["height"]*.6)
+                page.mouse.wheel(0,600)
+                page.wait_for_function("document.querySelector('.atlas-finance-scroll-surface').scrollTop>0")
+                assert page.evaluate("scrollY")==background
+            assert not unexpected and not errors
+            print("WebKit integrated native scroll and background isolation passed")
+            raise SystemExit(0)
         page.goto(URL,wait_until="domcontentloaded")
         page.get_by_role("button",name="Research counter 0").click()
         page.evaluate("window.scrollTo(0,180)")
@@ -61,7 +85,7 @@ with sync_playwright() as p:
         expect(private.get_by_role("button",name="Explore empty workspace")).to_be_visible()
         assert page.evaluate("document.querySelector('iframe').contentDocument===null")
         assert page.evaluate("document.querySelector('#atlas-personal-ai').getBoundingClientRect().width < innerWidth")
-        assert page.evaluate("getComputedStyle(document.body).overflow") != "hidden"
+        assert page.evaluate("getComputedStyle(document.body).overflow") == "hidden"
         assert abs(page.locator(".layout").bounding_box()["width"]-layout_before)<2
         assert page.evaluate("getComputedStyle(document.querySelector('#atlas-personal-ai'),'::backdrop').backdropFilter")!="none"
         assert page.evaluate("document.querySelector('#atlas-personal-ai').matches(':modal')")
@@ -159,12 +183,39 @@ with sync_playwright() as p:
         page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
         page.get_by_role("button",name="Create financial records").click()
         expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
+        # Verify real scroll input, not just presence of an overflow style.
+        def assert_workspace_scroll(width, height):
+            page.set_viewport_size({"width":width,"height":height})
+            content=page.locator(".atlas-finance-scroll-surface")
+            expect(content).to_be_visible()
+            content.evaluate("el => el.scrollTop=0")
+            box=content.bounding_box()
+            assert box and box["height"]>80, "Workspace scroll viewport collapsed"
+            assert content.evaluate("el=>el.scrollHeight>el.clientHeight"), "Content must overflow the bounded viewport"
+            header=page.locator(".atlas-finance-header").bounding_box()
+            background=page.evaluate("scrollY")
+            page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
+            page.mouse.wheel(0,600)
+            page.wait_for_function("""() => document.querySelector('.atlas-finance-scroll-surface').scrollTop > 0""")
+            assert abs(page.locator(".atlas-finance-header").bounding_box()["y"]-header["y"])<2
+            assert page.evaluate("scrollY")==background, "Research background moved while scrolling Personal AI"
+            content.evaluate("el=>el.scrollTop=el.scrollHeight")
+            page.mouse.wheel(0,900)
+            page.wait_for_timeout(150)
+            assert page.evaluate("scrollY")==background, "Scroll escaped the bottom boundary"
+            content.evaluate("el=>el.scrollTop=0")
+        assert_workspace_scroll(1100,650)
+        assert_workspace_scroll(390,680)
+        page.set_viewport_size({"width":1440,"height":900})
         initial=snapshot["revision"]
         assert initial>=1 and snapshot["envelope"]
         page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
+        page.get_by_role("navigation",name="Activity views").get_by_role("button",name="Add payment",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
         page.get_by_role("button",name="Save transaction",exact=True).click()
-        expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
+        page.get_by_role("navigation",name="Activity views").get_by_role("button",name="Transactions",exact=True).click()
+        expect(page.get_by_role("heading",name="Needs your attention · 1",exact=True)).to_be_visible()
+        expect(page.get_by_role("heading",name="Recent transactions",exact=True)).to_be_visible()
         # A durable revision must be observable before testing lock/reopen.
         for _ in range(100):
             if snapshot["revision"]>initial: break
@@ -172,7 +223,7 @@ with sync_playwright() as p:
         assert snapshot["revision"]>initial
         page.get_by_role("button",name="Minimize Personal AI panel").click()
         page.get_by_role("button",name="Open Personal AI").click()
-        expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
+        expect(page.get_by_role("heading",name="Needs your attention · 1",exact=True)).to_be_visible()
         expect(page.get_by_role("button",name="Lock",exact=True)).to_be_enabled(timeout=20000)
         page.get_by_role("button",name="Lock",exact=True).click()
         page.get_by_role("button",name="Unlock your workspace").click()

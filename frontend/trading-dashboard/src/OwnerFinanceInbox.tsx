@@ -38,7 +38,7 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
     if(!alive||token!==generation.current||current.paused||!current.consent)return;
     setInbox(p);
     if(!current.key||p.publicSpki!==current.key.publicSpki){setStatus(p.recipient?"Different recipient registered; review before replacing":"No registered recipient");return;}
-    if(!p.envelope){setStatus("Connected · awaiting an approved encrypted source");return;}
+    if(!p.envelope){setStatus("Awaiting encrypted delivery · no payment snapshot received");return;}
     if(!current.saved){setStatus("Waiting for current changes to save");return;}
     if(lastImported.current?.envelope===p.envelope&&lastImported.current.ledger===current.ledger){setStatus("Encrypted snapshot verified against saved records");return;}
     const clear=await decryptInbox(p.envelope,current.key);
@@ -52,8 +52,10 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
    }catch{if(alive&&!controller.signal.aborted)setStatus("Inbox unavailable or rejected; existing records retained");}
    finally{running.current=false;}
   }
-  void tick();const timer=window.setInterval(()=>void tick(),30000);
-  return()=>{alive=false;controller.abort();window.clearInterval(timer);};
+  const refresh=()=>{if(document.visibilityState!=="hidden")void tick();};
+  refresh();const timer=window.setInterval(refresh,5000);
+  document.addEventListener("visibilitychange",refresh);window.addEventListener("focus",refresh);
+  return()=>{alive=false;controller.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("focus",refresh);};
  },[consent,paused,key?.publicSpki]);
  async function enable(){
   if(paused||busy)return;
@@ -128,15 +130,15 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
   if(field&&pairingPacket()){field.focus();field.select();setCopyStatus("Package selected. Press Command+C to copy, then paste into the local helper.");}
  }
  return <section className="pf-panel pf-connection-inbox"><div className="pf-section-heading"><h2>Secure payment inbox</h2><small>{consent?"Import enabled":"Import paused"}</small></div>
- <small>One encrypted inbox for approved email and SMS test records. No raw messages or payment credentials enter ATLAS.</small>
- {!consent?<button type="button" disabled={paused||busy||!saved} onClick={()=>void enable()}>{key?"Resume authorized import":"Set up encrypted inbox"}</button>:<button type="button" className="pf-secondary" disabled={paused||busy} onClick={pauseImport}>Pause automatic import</button>}
+ <small>Approved test payments only. Raw messages and credentials stay outside ATLAS.</small><div className="pf-inbox-status" role="status">{status}</div>
+ <div className="pf-inbox-actions">{!consent?<button type="button" disabled={paused||busy||!saved} onClick={()=>void enable()}>{key?"Resume authorized import":"Set up encrypted inbox"}</button>:<button type="button" className="pf-secondary" disabled={paused||busy} onClick={pauseImport}>Pause automatic import</button>}</div>
  {consent&&key&&inbox?.publicSpki!==key.publicSpki&&<button type="button" disabled={paused||busy||!saved||setupRequested} onClick={()=>void register()}>Register saved recipient</button>}
  {consent&&key&&inbox?.publicSpki===key.publicSpki&&<>
- <div className="pf-source-ready"><strong>Encrypted inbox ready</strong><small>Mailbox or phone authorization is still required.</small></div>
- <button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(true)}>Create local setup credential</button>
+ <div className="pf-source-ready"><strong>Recipient registered</strong><small>Delivery requires a paired, authorized local collector.</small></div>
+ <div className="pf-inbox-actions"><button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(true)}>Create local setup credential</button></div>
  {publisher&&!paused&&consent&&<section className="pf-panel"><small>One-time credential · expires {publisher.expiresAt}. Paste only into the local ATLAS helper. Do not share or save this package.</small><button type="button" onClick={copyPairing}>Copy local setup package</button><button type="button" className="pf-secondary" onClick={()=>setManualCopy(v=>!v)}>{manualCopy?"Hide manual package":"Manual copy instead"}</button>{manualCopy&&pairingPacket()&&<><label>Private setup package (local use only)<textarea ref={manualField} readOnly value={pairingPacket()??""} rows={4} autoComplete="off" spellCheck={false} autoCorrect="off" autoCapitalize="off"/></label><button type="button" onClick={selectManual}>Select package — then press Command+C</button></>}<small role="status" aria-live="polite">{copyStatus}</small><button type="button" className="pf-secondary" onClick={()=>setPublisher(null)}>Hide credential</button></section>}
  <details><summary>Advanced inbox controls</summary><button type="button" disabled={paused} onClick={()=>{const url=URL.createObjectURL(new Blob([key.publicSpki+"\\n"],{type:"text/plain"})),a=document.createElement("a");a.href=url;a.download="atlas-inbox-recipient.txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export public recipient key</button><label>Upload encrypted cumulative payment snapshot<input type="file" accept=".json,application/json" disabled={paused||busy||!saved} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void publish(f);}}/></label><button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(false)}>Revoke publisher credential</button></details>
  </>}
- {inbox?.recipient&&<button type="button" disabled={!consent||paused||busy} onClick={()=>void revoke()}>Revoke payment inbox</button>}
- <small role="status">{status}</small><small>Import resumes after vault unlock if enabled. Observations require confirmation; encryption does not prove payment completion.</small></section>;
+ {inbox?.recipient&&<details><summary>Disconnect inbox</summary><small>Removes the registered recipient and pending snapshot, not previously imported records.</small><button type="button" disabled={!consent||paused||busy} onClick={()=>void revoke()}>Revoke payment inbox</button></details>}
+ <small>Import resumes after vault unlock. Confirm observations before counting them as completed payments.</small></section>;
 }
