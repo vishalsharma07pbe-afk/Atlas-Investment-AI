@@ -15,7 +15,8 @@ from scripts.finance_message_publisher import (
 )
 from scripts.finance_observation_spool import ObservationSpool
 from scripts.finance_source_sync import SourceSync, DAY
-from scripts.finance_source_setup import Controller, Store, render
+from scripts.finance_source_setup import Controller, Store, render, read_private
+from scripts.finance_source_enrollment import GrantVault
 
 KEY=bytes(range(32))
 DATE=dt.date(2026,11,30)
@@ -113,6 +114,39 @@ class SourceSafety(unittest.TestCase):
                     self.assertNotIn(marker,file.read_bytes())
             with self.assertRaises(Rejected):publish("https://example.test","a"*43,sent[0],fetch=lambda *a,**k:self.fail("credential leaked"),expected_recipient="a"*64)
             with self.assertRaises(Rejected):publish("http://127.0.0.1:5173","a"*43,sent[0],fetch=lambda *a,**k:self.fail("unbound publication"))
+
+    def test_encrypted_boundaries_reject_hardlinks_and_fifos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            spool=ObservationSpool(root,KEY,"a"*64)
+            packet,_=collect_diagnosed({"sms":{"rules":[RULE]}},KEY,{},[msg(1)],today=DATE)
+            spool.retain_and_publish(packet,lambda _:None,DATE)
+            runner=SourceSync(spool,CONFIG,START,START+DAY)
+            runner.save(runner.empty())
+            vault=GrantVault(root,KEY,"a"*64,"gmail","synthetic-client",CONFIG["gmail"])
+            for path,read in [
+                (spool.path,lambda:spool.load(DATE)),
+                (runner.path,runner.load),
+                (vault.path,vault.load),
+                (root/"private.enc",lambda:read_private(root/"private.enc",1024)),
+            ]:
+                if not path.exists():
+                    path.write_bytes(b"synthetic")
+                    path.chmod(0o600)
+                original=path.read_bytes()
+                alias=path.with_name(path.name+".alias")
+                os.link(path,alias)
+                with self.assertRaises(Rejected):read()
+                self.assertEqual(alias.read_bytes(),original)
+                alias.unlink()
+                path.unlink()
+                os.mkfifo(path,0o600)
+                with self.assertRaises(Rejected):read()
+                path.unlink()
+                path.write_bytes(original)
+                path.chmod(0o600)
+            self.assertEqual(len(spool.load(DATE)["entries"]),1)
+            self.assertEqual(runner.load()["start"],START)
 
     def test_offline_default_does_not_authorize_or_resume(self):
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{},clear=True):
