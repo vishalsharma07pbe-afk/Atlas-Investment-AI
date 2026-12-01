@@ -88,3 +88,28 @@
 .pf-category-progress i{display:block;height:100%;border-radius:6px}
 .private-finance.pf-integrated .pf-category-bars .pf-category-tile:focus-visible{outline:2px solid var(--pf-focus)}
 .private-finance.pf-integrated .pf-pending-summary{text-align:left;padding:12px;white-space:normal}
+
+.private-finance.pf-integrated .pf-quick-transactions{display:grid;gap:14px;min-width:0}
+.private-finance.pf-integrated .pf-quick-feed,.private-finance.pf-integrated .pf-quick-review{display:grid;gap:8px;padding:18px}
+.private-finance.pf-integrated .pf-quick-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--pf-border)}
+.private-finance.pf-integrated .pf-quick-feed .pf-quick-row{grid-template-columns:36px minmax(0,1fr) auto 38px}
+.private-finance.pf-integrated .pf-quick-row:last-child{border-bottom:0}
+.private-finance.pf-integrated .pf-quick-row strong{font-size:14px;font-variant-numeric:tabular-nums}
+.private-finance.pf-integrated .pf-quick-row small{display:block;font-size:12px;line-height:1.45;margin-top:3px;color:var(--pf-muted)}
+.private-finance.pf-integrated .pf-quick-symbol{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;color:var(--pf-link);background:var(--pf-control);font-size:20px}
+.private-finance.pf-integrated .pf-quick-expense{color:#d65c52}
+.private-finance.pf-integrated .pf-quick-income{color:#16a085}
+.private-finance.pf-integrated .pf-quick-actions,.private-finance.pf-integrated .pf-quick-filters{display:flex;gap:8px;flex-wrap:wrap;grid-column:1/-1}
+.private-finance.pf-integrated .pf-quick-actions :is(button,select),.private-finance.pf-integrated .pf-quick-filters button{width:auto;min-height:38px;font-size:12px;padding:7px 11px;border-radius:9px}
+.private-finance.pf-integrated .pf-quick-filters button[aria-pressed=true]{border-color:var(--pf-link);color:var(--pf-link);background:var(--pf-control)}
+.private-finance.pf-integrated .pf-auto-expense{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--pf-border);background:var(--pf-surface);border-radius:12px}
+.private-finance.pf-integrated .pf-auto-expense small{display:block;font-size:11px}
+.private-finance.pf-integrated .pf-quick-more{position:relative;min-width:0}
+.private-finance.pf-integrated .pf-quick-more summary{justify-content:center;min-height:36px;font-size:17px;padding:0;border:1px solid var(--pf-border);border-radius:9px}
+.private-finance.pf-integrated .pf-quick-more summary::after{display:none}
+.private-finance.pf-integrated .pf-quick-more[open]{grid-column:2/-1;display:grid;gap:6px}
+.private-finance.pf-integrated .pf-transaction-advanced{border:1px solid var(--pf-border);border-radius:12px;padding:8px 14px;background:var(--pf-surface)}
+.private-finance.pf-integrated .pf-transaction-advanced:has(>.pf-form-summary){border:0;padding:0;background:transparent}
+.private-finance.pf-integrated .pf-form-summary{display:none}
+.private-finance.pf-integrated .pf-transaction-advanced>summary{font-size:12px;color:var(--pf-muted)}
+@container(max-width:600px){.private-finance.pf-integrated .pf-quick-feed .pf-quick-row{grid-template-columns:28px minmax(0,1fr) auto 32px;gap:6px}.private-finance.pf-integrated .pf-quick-symbol{width:28px;height:28px}.private-finance.pf-integrated .pf-quick-row small{font-size:10px}}
