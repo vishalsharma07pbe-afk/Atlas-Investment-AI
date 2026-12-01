@@ -10,6 +10,7 @@ import type {FinanceTheme} from "./financeOverlayProtocol";
 import styles from "./privateFinance/private.css?inline";
 import agentStyles from "./finance-mode.css?inline";
 import paletteStyles from "./atlas-themes.css?inline";
+import scrollStyles from "./privateFinance/integrated-scroll.css?inline";
 
 // Shadow DOM scopes the existing stylesheet, not a security boundary.
 // This is the main authenticated application, not a separate origin or service.
@@ -18,5 +19,5 @@ export default function IntegratedFinanceWorkspace({portfolio,active,theme,navig
  const [target,setTarget]=useState<ShadowRoot|null>(null);
  const store=useMemo(()=>ownerFinanceStore(),[]);
  useLayoutEffect(()=>{const el=host.current;if(el)setTarget(el.shadowRoot??el.attachShadow({mode:"open"}));},[]);
- return <div ref={host} style={{height:"100%",overflow:"hidden",overscrollBehavior:"contain",containerType:"inline-size"}}>{target&&createPortal(<><style>{styles.split(":root").join(":host")+agentStyles+paletteStyles+"\n:host{display:block;min-height:100%;--finance-border:var(--glass-border,#8895a8)}.private-finance.pf-embedded{min-height:100%;}.atlas-context-agent{height:auto;padding:16px 0;overflow:visible}"}</style><PrivateFinance integrated={{store,active,theme,navigation,portfolio,renderAgent:(ledger,show,onOpen)=><FinancialContextAgent portfolio={portfolio} theme={theme} active={active} ledger={ledger} onOpen={onOpen} show={show} onLegacy={()=>onOpen("pf-vault")}/>,renderInbox:(ledger,paused,saved,onConsent,onImport)=><OwnerFinanceInbox ledger={ledger} paused={paused} saved={saved} onConsent={onConsent} onImport={onImport}/>}}/></>,target)}</div>;
+ return <div ref={host} style={{height:"100%",minHeight:0,minWidth:0,display:"flex",flexDirection:"column",overflow:"hidden",overscrollBehavior:"contain",containerType:"inline-size"}}>{target&&createPortal(<><style>{styles.split(":root").join(":host")+agentStyles+paletteStyles+"\n:host{--finance-border:var(--glass-border,#8895a8)}.atlas-context-agent{height:auto;padding:16px 0;overflow:visible}"+scrollStyles}</style><PrivateFinance integrated={{store,active,theme,navigation,portfolio,renderAgent:(ledger,show,onOpen)=><FinancialContextAgent portfolio={portfolio} theme={theme} active={active} ledger={ledger} onOpen={onOpen} show={show} onLegacy={()=>onOpen("pf-vault")}/>,renderInbox:(ledger,paused,saved,onConsent,onImport)=><OwnerFinanceInbox ledger={ledger} paused={paused} saved={saved} onConsent={onConsent} onImport={onImport}/>}}/></>,target)}</div>;
 }
