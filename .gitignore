@@ -24,3 +24,8 @@ data/research-journal/
 # Local public filing link manifest; no local source input committed.
 data/filing-reports/
 frontend/trading-dashboard/dist-private/
+
+# Owner-local Python virtual environments; never stage installed dependencies.
+/.venv/
+/.venv-*/
+/venv/
