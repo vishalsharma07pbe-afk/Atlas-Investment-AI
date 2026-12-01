@@ -1,0 +1,30 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  A00000000000000000000001 = {isa = PBXBuildFile; fileRef = A00000000000000000000011; };
+  A00000000000000000000002 = {isa = PBXBuildFile; fileRef = A00000000000000000000012; };
+  A00000000000000000000003 = {isa = PBXBuildFile; fileRef = A00000000000000000000013; };
+  A00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentParser.swift; sourceTree = "<group>"; };
+  A00000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBridge.swift; sourceTree = "<group>"; };
+  A00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasSMSPreview.swift; sourceTree = "<group>"; };
+  A00000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+  A00000000000000000000015 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = AtlasSMS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  A00000000000000000000021 = {isa = PBXGroup; children = (A00000000000000000000011,A00000000000000000000012,A00000000000000000000013,A00000000000000000000014,A00000000000000000000022); sourceTree = "<group>"; };
+  A00000000000000000000022 = {isa = PBXGroup; children = (A00000000000000000000015); name = Products; sourceTree = "<group>"; };
+  A00000000000000000000031 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001,A00000000000000000000002,A00000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000032 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000033 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000041 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000052; buildPhases = (A00000000000000000000031,A00000000000000000000032,A00000000000000000000033); buildRules = (); dependencies = (); name = AtlasSMS; productName = AtlasSMS; productReference = A00000000000000000000015; productType = "com.apple.product-type.application"; };
+  A00000000000000000000042 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1600;}; buildConfigurationList = A00000000000000000000051; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en,Base); mainGroup = A00000000000000000000021; productRefGroup = A00000000000000000000022; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000041); };
+  A00000000000000000000051 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000061,A00000000000000000000062); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  A00000000000000000000052 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000063,A00000000000000000000064); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  A00000000000000000000061 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;}; name = Debug; };
+  A00000000000000000000062 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;}; name = Release; };
+  A00000000000000000000063 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = com.atlas.sms.preview.ios; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; TARGETED_DEVICE_FAMILY = "1,2"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; CODE_SIGN_STYLE = Automatic;}; name = Debug; };
+  A00000000000000000000064 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = com.atlas.sms.preview.ios; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; TARGETED_DEVICE_FAMILY = "1,2"; SWIFT_OPTIMIZATION_LEVEL = "-O"; CODE_SIGN_STYLE = Automatic;}; name = Release; };
+ };
+ rootObject = A00000000000000000000042;
+}

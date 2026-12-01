@@ -62,3 +62,15 @@ jobs:
           name: atlas-android-sms-synthetic-preview
           path: native/android-sms/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+  ios-sms-preview:
+    name: iOS selected-message action compile and parser tests
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test exact selected-message parser
+        run: |
+          swiftc native/ios-sms/PaymentParser.swift native/ios-sms/ParserChecks.swift -o "$RUNNER_TEMP/atlas-ios-parser-checks"
+          "$RUNNER_TEMP/atlas-ios-parser-checks"
+      - name: Compile unsigned iOS simulator companion
+        run: xcodebuild -project native/ios-sms/AtlasSMS.xcodeproj -target AtlasSMS -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/atlas-ios-build" build
