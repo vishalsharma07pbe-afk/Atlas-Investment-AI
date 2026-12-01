@@ -22,15 +22,16 @@ public final class SmsParser {
                 !("debit".equals(direction)||"credit".equals(direction))||!METHODS.contains(method)||
                 template==null||template.length()<15||template.length()>180||SECURITY.matcher(template).find())throw new IllegalArgumentException("Unsupported approved template");
             this.sender=sender;this.direction=direction;this.method=method;
-            String[] parts=template.replace("{amount}","\u0001{amount}\u0001").replace("{date}","\u0001{date}\u0001").split("\u0001",-1);
-            int amounts=0,dates=0;
+            String[] parts=template.replace("{amount}","\u0001{amount}\u0001").replace("{date}","\u0001{date}\u0001").replace("{masked_id}","\u0001{masked_id}\u0001").split("\u0001",-1);
+            int amounts=0,dates=0,masked=0;
             StringBuilder regex=new StringBuilder();
             for(String part:parts){
                 if(part.equals("{amount}")){amounts++;regex.append("(?<amount>(?:0|[1-9]\\d{0,8})(?:\\.\\d{1,2})?)");}
                 else if(part.equals("{date}")){dates++;regex.append("(?<date>20\\d{2}-\\d{2}-\\d{2})");}
+                else if(part.equals("{masked_id}")){masked++;regex.append("(?:[Xx*]{2,12}[0-9]{2,4})");}
                 else{if(!part.matches("[A-Za-z ₹.,:;()/\\-]*"))throw new IllegalArgumentException("Unsupported template literal");regex.append(Pattern.quote(part));}
             }
-            if(amounts!=1||dates!=1)throw new IllegalArgumentException("Exactly one amount and date required");
+            if(amounts!=1||dates!=1||masked>1)throw new IllegalArgumentException("Exactly one amount and date required");
             pattern=Pattern.compile(regex.toString());
         }
     }

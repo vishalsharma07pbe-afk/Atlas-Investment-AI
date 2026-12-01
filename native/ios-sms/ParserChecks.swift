@@ -22,6 +22,15 @@ import Foundation
         precondition(row["source"] as? String=="Sanitized SMS notice")
         let restored=try JSONDecoder().decode(Observation.self,from:JSONEncoder().encode(a))
         precondition(restored.id==a.id)
+        let masked=ApprovedRule(sender:"TESTBANK",template:"INR {amount} debited from account {masked_id} on {date}.",direction:"debit",method:"UPI")
+        let accepted=try PaymentParser.extract(sender:"TESTBANK",body:"INR 150.25 debited from account XX9876 on 2026-11-29.",rules:[masked],now:now)!
+        precondition(accepted.paise==15025)
+        let maskedRow=try JSONSerialization.jsonObject(with:JSONEncoder().encode(accepted)) as! [String:Any]
+        precondition(maskedRow["account"]==nil && maskedRow["sender"]==nil)
+        for body in ["INR 150.25 debited from account 123456789012 on 2026-11-29.","INR 150.25 debited from account XX123456 on 2026-11-29.","INR 150.25 debited from account XX9876 on 2026-11-29. OTP 123456"] {
+            let rejected=try PaymentParser.extract(sender:"TESTBANK",body:body,rules:[masked],now:now)
+            precondition(rejected==nil)
+        }
         print("iOS selected-payment parser checks passed")
     }
 }

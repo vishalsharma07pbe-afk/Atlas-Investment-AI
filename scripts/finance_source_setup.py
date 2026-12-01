@@ -362,7 +362,7 @@ def render(controller,csrf,notice=""):
         return '<form method="post" action="/"><input type="hidden" name="csrf" value="'+e(csrf)+'"><input type="hidden" name="action" value="'+e(action)+'">'+content+"</form>"
     def consent():return '<label class="check"><input type="checkbox" name="testConsent" value="yes" required> I approve this test source only.</label>'
     def rulefield():
-        return '<label>Approved payment templates (JSON)<textarea name="rules" rows="5" required placeholder=\'[{"sender":"TESTBANK","template":"INR {amount} debited on {date}.","direction":"debit","method":"UPI"}]\'></textarea></label>'
+        return '<label>Approved exact payment templates (JSON; optional {masked_id} discards a visibly masked account/card suffix)<textarea name="rules" rows="5" required placeholder=\'[{"sender":"TESTBANK","template":"INR {amount} debited on {date}.","direction":"debit","method":"UPI"}]\'></textarea></label>'
     with controller.lock:
         p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);counts=dict(controller.scan_counts);receiver=controller.sms_server is not None
     pieces=['<h1>ATLAS · Private source setup</h1><p>Local permission window · approved test sources only. No raw message uploads.</p>']

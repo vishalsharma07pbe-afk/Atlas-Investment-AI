@@ -65,17 +65,19 @@ enum PaymentParser {
               (15...180).contains(rule.template.count), !matches(rule.template,security,caseInsensitive:true),
               !rule.template.contains("\u{1}") else {throw PreviewError.rejected}
         let parts=rule.template.replacingOccurrences(of:"{amount}",with:"\u{1}{amount}\u{1}")
-            .replacingOccurrences(of:"{date}",with:"\u{1}{date}\u{1}").components(separatedBy:"\u{1}")
-        var amount=0,date=0,pattern="\\A"
+            .replacingOccurrences(of:"{date}",with:"\u{1}{date}\u{1}")
+            .replacingOccurrences(of:"{masked_id}",with:"\u{1}{masked_id}\u{1}").components(separatedBy:"\u{1}")
+        var amount=0,date=0,masked=0,pattern="\\A"
         for part in parts {
             if part=="{amount}" {amount+=1;pattern += #"(?<amount>(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?)"#}
             else if part=="{date}" {date+=1;pattern += #"(?<date>20[0-9]{2}-[0-9]{2}-[0-9]{2})"#}
+            else if part=="{masked_id}" {masked+=1;pattern += #"(?:[Xx*]{2,12}[0-9]{2,4})"#}
             else {
                 guard matches(part,#"\A[A-Za-z ₹.,:;()/\-]*\z"#) else {throw PreviewError.rejected}
                 pattern += NSRegularExpression.escapedPattern(for:part)
             }
         }
-        guard amount==1,date==1 else {throw PreviewError.rejected}
+        guard amount==1,date==1,masked<=1 else {throw PreviewError.rejected}
         return try NSRegularExpression(pattern:pattern+"\\z")
     }
     // A Shortcut supplies the explicitly selected sender and message. There is
