@@ -81,21 +81,38 @@ export function checkedResearchContext(raw:unknown,expectedIds:readonly number[]
 }
 
 export type RealizedPeriod={year:number;lotCount:number;costPaise:number|null;proceedsPaise:number|null;gainsPaise:number|null;lossesPaise:number|null;netPaise:number|null};
-export type RealizedJournal={status:"PROVISIONAL_RECORDED_JOURNAL"|"PARTIAL_RECORDED_JOURNAL"|"NO_RECONCILED_JOURNAL";covered:number;recorded:number;closed:number;periods:RealizedPeriod[]};
+export type RealizedLifetime=Omit<RealizedPeriod,"year">;
+export type RealizedJournal={status:"PROVISIONAL_RECORDED_JOURNAL"|"PARTIAL_RECORDED_JOURNAL"|"NO_RECONCILED_JOURNAL";covered:number;recorded:number;closed:number;periods:RealizedPeriod[];lifetime?:RealizedLifetime|null};
 export function checkedRealizedJournal(raw:unknown,now=new Date()):RealizedJournal|null{
  if(!raw||typeof raw!=="object")return null;
  const x=raw as Record<string,unknown>,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=5000;
- if(x.status!=="PROVISIONAL_RECORDED_JOURNAL"&&x.status!=="PARTIAL_RECORDED_JOURNAL"&&x.status!=="NO_RECONCILED_JOURNAL"||!count(x.covered_identities)||!count(x.recorded_identities)||!count(x.closed_identities)||x.closed_identities>x.covered_identities||x.covered_identities>x.recorded_identities||!Array.isArray(x.periods)||x.periods.length!==2)return null;
+ if(x.status!=="PROVISIONAL_RECORDED_JOURNAL"&&x.status!=="PARTIAL_RECORDED_JOURNAL"&&x.status!=="NO_RECONCILED_JOURNAL"||!count(x.covered_identities)||!count(x.recorded_identities)||!count(x.closed_identities)||x.closed_identities>x.covered_identities||x.covered_identities>x.recorded_identities||!Array.isArray(x.periods)||(x.periods.length<2||x.periods.length>100))return null;
  if(x.status!==(x.covered_identities===0?"NO_RECONCILED_JOURNAL":x.covered_identities===x.recorded_identities?"PROVISIONAL_RECORDED_JOURNAL":"PARTIAL_RECORDED_JOURNAL"))return null;
  const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit"}).formatToParts(now);
  const year=Number(date.find(p=>p.type==="year")?.value)-(Number(date.find(p=>p.type==="month")?.value)<4?1:0);
  const periods:RealizedPeriod[]=[];
+ const first=year-x.periods.length+1;if(first<1969)return null;
  for(const [index,v] of x.periods.entries()){
-  if(!v||typeof v!=="object"||v.year!==year-1+index||!count(v.lot_count))return null;
+  if(!v||typeof v!=="object"||v.year!==first+index||!count(v.lot_count))return null;
   const cost=money(v.cost),proceeds=money(v.proceeds),gains=money(v.gains),losses=money(v.losses),net=money(v.net,true);
   if(v.lot_count===0){if([v.cost,v.proceeds,v.gains,v.losses,v.net].some(n=>n!==null))return null;}
   else if(!x.covered_identities||cost===null||proceeds===null||gains===null||losses===null||net===null||Math.abs(proceeds-cost-net)>1||Math.abs(gains-losses-net)>1)return null;
   periods.push({year:v.year,lotCount:v.lot_count,costPaise:cost,proceedsPaise:proceeds,gainsPaise:gains,lossesPaise:losses,netPaise:net});
  }
- return {status:x.status,covered:x.covered_identities,recorded:x.recorded_identities,closed:x.closed_identities,periods};
+ let lifetime:RealizedLifetime|null=null;
+ if(x.lifetime!==undefined){
+  if(!x.lifetime||typeof x.lifetime!=="object")return null;
+  const v=x.lifetime as Record<string,unknown>;
+  if(!count(v.lot_count)||v.lot_count!==periods.reduce((n,p)=>n+p.lotCount,0))return null;
+  const cost=money(v.cost),proceeds=money(v.proceeds),gains=money(v.gains),losses=money(v.losses),net=money(v.net,true);
+  if(v.lot_count===0){if([v.cost,v.proceeds,v.gains,v.losses,v.net].some(n=>n!==null))return null;}
+  else if(cost===null||proceeds===null||gains===null||losses===null||net===null||Math.abs(proceeds-cost-net)>1||Math.abs(gains-losses-net)>1)return null;
+  lifetime={lotCount:v.lot_count,costPaise:cost,proceedsPaise:proceeds,gainsPaise:gains,lossesPaise:losses,netPaise:net};
+  // The backend rounds each FY independently, so bound rounding drift rather
+  // than requiring equal rounded totals or reconstructing from incomplete FYs.
+  for(const key of ["costPaise","proceedsPaise","gainsPaise","lossesPaise","netPaise"] as const){
+   if(Math.abs((lifetime[key]??0)-periods.reduce((n,p)=>n+(p[key]??0),0))>periods.length)return null;
+  }
+ }
+ return {status:x.status,covered:x.covered_identities,recorded:x.recorded_identities,closed:x.closed_identities,periods,lifetime};
 }

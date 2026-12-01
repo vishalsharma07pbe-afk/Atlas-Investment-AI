@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 from scripts.finance_message_publisher import collect, Rejected
 from scripts.finance_observation_spool import ObservationSpool
-from tests.test_finance_message_publisher import DAY, KEY, RULE, MESSAGE
+DAY = dt.date(2026, 11, 30)
+KEY = bytes(range(32))
+RULE = {"sender": "test@example.test", "template": "INR {amount} debited on {date}.", "direction": "debit", "method": "UPI"}
+MESSAGE = {"id": "synthetic-event", "sender": RULE["sender"], "subject": "Test payment", "body": "INR 150.25 debited on 2026-11-29."}
 
 class ObservationSpoolTest(unittest.TestCase):
     def packet(self, rows):

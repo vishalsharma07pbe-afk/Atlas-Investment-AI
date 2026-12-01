@@ -71,30 +71,36 @@ final class PortfolioJournalLots {
     return new Replay(status,lots,status==null?realized:List.of());
   }
   private static int fiscalYear(LocalDate d){return d.getYear()-(d.getMonthValue()<4?1:0);}
+  private static Map<String,Object> realizedAmounts(List<RealizedLot> rows){
+    var cost=rows.stream().map(RealizedLot::cost).reduce(BigDecimal.ZERO,BigDecimal::add);
+    var proceeds=rows.stream().map(RealizedLot::proceeds).reduce(BigDecimal.ZERO,BigDecimal::add);
+    var gains=rows.stream().map(l->l.proceeds().subtract(l.cost()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO,BigDecimal::add);
+    var losses=rows.stream().map(l->l.cost().subtract(l.proceeds()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO,BigDecimal::add);
+    Map<String,Object> row=new LinkedHashMap<>();
+    row.put("lot_count",rows.size());
+    row.put("cost",rows.isEmpty()?null:cost.setScale(2,RoundingMode.HALF_UP));
+    row.put("proceeds",rows.isEmpty()?null:proceeds.setScale(2,RoundingMode.HALF_UP));
+    row.put("gains",rows.isEmpty()?null:gains.setScale(2,RoundingMode.HALF_UP));
+    row.put("losses",rows.isEmpty()?null:losses.setScale(2,RoundingMode.HALF_UP));
+    row.put("net",rows.isEmpty()?null:proceeds.subtract(cost).setScale(2,RoundingMode.HALF_UP));
+    return row;
+  }
   private static Map<String,Object> realizedDigest(Map<String,List<RealizedLot>> covered,Set<String> allKeys,Set<String> closed,LocalDate today){
-    // Deliberately report separately by FY; never classify statutory sections or
-    // merge with manually reported redemptions, which may be the same sales.
+    var all=covered.values().stream().flatMap(Collection::stream).toList();
+    // Lifetime means all reconciled recorded sales, not complete broker history.
+    // Retain the existing two-year minimum and include every older recorded FY.
+    int latest=fiscalYear(today),first=Math.min(latest-1,all.stream().mapToInt(l->fiscalYear(l.sold())).min().orElse(latest-1));
+    Map<Integer,List<RealizedLot>> grouped=new HashMap<>();
+    for(var lot:all)grouped.computeIfAbsent(fiscalYear(lot.sold()),y->new ArrayList<>()).add(lot);
     List<Map<String,Object>> periods=new ArrayList<>();
-    for(int year=fiscalYear(today)-1;year<=fiscalYear(today);year++){
-      final int fy=year;
-      var rows=covered.values().stream().flatMap(Collection::stream).filter(l->fiscalYear(l.sold())==fy).toList();
-      var cost=rows.stream().map(RealizedLot::cost).reduce(BigDecimal.ZERO,BigDecimal::add);
-      var proceeds=rows.stream().map(RealizedLot::proceeds).reduce(BigDecimal.ZERO,BigDecimal::add);
-      var gains=rows.stream().map(l->l.proceeds().subtract(l.cost()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO,BigDecimal::add);
-      var losses=rows.stream().map(l->l.cost().subtract(l.proceeds()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO,BigDecimal::add);
-      Map<String,Object> row=new LinkedHashMap<>();
-      row.put("year",year);row.put("lot_count",rows.size());
-      // No zero-gain conclusion from absent/incomplete records.
-      row.put("cost",rows.isEmpty()?null:cost.setScale(2,RoundingMode.HALF_UP));
-      row.put("proceeds",rows.isEmpty()?null:proceeds.setScale(2,RoundingMode.HALF_UP));
-      row.put("gains",rows.isEmpty()?null:gains.setScale(2,RoundingMode.HALF_UP));
-      row.put("losses",rows.isEmpty()?null:losses.setScale(2,RoundingMode.HALF_UP));
-      row.put("net",rows.isEmpty()?null:proceeds.subtract(cost).setScale(2,RoundingMode.HALF_UP));
-      periods.add(row);
+    for(int year=first;year<=latest;year++){
+      Map<String,Object> row=realizedAmounts(grouped.getOrDefault(year,List.of()));
+      row.put("year",year);periods.add(row);
     }
     return Map.of("status",covered.isEmpty()?"NO_RECONCILED_JOURNAL":covered.size()==allKeys.size()?"PROVISIONAL_RECORDED_JOURNAL":"PARTIAL_RECORDED_JOURNAL",
       "covered_identities",covered.size(),"recorded_identities",allKeys.size(),"closed_identities",closed.size(),"periods",periods,
-      "notice","Recorded FIFO gross results only; excludes charges, adjustments, statutory basis and eligibility. No completeness or tax certification. Do not add to separately recorded redemption totals.");
+      "lifetime",realizedAmounts(all),
+      "notice","All recorded reconciled FIFO gross results only; excludes charges, adjustments, statutory basis and eligibility. No completeness or tax certification. Do not add to separately recorded redemption totals.");
   }
   static Map<String,Object> assess(List<Map<String,Object>> holdings,List<Map<String,Object>> trades,LocalDate today){
     var out=new LinkedHashMap<String,Object>();

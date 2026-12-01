@@ -70,6 +70,21 @@ class PortfolioJournalLotsTest {
     assertEquals(0,n("160.00").compareTo((BigDecimal)current.get("net")));
     assertNull(((Map<?,?>)periods.getFirst()).get("net"));
   }
+  @Test void lifetimeIncludesOlderClosedSalesAndCurrentLosses(){
+    var buy=trade("BUY",1600,"4","100");buy.put("symbol","INE002A01018");
+    var oldSale=trade("SELL",1200,"2","150");oldSale.put("symbol","INE002A01018");
+    var recentSale=trade("SELL",10,"2","80");recentSale.put("symbol","INE002A01018");
+    var digest=(Map<?,?>)PortfolioJournalLots.assess(List.of(),List.of(buy,oldSale,recentSale),TODAY).get("realized_journal");
+    var lifetime=(Map<?,?>)digest.get("lifetime");
+    assertEquals(2,lifetime.get("lot_count"));
+    assertEquals(0,n("60").compareTo((BigDecimal)lifetime.get("net")));
+    assertEquals(0,n("100").compareTo((BigDecimal)lifetime.get("gains")));
+    assertEquals(0,n("40").compareTo((BigDecimal)lifetime.get("losses")));
+    var periods=(List<?>)digest.get("periods");
+    assertTrue(periods.size()>2);
+    assertEquals(0,n("100").compareTo((BigDecimal)((Map<?,?>)periods.getFirst()).get("net")));
+    assertEquals(0,n("-40").compareTo((BigDecimal)((Map<?,?>)periods.getLast()).get("net")));
+  }
   @Test void withholdsClosedLotsWhenIdentityOrAcquisitionEvidenceIsAmbiguous(){
     var buy=trade("BUY",400,"4","100");buy.put("symbol","INE002A01018");
     var sell=trade("SELL",10,"4","140");sell.put("symbol","INE002A01018");

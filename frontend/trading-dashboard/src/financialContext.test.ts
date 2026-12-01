@@ -51,3 +51,14 @@ it("checks fiscal-year realized journal totals without treating missing lots as 
  expect(checkedRealizedJournal({...journal,periods:[empty,{...sale,net:200}]},now)).toBeNull();
  expect(checkedRealizedJournal({...journal,periods:[{...empty,net:0},sale]},now)).toBeNull();
 });
+
+it("validates lifetime and older fiscal periods without inferring missing coverage",()=>{
+ const empty={year:2025,lot_count:0,cost:null,proceeds:null,gains:null,losses:null,net:null};
+ const old={year:2024,lot_count:1,cost:100,proceeds:160,gains:60,losses:0,net:60};
+ const sale={year:2026,lot_count:1,cost:100,proceeds:80,gains:0,losses:20,net:-20};
+ const lifetime={lot_count:2,cost:200,proceeds:240,gains:60,losses:20,net:40};
+ const journal={status:"PARTIAL_RECORDED_JOURNAL",covered_identities:1,recorded_identities:2,closed_identities:1,periods:[old,empty,sale],lifetime};
+ expect(checkedRealizedJournal(journal,new Date("2026-11-30T10:00:00Z"))).toMatchObject({lifetime:{netPaise:4000},periods:[{year:2024},{year:2025},{year:2026}]});
+ expect(checkedRealizedJournal({...journal,lifetime:{...lifetime,lot_count:3}},new Date("2026-11-30T10:00:00Z"))).toBeNull();
+ expect(checkedRealizedJournal({...journal,lifetime:{...lifetime,proceeds:245,gains:65,net:45}},new Date("2026-11-30T10:00:00Z"))).toBeNull();
+});
