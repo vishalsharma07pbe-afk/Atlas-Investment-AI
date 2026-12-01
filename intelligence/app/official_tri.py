@@ -473,7 +473,7 @@ def read_website(instant,*,connect=None):
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='official_tri_website_diagnostics'").fetchone():
                 for d in db.execute("SELECT * FROM official_tri_website_diagnostics"):
                     k=(d["benchmark"],d["start_date"]);reason=d["reason"]
-                    if k in expected and k in rows and rows[k]["status"]=="UNAVAILABLE" and d["attempted_at"]==rows[k]["attempted_at"] and reason in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID"):
+                    if k in expected and k in rows and rows[k]["status"]=="UNAVAILABLE" and d["attempted_at"]==rows[k]["attempted_at"] and reason in FAILURE_CODES:
                         out["failure_counts"][reason]=out["failure_counts"].get(reason,0)+1
             cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
         if cooldown and datetime.fromisoformat(cooldown[0])>instant:out["publisher_blocked_until"]=cooldown[0]

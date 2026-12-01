@@ -211,7 +211,7 @@ with sync_playwright() as p:
         assert initial>=1 and snapshot["envelope"]
         page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
-        page.get_by_role("button",name="Save transaction").click()
+        page.get_by_role("button",name="Save transaction",exact=True).click()
         expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         # A durable revision must be observable before testing lock/reopen.
         for _ in range(100):

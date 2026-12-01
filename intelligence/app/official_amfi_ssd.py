@@ -18,7 +18,8 @@ MAX_BYTES=2_000_000
 DIRECTORY_URL="https://raw.githubusercontent.com/captn3m0/india-mutual-funds-info/main/amfi_funds.csv"
 CORE_CATEGORIES=("Large Cap Fund","Mid Cap Fund","Small Cap Fund")
 VERSION="AMFI-SSD-SOURCES-1"
-DIRECT=r"Direct\s*(?:Plan\s*)?[-–:]\s*Growth(?:\s*Option)?\s*[-–:]\s*"
+DIRECT_GROWTH=r"Direct\s*(?:Plan\s*)?[-–:]\s*Growth(?:\s*Option)?"
+FIELD_SEPARATOR=r"\s*[-–:]\s*"
 def valid_url(url):
     if not isinstance(url,str) or len(url)>200:return False
     p=urlsplit(url)
@@ -40,7 +41,7 @@ def sources(path):
         out[row["url"]]=row["amc_id"]
     return out
 
-def parse_text(text):
+def parse_text(text,*,expected=()):
     if not isinstance(text,str) or not 0<len(text)<=250000:raise ValueError("SSD_TEXT_LIMIT")
     # Numbered summary tables and repeated labelled rows. Restrict values to
     # their explicitly named fields; never take arbitrary codes from prose.
@@ -62,12 +63,34 @@ def parse_text(text):
         if active:
             fields[active][-1]+=" "+line.strip()
     def direct(field,pattern):
-        # Each exact Direct Growth label must lead to one matching identifier.
-        matches=set(re.findall(DIRECT+"("+pattern+r")(?![A-Za-z0-9])"," ".join(fields[field]),re.I))
-        if len(matches)!=1:raise ValueError("SSD_DIRECT_IDENTITY")
-        return next(iter(matches))
-    isin=direct("isin",r"INF[A-Z0-9]{9}")
-    code=direct("amfi",r"[1-9][0-9]{5,8}")
+        # The publisher uses both label-first and identifier-first entries.
+        # An identifier-first entry must be bounded by list delimiters.
+        value=" ".join(fields[field])
+        matches=set(re.findall(r"\b"+DIRECT_GROWTH+FIELD_SEPARATOR+"("+pattern+r")(?![A-Za-z0-9])",value,re.I))
+        reverse=re.compile(r"\s*("+pattern+")"+FIELD_SEPARATOR+DIRECT_GROWTH+r"\s*",re.I)
+        for entry in re.split(r"[,;]",value):
+            if found:=reverse.fullmatch(entry):
+                matches.add(found[1])
+        if len(matches)>1:raise ValueError("SSD_DIRECT_IDENTITY")
+        return next(iter(matches),None)
+    isin_pattern=r"INF[A-Z0-9]{9}"
+    code_pattern=r"[1-9][0-9]{5,8}"
+    isin=direct("isin",isin_pattern)
+    code=direct("amfi",code_pattern)
+    if not isin and not code and len(expected)==1:
+        # Some PDFs publish only the scheme's complete identifier lists.
+        # Require the pair already established by exact official NAV identity.
+        # List position alone cannot identify the Direct Growth plan.
+        def listed(field,pattern):
+            if len(fields[field])!=1:return set()
+            tokens=[v.strip() for v in re.split(r"[,;]","".join(fields[field]).strip().rstrip(",;"))]
+            return set(tokens) if len(tokens)==len(set(tokens)) and all(re.fullmatch(pattern,v) for v in tokens) else set()
+        isins=listed("isin",isin_pattern)
+        codes=listed("amfi",code_pattern)
+        exact_code,exact_isin=next(iter(expected))
+        if len(isins)==len(codes) and exact_isin in isins and str(exact_code) in codes:
+            isin,code=exact_isin,str(exact_code)
+    if not isin or not code:raise ValueError("SSD_DIRECT_IDENTITY")
     codes={re.sub(r"\s*/\s*","/",value.strip()) for value in fields["sebi"]}
     if len(codes)!=1:raise ValueError("SSD_SEBI_CODE")
     sebi=next(iter(codes))
@@ -75,16 +98,19 @@ def parse_text(text):
     if not re.fullmatch(r"INF[A-Z0-9]{9}",isin):raise ValueError("SSD_ISIN")
     return {"nsdl_scheme_code":sebi,"scheme_code":int(code),"isin_growth":isin,"plan":"DIRECT","option":"GROWTH"}
 
-def _extract(raw):
+def _extract(raw,*,expected=()):
     from pypdf import PdfReader
     if not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):raise ValueError("SSD_PDF")
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=12:raise ValueError("SSD_PAGES")
-    return parse_text("\n".join(page.extract_text(extraction_mode="layout") for page in pdf.pages))
+    return parse_text("\n".join(page.extract_text(extraction_mode="layout") for page in pdf.pages),expected=expected)
 
-def parse_pdf(raw):
+def parse_pdf(raw,*,expected=()):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):raise ValueError("SSD_PDF")
-    p=subprocess.run([sys.executable,"-m","app.official_amfi_ssd"],input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=False)
+    # One exact public scheme identity from the validated NAV crosswalk.
+    identity=list(expected) if len(expected)==1 else []
+    p=subprocess.run([sys.executable,"-m","app.official_amfi_ssd",json.dumps(identity)],input=raw,
+                     stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=False)
     if p.returncode or not 0<len(p.stdout)<=2048:raise ValueError("SSD_EXTRACTION_FAILED")
     return json.loads(p.stdout,object_pairs_hook=local.unique)
 
@@ -366,7 +392,7 @@ def _match_documents(rows, sources, expected):
         digest[key[0],str(code)]=sha256(evidence).hexdigest()
     return result,digest
 
-def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None):
+def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None):
     if not permitted():return False
     ts=instant.timestamp()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
@@ -417,7 +443,8 @@ def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None
         # Retry that document tomorrow, leaving other authorized documents
         # eligible at the normal shared 15-minute interval.
         try:
-            result=extractor(raw)
+            result=(parse_pdf(raw,expected=expected.get(url,()) if expected is not None else ())
+                    if extractor is None else extractor(raw))
             if expected is not None and (result["scheme_code"],result["isin_growth"]) not in expected.get(url,set()):raise ValueError("SSD_OFFICIAL_IDENTITY_MISMATCH")
             digest=sha256(raw).hexdigest()
         except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError) as error:
@@ -438,6 +465,7 @@ if __name__=="__main__":
         resource.setrlimit(resource.RLIMIT_CPU,(10,10))
         resource.setrlimit(resource.RLIMIT_AS,(512*1024*1024,512*1024*1024))
         data=sys.stdin.buffer.read(MAX_BYTES+1)
-        print(json.dumps(_extract(data),allow_nan=False))
+        expected=json.loads(sys.argv[1]) if len(sys.argv)==2 else []
+        print(json.dumps(_extract(data,expected=expected),allow_nan=False))
     except Exception:
         sys.exit(1)
