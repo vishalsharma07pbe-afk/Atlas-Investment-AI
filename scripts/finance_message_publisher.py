@@ -119,11 +119,42 @@ def extract(provider, message, rules, key, today):
             "method": method, "category": "Review", "source": "Sanitized payment notice",
             "status": "Pending", "confidence": "Reported"}
 
-def gmail_messages(label, token, fetch=request, approved_senders=None):
+class SourceWindowLimit(Rejected):
+    """A received-time window must be split, never silently truncated."""
+
+def checked_window(window):
+    if window is not None and (type(window) is not tuple or len(window)!=2 or any(type(x) is not int for x in window) or not 946684800<=window[0]<window[1]<=4102444800 or window[1]-window[0]>7*86400):
+        raise Rejected("Invalid bounded received-time window")
+    return window
+
+def gmail_in_window(item, window):
+    if window is None:
+        return True
+    stamp=item.get("internalDate")
+    if not isinstance(stamp,str) or not re.fullmatch(r"[0-9]{10,13}",stamp):
+        raise Rejected("Missing mail received-time evidence")
+    return window[0]*1000<=int(stamp)<window[1]*1000
+
+def outlook_in_window(item, window):
+    if window is None:
+        return True
+    stamp=item.get("receivedDateTime")
+    try:
+        parsed=dt.datetime.fromisoformat(stamp.replace("Z","+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError()
+        return window[0]<=parsed.timestamp()<window[1]
+    except (ValueError,TypeError,AttributeError,OverflowError):
+        raise Rejected("Missing mail received-time evidence") from None
+
+def gmail_messages(label, token, fetch=request, approved_senders=None, received_range=None):
     if not isinstance(label, str) or not re.fullmatch(r"Label_[A-Za-z0-9_-]{1,100}", label):
         raise Rejected("Select a dedicated Gmail user label, not a whole mailbox")
     base = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+    window=checked_window(received_range)
     query = {"labelIds": label, "maxResults": 100, "fields": "messages(id),nextPageToken"}
+    if window:
+        query["q"]="after:"+str(window[0]-1)+" before:"+str(window[1])
     seen = set()
     while True:
         page = fetch(base + "?" + urllib.parse.urlencode(query), token)
@@ -132,14 +163,18 @@ def gmail_messages(label, token, fetch=request, approved_senders=None):
             raise Rejected("Invalid mail page")
         for row in rows:
             identity = row.get("id") if type(row) is dict else None
-            if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identity) or identity in seen or len(seen) >= LIMIT:
-                raise Rejected("Source scope exceeds supported cumulative batch")
+            if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identity) or identity in seen:
+                raise Rejected("Invalid mail identity or repeated page")
+            if len(seen)>=LIMIT:
+                raise SourceWindowLimit("Source window exceeds supported batch")
             seen.add(identity)
             # Inspect sender/subject before retrieving any body. The label is
             # checked again on the body request to fail closed on scope changes.
-            meta = fetch(base + "/" + identity + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=id,labelIds,payload(headers)", token)
+            meta = fetch(base + "/" + identity + "?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=id,labelIds,payload(headers)"+(",internalDate" if window else ""), token)
             if meta.get("id") != identity or label not in meta.get("labelIds", []):
                 raise Rejected("Source label changed during scan")
+            if not gmail_in_window(meta,window):
+                continue
             def metadata(item):
                 headers = item.get("payload", {}).get("headers", [])
                 senders = [h.get("value") for h in headers if str(h.get("name")).lower() == "from"]
@@ -150,8 +185,8 @@ def gmail_messages(label, token, fetch=request, approved_senders=None):
             selected = metadata(meta)
             if not selected or approved_senders is not None and selected[0] not in approved_senders or SECURITY.search(selected[1]):
                 continue
-            item = fetch(base + "/" + identity + "?format=full&fields=id,labelIds,payload(mimeType,headers,body(data),parts,filename)", token)
-            if item.get("id") != identity or label not in item.get("labelIds", []) or metadata(item) != selected:
+            item = fetch(base + "/" + identity + "?format=full&fields=id,labelIds,payload(mimeType,headers,body(data),parts,filename)"+(",internalDate" if window else ""), token)
+            if item.get("id") != identity or label not in item.get("labelIds", []) or metadata(item) != selected or window and (item.get("internalDate")!=meta.get("internalDate") or not gmail_in_window(item,window)):
                 raise Rejected("Source selection changed during scan")
             p = item.get("payload", {})
             if p.get("mimeType") != "text/plain" or p.get("parts") or p.get("filename"):
@@ -171,11 +206,16 @@ def gmail_messages(label, token, fetch=request, approved_senders=None):
             raise Rejected("Invalid mail pagination")
         query["pageToken"] = next_page
 
-def outlook_messages(folder, token, fetch=request, approved_senders=None):
+def outlook_messages(folder, token, fetch=request, approved_senders=None, received_range=None):
     if not isinstance(folder, str) or not re.fullmatch(r"[A-Za-z0-9_+=/-]{20,512}", folder):
         raise Rejected("Select a dedicated Outlook folder ID")
     base = "https://graph.microsoft.com/v1.0/me/mailFolders/" + urllib.parse.quote(folder, safe="") + "/messages"
-    query = urllib.parse.urlencode({"$select": "id,from,subject,hasAttachments,parentFolderId", "$top": 50})
+    window=checked_window(received_range)
+    params={"$select":"id,from,subject,hasAttachments,parentFolderId"+(",receivedDateTime" if window else ""),"$top":50}
+    if window:
+        iso=lambda n:dt.datetime.fromtimestamp(n,dt.timezone.utc).isoformat().replace("+00:00","Z")
+        params["$filter"]="receivedDateTime ge "+iso(window[0])+" and receivedDateTime lt "+iso(window[1])
+    query=urllib.parse.urlencode(params)
     url = base + "?" + query
     seen, pages = set(), set()
     while url:
@@ -188,17 +228,21 @@ def outlook_messages(folder, token, fetch=request, approved_senders=None):
             raise Rejected("Invalid mail page")
         for row in rows:
             identity = row.get("id") if type(row) is dict else None
-            if not isinstance(identity, str) or identity in seen or len(seen) >= LIMIT:
-                raise Rejected("Source scope exceeds supported cumulative batch")
+            if not isinstance(identity, str) or identity in seen:
+                raise Rejected("Invalid mail identity or repeated page")
+            if len(seen)>=LIMIT:
+                raise SourceWindowLimit("Source window exceeds supported batch")
             seen.add(identity)
             if row.get("parentFolderId") != folder:
                 raise Rejected("Source folder changed during scan")
+            if not outlook_in_window(row,window):
+                continue
             sender = row.get("from", {}).get("emailAddress", {}).get("address")
             subject = row.get("subject", "")
             if not isinstance(sender, str) or not isinstance(subject, str) or row.get("hasAttachments") is not False or approved_senders is not None and sender.lower() not in approved_senders or SECURITY.search(subject):
                 continue
-            details = fetch("https://graph.microsoft.com/v1.0/me/messages/" + urllib.parse.quote(identity,safe="") + "?" + urllib.parse.urlencode({"$select":"id,from,subject,body,hasAttachments,parentFolderId"}), token, headers={"Prefer": 'outlook.body-content-type="text", IdType="ImmutableId"'})
-            if details.get("id") != identity or details.get("parentFolderId") != folder or details.get("from", {}).get("emailAddress", {}).get("address") != sender or details.get("subject", "") != subject:
+            details = fetch("https://graph.microsoft.com/v1.0/me/messages/" + urllib.parse.quote(identity,safe="") + "?" + urllib.parse.urlencode({"$select":"id,from,subject,body,hasAttachments,parentFolderId"+(",receivedDateTime" if window else "")}), token, headers={"Prefer": 'outlook.body-content-type="text", IdType="ImmutableId"'})
+            if details.get("id") != identity or details.get("parentFolderId") != folder or details.get("from", {}).get("emailAddress", {}).get("address") != sender or details.get("subject", "") != subject or window and (details.get("receivedDateTime")!=row.get("receivedDateTime") or not outlook_in_window(details,window)):
                 raise Rejected("Source selection changed during scan")
             if details.get("hasAttachments") is not False or str(details.get("body", {}).get("contentType")).lower() != "text":
                 continue
@@ -211,20 +255,23 @@ def outlook_messages(folder, token, fetch=request, approved_senders=None):
             if (parsed.scheme, parsed.netloc, parsed.path) != (original.scheme, original.netloc, original.path) or parsed.fragment:
                 raise Rejected("Unexpected pagination destination")
 
-def collect(config, key, tokens, sms=(), fetch=request, today=None):
+def collect(config, key, tokens, sms=(), fetch=request, today=None, received_range=None):
     from zoneinfo import ZoneInfo
     today = today or dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
     if not isinstance(key, bytes) or len(key) != 32 or type(config) is not dict or not config or set(config) - {"gmail", "outlook", "sms"}:
         raise Rejected("Invalid approved source configuration")
+    window=checked_window(received_range)
+    if window and "sms" in config:
+        raise Rejected("SMS selected exports do not support a mail received-time cursor")
     entries = {}
     for provider, settings in config.items():
         expected = {"rules"} if provider == "sms" else {"folder", "rules"}
         exact(settings, expected)
         rules = checked_rules(settings["rules"])
         if provider == "gmail":
-            messages = gmail_messages(settings["folder"], tokens.get(provider), fetch, {r[0] for r in rules})
+            messages = gmail_messages(settings["folder"], tokens.get(provider), fetch, {r[0] for r in rules},window)
         elif provider == "outlook":
-            messages = outlook_messages(settings["folder"], tokens.get(provider), fetch, {r[0] for r in rules})
+            messages = outlook_messages(settings["folder"], tokens.get(provider), fetch, {r[0] for r in rules},window)
         else:
             messages = sms
         for i, message in enumerate(messages):
