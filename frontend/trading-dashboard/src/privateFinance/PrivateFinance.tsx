@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {baseTheme,themeVariables} from "../atlasThemes";
 import ExpenseSplitWorkspace from "./ExpenseSplitWorkspace";
 import ExpenseDetailsWorkspace from "./ExpenseDetailsWorkspace";
 import {activeEntries,addEntries,correct,voidedEntries,restoreVoidedEntry,categories,incomeCategories,classifyIncome,confirmMovementNature,isCreditMethod,isUnclassified,importSanitized,day,emptyLedger,kinds,methods,rupees,summarize,toPaise,validate,type Category,type IncomeCategory,type Kind,type Method,type Ledger} from "./ledger";
@@ -127,7 +128,7 @@ export default function PrivateFinance({integrated}:{integrated?:IntegratedFinan
   }catch{setNotice("Could not export. Use a passphrase of at least 12 characters.");}finally{setPass("");setBusy(false);}
  }
  if(!local)return <main><h1>Private money</h1><p>Available only on a secure local ATLAS installation.</p><a href="/">Back to ATLAS</a></main>;
- return <main className={"private-finance"+(embedded||integrated?" pf-embedded":"")} data-theme={theme} aria-busy={busy}>
+ return <main className={"private-finance"+(embedded||integrated?" pf-embedded":"")} data-theme={baseTheme(theme)} data-palette={theme} style={themeVariables(theme)} aria-busy={busy}>
  <a className="pf-skip-link" href="#pf-main-heading">Skip to main content</a><header className="pf-topbar">{!embedded&&!integrated&&<a href={isolated?"http://127.0.0.1:5173/":"/"} rel="noreferrer" onClick={e=>{if(dirty&&!confirm("Leave without exporting your changes?"))e.preventDefault();}}>ATLAS / Research terminal</a>}<div className="pf-topbar-actions">{!embedded&&!integrated&&<ThemeControl theme={theme} onTheme={setTheme}/> }{ledger&&!integrated&&<span className="pf-profile-tag">{profile===DEFAULT_PROFILE?"Default profile":"Private profile"}</span>}{ledger&&!hidden&&<button type="button" aria-label="Notifications" onClick={()=>openWorkspace("pf-notifications")}>Notifications · {unreadCount}</button>}<button onClick={()=>setHidden(!hidden)}>{hidden?"Show amounts":"Hide amounts"}</button>{ledger&&<button disabled={busy||autoState==="saving"} onClick={()=>{if(!dirty||confirm("Lock without saving your changes?"))lock();}}>Lock</button>}</div></header>
  {ledger&&!hidden&&<details className="pf-agent-navigation"><summary>Financial tools & settings</summary><PrivateNavigation workspace={workspace} onOpen={openWorkspace}/></details>}<h1 id="pf-main-heading" ref={heading} tabIndex={-1}>{ledger?workspaceTitles[workspace]:"Personal Financial & Wealth Intelligence"}</h1>{(!embedded||ledger)&&<p className="pf-muted pf-preview-caption">Test records only · security acceptance pending</p>}
  {busy&&!hidden&&<p role="status" className="pf-operation-status">Working locally…</p>}{hidden&&<section className="pf-panel" role="status"><h2>Private details hidden</h2><small>Show amounts to resume your workspace.</small></section>}

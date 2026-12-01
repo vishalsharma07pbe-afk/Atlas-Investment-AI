@@ -1,8 +1,9 @@
 // Static feature search. No financial records or external requests.
 import {workspaceTitles,type Workspace} from "./workspace";
-export type PrivateTheme="system"|"light"|"dark";
-export const themes=["system","light","dark"] as const;
-export function readTheme(v:unknown):PrivateTheme{return themes.includes(v as PrivateTheme)?v as PrivateTheme:"system";}
+import {allThemes,readAtlasTheme,type AtlasTheme} from "../atlasThemes";
+export type PrivateTheme=AtlasTheme;
+export const themes=allThemes;
+export const readTheme=readAtlasTheme;
 export const navigationGroups=[
  {label:"Money",items:["home","pf-money","pf-capture","pf-intelligence","pf-calendar"]},
  {label:"Plan & invest",items:["pf-wealth","pf-invest","pf-protection","pf-guidance","pf-journeys"]},

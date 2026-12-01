@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,lazy,Suspense,type ReactNode} from "react";
 import {financeFrameOrigin,frameEvent,type FinanceTheme} from "./financeOverlayProtocol";
 import "./finance-mode.css";
+import AtlasAssistantMark from "./AtlasAssistantMark";
 import type {PortfolioContext,Source} from "./financialContext";
 const IntegratedFinanceWorkspace=lazy(()=>import("./IntegratedFinanceWorkspace"));
 export default function FinanceMode({theme,connections,portfolio}:{theme:FinanceTheme;connections:ReactNode;portfolio?:Source<PortfolioContext>}){
@@ -48,7 +49,7 @@ export default function FinanceMode({theme,connections,portfolio}:{theme:Finance
  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 18V7a2 2 0 0 1 2-2h11a3 3 0 0 1 3 3v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M20 11h-5a2 2 0 0 0 0 4h5M8 9h3"/><path d="M18 2v4M16 4h4"/></svg><span>Personal AI</span></button>
  <aside id="atlas-personal-ai" ref={dialog} hidden={!open} className="atlas-finance-dialog atlas-finance-dock" aria-labelledby="atlas-finance-title" style={{width:"min("+width+"px, 100vw)"}}>
  <div className="atlas-finance-shell">
- <header className="atlas-finance-header"><div className="atlas-finance-brand"><span className="atlas-finance-mark" aria-hidden="true">✦</span><div><small>ATLAS</small><h2 id="atlas-finance-title">Personal AI</h2></div></div><div className="atlas-finance-controls"><span className="atlas-finance-private"><i/> {legacy?"Isolated test":"Test preview"}</span><details className="atlas-finance-connections"><summary>Connections</summary><div>{connections}<button type="button" className="secondary" onClick={()=>{setLegacy(true);setStarted(true);}}>Open previous isolated test workspace</button></div></details><button type="button" className="atlas-finance-minimize" aria-label="Minimize Personal AI panel" onClick={close}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 12h12"/></svg></button></div></header>
+ <header className="atlas-finance-header"><div className="atlas-finance-brand"><AtlasAssistantMark/><div><small>ATLAS</small><h2 id="atlas-finance-title">Personal AI</h2></div></div><div className="atlas-finance-controls"><span className="atlas-finance-private"><i/> {legacy?"Isolated test":"Test preview"}</span><details className="atlas-finance-connections"><summary>Connections</summary><div>{connections}<button type="button" className="secondary" onClick={()=>{setLegacy(true);setStarted(true);}}>Open previous isolated test workspace</button></div></details><button type="button" className="atlas-finance-minimize" aria-label="Minimize Personal AI panel" onClick={close}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 12h12"/></svg></button></div></header>
  <div className="atlas-finance-body">
  <label className="atlas-finance-resize">Panel width <input type="range" min={380} max={620} step={20} value={width} onChange={e=>setWidth(Number(e.target.value))}/></label>
  {portfolio&&recordsStarted&&<div hidden={legacy} className="atlas-integrated-layer"><Suspense fallback={<p role="status">Opening financial records…</p>}><IntegratedFinanceWorkspace portfolio={portfolio} theme={theme} active={open&&!legacy}/></Suspense></div>}

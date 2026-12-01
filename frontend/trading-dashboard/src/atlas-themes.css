@@ -1,0 +1,18 @@
+
+/* Palette tokens are shared across all existing ATLAS surfaces, including the
+   integrated finance shadow root; Auto still follows OS contrast. */
+.atlas-theme-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:9px 0}
+.atlas-theme-grid button{min-width:0;display:grid;gap:5px;text-align:left;padding:7px;background:var(--field,#162237);color:var(--ink,#eef5ff);border:1px solid var(--glass-border,#465875);border-radius:10px;font-size:11px;font-weight:650}
+.atlas-theme-grid button.selected{outline:2px solid var(--accent-2,#a78bfa);outline-offset:0}
+.atlas-theme-swatch{display:block;height:25px;border-radius:5px;border:1px solid var(--glass-border,#465875)}
+.dashboard[data-custom-palette=true] .canvas{background:radial-gradient(ellipse at 15% 15%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 52%),radial-gradient(ellipse at 80% 70%,color-mix(in srgb,var(--accent-2) 22%,transparent),transparent 50%),var(--canvas-base)}
+.dashboard[data-custom-palette=true] .canvas i:nth-child(1){background:radial-gradient(circle,color-mix(in srgb,var(--blue) 35%,transparent),transparent 67%)}
+.dashboard[data-custom-palette=true] .canvas i:nth-child(2){background:radial-gradient(circle,color-mix(in srgb,var(--accent-2) 35%,transparent),transparent 68%)}
+.dashboard[data-custom-palette=true] .canvas i:nth-child(3){background:radial-gradient(circle,color-mix(in srgb,var(--accent) 25%,transparent),transparent 68%)}
+.dashboard[data-custom-palette=true] .canvas i:nth-child(4){background:radial-gradient(circle,color-mix(in srgb,var(--accent-2) 13%,transparent),transparent 68%)}
+.dashboard[data-custom-palette=true] .canvas-texture{display:none}
+.dashboard[data-custom-palette=true] :is(.brandicon,.appearance-spark,.atlas-finance-launch){background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--canvas-base)}
+.dashboard[data-custom-palette=true] nav button.active{background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 18%,transparent),color-mix(in srgb,var(--accent-2) 23%,transparent));border-color:var(--glass-border);box-shadow:inset 3px 0 var(--accent)}
+.dashboard[data-custom-palette=true] :is(.appearance-trigger,.theme-picker button.selected){background:color-mix(in srgb,var(--accent-2) 18%,transparent);border-color:var(--glass-border)}
+.dashboard[data-custom-palette=true] .setting-group input[type=range]{background:linear-gradient(90deg,var(--accent),var(--accent-2),var(--blue))}
+.atlas-assistant-mark{display:block;width:42px;height:42px;flex:none;filter:drop-shadow(0 3px 9px color-mix(in srgb,var(--atlas-secondary,var(--accent-2,#a78bfa)) 30%,transparent))}

@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import AtlasAssistantMark from "./AtlasAssistantMark";
 import {day,type Ledger} from "./privateFinance/ledger";
 import {financePlan,planTitle,type FinanceStep} from "./financePlan";
 import {modelEnabled,modelFinancePlan,safePlannerWords} from "./financeModel";
@@ -74,7 +75,7 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
  }):[];
  const answers=rawAnswers.filter((a,i)=>rawAnswers.findIndex(b=>JSON.stringify(b)===JSON.stringify(a))===i);
  return <section className="atlas-context-agent" aria-label="Unified financial intelligence">
-  <div className="atlas-context-intro"><span className="atlas-finance-mark" aria-hidden="true">✦</span><h2>How can I help with your financial life?</h2><p>Your existing ATLAS holdings and saved SIP plans are available directly, without a file transfer.</p></div>
+  <div className="atlas-context-intro"><AtlasAssistantMark/><h2>How can I help with your financial life?</h2><p>Your existing ATLAS holdings and saved SIP plans are available directly, without a file transfer.</p></div>
   <form className="atlas-context-composer" onSubmit={e=>{e.preventDefault();void ask();}}><input aria-label="Ask about your financial life" value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about your finances…" maxLength={180} autoComplete="off"/><button type="submit" disabled={!input.trim()||planning}>{planning?"Planning…":"Ask ↑"}</button></form>
   <div className="atlas-context-prompts">{suggestions.map(([id,label])=><button type="button" key={id} aria-pressed={has(id)} onClick={()=>select(id)}>{label}</button>)}</div>
   {planner&&ledger&&<label className="pf-inline"><input type="checkbox" checked={plannerConsent} onChange={e=>{setPlannerConsent(e.target.checked);if(!e.target.checked){planAbort.current?.abort();setPlanning(false);}}}/> Allow isolated model to interpret supported financial wording. No balances, holdings, identifiers or arbitrary private prompts are sent.</label>}
