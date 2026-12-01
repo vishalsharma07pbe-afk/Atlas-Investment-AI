@@ -29,6 +29,7 @@ except ImportError:
 
 MAX_SEGMENTS = 1000
 SEGMENT_ROWS = 1000
+MAX_HISTORY_ROWS = 100_000
 MAX_SEGMENT = 1_000_000
 MAX_HEAD = 160_000
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -109,6 +110,8 @@ class History:
             actual,part=self.read_segment(i,previous,today)
             if actual!=digest or set(part)&set(rows):
                 raise Rejected("History integrity or duplicate identity failure")
+            if len(rows)+len(part)>MAX_HISTORY_ROWS:
+                raise Rejected("History observation capacity reached")
             rows.update(part);previous=actual
         if extra:
             if not recover or len(hashes)>=MAX_SEGMENTS:
@@ -118,6 +121,8 @@ class History:
             actual,part=self.read_segment(len(hashes)+1,previous,today)
             if set(part)&set(rows):
                 raise Rejected("Conflicting uncommitted history segment")
+            if len(rows)+len(part)>MAX_HISTORY_ROWS:
+                raise Rejected("History observation capacity reached")
             hashes=[*hashes,actual];rows.update(part)
             self.write_head(hashes)
         return hashes,rows
@@ -143,7 +148,7 @@ class History:
                     raise Rejected("Conflicting history identity; original retained")
             new=[incoming[i] for i in sorted(incoming) if i not in prior]
             required=(len(new)+SEGMENT_ROWS-1)//SEGMENT_ROWS
-            if len(hashes)+required>MAX_SEGMENTS:
+            if len(hashes)+required>MAX_SEGMENTS or len(prior)+len(new)>MAX_HISTORY_ROWS:
                 raise Rejected("History segment capacity reached; preserve all records")
             for offset in range(0,len(new),SEGMENT_ROWS):
                 seq=len(hashes)+1
