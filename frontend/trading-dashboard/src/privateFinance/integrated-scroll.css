@@ -1,0 +1,40 @@
+/* Loaded after shared palettes: themes can style the shell, not override its
+   scroll geometry. The middle grid track must have a zero minimum. */
+:host{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;overflow:hidden}
+.private-finance.pf-integrated{
+ flex:1 1 0%;display:flex;flex-direction:column;width:100%;height:100%;
+ min-height:0!important;max-height:100%;min-width:0;margin:0;overflow:hidden;
+}
+.private-finance.pf-integrated .pf-topbar{flex:0 0 auto;position:static}
+.private-finance.pf-integrated .pf-workspace-shell{
+ flex:1 1 0%;display:grid;min-height:0;min-width:0;
+ grid-template-columns:minmax(140px,206px) minmax(0,1fr);
+ grid-template-rows:minmax(0,1fr);align-items:stretch;overflow:hidden;
+}
+.private-finance.pf-integrated .pf-workspace-content{
+ min-width:0;min-height:0;height:100%;overflow-x:hidden;overflow-y:auto;
+ overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;
+ padding:0 12px 28px 2px;scrollbar-width:thin;
+}
+.private-finance.pf-integrated .pf-finance-sidebar{
+ position:static;min-height:0;height:100%;overflow-x:hidden;overflow-y:auto;
+ overscroll-behavior:contain;flex-direction:column;
+}
+.private-finance.pf-integrated .pf-finance-sidebar>button,
+.private-finance.pf-integrated .pf-finance-sidebar>details,
+.private-finance.pf-integrated .pf-sidebar-vault{flex-shrink:0}
+.private-finance.pf-integrated .pf-workspace-shell:not(:has(.pf-finance-sidebar)){
+ grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)
+}
+@container(max-width:970px){
+ .private-finance.pf-integrated .pf-workspace-shell{grid-template-columns:150px minmax(0,1fr)}
+}
+@container(max-width:760px){
+ .private-finance.pf-integrated .pf-workspace-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .private-finance.pf-integrated .pf-finance-sidebar{
+  display:flex;flex-direction:row;align-items:center;height:auto;max-height:100px;min-height:0;
+  overflow-x:auto;overflow-y:hidden;touch-action:pan-x;gap:8px
+ }
+ .private-finance.pf-integrated .pf-finance-sidebar>button{width:auto;flex:0 0 auto}
+ .private-finance.pf-integrated .pf-workspace-content{height:100%;padding-right:6px}
+}
