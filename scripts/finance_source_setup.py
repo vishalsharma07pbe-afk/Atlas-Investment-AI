@@ -403,7 +403,7 @@ def handler_for_setup(controller,host,csrf):
         def log_message(self,*_):pass
         def reply(self,status,body,content="text/html; charset=utf-8",attachment=False,cors=None):
             self.send_response(status);self.send_header("Content-Type",content)
-            self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","same-origin")
             self.send_header("X-Content-Type-Options","nosniff");self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Frame-Options","DENY")
             if cors:self.send_header("Access-Control-Allow-Origin",cors);self.send_header("Vary","Origin")
@@ -423,8 +423,13 @@ def handler_for_setup(controller,host,csrf):
             if not self.valid():self.reply(400,b"Rejected","text/plain");return
             self.reply(200,render(controller,csrf))
         def do_POST(self):
+            # Same-origin referrer policy preserves the browser's Origin on a
+            # local form POST while suppressing cross-origin referrers. The
+            # exact Origin, Host and CSRF checks below remain mandatory.
+            stage="LOCAL_FORM_ORIGIN"
             try:
                 if not self.valid() or self.headers.get_all("Origin",[])!=[origin] or self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin" or self.headers.get("Content-Type")!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding") is not None:raise Rejected("Local origin required")
+                stage="LOCAL_FORM_FORMAT"
                 lengths=self.headers.get_all("Content-Length",[])
                 if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,6}",lengths[0]) or not 0<int(lengths[0])<=MAX_FORM:raise Rejected("Bounded setup request required")
                 body=self.rfile.read(int(lengths[0]))
@@ -432,9 +437,16 @@ def handler_for_setup(controller,host,csrf):
                 fields=urllib.parse.parse_qs(body.decode(),keep_blank_values=True,strict_parsing=True,max_num_fields=16)
                 if any(len(v)!=1 for v in fields.values()):raise Rejected("Duplicate field")
                 f={k:v[0] for k,v in fields.items()}
+                stage="LOCAL_FORM_CSRF"
                 if not hmac.compare_digest(f.get("csrf",""),csrf):raise Rejected("Invalid local form")
+                stage="SOURCE_ACTION"
                 action=f["action"]
-                if action=="pair":controller.pair(json.loads(f["package"],object_pairs_hook=unique_keys))
+                if action=="pair":
+                    stage="PAIR_PACKAGE_FORMAT"
+                    package=json.loads(f["package"],object_pairs_hook=unique_keys)
+                    validate_pair(package)
+                    stage="PAIR_RECIPIENT_OR_STORAGE"
+                    controller.pair(package)
                 elif action in ("authorize-gmail","authorize-outlook"):
                     approved(f);provider=action.split("-")[1]
                     old=controller.state["mail"].get(provider)
@@ -451,7 +463,7 @@ def handler_for_setup(controller,host,csrf):
                 elif action=="download-sms":self.reply(200,controller.download_pairing(),"application/json",True);return
                 else:raise Rejected("Unknown action")
                 self.reply(200,render(controller,csrf,"Request accepted. Verify the source status before use."))
-            except Exception:self.reply(400,render(controller,csrf,"Setup request rejected or unavailable. Existing encrypted records retained."))
+            except Exception:self.reply(400,render(controller,csrf,"Setup request rejected or unavailable ["+stage+"]. Existing encrypted records retained."))
     return Handler
 
 def main():
