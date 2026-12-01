@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from scripts.finance_source_sync import SourceSync,DAY
+from scripts.finance_source_local_publish import PublicationRejected
 from scripts.finance_observation_spool import ObservationSpool,Rejected
 from scripts.finance_message_publisher import collect,SourceWindowLimit,gmail_messages
 from urllib.parse import parse_qs,urlsplit
@@ -35,6 +36,28 @@ class SourceSyncTest(unittest.TestCase):
             with self.assertRaises(Rejected):SourceSync(spool,{"gmail":{**CONFIG["gmail"],"folder":"Label_43"}},START,START+11*DAY).cycle(START+11*DAY,scan,seen.append,DAY_TEST)
             spool.path.unlink()
             with self.assertRaises(Rejected):restarted.cycle(START+11*DAY,scan,seen.append,DAY_TEST)
+    def test_archive_only_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spool=ObservationSpool(tmp,KEY,"a"*64)
+            now=START+10*DAY
+            runner=SourceSync(spool,CONFIG,START,now)
+            def scan(*args):
+                return collect({"sms":{"rules":[RULE]}},KEY,{},[MESSAGE],today=DAY_TEST)
+            def fail(_):
+                raise PublicationRejected("WORKER_DEPENDENCIES")
+            first=runner.cycle(now,scan,fail,DAY_TEST)
+            self.assertEqual(first["publicationError"],"WORKER_DEPENDENCIES")
+            self.assertTrue(first["publicationPending"])
+            self.assertGreater(first["publishRetry"],now)
+            seen=[]
+            def no_scan(*args):
+                self.fail("Publication retry must not read mail")
+            second=runner.cycle(now,no_scan,seen.append,DAY_TEST,retry_publication_only=True)
+            self.assertEqual(first["sources"],second["sources"])
+            self.assertFalse(second["publicationPending"])
+            self.assertIsNone(second["publicationError"])
+            self.assertEqual(len(seen[0]["entries"]),1)
+            self.assertEqual(spool.load(DAY_TEST),seen[0])
     def test_window_cap_shrinks_and_failure_does_not_advance(self):
         with tempfile.TemporaryDirectory() as tmp:
             runner=SourceSync(ObservationSpool(tmp,KEY,"a"*64),CONFIG,START,START+7*DAY)

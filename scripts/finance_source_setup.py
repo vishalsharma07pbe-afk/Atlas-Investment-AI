@@ -113,11 +113,27 @@ def keychain_key(root):
     if len(key)!=32:raise Rejected("Invalid Keychain key")
     return key
 
+def publisher_expiry(value):
+    # Java Instant.toString() emits up to nine fractional digits. Python
+    # 3.9/3.10 fromisoformat only supports three or six; normalize to
+    # microseconds before parsing, without extending the credential lifetime.
+    if not isinstance(value,str):
+        raise Rejected("Invalid publisher expiry")
+    match=re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(Z|[+-][0-9]{2}:[0-9]{2})",value)
+    if not match:
+        raise Rejected("Invalid publisher expiry")
+    base,fraction,zone=match.groups()
+    if zone!="Z" and (int(zone[1:3])>23 or int(zone[4:6])>59):
+        raise Rejected("Invalid publisher expiry")
+    try:
+        return dt.datetime.fromisoformat(base+"."+((fraction or "").ljust(6,"0")[:6])+("+00:00" if zone=="Z" else zone))
+    except ValueError:
+        raise Rejected("Invalid publisher expiry") from None
+
 def validate_pair(raw,now=None,verify=False,fetch=request):
     x=exact(raw,{"version","origin","recipient","token","expiresAt"})
-    if type(x["version"]) is not int or x["version"]!=1 or x["origin"] not in ORIGINS or not isinstance(x["recipient"],str) or not re.fullmatch(r"[a-f0-9]{64}",x["recipient"]) or not isinstance(x["token"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",x["token"]):raise Rejected("Invalid local setup package")
-    expiry=dt.datetime.fromisoformat(x["expiresAt"].replace("Z","+00:00"))
-    if expiry.tzinfo is None:raise Rejected("Invalid publisher expiry")
+    if type(x["version"]) is not int or x["version"]!=1 or not isinstance(x["origin"],str) or x["origin"] not in ORIGINS or not isinstance(x["recipient"],str) or not re.fullmatch(r"[a-f0-9]{64}",x["recipient"]) or not isinstance(x["token"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",x["token"]):raise Rejected("Invalid local setup package")
+    expiry=publisher_expiry(x["expiresAt"])
     if verify:
         now=now or dt.datetime.now(dt.timezone.utc)
         if expiry<=now or expiry>now+dt.timedelta(days=31):raise Rejected("Expired or invalid publisher credential")
@@ -193,7 +209,7 @@ def certificate(root,address):
 class Controller:
     def __init__(self,store):
         self.store=store;self.lock=threading.RLock();self.state=store.load()
-        self.busy=set();self.status={};self.scan_counts={};self.stop=threading.Event();self.wake=threading.Event()
+        self.busy=set();self.status={};self.scan_counts={};self.publication_errors={};self.retry_publication=set();self.stop=threading.Event();self.wake=threading.Event()
         self.sms_server=None;self.sms_thread=None;self.last_sms_publish=None
     def save(self,next):
         self.store.save(next);self.state=next
@@ -257,6 +273,9 @@ class Controller:
         with self.lock:
             if provider in self.busy or provider not in self.state["mail"]:raise Rejected("Source unavailable or busy")
             c=self.state["mail"][provider];p=self.binding()
+            if action=="retry-publication":
+                if not c["enabled"] or not mail_preview_enabled():raise Rejected("Resume approved test source first")
+                self.retry_publication.add(provider);self.wake.set();return
             if action=="pause" or action=="resume":
                 self.save({**self.state,"mail":{**self.state["mail"],provider:{**c,"enabled":action=="resume"}}})
                 self.status[provider]="Paused" if action=="pause" else "Waiting for verified scan";self.wake.set();return
@@ -322,15 +341,19 @@ class Controller:
             with self.lock:
                 if self.state["mail"].get(provider)!=c or not c["enabled"] or provider in self.busy:continue
                 self.busy.add(provider)
+                retry_only=provider in self.retry_publication
+                self.retry_publication.discard(provider)
             try:
                 cfg={"folder":c["folder"],"rules":c["rules"]}
                 start=int(dt.datetime.combine(dt.date.fromisoformat(c["start"]),dt.time.min,INDIA).timestamp())
                 runner=SourceSync(spool,{provider:cfg},start,int(time.time()),namespace=provider)
                 def scan(name,settings,window):return collect_diagnosed({name:settings},self.store.derive("mail-event",p["recipient"]),{name:self.vault(p,name,c).token(client_secret=c["secret"])},received_range=window)
-                result=runner.cycle(int(time.time()),scan,send)
+                result=runner.cycle(int(time.time()),scan,send,retry_publication_only=retry_only)
                 row=result["sources"][provider]
                 with self.lock:
                     self.scan_counts[provider]=row["lastScan"]
+                    if result.get("publicationError"):self.publication_errors[provider]=result["publicationError"]
+                    elif not result["publicationPending"]:self.publication_errors.pop(provider,None)
                     self.status[provider]="Verified test scan; encrypted publication pending" if row["lastSuccess"] and not row["failures"] and result["publicationPending"] else "Verified test scan" if row["lastSuccess"] and not row["failures"] else "Waiting for authorized scan or retry"
             except Exception:
                 with self.lock:self.status[provider]="Source unavailable; encrypted archive retained"
@@ -366,7 +389,7 @@ def render(controller,csrf,notice=""):
     def rulefield():
         return '<label>Approved exact payment templates (JSON; optional {masked_id} discards a visibly masked account/card suffix)<textarea name="rules" rows="5" required placeholder=\'[{"sender":"TESTBANK","template":"INR {amount} debited on {date}.","direction":"debit","method":"UPI"}]\'></textarea></label>'
     with controller.lock:
-        p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);counts=dict(controller.scan_counts);receiver=controller.sms_server is not None
+        p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);counts=dict(controller.scan_counts);publication_errors=dict(controller.publication_errors);receiver=controller.sms_server is not None
     pieces=['<h1>ATLAS · Private source setup</h1><p>Local permission window · approved test sources only. No raw message uploads.</p>']
     if notice:pieces.append('<p role="status">'+e(notice)+'</p>')
     if not mail_preview_enabled():
@@ -378,10 +401,11 @@ def render(controller,csrf,notice=""):
     if p:
         for provider in PROVIDERS:
             pieces.append('<section><h2>'+("2 · Gmail" if provider=="gmail" else "3 · Outlook")+'</h2><p>'+e(status.get(provider,"Paused or not authorized"))+'</p>')
+            if provider in publication_errors:pieces.append("<p>Publication diagnostic: "+e(publication_errors[provider])+"</p>")
             c=mail.get(provider)
             if c:
                 pieces.append(form("authorize-"+provider,consent()+'<button>Authorize saved selection</button>'))
-                pieces.extend(form(action+"-"+provider,'<button>'+label+'</button>') for action,label in (("pause","Pause"),("resume","Resume"),("disconnect","Disconnect grant")))
+                pieces.extend(form(action+"-"+provider,'<button>'+label+'</button>') for action,label in (("pause","Pause"),("resume","Resume"),("retry-publication","Retry encrypted publication"),("disconnect","Disconnect grant")))
             else:
                 pieces.append(form("authorize-"+provider,'<label>Registered desktop client ID<input name="client" required autocomplete="off"></label>'+('<label>Desktop client secret (if required)<input type="password" name="secret" autocomplete="off"></label>' if provider=="gmail" else "")+'<label>Dedicated label or folder ID<input name="folder" required autocomplete="off"></label>'+rulefield()+'<label>Backfill start<input type="date" name="start" value="'+today().isoformat()+'" required></label><label>Registered loopback callback port (0 for dynamic)<input type="number" name="port" min="0" max="65535" value="0"></label>'+consent()+'<button>Open provider consent</button>'))
             pieces.append('</section>')
@@ -403,7 +427,7 @@ def handler_for_setup(controller,host,csrf):
         def log_message(self,*_):pass
         def reply(self,status,body,content="text/html; charset=utf-8",attachment=False,cors=None):
             self.send_response(status);self.send_header("Content-Type",content)
-            self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","same-origin")
             self.send_header("X-Content-Type-Options","nosniff");self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.send_header("X-Frame-Options","DENY")
             if cors:self.send_header("Access-Control-Allow-Origin",cors);self.send_header("Vary","Origin")
@@ -423,8 +447,13 @@ def handler_for_setup(controller,host,csrf):
             if not self.valid():self.reply(400,b"Rejected","text/plain");return
             self.reply(200,render(controller,csrf))
         def do_POST(self):
+            # Same-origin referrer policy preserves the browser's Origin on a
+            # local form POST while suppressing cross-origin referrers. The
+            # exact Origin, Host and CSRF checks below remain mandatory.
+            stage="LOCAL_FORM_ORIGIN"
             try:
                 if not self.valid() or self.headers.get_all("Origin",[])!=[origin] or self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin" or self.headers.get("Content-Type")!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding") is not None:raise Rejected("Local origin required")
+                stage="LOCAL_FORM_FORMAT"
                 lengths=self.headers.get_all("Content-Length",[])
                 if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,6}",lengths[0]) or not 0<int(lengths[0])<=MAX_FORM:raise Rejected("Bounded setup request required")
                 body=self.rfile.read(int(lengths[0]))
@@ -432,16 +461,24 @@ def handler_for_setup(controller,host,csrf):
                 fields=urllib.parse.parse_qs(body.decode(),keep_blank_values=True,strict_parsing=True,max_num_fields=16)
                 if any(len(v)!=1 for v in fields.values()):raise Rejected("Duplicate field")
                 f={k:v[0] for k,v in fields.items()}
+                stage="LOCAL_FORM_CSRF"
                 if not hmac.compare_digest(f.get("csrf",""),csrf):raise Rejected("Invalid local form")
+                stage="SOURCE_ACTION"
                 action=f["action"]
-                if action=="pair":controller.pair(json.loads(f["package"],object_pairs_hook=unique_keys))
+                if action=="pair":
+                    stage="PAIR_PACKAGE_FORMAT"
+                    package=json.loads(f["package"],object_pairs_hook=unique_keys)
+                    stage="PAIR_PACKAGE_FIELDS"
+                    validate_pair(package)
+                    stage="PAIR_RECIPIENT_OR_STORAGE"
+                    controller.pair(package)
                 elif action in ("authorize-gmail","authorize-outlook"):
                     approved(f);provider=action.split("-")[1]
                     old=controller.state["mail"].get(provider)
                     c={**old,"enabled":True} if old else {"client":f["client"],"secret":f.get("secret") or None,"folder":f["folder"],"rules":rules_form(f),"start":f["start"],"port":int(f["port"]),"enabled":True}
                     controller.authorize(provider,c)
-                elif action in {a+"-"+p for a in ("pause","resume","disconnect") for p in PROVIDERS}:
-                    a,p=action.split("-");controller.mail_action(p,a)
+                elif action in {a+"-"+p for a in ("pause","resume","retry-publication","disconnect") for p in PROVIDERS}:
+                    a,p=action.rsplit("-",1);controller.mail_action(p,a)
                 elif action in ("start-sms","rotate-sms"):
                     approved(f);old=controller.state["sms"]
                     c={**old,"enabled":True} if old else {"address":f["address"],"port":int(f["port"]),"rules":rules_form(f),"start":f["start"],"token":secrets.token_urlsafe(32),"enabled":True}
@@ -451,7 +488,7 @@ def handler_for_setup(controller,host,csrf):
                 elif action=="download-sms":self.reply(200,controller.download_pairing(),"application/json",True);return
                 else:raise Rejected("Unknown action")
                 self.reply(200,render(controller,csrf,"Request accepted. Verify the source status before use."))
-            except Exception:self.reply(400,render(controller,csrf,"Setup request rejected or unavailable. Existing encrypted records retained."))
+            except Exception:self.reply(400,render(controller,csrf,"Setup request rejected or unavailable ["+stage+"]. Existing encrypted records retained."))
     return Handler
 
 def main():

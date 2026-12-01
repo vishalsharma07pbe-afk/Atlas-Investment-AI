@@ -18,12 +18,12 @@ import time
 try:
     from .finance_observation_spool import ObservationSpool,merge_packets,Rejected
     from .finance_message_publisher import collect_diagnosed,publish,SourceWindowLimit,checked_scan_counts
-    from .finance_source_local_publish import publish_local
+    from .finance_source_local_publish import publish_local,PublicationRejected
     from .finance_source_enrollment import source_scope,source_token
 except ImportError:
     from finance_observation_spool import ObservationSpool,merge_packets,Rejected
     from finance_message_publisher import collect_diagnosed,publish,SourceWindowLimit,checked_scan_counts
-    from finance_source_local_publish import publish_local
+    from finance_source_local_publish import publish_local,PublicationRejected
     from finance_source_enrollment import source_scope,source_token
 
 DAY=86400
@@ -97,7 +97,7 @@ class SourceSync:
             finally:os.close(dfd)
         finally:
             if os.path.exists(tmp):os.unlink(tmp)
-    def cycle(self,now,collector,publisher,today=None):
+    def cycle(self,now,collector,publisher,today=None,*,retry_publication_only=False):
         if type(now) is not int or now<self.start or now>4102440000:
             raise Rejected("Invalid scan clock")
         with self.spool.locked():
@@ -107,7 +107,7 @@ class SourceSync:
             if not self.spool.path.exists():
                 self.spool.save(packet,today)
             for provider,row in state["sources"].items():
-                if row["nextRetry"]>now or row["through"]>=now:
+                if retry_publication_only or row["nextRetry"]>now or row["through"]>=now:
                     continue
                 # Overlap the already committed interval. At least one hour of
                 # forward progress; split only the new portion on a cap error.
@@ -144,15 +144,17 @@ class SourceSync:
                     row["nextRetry"]=now+backoff(row["failures"])
                     self.save(state)
             digest=hashlib.sha256(json.dumps(packet,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-            if packet["entries"] and state["publishRetry"]<=now and (state["publishedDigest"]!=digest or now-state["publishedAt"]>=DAY):
+            publication_error=None
+            if packet["entries"] and (retry_publication_only or state["publishRetry"]<=now) and (retry_publication_only or state["publishedDigest"]!=digest or now-state["publishedAt"]>=DAY):
                 try:
                     publisher(packet)
                     state.update(publishedDigest=digest,publishedAt=now,publishFailures=0,publishRetry=0)
-                except Exception:
+                except Exception as error:
+                    publication_error=error.stage if isinstance(error,PublicationRejected) else "PUBLICATION_REJECTED"
                     state["publishFailures"]=min(1000000,state["publishFailures"]+1)
                     state["publishRetry"]=now+backoff(state["publishFailures"])
                 self.save(state)
-            return {"sources":{p:dict(r) for p,r in state["sources"].items()},"retained":len(packet["entries"]),"publicationPending":bool(packet["entries"]) and state["publishedDigest"]!=digest,"publishRetry":state["publishRetry"]}
+            return {"sources":{p:dict(r) for p,r in state["sources"].items()},"retained":len(packet["entries"]),"publicationPending":bool(packet["entries"]) and state["publishedDigest"]!=digest,"publishRetry":state["publishRetry"],"publicationError":publication_error}
 
 def main():
     parser=argparse.ArgumentParser(description="ATLAS isolated incremental mail preview")
