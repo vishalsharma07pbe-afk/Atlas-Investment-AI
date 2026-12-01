@@ -11,6 +11,11 @@ from scripts.finance_source_setup import Store, Controller, validate_pair, certi
 from scripts.finance_source_sync import SourceSync
 from scripts.finance_observation_spool import ObservationSpool
 import base64
+import http.client
+import threading
+import urllib.parse
+from http.server import HTTPServer
+from scripts.finance_source_setup import handler_for_setup
 
 def fixture():
     key=rsa.generate_private_key(public_exponent=65537,key_size=3072).public_key()
@@ -39,6 +44,60 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(store.load()["pairing"],p)
             for origin in ["https://example.test","http://127.0.0.1:5173/path","http://127.0.0.1:5182"]:
                 with self.assertRaises(Rejected):validate_pair({**p,"origin":origin})
+    def test_same_origin_pairing_form_and_redacted_failure_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);root.chmod(0o700)
+            controller=Controller(Store(root,bytes(32)))
+            package,fetch=fixture()
+            # Keep the actual controller validation/storage path, replacing
+            # only the local publisher recipient response.
+            original_pair=controller.pair
+            controller.pair=lambda value:original_pair(value,fetch)
+            csrf="synthetic-form-token"
+            server=HTTPServer(("127.0.0.1",0),handler_for_setup(controller,"127.0.0.1:0",csrf))
+            host="127.0.0.1:"+str(server.server_port)
+            server.RequestHandlerClass=handler_for_setup(controller,host,csrf)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            def call(method="GET",origin=None,form=None):
+                conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=5)
+                headers={}
+                body=None
+                if form is not None:
+                    headers["Content-Type"]="application/x-www-form-urlencoded"
+                    headers["Sec-Fetch-Site"]="same-origin"
+                    body=urllib.parse.urlencode(form)
+                if origin is not None:headers["Origin"]=origin
+                try:
+                    conn.request(method,"/",body=body,headers=headers)
+                    res=conn.getresponse()
+                    return res.status,dict(res.getheaders()),res.read()
+                finally:conn.close()
+            try:
+                status,headers,body=call()
+                self.assertEqual(status,200)
+                self.assertEqual(headers["Referrer-Policy"],"same-origin")
+                self.assertIn("form-action 'self'",headers["Content-Security-Policy"])
+                form={"action":"pair","csrf":csrf,"package":json.dumps(package)}
+                for origin in (None,"null","http://example.test"):
+                    status,_,body=call("POST",origin,form)
+                    self.assertEqual(status,400)
+                    self.assertIn(b"LOCAL_FORM_ORIGIN",body)
+                    self.assertNotIn(package["token"].encode(),body)
+                status,_,body=call("POST","http://"+host,{**form,"csrf":"wrong"})
+                self.assertEqual(status,400)
+                self.assertIn(b"LOCAL_FORM_CSRF",body)
+                status,_,body=call("POST","http://"+host,{**form,"package":"not-json"})
+                self.assertEqual(status,400)
+                self.assertIn(b"PAIR_PACKAGE_FORMAT",body)
+                status,_,body=call("POST","http://"+host,form)
+                self.assertEqual(status,200)
+                self.assertIn(b"Recipient verified",body)
+                self.assertNotIn(package["token"].encode(),body)
+                self.assertEqual(controller.state["pairing"],package)
+            finally:
+                server.shutdown();thread.join(5);server.server_close()
+
     def test_tls_certificate_reuses_identity_and_rejects_changed_ip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);c,k=certificate(root,"192.168.1.20")
