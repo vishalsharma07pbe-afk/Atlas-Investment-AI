@@ -88,7 +88,7 @@ enum PaymentParser {
         let range=NSRange(text.startIndex..<text.endIndex,in:text)
         let f=formatter()
         var result:Observation?
-        for rule in rules where rule.sender.caseInsensitiveCompare(sender)==.orderedSame {
+        for rule in rules where rule.sender.caseInsensitiveCompare(sender) == .orderedSame {
             guard let m=try compiled(rule).firstMatch(in:text,range:range),
                   let a=Range(m.range(withName:"amount"),in:text),
                   let d=Range(m.range(withName:"date"),in:text) else{continue}
