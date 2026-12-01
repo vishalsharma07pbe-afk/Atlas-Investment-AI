@@ -221,3 +221,39 @@
 /* Connection summary uses the same surface palette and never asserts live status. */
 .pf-source-compact{margin:0 0 14px}.pf-source-compact .pf-source-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.pf-source-compact .pf-source-card{min-height:66px;text-align:left;gap:8px}.pf-source-compact .pf-source-card small{display:block;line-height:1.35}.pf-source-compact .pf-source-card>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
 @media(max-width:650px){.pf-source-compact .pf-source-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Integrated Personal AI: one stable shell, scroll only the selected workspace.
+   All visual surfaces derive from the shared ATLAS palette, including the
+   secondary financial tools. No fixed dark-only backgrounds. */
+.private-finance.pf-integrated{height:100%;min-height:0!important;max-height:100%;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:clamp(12px,1.5vw,22px);gap:12px}
+.pf-integrated .pf-topbar{flex:none;position:static;margin:0;padding:0 0 6px;min-height:0}
+.pf-integrated .pf-workspace-shell{flex:1;min-height:0;align-items:stretch;grid-template-columns:206px minmax(0,1fr);gap:clamp(16px,2vw,28px);overflow:hidden}
+.pf-integrated .pf-workspace-content{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--pf-link) 40%,var(--pf-border)) transparent;min-height:0;padding:0 10px 26px 2px;scroll-padding-top:16px}
+.pf-integrated .pf-finance-sidebar{position:static;align-content:start;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;gap:8px;padding:12px;min-height:0;border-radius:20px;background:color-mix(in srgb,var(--pf-surface) 90%,var(--pf-link))}
+.private-finance.pf-integrated .pf-finance-sidebar button{width:100%;min-height:48px;gap:10px;padding:8px;font-size:13px;font-weight:600;transition:background .16s,border-color .16s,transform .16s}
+.pf-sidebar-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:10px;background:color-mix(in srgb,var(--pf-link) 13%,var(--pf-surface));color:var(--pf-link)}
+.pf-sidebar-icon svg{width:18px;height:18px;color:inherit}
+.pf-nav-arrow{margin-inline-start:auto;opacity:.45;font-size:16px}
+.private-finance.pf-integrated .pf-finance-sidebar button[aria-current=page]{background:linear-gradient(120deg,color-mix(in srgb,var(--pf-link) 24%,var(--pf-surface)),var(--pf-surface));border:1px solid var(--pf-link);box-shadow:0 4px 14px color-mix(in srgb,var(--pf-link) 12%,transparent)}
+.pf-integrated .pf-finance-sidebar details{margin-top:4px}.pf-integrated .pf-finance-sidebar details button{margin-top:6px}
+.pf-integrated .pf-workspace-content h1{font-size:clamp(22px,2.2vw,30px);font-weight:720;margin:4px 0 18px;letter-spacing:-.03em}
+.pf-integrated .pf-panel{padding:clamp(16px,1.6vw,24px);border-radius:18px;background:linear-gradient(145deg,color-mix(in srgb,var(--pf-link) 4%,var(--pf-surface)),var(--pf-surface));box-shadow:0 6px 20px #0000000c;min-width:0}
+.pf-integrated h2{font-size:17px;line-height:1.35;margin:0 0 12px}.pf-integrated h3{font-size:15px;line-height:1.4;margin:8px 0}
+.pf-integrated :is(.pf-context,.pf-workspace,.pf-open-workspace,.pf-personal-home){gap:18px}
+.pf-integrated :is(.pf-grid,.pf-columns,.pf-dashboard-panels,.pf-personal-metrics,.pf-reference-summary,.pf-source-grid){gap:16px}
+.pf-integrated .pf-context{display:grid;min-width:0}
+.pf-integrated .pf-panel form{gap:12px}.pf-integrated .pf-panel :is(input:not([type=checkbox]),select,textarea){min-height:40px;border-radius:10px}
+.pf-integrated .pf-panel details{margin-top:10px;border-radius:11px}.pf-integrated .pf-panel summary{padding:10px 6px;cursor:pointer}
+.pf-integrated .pf-review{gap:12px;padding:12px 4px;min-width:0;flex-wrap:wrap}.pf-integrated .pf-review small{display:block;margin-top:4px}
+.pf-integrated .pf-workspace-hero{display:grid;gap:16px;padding:20px;margin-bottom:20px;border:1px solid var(--pf-border);border-radius:20px;background:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--pf-link) 20%,transparent),transparent 68%),var(--pf-surface)}
+.pf-workspace-hero-top,.pf-workspace-hero-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.pf-workspace-hero-actions{margin-inline-start:auto}.pf-workspace-hero-actions button{display:flex;align-items:center;gap:10px}
+.pf-workspace-emblem{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;background:color-mix(in srgb,var(--pf-link) 20%,var(--pf-surface));color:var(--pf-link)}.pf-workspace-emblem svg{width:28px;height:28px}
+.pf-workspace-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}.pf-workspace-stats article{display:grid;gap:8px;padding:16px;border:1px solid var(--pf-border);border-radius:14px;background:var(--pf-control)}.pf-workspace-stats strong{font-size:clamp(19px,2vw,26px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.pf-workspace-stats article[data-tone="0"]{border-top:3px solid var(--chart-2,var(--pf-link))}.pf-workspace-stats article[data-tone="1"]{border-top:3px solid var(--chart-4,var(--pf-link))}.pf-workspace-stats article[data-tone="2"],.pf-workspace-stats article[data-tone="3"]{border-top:3px solid var(--pf-link)}
+.pf-activity-nav{display:flex;gap:8px;flex-wrap:wrap;padding:8px;border-radius:15px;border:1px solid var(--pf-border);background:var(--pf-surface)}.private-finance .pf-activity-nav button{display:flex;align-items:center;gap:8px;min-height:40px;flex:1 1 auto;background:var(--pf-control);color:var(--pf-text);border:1px solid transparent;border-radius:11px}.pf-activity-nav svg{width:19px;height:19px}.private-finance .pf-activity-nav button[aria-pressed=true]{background:color-mix(in srgb,var(--pf-link) 22%,var(--pf-surface));border-color:var(--pf-link)}.pf-nav-count{font-size:11px;font-variant-numeric:tabular-nums;border-radius:99px;background:var(--pf-surface);padding:2px 7px}
+.pf-integrated .pf-transaction-columns{align-items:start;grid-template-columns:minmax(240px,0.85fr) minmax(0,1.4fr)}
+.pf-integrated .pf-reference-tools button{min-height:44px;gap:10px;margin-top:6px}.pf-integrated .pf-reference-rail{gap:16px}.pf-integrated .pf-reference-home{gap:20px}
+.pf-integrated .pf-source-card{min-height:82px;padding:14px;gap:12px}.pf-integrated .pf-personal-metrics article{padding:16px}
+.pf-integrated :is(button,summary,input,select,textarea):focus-visible{outline:2px solid var(--pf-link);outline-offset:3px}
+@media(prefers-reduced-motion:no-preference){.pf-integrated .pf-workspace-content .pf-workspace-hero{animation:pf-workspace-enter .18s ease-out}@keyframes pf-workspace-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}}
+@container(max-width:970px){.pf-integrated .pf-workspace-shell{grid-template-columns:166px minmax(0,1fr);gap:14px}.pf-integrated .pf-finance-sidebar{padding:8px}.pf-integrated .pf-transaction-columns{grid-template-columns:minmax(0,1fr)}}
+@container(max-width:760px){.pf-integrated .pf-workspace-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:10px}.pf-integrated .pf-finance-sidebar{display:flex;overflow-x:auto;overflow-y:hidden;gap:8px;align-items:center;border-radius:14px}.private-finance.pf-integrated .pf-finance-sidebar button{flex:0 0 auto;width:auto;min-height:48px;font-size:11px;gap:4px;flex-direction:row}.pf-sidebar-icon{width:25px;height:25px}.pf-nav-arrow,.pf-sidebar-vault{display:none}.pf-integrated .pf-finance-sidebar details{flex:none}.pf-integrated .pf-finance-sidebar details[open]{display:flex}.pf-integrated .pf-finance-sidebar details[open] button{display:inline-flex;margin:0}.pf-integrated .pf-workspace-content{padding-right:4px}}
