@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import site
 import tempfile
 import urllib.parse
 
@@ -33,8 +34,9 @@ MAX_INPUT=5_100_000
 def dependency_paths():
     roots={Path(sys.prefix).resolve(),Path(sys.base_prefix).resolve()}
     paths=[]
-    for kind in ("purelib","platlib"):
-        p=Path(sysconfig.get_path(kind)).resolve()
+    candidates=[*site.getsitepackages([sys.prefix]),*(sysconfig.get_path(kind) for kind in ("purelib","platlib"))]
+    for candidate in candidates:
+        p=Path(candidate).resolve()
         if p.is_dir() and any(root in p.parents for root in roots) and p.name=="site-packages" and p not in paths:
             paths.append(p)
     return tuple(paths)
