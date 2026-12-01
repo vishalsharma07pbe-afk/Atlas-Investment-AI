@@ -44,3 +44,10 @@ html{scrollbar-gutter:stable}
 .atlas-finance-dialog .atlas-finance-body{position:relative;min-height:0;overflow:hidden;overscroll-behavior:contain}
 .atlas-finance-dialog .atlas-integrated-layer{position:absolute;inset:0;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain}
 .atlas-finance-dialog .atlas-integrated-layer[hidden]{display:none!important}
+
+.atlas-finance-dialog .atlas-finance-connections>summary{list-style:none;display:flex;align-items:center;gap:8px}
+.atlas-finance-dialog .atlas-finance-connections>summary::-webkit-details-marker{display:none}
+.atlas-finance-dialog .atlas-finance-connections>summary::marker{content:""}
+.atlas-finance-dialog .atlas-finance-connections>summary::after{content:"";width:7px;height:7px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(45deg);margin-top:-3px}
+.atlas-finance-dialog .atlas-finance-connections[open]>summary::after{transform:rotate(225deg);margin-top:3px}
+.atlas-finance-dialog .atlas-integrated-layer{background:var(--finance-shell)}

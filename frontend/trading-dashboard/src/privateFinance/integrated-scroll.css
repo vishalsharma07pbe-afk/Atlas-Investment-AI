@@ -36,3 +36,42 @@
  .private-finance.pf-integrated .pf-finance-sidebar>button{width:auto;flex:0 0 auto}
  .private-finance.pf-integrated .pf-workspace-content{padding-right:6px}
 }
+
+/* Keep the native scroll surface readable and prevent elastic dark gutters. */
+:host{overscroll-behavior:none;scrollbar-width:auto;scrollbar-color:#8491a2 transparent;background:var(--finance-shell)}
+:host::-webkit-scrollbar{width:12px;height:12px}
+:host::-webkit-scrollbar-thumb{background:#8491a2;border:3px solid transparent;background-clip:padding-box;border-radius:8px}
+:host::-webkit-scrollbar-track{background:transparent}
+.private-finance.pf-integrated{display:flow-root!important;padding:16px 18px 20px!important}
+.private-finance.pf-integrated .pf-workspace-shell{gap:18px}
+.private-finance.pf-integrated summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;cursor:pointer}
+.private-finance.pf-integrated summary::-webkit-details-marker{display:none}
+.private-finance.pf-integrated summary::marker{content:""}
+.private-finance.pf-integrated summary::after{content:"";width:8px;height:8px;flex:none;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;transform:rotate(45deg);margin:0 6px 4px 0}
+.private-finance.pf-integrated details[open]>summary::after{transform:rotate(225deg);margin-bottom:0}
+.private-finance.pf-integrated #pf-capture{display:grid;gap:18px}
+.private-finance.pf-integrated #pf-capture :is(.pf-panel,.pf-source-overview){padding:18px 20px;border-radius:16px;border:1px solid var(--pf-border);background:var(--pf-surface);box-shadow:none;margin:0}
+.private-finance.pf-integrated #pf-capture :is(h2,h3){line-height:1.35;margin:0 0 8px}
+.private-finance.pf-integrated #pf-capture h2{font-size:17px}
+.private-finance.pf-integrated #pf-capture h3{font-size:14px}
+.private-finance.pf-integrated #pf-capture :is(p,small){font-size:12px;line-height:1.55;color:var(--pf-muted);margin:0}
+.private-finance.pf-integrated #pf-capture small{display:block;white-space:normal}
+.private-finance.pf-integrated #pf-capture :is(.pf-source-ready,.pf-local-helper,.pf-connection-inbox){display:grid;gap:10px}
+.private-finance.pf-integrated #pf-capture .pf-source-ready{padding:12px 14px;background:var(--pf-control);border-radius:10px;border:1px solid var(--pf-border)}
+.private-finance.pf-integrated #pf-capture .pf-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.private-finance.pf-integrated #pf-capture .pf-section-heading h2{margin:0}
+.private-finance.pf-integrated #pf-capture .pf-inbox-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.private-finance.pf-integrated #pf-capture .pf-inbox-actions>button,.private-finance.pf-integrated #pf-capture details>button{width:auto;max-width:100%;min-height:40px;padding:9px 15px;font-size:13px;line-height:1.4}
+.private-finance.pf-integrated #pf-capture .pf-inbox-status{border:1px solid var(--pf-border);border-left:3px solid var(--pf-link);border-radius:10px;padding:12px 14px;background:var(--pf-control);color:var(--pf-text);font-size:13px;font-weight:600;line-height:1.5}
+.private-finance.pf-integrated #pf-capture details{border:1px solid var(--pf-border);border-radius:12px;padding:4px 12px;background:var(--pf-control)}
+.private-finance.pf-integrated #pf-capture details[open]{padding-bottom:12px}
+.private-finance.pf-integrated #pf-capture .pf-local-helper a{width:fit-content;font-size:13px;font-weight:650}
+.private-finance.pf-integrated #pf-capture .pf-source-card{min-height:82px;text-align:left}
+.private-finance.pf-integrated #pf-capture .pf-source-card>span:nth-child(2){display:grid;gap:3px;min-width:0}
+.private-finance.pf-integrated #pf-capture .pf-source-card strong{font-size:14px}
+.private-finance.pf-integrated #pf-capture .pf-source-card small{font-size:11px}
+.private-finance.pf-integrated #pf-capture .pf-source-card[aria-pressed=true]{outline:2px solid var(--pf-focus);outline-offset:1px}
+.private-finance.pf-integrated #pf-capture .pf-advanced-import{margin:0;background:var(--pf-surface)}
+.private-finance.pf-integrated #pf-capture .pf-advanced-import[open]{display:grid;gap:12px}
+.private-finance.pf-integrated #pf-capture :is(select,input:not([type=checkbox]),textarea){min-height:42px;padding:9px 12px;font-size:13px}
+@container(max-width:760px){.private-finance.pf-integrated{padding:10px!important}.private-finance.pf-integrated #pf-capture :is(.pf-panel,.pf-source-overview){padding:12px}.private-finance.pf-integrated #pf-capture .pf-source-grid{grid-template-columns:1fr}}
