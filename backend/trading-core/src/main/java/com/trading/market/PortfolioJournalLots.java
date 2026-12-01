@@ -17,7 +17,7 @@ final class PortfolioJournalLots {
   static Map<String,Object> collect(JdbcTemplate jdbc,UUID owner,List<Map<String,Object>> holdings,LocalDate today){
     var trades=jdbc.queryForList("""
       SELECT symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount,source_reference
-      FROM portfolio_transactions WHERE user_id=? AND transaction_type IN ('BUY','SELL')
+      FROM portfolio_transactions WHERE user_id=? AND transaction_type IN ('BUY','SELL','DIVIDEND','FEE')
       ORDER BY transaction_date,id LIMIT 5001
       """,owner);
     return assess(holdings,trades,today);
@@ -102,11 +102,47 @@ final class PortfolioJournalLots {
       "lifetime",realizedAmounts(all),
       "notice","All recorded reconciled FIFO gross results only; excludes charges, adjustments, statutory basis and eligibility. No completeness or tax certification. Do not add to separately recorded redemption totals.");
   }
-  static Map<String,Object> assess(List<Map<String,Object>> holdings,List<Map<String,Object>> trades,LocalDate today){
+  /** Cash rows are separate from FIFO prices. Only exact reconciled journal identities qualify.
+   * Missing distributions/charges remain unknown; no private ledger amounts are joined. */
+  private static Map<String,Object> cashDigest(List<Map<String,Object>> rows,Map<String,List<RealizedLot>> covered,
+      Set<String> allKeys,Set<String> duplicateRefs,LocalDate today){
+    var fingerprints=new HashMap<List<String>,Integer>();
+    for(var r:rows){
+      var a=amount(r,"cash_amount");
+      if(a!=null) fingerprints.merge(List.of(key(r),String.valueOf(r.get("transaction_type")),
+        String.valueOf(day(r.get("transaction_date"))),a.stripTrailingZeros().toPlainString()),1,Integer::sum);
+    }
+    BigDecimal dividends=BigDecimal.ZERO,fees=BigDecimal.ZERO;
+    int dc=0,fc=0,excluded=0;
+    for(var r:rows){
+      var a=amount(r,"cash_amount");var d=day(r.get("transaction_date"));
+      var ref=r.get("source_reference");
+      if(a==null||a.signum()<=0||d==null||d.isAfter(today)||d.isBefore(LocalDate.of(1970,1,1))||
+          !covered.containsKey(key(r))||r.get("quantity")!=null||r.get("unit_price")!=null||
+          duplicateRefs.contains(ref)||fingerprints.getOrDefault(List.of(key(r),String.valueOf(r.get("transaction_type")),
+          String.valueOf(d),a.stripTrailingZeros().toPlainString()),0)>1){excluded++;continue;}
+      if("DIVIDEND".equals(r.get("transaction_type"))){dividends=dividends.add(a);dc++;}
+      else{fees=fees.add(a);fc++;}
+    }
+    var sales=covered.values().stream().flatMap(Collection::stream).toList();
+    var gross=sales.stream().map(l->l.proceeds().subtract(l.cost())).reduce(BigDecimal.ZERO,BigDecimal::add);
+    var result=new LinkedHashMap<String,Object>();
+    result.put("recorded_rows",rows.size());result.put("excluded_rows",excluded);
+    result.put("dividend_rows",dc);result.put("fee_rows",fc);
+    result.put("dividends",dc==0?null:dividends.setScale(2,RoundingMode.HALF_UP));
+    result.put("fees",fc==0?null:fees.setScale(2,RoundingMode.HALF_UP));
+    // A combined result is limited to reconciled recorded rows, not certified net return.
+    result.put("cash_adjusted_recorded_result",excluded==0&&!rows.isEmpty()&&!sales.isEmpty()&&covered.keySet().equals(allKeys)?
+      gross.add(dividends).subtract(fees).setScale(2,RoundingMode.HALF_UP):null);
+    return result;
+  }
+  static Map<String,Object> assess(List<Map<String,Object>> holdings,List<Map<String,Object>> journal,LocalDate today){
     var out=new LinkedHashMap<String,Object>();
     out.put("notice","Provisional FIFO reconstruction from recorded journal entries. Equity ISIN takes precedence when supported by the holding registry. Scheme code and legacy symbol records are also supported. Mixed exact and legacy identities, same-day mixed trades, duplicate references, and quantity or cost mismatches require reconciliation. Broker lots and tax amounts require additional evidence.");
     out.put("holdings",List.of());out.put("reconciled_count",0);
-    if(trades.size()>LIMIT){out.put("status","JOURNAL_LIMIT_EXCEEDED");return out;}
+    if(journal.size()>LIMIT){out.put("status","JOURNAL_LIMIT_EXCEEDED");return out;}
+    var trades=journal.stream().filter(r->Set.of("BUY","SELL").contains(String.valueOf(r.get("transaction_type")))).toList();
+    var cashRows=journal.stream().filter(r->Set.of("DIVIDEND","FEE").contains(String.valueOf(r.get("transaction_type")))).toList();
     Map<String,List<Map<String,Object>>> byKey=new HashMap<>();
     for(var row:trades)byKey.computeIfAbsent(key(row),k->new ArrayList<>()).add(row);
     Map<String,Long> counts=new HashMap<>(), symbolCounts=new HashMap<>();
@@ -117,7 +153,7 @@ final class PortfolioJournalLots {
     List<Holding> results=new ArrayList<>();
     Map<String,List<RealizedLot>> covered=new HashMap<>();Set<String> closed=new HashSet<>();
     Set<String> globallyDuplicated=new HashSet<>(),seenReferences=new HashSet<>();
-    for(var t:trades)if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!seenReferences.add(ref))globallyDuplicated.add(ref);
+    for(var t:journal)if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!seenReferences.add(ref))globallyDuplicated.add(ref);
     Set<String> usedKeys=new HashSet<>();
     for(var h:holdings){
       String symbol=String.valueOf(h.get("symbol")),asset=String.valueOf(h.get("asset_type"));
@@ -169,6 +205,7 @@ final class PortfolioJournalLots {
       }
     }
     out.put("realized_journal",realizedDigest(covered,byKey.keySet(),closed,today));
+    out.put("cash_journal",cashDigest(cashRows,covered,byKey.keySet(),globallyDuplicated,today));
     long count=results.stream().filter(h->"PROVISIONAL_JOURNAL_RECONCILED".equals(h.status())).count();
     out.put("status",results.isEmpty()?"NO_HOLDINGS":count==0?"NO_RECONCILED_HOLDINGS":count==results.size()?"PROVISIONAL_JOURNAL_RECONCILED":"PARTIAL_JOURNAL_RECONCILIATION");
     out.put("reconciled_count",count);out.put("holdings",results);return out;

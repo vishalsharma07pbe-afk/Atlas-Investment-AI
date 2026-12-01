@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {checkedRealizedJournal,checkedResearchContext,checkedSips,financeIntent,portfolioContext,sipContext,type HoldingInput,type PortfolioInput} from "./financialContext";
+import {checkedJournalCash,checkedRealizedJournal,checkedResearchContext,checkedSips,financeIntent,portfolioContext,sipContext,type HoldingInput,type PortfolioInput} from "./financialContext";
 const now=new Date("2026-12-01T10:00:00Z");
 const holdings:HoldingInput[]=[{id:1,symbol:"SYNTHETIC",asset_type:"EQUITY",invested:1000,market_value:1100,unrealized_pnl:100,price_as_of:"2026-11-30T10:00:00Z"},{id:2,symbol:"SYNTHETIC FUND",asset_type:"MUTUAL_FUND",invested:2000,market_value:1900,unrealized_pnl:-100,price_as_of:"2026-11-30T10:00:00Z"}];
 const summary:PortfolioInput={holdingCount:2,invested:3000,pricedMarketValue:3000,pricedUnrealizedPnl:0,unpricedHoldings:0,valuationComplete:true};
@@ -61,4 +61,13 @@ it("validates lifetime and older fiscal periods without inferring missing covera
  expect(checkedRealizedJournal(journal,new Date("2026-11-30T10:00:00Z"))).toMatchObject({lifetime:{netPaise:4000},periods:[{year:2024},{year:2025},{year:2026}]});
  expect(checkedRealizedJournal({...journal,lifetime:{...lifetime,lot_count:3}},new Date("2026-11-30T10:00:00Z"))).toBeNull();
  expect(checkedRealizedJournal({...journal,lifetime:{...lifetime,proceeds:245,gains:65,net:45}},new Date("2026-11-30T10:00:00Z"))).toBeNull();
+});
+
+it("checks attributed cash rows and refuses a combined result on partial evidence",()=>{
+ const raw={recorded_rows:2,excluded_rows:0,dividend_rows:1,fee_rows:1,dividends:20,fees:5,cash_adjusted_recorded_result:175};
+ const realized={status:"PROVISIONAL_RECORDED_JOURNAL" as const,covered:1,recorded:1,closed:1,periods:[],lifetime:{lotCount:1,costPaise:40000,proceedsPaise:56000,gainsPaise:16000,lossesPaise:0,netPaise:16000}};
+ expect(checkedJournalCash(raw,realized)).toMatchObject({adjustedPaise:17500,dividendsPaise:2000,feesPaise:500});
+ expect(checkedJournalCash({...raw,cash_adjusted_recorded_result:176},realized)).toBeNull();
+ expect(checkedJournalCash({...raw,recorded_rows:3,excluded_rows:1},realized)).toBeNull();
+ expect(checkedJournalCash(raw,{...realized,status:"PARTIAL_RECORDED_JOURNAL"})).toBeNull();
 });

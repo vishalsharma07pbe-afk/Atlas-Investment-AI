@@ -63,7 +63,7 @@ export function financeIntent(raw:string):FinanceIntent|null{
  return null;
 }
 
-export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null;journalStatus:string|null;journalReconciled:number|null;realized:RealizedJournal|null;holdingIds:string};
+export type ResearchContext={generatedAt:string;holdingCount:number;attentionCount:number;dataGapCount:number;reassessCount:number|null;evidenceNeeded:number|null;opportunityStatus:string|null;journalStatus:string|null;journalReconciled:number|null;realized:RealizedJournal|null;journalCash?:JournalCash|null;holdingIds:string};
 export function checkedResearchContext(raw:unknown,expectedIds:readonly number[],now=new Date()):ResearchContext|null{
  if(!raw||typeof raw!=="object")return null;
  const p=raw as Record<string,unknown>,expected=expectedIds.length,count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=expected;
@@ -77,7 +77,7 @@ export function checkedResearchContext(raw:unknown,expectedIds:readonly number[]
  const status=opportunities?.status;
  const lots=p.journal_lot_reconciliation&&typeof p.journal_lot_reconciliation==="object"?p.journal_lot_reconciliation as Record<string,unknown>:null;
  const lotStatus=lots?.status;
- return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null,journalStatus:typeof lotStatus==="string"&&/^[A-Z_]{1,80}$/.test(lotStatus)?lotStatus:null,journalReconciled:lots&&count(lots.reconciled_count)?lots.reconciled_count:null,realized:checkedRealizedJournal(lots?.realized_journal,now),holdingIds};
+ return {generatedAt:p.generated_at,holdingCount:expected,attentionCount:p.attention_count,dataGapCount:p.data_gap_count,reassessCount:synthesis&&count(synthesis.reassess_count)?synthesis.reassess_count:null,evidenceNeeded:synthesis&&count(synthesis.evidence_needed_count)?synthesis.evidence_needed_count:null,opportunityStatus:typeof status==="string"&&/^[A-Z_]{1,80}$/.test(status)?status:null,journalStatus:typeof lotStatus==="string"&&/^[A-Z_]{1,80}$/.test(lotStatus)?lotStatus:null,journalReconciled:lots&&count(lots.reconciled_count)?lots.reconciled_count:null,realized:checkedRealizedJournal(lots?.realized_journal,now),journalCash:checkedJournalCash(lots?.cash_journal,checkedRealizedJournal(lots?.realized_journal,now)),holdingIds};
 }
 
 export type RealizedPeriod={year:number;lotCount:number;costPaise:number|null;proceedsPaise:number|null;gainsPaise:number|null;lossesPaise:number|null;netPaise:number|null};
@@ -115,4 +115,20 @@ export function checkedRealizedJournal(raw:unknown,now=new Date()):RealizedJourn
   }
  }
  return {status:x.status,covered:x.covered_identities,recorded:x.recorded_identities,closed:x.closed_identities,periods,lifetime};
+}
+
+export type JournalCash={recorded:number;excluded:number;dividendRows:number;feeRows:number;dividendsPaise:number|null;feesPaise:number|null;adjustedPaise:number|null};
+export function checkedJournalCash(raw:unknown,realized:RealizedJournal|null):JournalCash|null{
+ if(!raw||typeof raw!=="object")return null;
+ const x=raw as Record<string,unknown>,count=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=0&&v<=5000;
+ const r=x.recorded_rows,e=x.excluded_rows,d=x.dividend_rows,f=x.fee_rows;
+ if(!count(r)||!count(e)||!count(d)||!count(f)||e+d+f!==r)return null;
+ const dividends=money(x.dividends),fees=money(x.fees),adjusted=money(x.cash_adjusted_recorded_result,true);
+ if(d===0?x.dividends!==null:dividends===null)return null;
+ if(f===0?x.fees!==null:fees===null)return null;
+ if(x.cash_adjusted_recorded_result!==null){
+  const net=realized?.lifetime?.netPaise;
+  if(adjusted===null||!r||e||realized?.status!=="PROVISIONAL_RECORDED_JOURNAL"||net===null||net===undefined||Math.abs(adjusted-net-(dividends??0)+(fees??0))>2)return null;
+ }
+ return {recorded:r,excluded:e,dividendRows:d,feeRows:f,dividendsPaise:dividends,feesPaise:fees,adjustedPaise:adjusted};
 }

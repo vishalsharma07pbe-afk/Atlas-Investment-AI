@@ -85,6 +85,19 @@ class PortfolioJournalLotsTest {
     assertEquals(0,n("100").compareTo((BigDecimal)((Map<?,?>)periods.getFirst()).get("net")));
     assertEquals(0,n("-40").compareTo((BigDecimal)((Map<?,?>)periods.getLast()).get("net")));
   }
+  @Test void separatesRecordedDividendsAndFeesAndWithholdsAmbiguousCash(){
+    var buy=trade("BUY",400,"4","100");buy.put("symbol","INE002A01018");
+    var sell=trade("SELL",10,"4","140");sell.put("symbol","INE002A01018");
+    var dividend=new HashMap<String,Object>(Map.of("symbol","INE002A01018","asset_type","EQUITY","transaction_type","DIVIDEND","transaction_date",TODAY.minusDays(20),"cash_amount",n("20")));
+    var fee=new HashMap<String,Object>(Map.of("symbol","INE002A01018","asset_type","EQUITY","transaction_type","FEE","transaction_date",TODAY.minusDays(10),"cash_amount",n("5")));
+    var digest=(Map<?,?>)PortfolioJournalLots.assess(List.of(),List.of(buy,sell,dividend,fee),TODAY).get("cash_journal");
+    assertEquals(0,n("175").compareTo((BigDecimal)digest.get("cash_adjusted_recorded_result")));
+    assertEquals(1,digest.get("fee_rows"));assertEquals(1,digest.get("dividend_rows"));
+    var dup=new HashMap<>(dividend);
+    var partial=(Map<?,?>)PortfolioJournalLots.assess(List.of(),List.of(buy,sell,dividend,dup,fee),TODAY).get("cash_journal");
+    assertEquals(2,partial.get("excluded_rows"));assertNull(partial.get("cash_adjusted_recorded_result"));
+    assertNull(partial.get("dividends"));
+  }
   @Test void withholdsClosedLotsWhenIdentityOrAcquisitionEvidenceIsAmbiguous(){
     var buy=trade("BUY",400,"4","100");buy.put("symbol","INE002A01018");
     var sell=trade("SELL",10,"4","140");sell.put("symbol","INE002A01018");
