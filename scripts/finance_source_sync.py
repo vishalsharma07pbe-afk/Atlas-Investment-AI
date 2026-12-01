@@ -17,11 +17,11 @@ import tempfile
 import time
 try:
     from .finance_observation_spool import ObservationSpool,merge_packets,Rejected
-    from .finance_message_publisher import collect,publish,SourceWindowLimit
+    from .finance_message_publisher import collect_diagnosed,publish,SourceWindowLimit,checked_scan_counts
     from .finance_source_enrollment import source_scope,source_token
 except ImportError:
     from finance_observation_spool import ObservationSpool,merge_packets,Rejected
-    from finance_message_publisher import collect,publish,SourceWindowLimit
+    from finance_message_publisher import collect_diagnosed,publish,SourceWindowLimit,checked_scan_counts
     from finance_source_enrollment import source_scope,source_token
 
 DAY=86400
@@ -44,7 +44,7 @@ class SourceSync:
         self.path=spool.directory/("source-checkpoints.enc" if namespace is None else "source-checkpoints-"+namespace+".enc")
         self.aad=spool.aad+b":source-checkpoints.v1"+(b"" if namespace is None else b":"+namespace.encode("ascii"))
     def empty(self):
-        return {"version":1,"start":self.start,"scope":self.scope,"sources":{p:{"through":self.start,"lastSuccess":0,"failures":0,"nextRetry":0} for p in self.config},"publishedDigest":None,"publishedAt":0,"publishFailures":0,"publishRetry":0}
+        return {"version":1,"start":self.start,"scope":self.scope,"sources":{p:{"through":self.start,"lastSuccess":0,"failures":0,"nextRetry":0,"lastScan":None} for p in self.config},"publishedDigest":None,"publishedAt":0,"publishFailures":0,"publishRetry":0}
     def checked(self,x):
         template=self.empty()
         if type(x) is not dict or set(x)!=set(template) or x["version"]!=1 or x["scope"]!=self.scope or x["start"]!=self.start or type(x["sources"]) is not dict or set(x["sources"])!=set(self.config):
@@ -52,8 +52,12 @@ class SourceSync:
         def integer(n,minimum=0,maximum=4102444800):
             return type(n) is int and minimum<=n<=maximum
         for row in x["sources"].values():
-            if type(row) is not dict or set(row)!={"through","lastSuccess","failures","nextRetry"} or not integer(row["through"],self.start) or not integer(row["lastSuccess"]) or not integer(row["failures"],0,1000000) or not integer(row["nextRetry"]):
+            # Preserve older encrypted checkpoints; add only aggregate diagnostics.
+            if type(row) is dict and set(row)=={"through","lastSuccess","failures","nextRetry"}:
+                row["lastScan"]=None
+            if type(row) is not dict or set(row)!={"through","lastSuccess","failures","nextRetry","lastScan"} or not integer(row["through"],self.start) or not integer(row["lastSuccess"]) or not integer(row["failures"],0,1000000) or not integer(row["nextRetry"]):
                 raise Rejected("Invalid source checkpoint")
+            if row["lastScan"] is not None:checked_scan_counts(row["lastScan"])
         d=x["publishedDigest"]
         if d is not None and (not isinstance(d,str) or len(d)!=64 or any(c not in "0123456789abcdef" for c in d)):
             raise Rejected("Invalid publication digest")
@@ -118,11 +122,19 @@ class SourceSync:
                             if end-old<=3600:
                                 raise
                             end=old+max(3600,(end-old)//2)
+                    counts=None
+                    if type(incoming) is tuple and len(incoming)==2:
+                        incoming,counts=incoming
+                        counts=checked_scan_counts(counts)
                     merged=merge_packets(packet,incoming,today)
                     self.spool.save(merged,today)
                     packet=merged
-                    row.update(through=end,lastSuccess=now,failures=0,nextRetry=0)
-                    self.save(state)
+                    previous=dict(row)
+                    row.update(through=end,lastSuccess=now,failures=0,nextRetry=0,lastScan=counts)
+                    try:self.save(state)
+                    except Exception:
+                        row.update(previous)
+                        raise
                 except Exception:
                     # Never advance a checkpoint for a failed/partial scan.
                     row["through"]=old
@@ -155,7 +167,7 @@ def main():
         start=int(dt.datetime.combine(dt.date.fromisoformat(os.environ["ATLAS_FINANCE_BACKFILL_FROM"]),dt.time.min,ZoneInfo("Asia/Kolkata")).timestamp())
         runner=SourceSync(spool,config,start,int(time.time()))
         def scan(provider,settings,window):
-            return collect({provider:settings},key,{provider:source_token(provider,settings)},received_range=window)
+            return collect_diagnosed({provider:settings},key,{provider:source_token(provider,settings)},received_range=window)
         def send(packet):
             return publish(os.environ["ATLAS_FINANCE_ORIGIN"],os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"],packet,expected_recipient=recipient)
         while True:

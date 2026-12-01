@@ -99,7 +99,7 @@ class FinanceMessagePublisherTest(unittest.TestCase):
             self.assertEqual(json.loads(clear), packet)
             return {"revision": 5}
         packet = collect({"sms": {"rules": [RULE]}}, KEY, {}, [MESSAGE], today=DAY)
-        self.assertEqual(publish("https://atlas.example.test", "a"*43, packet, fake), 5)
+        self.assertEqual(publish("http://127.0.0.1:5173", "a"*43, packet, fake, expected_recipient=hash_value), 5)
         self.assertEqual(len(seen), 2)
         with self.assertRaises(Rejected):
             publish("http://atlas.example.test", "a"*43, packet, fake)
