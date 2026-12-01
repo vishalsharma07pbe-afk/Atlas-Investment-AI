@@ -18,10 +18,12 @@ import time
 try:
     from .finance_observation_spool import ObservationSpool,merge_packets,Rejected
     from .finance_message_publisher import collect_diagnosed,publish,SourceWindowLimit,checked_scan_counts
+    from .finance_source_local_publish import publish_local
     from .finance_source_enrollment import source_scope,source_token
 except ImportError:
     from finance_observation_spool import ObservationSpool,merge_packets,Rejected
     from finance_message_publisher import collect_diagnosed,publish,SourceWindowLimit,checked_scan_counts
+    from finance_source_local_publish import publish_local
     from finance_source_enrollment import source_scope,source_token
 
 DAY=86400
@@ -169,7 +171,7 @@ def main():
         def scan(provider,settings,window):
             return collect_diagnosed({provider:settings},key,{provider:source_token(provider,settings)},received_range=window)
         def send(packet):
-            return publish(os.environ["ATLAS_FINANCE_ORIGIN"],os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"],packet,expected_recipient=recipient)
+            return publish_local(os.environ["ATLAS_FINANCE_ORIGIN"],os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"],packet,expected_recipient=recipient)
         while True:
             result=runner.cycle(int(time.time()),scan,send)
             # Only counts and coarse status, never source IDs, messages or tokens.
