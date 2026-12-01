@@ -92,7 +92,7 @@ export function expenseBehavior(l:Ledger,month:string){
 }
 export function applySourceRules(l:Ledger,newIds:Set<string>):Ledger{
  const rules=l.operations.sourceRules??[];if(!rules.length||!newIds.size)return l;
- const approved=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
+ const approved=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b]));
  const assignments=new Map(l.walletState.assignments.map(a=>[a.entryId,a.legs]));
  const captures=new Map(l.captures.map(c=>[c.event.id,c]));
  const rows=activeEntries(l),blocked=new Set<string>();
@@ -106,7 +106,8 @@ export function applySourceRules(l:Ledger,newIds:Set<string>):Ledger{
  let next=l;
  for(const e of rows){
   if(!newIds.has(e.id)||e.kind!=="Expense"||e.category!=="Review"||e.expenseSplit)continue;
-  const c=captures.get(e.id),source=c?.evidence?.sourceAlias,wallet=source?approved.get(source):null;
+  const c=captures.get(e.id),source=c?.evidence?.sourceAlias,binding=source?approved.get(source):null,wallet=binding?.walletId;
+  if(!binding||binding.signer===undefined||binding.signer!==(c?.signer??null))continue;
   if(!source||!wallet||assignments.get(e.id)?.[0]!==wallet||c?.evidence?.transferAlias||l.operations.matches.some(m=>m.leftId===e.id||m.rightId===e.id))continue;
   const same=l.captures.filter(c=>c.evidence?.sourceAlias===source);
   if(same.some(x=>(x.signer??null)!==(c?.signer??null)))continue;
