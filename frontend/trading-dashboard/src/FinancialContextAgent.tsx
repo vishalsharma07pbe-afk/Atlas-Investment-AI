@@ -75,7 +75,7 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
  }):[];
  const answers=rawAnswers.filter((a,i)=>rawAnswers.findIndex(b=>JSON.stringify(b)===JSON.stringify(a))===i);
  return <section className="atlas-context-agent" aria-label="Unified financial intelligence">
-  <div className="atlas-context-intro"><AtlasAssistantMark/><h2>How can I help with your financial life?</h2><p>Your existing ATLAS holdings and saved SIP plans are available directly, without a file transfer.</p></div>
+  <div className="atlas-context-intro"><AtlasAssistantMark/><div><small>YOUR FINANCIAL ASSISTANT</small><h2>How can I help with your financial life?</h2><p>Ask about your money, investments or goals.</p></div></div>
   <form className="atlas-context-composer" onSubmit={e=>{e.preventDefault();void ask();}}><input aria-label="Ask about your financial life" value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about your finances…" maxLength={180} autoComplete="off"/><button type="submit" disabled={!input.trim()||planning}>{planning?"Planning…":"Ask ↑"}</button></form>
   <div className="atlas-context-prompts">{suggestions.map(([id,label])=><button type="button" key={id} aria-pressed={has(id)} onClick={()=>select(id)}>{label}</button>)}</div>
   {planner&&ledger&&<label className="pf-inline"><input type="checkbox" checked={plannerConsent} onChange={e=>{setPlannerConsent(e.target.checked);if(!e.target.checked){planAbort.current?.abort();setPlanning(false);}}}/> Allow isolated model to interpret supported financial wording. No balances, holdings, identifiers or arbitrary private prompts are sent.</label>}
@@ -90,6 +90,6 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
    {!ledger&&<section><h4>Connect your financial records</h4><p>Unlock or migrate the existing encrypted ledger to combine expenses, other assets, liabilities, tax facts and goals with this portfolio. A full financial assessment is unavailable until then.</p><button type="button" onClick={onLegacy}>Open financial records (test data only)</button></section>}
   </div>}
   <small>Integrated preview · verified tool contracts · optional isolated model · no external AI or financial execution. New finance records are synthetic only.</small>
-  {ledger&&onOpen?<div className="atlas-context-prompts">{([["pf-money","Money activity"],["pf-wealth","Other assets & goals"],["pf-guidance","Tax & guidance"],["pf-capture","Payment sources"],["pf-invest","Investment planning"],["pf-notifications","Notifications"]] as const).map(([id,label])=><button type="button" key={id} onClick={()=>onOpen(id)}>{label}</button>)}</div>:<button type="button" className="secondary" onClick={onLegacy}>Connect financial records</button>}
+  {!ledger&&<button type="button" className="secondary" onClick={onLegacy}>Connect financial records</button>}
  </section>;
 }
