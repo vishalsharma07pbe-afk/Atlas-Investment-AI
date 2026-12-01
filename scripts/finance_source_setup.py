@@ -209,7 +209,7 @@ def certificate(root,address):
 class Controller:
     def __init__(self,store):
         self.store=store;self.lock=threading.RLock();self.state=store.load()
-        self.busy=set();self.status={};self.scan_counts={};self.stop=threading.Event();self.wake=threading.Event()
+        self.busy=set();self.status={};self.scan_counts={};self.publication_errors={};self.retry_publication=set();self.stop=threading.Event();self.wake=threading.Event()
         self.sms_server=None;self.sms_thread=None;self.last_sms_publish=None
     def save(self,next):
         self.store.save(next);self.state=next
@@ -273,6 +273,9 @@ class Controller:
         with self.lock:
             if provider in self.busy or provider not in self.state["mail"]:raise Rejected("Source unavailable or busy")
             c=self.state["mail"][provider];p=self.binding()
+            if action=="retry-publication":
+                if not c["enabled"] or not mail_preview_enabled():raise Rejected("Resume approved test source first")
+                self.retry_publication.add(provider);self.wake.set();return
             if action=="pause" or action=="resume":
                 self.save({**self.state,"mail":{**self.state["mail"],provider:{**c,"enabled":action=="resume"}}})
                 self.status[provider]="Paused" if action=="pause" else "Waiting for verified scan";self.wake.set();return
@@ -338,15 +341,19 @@ class Controller:
             with self.lock:
                 if self.state["mail"].get(provider)!=c or not c["enabled"] or provider in self.busy:continue
                 self.busy.add(provider)
+                retry_only=provider in self.retry_publication
+                self.retry_publication.discard(provider)
             try:
                 cfg={"folder":c["folder"],"rules":c["rules"]}
                 start=int(dt.datetime.combine(dt.date.fromisoformat(c["start"]),dt.time.min,INDIA).timestamp())
                 runner=SourceSync(spool,{provider:cfg},start,int(time.time()),namespace=provider)
                 def scan(name,settings,window):return collect_diagnosed({name:settings},self.store.derive("mail-event",p["recipient"]),{name:self.vault(p,name,c).token(client_secret=c["secret"])},received_range=window)
-                result=runner.cycle(int(time.time()),scan,send)
+                result=runner.cycle(int(time.time()),scan,send,retry_publication_only=retry_only)
                 row=result["sources"][provider]
                 with self.lock:
                     self.scan_counts[provider]=row["lastScan"]
+                    if result.get("publicationError"):self.publication_errors[provider]=result["publicationError"]
+                    elif not result["publicationPending"]:self.publication_errors.pop(provider,None)
                     self.status[provider]="Verified test scan; encrypted publication pending" if row["lastSuccess"] and not row["failures"] and result["publicationPending"] else "Verified test scan" if row["lastSuccess"] and not row["failures"] else "Waiting for authorized scan or retry"
             except Exception:
                 with self.lock:self.status[provider]="Source unavailable; encrypted archive retained"
@@ -382,7 +389,7 @@ def render(controller,csrf,notice=""):
     def rulefield():
         return '<label>Approved exact payment templates (JSON; optional {masked_id} discards a visibly masked account/card suffix)<textarea name="rules" rows="5" required placeholder=\'[{"sender":"TESTBANK","template":"INR {amount} debited on {date}.","direction":"debit","method":"UPI"}]\'></textarea></label>'
     with controller.lock:
-        p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);counts=dict(controller.scan_counts);receiver=controller.sms_server is not None
+        p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);counts=dict(controller.scan_counts);publication_errors=dict(controller.publication_errors);receiver=controller.sms_server is not None
     pieces=['<h1>ATLAS · Private source setup</h1><p>Local permission window · approved test sources only. No raw message uploads.</p>']
     if notice:pieces.append('<p role="status">'+e(notice)+'</p>')
     if not mail_preview_enabled():
@@ -394,10 +401,11 @@ def render(controller,csrf,notice=""):
     if p:
         for provider in PROVIDERS:
             pieces.append('<section><h2>'+("2 · Gmail" if provider=="gmail" else "3 · Outlook")+'</h2><p>'+e(status.get(provider,"Paused or not authorized"))+'</p>')
+            if provider in publication_errors:pieces.append("<p>Publication diagnostic: "+e(publication_errors[provider])+"</p>")
             c=mail.get(provider)
             if c:
                 pieces.append(form("authorize-"+provider,consent()+'<button>Authorize saved selection</button>'))
-                pieces.extend(form(action+"-"+provider,'<button>'+label+'</button>') for action,label in (("pause","Pause"),("resume","Resume"),("disconnect","Disconnect grant")))
+                pieces.extend(form(action+"-"+provider,'<button>'+label+'</button>') for action,label in (("pause","Pause"),("resume","Resume"),("retry-publication","Retry encrypted publication"),("disconnect","Disconnect grant")))
             else:
                 pieces.append(form("authorize-"+provider,'<label>Registered desktop client ID<input name="client" required autocomplete="off"></label>'+('<label>Desktop client secret (if required)<input type="password" name="secret" autocomplete="off"></label>' if provider=="gmail" else "")+'<label>Dedicated label or folder ID<input name="folder" required autocomplete="off"></label>'+rulefield()+'<label>Backfill start<input type="date" name="start" value="'+today().isoformat()+'" required></label><label>Registered loopback callback port (0 for dynamic)<input type="number" name="port" min="0" max="65535" value="0"></label>'+consent()+'<button>Open provider consent</button>'))
             pieces.append('</section>')
@@ -469,8 +477,8 @@ def handler_for_setup(controller,host,csrf):
                     old=controller.state["mail"].get(provider)
                     c={**old,"enabled":True} if old else {"client":f["client"],"secret":f.get("secret") or None,"folder":f["folder"],"rules":rules_form(f),"start":f["start"],"port":int(f["port"]),"enabled":True}
                     controller.authorize(provider,c)
-                elif action in {a+"-"+p for a in ("pause","resume","disconnect") for p in PROVIDERS}:
-                    a,p=action.split("-");controller.mail_action(p,a)
+                elif action in {a+"-"+p for a in ("pause","resume","retry-publication","disconnect") for p in PROVIDERS}:
+                    a,p=action.rsplit("-",1);controller.mail_action(p,a)
                 elif action in ("start-sms","rotate-sms"):
                     approved(f);old=controller.state["sms"]
                     c={**old,"enabled":True} if old else {"address":f["address"],"port":int(f["port"]),"rules":rules_form(f),"start":f["start"],"token":secrets.token_urlsafe(32),"enabled":True}
