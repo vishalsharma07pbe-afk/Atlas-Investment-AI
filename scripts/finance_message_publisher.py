@@ -21,10 +21,10 @@ import uuid
 from email.utils import parseaddr
 
 try:
-    from .private_sanitized_source import validate_packet, Rejected
+    from .private_sanitized_source import validate_packet, Rejected, unique_keys
     from .private_encrypted_inbox import encrypt_snapshot
 except ImportError:
-    from private_sanitized_source import validate_packet, Rejected
+    from private_sanitized_source import validate_packet, Rejected, unique_keys
     from private_encrypted_inbox import encrypt_snapshot
 
 LIMIT = 1000
@@ -112,7 +112,7 @@ def request(url, token, *, method="GET", body=None, publisher=False, headers=Non
             raw = response.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
                 raise Rejected("Response too large")
-            value = json.loads(raw)
+            value = json.loads(raw, object_pairs_hook=unique_keys)
             if type(value) is not dict:
                 raise Rejected("Invalid response")
             return value
@@ -354,6 +354,18 @@ def outlook_messages(folder, token, fetch=request, approved_senders=None, receiv
             parsed, original = urllib.parse.urlsplit(url), urllib.parse.urlsplit(base)
             if (parsed.scheme, parsed.netloc, parsed.path) != (original.scheme, original.netloc, original.path) or parsed.fragment:
                 raise Rejected("Unexpected pagination destination")
+            # Provider pagination is opaque only for the cursor. Never let a
+            # nextLink expand the original field projection or time window.
+            try:
+                next_params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True,
+                                                    strict_parsing=True, max_num_fields=8)
+                cursors = set(next_params) - set(params)
+                if (any(next_params.get(k) != [v if isinstance(v, str) else str(v)] for k,v in params.items())
+                        or cursors not in ({"$skiptoken"}, {"$skip"})
+                        or any(len(next_params[k]) != 1 or not 0 < len(next_params[k][0]) <= 2048 for k in cursors)):
+                    raise ValueError()
+            except (ValueError, UnicodeError):
+                raise Rejected("Unexpected pagination selection") from None
 
 def collect(config, key, tokens, sms=(), fetch=request, today=None, received_range=None, counts=None):
     from zoneinfo import ZoneInfo
