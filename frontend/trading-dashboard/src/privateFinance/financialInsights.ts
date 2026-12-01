@@ -14,6 +14,9 @@ export function financialCalendar(l:Ledger,now:string,horizon=30){
  for(const a of l.assets)if(a.maturityOn&&a.maturityOn<=end)rows.push({key:"asset/"+a.id,date:a.maturityOn,label:a.kind,amount:null,type:"Maturity",target:"pf-wealth"});
  const p=protectionOverview(l,now);
  for(const a of p.policies)if(a.renewalOn<=end)rows.push({key:"policy/"+a.id,date:a.renewalOn,label:a.kind,amount:a.premium,type:"Insurance",target:"pf-protection"});
+ for(const a of l.assets.filter(a=>a.personalDebt&&a.valuePaise>0&&a.personalDebt.dueOn&&a.personalDebt.dueOn<=end)){
+  const t=a.personalDebt!;rows.push({key:"personal/"+a.id+"/"+t.dueOn,date:t.dueOn!,label:t.direction==="Lent"?"Personal receivable reminder":"Personal debt repayment",amount:a.valuePaise,type:t.direction==="Lent"?"Expected income":"Loan",target:"pf-protection"});
+ }
  for(const a of p.loans){
   if(a.schedule){
    if(!a.schedule.reconciled){if(a.terms&&a.terms.nextDue<=end)rows.push({key:"loan/"+a.id,date:a.terms.nextDue,label:"Loan schedule needs reconciliation",amount:null,type:"Loan",target:"pf-protection"});continue;}

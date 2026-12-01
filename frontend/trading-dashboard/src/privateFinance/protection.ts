@@ -40,13 +40,13 @@ export function validateLoanTerms(raw:unknown,kind:Asset["kind"],balance:number)
 const days=(a:string,b:string)=>Math.round((Date.parse(b+"T00:00:00Z")-Date.parse(a+"T00:00:00Z"))/86400000);
 export function protectionOverview(l:Ledger,now:string){
  const policies=l.policies.map(p=>({...p,days:days(now,p.renewalOn)})).sort((a,b)=>a.days-b.days);
- const loans=l.assets.filter(a=>a.kind==="Other debt"&&a.valuePaise>0).map(a=>{
+ const loans=l.assets.filter(a=>a.kind==="Other debt"&&a.valuePaise>0&&!a.personalDebt).map(a=>{
   const schedule=loanSchedule(l,a,now);
   const due=schedule?schedule.next?.date??null:a.loanTerms?.nextDue??null;
   return {id:a.id,balance:a.valuePaise,asOf:a.valuedOn,terms:a.loanTerms??null,days:due?days(now,due):null,scenario:schedule?(schedule.reconciled?schedule.model:null):a.loanTerms?loanScenario(a.valuePaise,a.loanTerms.annualBps,a.loanTerms.months):null,schedule};
  });
  const monthlyPremium=policies.reduce((n,p)=>n+(p.frequency==="Monthly"?p.premium:Math.ceil(p.premium/12)),0);
- const debt=loans.reduce((n,a)=>n+a.balance,0);
- const monthlyLoan=loans.every(a=>a.scenario!==null)?loans.reduce((n,a)=>n+(a.scenario?.emi??0),0):null;
+ const debt=l.assets.filter(a=>a.kind==="Other debt").reduce((n,a)=>n+a.valuePaise,0);
+ const monthlyLoan=!l.assets.some(a=>a.kind==="Other debt"&&a.personalDebt&&a.valuePaise>0)&&loans.every(a=>a.scenario!==null)?loans.reduce((n,a)=>n+(a.scenario?.emi??0),0):null;
  return {policies,loans,monthlyPremium,debt,monthlyLoan,duePolicies:policies.filter(p=>p.days<=30).length,dueLoans:loans.filter(a=>a.days!==null&&a.days<=7).length};
 }

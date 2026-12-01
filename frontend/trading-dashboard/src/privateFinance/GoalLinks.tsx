@@ -3,7 +3,7 @@ import {validate,type Ledger} from "./ledger";
 import {linkedGoalValue} from "./planning";
 export default function GoalLinks({ledger,show,onChange}:{ledger:Ledger;show:(n:number)=>string;onChange:(l:Ledger)=>void}){
  const [goalId,setGoalId]=useState(""),[assetId,setAssetId]=useState(""),[share,setShare]=useState("100"),[error,setError]=useState("");
- const goals=ledger.goals.filter(g=>g.kind!=="Emergency savings"),assets=ledger.assets.filter(a=>a.kind!=="Other debt"),goal=goals.find(g=>g.id===goalId);
+ const goals=ledger.goals.filter(g=>g.kind!=="Emergency savings"),assets=ledger.assets.filter(a=>a.kind!=="Other debt"&&!a.personalDebt),goal=goals.find(g=>g.id===goalId);
  function save(){try{if(!goal||!assetId||!/^\d{1,3}(\.\d{1,2})?$/.test(share))throw Error();const shareBps=Math.round(Number(share)*100);
   onChange(validate({...ledger,goals:ledger.goals.map(g=>g.id===goal.id?{...g,links:[...(g.links??[]).filter(x=>x.assetId!==assetId),{assetId,shareBps}]}:g)}));setError("");setAssetId("");
  }catch{setError("Choose a valid share. An asset cannot be allocated above 100% across goals.");}}

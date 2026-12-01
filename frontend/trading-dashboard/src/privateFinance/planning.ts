@@ -6,7 +6,8 @@ export const assetKinds=["Existing stocks & funds (total)","Fixed deposit","Recu
 export type AssetKind=typeof assetKinds[number];
 export const goalKinds=["Emergency savings","Home","Car","Education","Retirement","Travel","Other"] as const;
 export type GoalKind=typeof goalKinds[number];
-export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null;terms?:AssetTerms|null;loanTerms?:LoanTerms|null;valuationEvidence?:{kind:"Signed metal reference";packHash:string};portfolioObservedAt?:string};
+export type PersonalDebtTerms={direction:"Lent"|"Borrowed";alias:string;originalPaise:number;openedOn:string;dueOn:string|null;disputed:boolean};
+export type Asset={id:string;kind:AssetKind;valuePaise:number;valuedOn:string;maturityOn:string|null;terms?:AssetTerms|null;loanTerms?:LoanTerms|null;valuationEvidence?:{kind:"Signed metal reference";packHash:string};portfolioObservedAt?:string;personalDebt?:PersonalDebtTerms};
 export type GoalLink={assetId:string;shareBps:number};
 export type Goal={id:string;kind:GoalKind;targetPaise:number;savedPaise:number;targetOn:string;links?:GoalLink[];inflation?:{baseOn:string;annualBps:number};priority?:1|2|3;fundingBudget?:{monthlyPaise:number;startsOn:string}};
 const MAX=100000000000;
@@ -32,14 +33,21 @@ export function validateAssets(raw:unknown):Asset[]{
   const hasLoan=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"loanTerms");
   const hasEvidence=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"valuationEvidence");
   const hasObserved=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"portfolioObservedAt");
-  const a=object(value,["id","kind","valuePaise","valuedOn","maturityOn",...(hasTerms?["terms"]:[]),...(hasLoan?["loanTerms"]:[]),...(hasEvidence?["valuationEvidence"]:[]),...(hasObserved?["portfolioObservedAt"]:[])]);
+  const hasPersonal=!!value&&typeof value==="object"&&Object.prototype.hasOwnProperty.call(value,"personalDebt");
+  const a=object(value,["id","kind","valuePaise","valuedOn","maturityOn",...(hasTerms?["terms"]:[]),...(hasLoan?["loanTerms"]:[]),...(hasEvidence?["valuationEvidence"]:[]),...(hasObserved?["portfolioObservedAt"]:[]),...(hasPersonal?["personalDebt"]:[])]);
   if(typeof a.id!=="string"||!idPattern.test(a.id)||!kind(a.kind,assetKinds)||!amount(a.valuePaise)||!date(a.valuedOn)||a.valuedOn>localDay()||(a.maturityOn!==null&&(!date(a.maturityOn)||!["Fixed deposit","Recurring deposit","Bonds outside portfolio","PPF"].includes(a.kind))))throw Error("Invalid recorded value");
   const terms=hasTerms?validateTerms(a.terms,a.kind):null;
   let valuationEvidence:Asset["valuationEvidence"];
   if(hasEvidence){const e=object(a.valuationEvidence,["kind","packHash"]);if(!["Physical gold","Physical silver"].includes(a.kind)||terms?.type!=="Metal"||e.kind!=="Signed metal reference"||typeof e.packHash!=="string"||!/^[a-f0-9]{64}$/.test(e.packHash))throw Error("Invalid valuation evidence");valuationEvidence={kind:"Signed metal reference",packHash:e.packHash};}
   let portfolioObservedAt:string|undefined;
   if(hasObserved){if(a.kind!=="Existing stocks & funds (total)"||typeof a.portfolioObservedAt!=="string")throw Error("Invalid portfolio observation");const t=new Date(a.portfolioObservedAt);if(!Number.isFinite(+t)||t.toISOString()!==a.portfolioObservedAt||+t>Date.now()+5000)throw Error("Invalid portfolio observation");portfolioObservedAt=a.portfolioObservedAt;}
-  return {id:a.id,kind:a.kind,valuePaise:a.valuePaise,valuedOn:a.valuedOn,maturityOn:a.maturityOn as string|null,...(hasTerms?{terms}:{}),...(hasLoan?{loanTerms:validateLoanTerms(a.loanTerms,a.kind,a.valuePaise)}:{}),...(valuationEvidence?{valuationEvidence}:{}),...(portfolioObservedAt?{portfolioObservedAt}:{})};
+  let personalDebt:PersonalDebtTerms|undefined;
+  if(hasPersonal){
+   const t=object(a.personalDebt,["direction","alias","originalPaise","openedOn","dueOn","disputed"]);
+   if(!kind(t.direction,["Lent","Borrowed"] as const)||a.kind!==(t.direction==="Lent"?"Other asset":"Other debt")||typeof t.alias!=="string"||!/^Person [1-9][0-9]{0,3}$/.test(t.alias)||!amount(t.originalPaise)||!t.originalPaise||a.valuePaise>t.originalPaise||!date(t.openedOn)||t.openedOn>a.valuedOn||t.dueOn!==null&&(!date(t.dueOn)||t.dueOn<t.openedOn)||typeof t.disputed!=="boolean"||a.maturityOn!==null||terms||a.loanTerms||hasEvidence||hasObserved)throw Error("Invalid personal debt terms");
+   personalDebt={direction:t.direction,alias:t.alias,originalPaise:t.originalPaise,openedOn:t.openedOn,dueOn:t.dueOn as string|null,disputed:t.disputed};
+  }
+  return {id:a.id,kind:a.kind,valuePaise:a.valuePaise,valuedOn:a.valuedOn,maturityOn:a.maturityOn as string|null,...(personalDebt?{personalDebt}:{}),...(hasTerms?{terms}:{}),...(hasLoan?{loanTerms:validateLoanTerms(a.loanTerms,a.kind,a.valuePaise)}:{}),...(valuationEvidence?{valuationEvidence}:{}),...(portfolioObservedAt?{portfolioObservedAt}:{})};
  }));
  if(rows.filter(a=>a.kind==="Existing stocks & funds (total)").length>1)throw Error("Only one existing portfolio total");
  return rows;
@@ -103,7 +111,7 @@ export function validateGoalLinks(goals:Goal[],assets:Asset[]){
  const byId=new Map(assets.map(a=>[a.id,a])),allocated=new Map<string,number>();
  for(const g of goals)for(const link of g.links??[]){
   const a=byId.get(link.assetId);
-  if(!a||a.kind==="Other debt")throw Error("Goal link requires a recorded asset");
+  if(!a||a.kind==="Other debt"||a.personalDebt)throw Error("Goal link requires a recorded non-receivable asset");
   // Emergency reserves must be liquid money, not property, securities or deposits.
   if(g.kind==="Emergency savings")throw Error("Emergency goal uses separately recorded liquid savings");
   const total=(allocated.get(a.id)??0)+link.shareBps;if(total>10000)throw Error("Asset allocated above 100%");allocated.set(a.id,total);

@@ -10,7 +10,7 @@ export type Category=typeof categories[number];
 export const incomeCategories=["Salary","Bonus","Business income","Freelance income","Interest income","Dividend income","Rental income","Pension income","Government benefits","Gift received","Royalty income","Other income","Unclassified income"] as const;
 export type IncomeCategory=typeof incomeCategories[number];
 // Transfer legs are derived from confirmed local links; never accepted from imports.
-export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in"|"Investment redemption"|"Loan disbursement";
+export type Kind=typeof kinds[number]|"Transfer out"|"Transfer in"|"Investment redemption"|"Loan disbursement"|"Personal lending"|"Personal recovery";
 export type Method=typeof methods[number];
 export function isUnclassified(kind:Kind){return kind==="Unclassified debit"||kind==="Unclassified credit";}
 export function isDebit(kind:Kind){return kind==="Expense"||kind==="Unclassified debit";}
@@ -230,6 +230,8 @@ export function postings(e:Entry):[string,number][]{
  case "Investment":return [[wallet,-p],["investment",p]];
  case "Investment redemption":{const basis=e.capitalActivity?.principalPaise??null;return basis===null?[[wallet,p],["investment-redemption",-p]]:[[wallet,p],["investment",-basis],["realized-result",basis-p]];}
  case "Loan disbursement":return [[wallet,p],["loan-liability",-p]];
+ case "Personal lending":return [[wallet,-p],["personal-receivable",p]];
+ case "Personal recovery":return [[wallet,p],["personal-receivable",-p]];
  case "Debt payment":{const r=e.capitalActivity;if(!r)return [[wallet,-p],["debt-payment",p]];return [[wallet,-p],["debt-payment",r.principalPaise??0],["expense:Financial fees",r.interestPaise+r.feePaise]].filter((x):x is [string,number]=>typeof x[0]==="string"&&typeof x[1]==="number"&&x[1]!==0);}
  }
 }
@@ -252,7 +254,7 @@ export function summarize(l:Ledger,month:string){
  const balances={cash:0,online:0,card:0};
  const spending:Record<Category,number>=Object.fromEntries(categories.map(c=>[c,0])) as Record<Category,number>;
  const incomeBreakdown=Object.fromEntries(incomeCategories.map(c=>[c,0])) as Record<IncomeCategory,number>;
- let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0,moneyInTransit=0,unclassifiedDebit=0,unclassifiedCredit=0,unclassifiedCount=0,redeemed=0,realizedResult=0,unknownRedemptionBasis=0,borrowed=0,loanInterest=0,loanFees=0;
+ let income=0,invested=0,debt=0,review=0,cardPaid=0,cashFlow=0,moneyInTransit=0,unclassifiedDebit=0,unclassifiedCredit=0,unclassifiedCount=0,redeemed=0,realizedResult=0,unknownRedemptionBasis=0,borrowed=0,loanInterest=0,loanFees=0,lent=0,recovered=0;
  for(const e of activeEntries(l)){
   for(const [account,p] of postings(e)){if(account==="cash"||account==="online"||account==="card")balances[account]+=p;
    if(account==="transfer-clearing")moneyInTransit+=p;
@@ -266,10 +268,12 @@ export function summarize(l:Ledger,month:string){
   if(e.kind==="Investment")invested+=e.paise;
   if(e.kind==="Investment redemption"){redeemed+=e.paise;if(e.capitalActivity?.principalPaise===null)unknownRedemptionBasis++;else realizedResult+=e.paise-(e.capitalActivity?.principalPaise??0);}
   if(e.kind==="Loan disbursement")borrowed+=e.paise;
+  if(e.kind==="Personal lending")lent+=e.paise;
+  if(e.kind==="Personal recovery")recovered+=e.paise;
   if(e.kind==="Debt payment"){debt+=e.capitalActivity?e.capitalActivity.principalPaise??0:e.paise;loanInterest+=e.capitalActivity?.interestPaise??0;loanFees+=e.capitalActivity?.feePaise??0;}
   if(e.kind==="Credit card payment"||e.kind==="Transfer in"&&e.cardSettlement)cardPaid+=e.paise;
  }
  const expenses=Object.values(spending).reduce((a,b)=>a+b,0);
- return {balances,spending,income,incomeBreakdown,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,redeemed,realizedResult,unknownRedemptionBasis,borrowed,loanInterest,loanFees,unclassifiedDebit,unclassifiedCredit,unclassifiedCount,surplus:income-expenses-invested-debt,
+ return {balances,spending,income,incomeBreakdown,expenses,invested,debt,review,cardPaid,cashFlow,moneyInTransit,redeemed,realizedResult,unknownRedemptionBasis,borrowed,lent,recovered,loanInterest,loanFees,unclassifiedDebit,unclassifiedCredit,unclassifiedCount,surplus:income-expenses-invested-debt,
   budgets:l.budgets.filter(b=>b.month===month).map(b=>({...b,spent:spending[b.category],status:spending[b.category]>b.paise?"Over limit":spending[b.category]>=b.paise*.9?"Near limit":"On track"}))};
 }

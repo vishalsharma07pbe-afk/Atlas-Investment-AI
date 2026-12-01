@@ -1,0 +1,30 @@
+import {it,expect} from "vitest";
+import {activeEntries,addEntries,emptyLedger,postings,summarize,validate} from "./ledger";
+import {openPersonalDebt,settlePersonalDebt,personalDebtOverview,undoPersonalDebtActivity} from "./personalDebts";
+import {financialCalendar} from "./financialInsights";
+import {wealth} from "./planning";
+const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const row=(n:number,kind:string,paise:number,date="2025-02-01")=>({id:id(n),kind,paise,date,method:"Bank",category:"Review"});
+it("lending and recovery use original movements and preserve wealth",()=>{
+ let l=addEntries(emptyLedger(),[row(1,"Unclassified debit",1000000),row(2,"Unclassified credit",300000,"2025-02-02")]);
+ l=openPersonalDebt(l,{entryId:id(1),direction:"Lent",alias:"Person 1",dueOn:"2025-02-15"});
+ const a=l.assets[0];
+ l=settlePersonalDebt(l,{assetId:a.id,entryId:id(2),principalPaise:300000,interestPaise:0,feePaise:0});
+ const s=summarize(l,"2025-02");
+ expect(s).toMatchObject({income:0,expenses:0,lent:1000000,recovered:300000,cashFlow:-700000,unclassifiedCount:0});
+ expect(wealth(l.assets,s.balances).recordedNet).toBe(0);
+ expect(personalDebtOverview(l,"2025-02-16")[0]).toMatchObject({valuePaise:700000,principalPaid:300000,status:"Overdue"});
+ expect(financialCalendar(l,"2025-02-16").find(r=>r.key.startsWith("personal/"))?.amount).toBe(700000);
+ expect(activeEntries(l).every(e=>postings(e).reduce((n,[,p])=>n+p,0)===0)).toBe(true);
+ expect(()=>validate({...l,assets:[{...l.assets[0],valuePaise:0}]})).toThrow();
+ expect(()=>settlePersonalDebt(l,{assetId:a.id,entryId:id(2),principalPaise:300000,interestPaise:0,feePaise:0})).toThrow();
+ l=undoPersonalDebtActivity(l,l.operations.capitalActivities![1].id);
+ expect(l.assets[0].valuePaise).toBe(1000000);
+});
+it("borrowing and repayment separate actual interest",()=>{
+ let l=addEntries(emptyLedger(),[row(1,"Unclassified credit",2000000),row(2,"Unclassified debit",510000,"2025-02-02")]);
+ l=openPersonalDebt(l,{entryId:id(1),direction:"Borrowed",alias:"Person 2",dueOn:null});
+ l=settlePersonalDebt(l,{assetId:l.assets[0].id,entryId:id(2),principalPaise:500000,interestPaise:10000,feePaise:0});
+ expect(summarize(l,"2025-02")).toMatchObject({income:0,expenses:10000,borrowed:2000000,debt:500000});
+ expect(l.assets[0].valuePaise).toBe(1500000);
+});
