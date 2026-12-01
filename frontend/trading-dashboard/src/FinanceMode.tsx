@@ -33,6 +33,14 @@ export default function FinanceMode({theme,connections,portfolio,onThemeChange}:
   if(open&&!node.open)node.showModal();
   if(!open&&node.open)node.close();
  },[open]);
+ // A modal makes the research controls inert, but Safari can still scroll
+ // the document behind it. Lock the document only for the open lifetime.
+ useLayoutEffect(()=>{
+  if(!open)return;
+  const root=document.documentElement, x=window.scrollX,y=window.scrollY;
+  root.classList.add("atlas-finance-scroll-lock");
+  return()=>{root.classList.remove("atlas-finance-scroll-lock");if(window.scrollX!==x||window.scrollY!==y)window.scrollTo({left:x,top:y,behavior:"instant"});};
+ },[open]);
  const close=()=>{setAppearance(false);setOpen(false);requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));};
  useEffect(()=>{
   if(!started||!origin)return;
