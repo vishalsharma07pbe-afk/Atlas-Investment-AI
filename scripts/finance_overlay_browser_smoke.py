@@ -15,6 +15,9 @@ with sync_playwright() as p:
     errors = []
     snapshot = {"revision": 0, "envelope": None}
     def route(r):
+        if "/atlas-form-probe" in r.request.url:
+            unexpected.append("native form request escaped isolation")
+            return r.abort()
         if r.request.url == HOST+"/api/v1/finance/snapshot":
             if r.request.method == "PUT":
                 body = r.request.post_data_json
@@ -71,7 +74,27 @@ with sync_playwright() as p:
         private.get_by_role("button",name="New conversation").click()
         private.get_by_label("Ask about your finances").fill("Can I afford a 12 lakh car?")
         private.get_by_role("button",name="Send question").click()
+        expect(private.get_by_role("heading",name="Purchase affordability · recorded cash scenario",exact=True)).to_be_visible()
         expect(private.get_by_text("Needs reconciled records",exact=True)).to_be_visible()
+        # The isolated iframe must dispatch local React submit events, while its
+        # existing form-action none CSP still blocks native form transmissions.
+        for action, method in ((PRIVATE+"/atlas-form-probe", "GET"), (HOST+"/atlas-form-probe", "POST")):
+            blocked = private.locator("body").evaluate("""(body, config) => new Promise(resolve => {
+                const form = document.createElement("form");
+                form.action = config.action;
+                form.method = config.method;
+                const value = document.createElement("input");
+                value.name = "probe"; value.value = "synthetic";
+                form.appendChild(value); body.appendChild(form);
+                let timer;
+                const finish = result => { clearTimeout(timer); document.removeEventListener("securitypolicyviolation", violation); form.remove(); resolve(result); };
+                const violation = e => { if (e.effectiveDirective === "form-action") finish(true); };
+                document.addEventListener("securitypolicyviolation", violation);
+                timer = setTimeout(() => finish(false), 3000);
+                form.submit();
+            })""", {"action": action, "method": method})
+            assert blocked, "Native form navigation must be blocked by CSP"
+        assert not unexpected, "Unexpected request during form isolation probe"
         private.locator("details.pf-agent-records > summary").click()
         private.get_by_role("button",name="Money activity",exact=False).first.click()
         private.get_by_label("Amount (₹)",exact=True).fill("150.25")
@@ -138,7 +161,7 @@ with sync_playwright() as p:
         expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
         expect(page.get_by_role("region",name="Personal AI money overview")).to_be_visible()
         overview=page.get_by_role("region",name="Personal AI money overview")
-        overview.get_by_role("button",name="Review",exact=False).click()
+        overview.locator("button.pf-personal-category[aria-pressed]").filter(has_text="Review").click()
         expect(overview.get_by_role("heading",name="Review payments",exact=True)).to_be_visible()
         expect(overview.get_by_text("Net category amount",exact=False)).to_contain_text("150.25")
         overview.get_by_role("button",name="Close category history").click()
