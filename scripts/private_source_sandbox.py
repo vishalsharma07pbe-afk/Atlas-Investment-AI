@@ -63,12 +63,19 @@ def profile(python, source, output_dir, work, recipient=None, runtime=None):
                  "/private/var/db/timezone", str(source),str(output_dir),str(work)]
     read_files = [python,"/","/dev/null","/dev/random","/dev/urandom","/private/etc/localtime",
                   "/private/etc/hosts","/private/etc/resolv.conf"]
+    executables = [python]
+    # Framework builds launch this second binary before executing Python code.
+    for prefix in prefixes:
+        helper = prefix / "Resources/Python.app/Contents/MacOS/Python"
+        if (python.parent == prefix / "bin" and helper.is_file()
+                and helper.resolve() == helper and helper not in executables):
+            executables.append(helper)
     if recipient is not None:
         read_files.append(Path(recipient).resolve())
     return "\n".join([
         "(version 1)","(deny default)","(deny network*)","(allow sysctl-read)",
         "(allow file-read-metadata)",
-        "(allow process-exec " + literal(python) + ")",
+        "(allow process-exec " + " ".join(literal(p) for p in executables) + ")",
         "(allow process-info-pidinfo (target self))",
         "(allow file-map-executable " + " ".join(subpath(p) for p in sorted(set(executable_dirs))) + " " + literal(python) + ")",
         "(allow file-read* " + " ".join(subpath(p) for p in sorted(set(read_dirs))) + " " + " ".join(literal(p) for p in read_files) + ")",

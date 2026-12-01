@@ -229,7 +229,10 @@ class FinancialFilingTests(unittest.TestCase):
                 self.assertFalse(f.refresh(snapshot, connect, instant, path=path))
                 later = instant + timedelta(minutes=15)
                 path.with_name("annual-financial-links.json").write_text("[invalid")
-                self.assertTrue(f.refresh(snapshot, connect, later, path=path, annual_loader=lambda *args: annual))
+                rotated = {**snapshot, "sections": []}
+                self.assertFalse(f.refresh({**rotated,"scope":"OWNER_LOCAL"}, connect, later, path=path,
+                                           annual_loader=lambda *args:self.fail("private acquisition")))
+                self.assertTrue(f.refresh(rotated, connect, later, path=path, annual_loader=lambda *args: annual))
                 fetched.assert_called_once()
                 f.attach(snapshot, connect, later, path)
                 self.assertNotIn("independent_financial_evidence", candidate)

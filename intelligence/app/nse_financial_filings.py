@@ -277,6 +277,7 @@ class AnnualIndexLeadOnly(ValueError):
 
     def __init__(self, failure, lead):
         super().__init__(str(failure))
+        self.failure = failure
         self.lead = lead
 
 
@@ -300,7 +301,7 @@ def discover(symbol,isin,today,document_loader=load):
         statement = document_loader(isin, period, url, today)
         if statement.get("isin") != isin or statement.get("period") != period.isoformat() or statement.get("source_url") != url:
             raise ValueError("INDEX_DOCUMENT_IDENTITY")
-    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as error:
+    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, httpx.HTTPError, OSError) as error:
         if not lead:
             raise
         raise AnnualIndexLeadOnly(error, {**lead, "isin": isin, "acquisition_method": ANNUAL_LEAD_METHOD,
@@ -435,6 +436,12 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         annual_targets = {}
         current_annual = False
         allow_index = public and index_permitted()
+        # An official annual link may outlive the rotating public watch sample.
+        # Finish the already discovered document under its original grant and
+        # timestamp. Publication still requires a current matching issuer.
+        if allow_index:
+            annual_candidates = set(annual_candidates) | {isin for isin,row in old.items()
+                if isin not in links and row["payload"] and annual_lead(row,today,instant)}
         if public and (allow_index or annual_manifest_links is not None):
             for isin in annual_candidates:
                 lead = annual_source(isin, annual_links, None if isin in links else old.get(isin),
@@ -504,9 +511,11 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 raise ValueError("RESULT_INDEX")
             period,url=p,link
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,httpx.HTTPError,OSError) as error:
-        result=None;reason=filing_failure(error)
+        result=None
         if isinstance(error, AnnualIndexLeadOnly) and not manual and not annual:
             lead_only = error.lead
+            error = error.failure
+        reason=filing_failure(error)
         if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
             from email.utils import parsedate_to_datetime
             deadline=instant+timedelta(hours=6)

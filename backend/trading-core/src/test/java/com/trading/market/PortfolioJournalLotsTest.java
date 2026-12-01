@@ -47,6 +47,28 @@ class PortfolioJournalLotsTest {
     assertEquals("AMBIGUOUS_JOURNAL_IDENTITY",mixed.status());
     assertTrue(mixed.openLots().isEmpty());
   }
+  @Test void equivalentlyPricedReferencedFillsHaveOrderIndependentBasis(){
+    var buyA=trade("BUY",30,"2","100.00");buyA.put("source_reference","a");
+    var buyB=trade("BUY",30,"4","100");buyB.put("source_reference","b");
+    var sellA=trade("SELL",1,"2","90");sellA.put("source_reference","c");
+    var sellB=trade("SELL",1,"3","90");sellB.put("source_reference","d");
+    var journal=List.of(sellB,buyB,sellA,buyA);
+    var first=result(holding("1","100"),journal);
+    assertEquals("PROVISIONAL_JOURNAL_RECONCILED",first.status());
+    assertEquals(1,first.openLots().size());
+    assertEquals(0,first.journalOpenCost().compareTo(result(holding("1","100"),journal.reversed()).journalOpenCost()));
+    sellB.put("unit_price",n("91"));sellB.put("cash_amount",n("273"));
+    assertEquals("AMBIGUOUS_SAME_DAY_TRADES",result(holding("1","100"),journal).status());
+    buyB.remove("source_reference");
+    assertEquals("AMBIGUOUS_SAME_DAY_ACQUISITIONS",result(holding("6","600"),List.of(buyA,buyB)).status());
+  }
+  @Test void crossIdentityDuplicateWithholdsVisibleHoldingAndRealizedDigest(){
+    var buy=trade("BUY",30,"1","100");buy.put("source_reference","fill-a");
+    var other=trade("BUY",30,"2","100");other.put("source_reference"," fill-a ");other.put("symbol","OTHER");
+    var assessed=result(holding("1","100"),List.of(buy,other));
+    assertEquals("DUPLICATE_SOURCE_REFERENCE",assessed.status());
+    assertTrue(assessed.openLots().isEmpty());
+  }
   @Test void rejectsAmbiguousOrInvalidTradeEvidence(){
     assertEquals("AMBIGUOUS_SAME_DAY_TRADES",result(holding("1","100"),List.of(trade("BUY",10,"2","100"),trade("SELL",10,"1","100"))).status());
     assertEquals("SALE_EXCEEDS_RECORDED_ACQUISITIONS",result(holding("1","100"),List.of(trade("SELL",20,"1","100"),trade("BUY",10,"2","100"))).status());

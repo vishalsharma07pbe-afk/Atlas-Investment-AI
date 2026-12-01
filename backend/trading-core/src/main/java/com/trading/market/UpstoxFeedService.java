@@ -140,6 +140,29 @@ import org.springframework.transaction.annotation.Transactional;
     ""","%"+term+"%","%"+term+"%","%"+term+"%",term,term+"%",term+"%");
  }
  private String token(UUID user){String t=vault.decrypt(user,"UPSTOX");if(t==null||t.isBlank())throw new IllegalStateException("Upstox credential unavailable");return t;}
+ public Map<String,Object> compareHistoricalFills(UUID owner,LocalDate day)throws Exception{
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  int fiscalYear=today.getYear()-(today.getMonthValue()<4?1:0);
+  if(day==null||!day.isBefore(today)||day.isBefore(LocalDate.of(fiscalYear-2,4,1)))
+    throw new IllegalArgumentException("Choose a completed date within the last three financial years");
+  String credential=token(owner);
+  var reader=json.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
+      DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+  var fills=new BrokerFillComparison(day);
+  String url="https://api.upstox.com/v2/charges/historical-trades?segment=EQ&start_date="+day+
+      "&end_date="+day+"&page_size="+BrokerFillComparison.PAGE_SIZE+"&page_number=";
+  for(int page=1;;page++){
+    JsonNode body=reader.readTree(http.text(url+page,credential,2_000_000));
+    if(body==null)throw new IllegalStateException("Missing broker history response");
+    if(!fills.accept(body))break;
+  }
+  var journal=jdbc.queryForList("""
+      SELECT symbol,transaction_type,quantity,unit_price,cash_amount,source_reference
+      FROM portfolio_transactions WHERE user_id=? AND transaction_date=? AND asset_type='EQUITY'
+      AND transaction_type IN ('BUY','SELL') ORDER BY id LIMIT 5001
+      """,owner,day);
+  return fills.compare(journal);
+ }
  public JsonNode quote(UUID user,String key)throws Exception{
   if(!Integer.valueOf(1).equals(jdbc.queryForObject("""
       SELECT count(*) FROM upstox_instrument_map m JOIN exchanges e ON e.code=m.exchange_code

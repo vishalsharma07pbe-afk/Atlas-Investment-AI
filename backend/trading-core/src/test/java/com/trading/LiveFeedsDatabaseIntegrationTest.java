@@ -353,6 +353,33 @@ class LiveFeedsDatabaseIntegrationTest {
  private static String holdingRow(String symbol,String isin,int qty,int price){
   return "{\"trading_symbol\":\""+symbol+"\",\"isin\":\""+isin+"\",\"exchange\":\"NSE\",\"instrument_token\":\"NSE_EQ|"+isin+"\",\"quantity\":"+qty+",\"average_price\":"+price+"}";
  }
+ @Test void brokerExecutionComparisonUsesOwnerTokenAndExactAggregatedJournal()throws Exception{
+  UUID owner=UUID.randomUUID(),other=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,'fills-a@example.test','test'),(?,'fills-b@example.test','test')",owner,other);
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(3);
+  String isin="INE002A01018";
+  for(UUID id:List.of(owner,other))db.update("""
+    INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount)
+    VALUES (?,?,'EQUITY','BUY',?,3,11,33)
+    """,id,isin,day);
+  var fill=Map.of("exchange","NSE","segment","EQ","transaction_type","BUY","isin",isin,
+     "instrument_token","NSE_EQ|"+isin,"trade_date",day.toString(),"quantity",1,"price",9,"amount",9,"trade_id","one");
+  var second=new HashMap<String,Object>(fill);
+  second.putAll(Map.of("quantity",2,"price",12,"amount",24,"trade_id","two"));
+  var meta=Map.of("page",Map.of("page_number",1,"total_pages",1,"page_size",500,"total_records",2));
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("synthetic-fills");
+  when(http.text(contains("/charges/historical-trades?segment=EQ&start_date="+day+"&end_date="+day),eq("synthetic-fills"),anyInt()))
+     .thenReturn(mapper.writeValueAsString(Map.of("status","success","data",List.of(fill,second),"meta_data",meta)),
+                 mapper.writeValueAsString(Map.of("status","success","data",List.of(fill,fill),"meta_data",meta)),
+                 mapper.writeValueAsString(Map.of("status","success","data",List.of(fill),"meta_data",meta)));
+  user(owner);
+  mvc.perform(post("/api/v1/portfolio/reconcile/upstox/equity-fills").param("day",day.toString()))
+     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("GROSS_TOTALS_MATCH"))
+     .andExpect(jsonPath("$.execution_count").value(2)).andExpect(jsonPath("$.matched_groups").value(1));
+  assertThatThrownBy(()->stocks.compareHistoricalFills(owner,day)).isInstanceOf(IllegalStateException.class);
+  assertThatThrownBy(()->stocks.compareHistoricalFills(owner,day)).isInstanceOf(IllegalStateException.class);
+  verify(vault,never()).decrypt(other,"UPSTOX");
+ }
  @Test void postHoldingsSyncIsScopedToAuthenticatedOwner()throws Exception{
   UUID a=UUID.randomUUID(),b=UUID.randomUUID();
   db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,'feed-owner-a@example.test','test'),(?,'feed-owner-b@example.test','test') ON CONFLICT DO NOTHING",a,b);
