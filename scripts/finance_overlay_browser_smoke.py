@@ -61,7 +61,7 @@ with sync_playwright() as p:
         expect(private.get_by_role("button",name="Explore empty workspace")).to_be_visible()
         assert page.evaluate("document.querySelector('iframe').contentDocument===null")
         assert page.evaluate("document.querySelector('#atlas-personal-ai').getBoundingClientRect().width < innerWidth")
-        assert page.evaluate("getComputedStyle(document.body).overflow") != "hidden"
+        assert page.evaluate("getComputedStyle(document.body).overflow") == "hidden"
         assert abs(page.locator(".layout").bounding_box()["width"]-layout_before)<2
         assert page.evaluate("getComputedStyle(document.querySelector('#atlas-personal-ai'),'::backdrop').backdropFilter")!="none"
         assert page.evaluate("document.querySelector('#atlas-personal-ai').matches(':modal')")
@@ -169,10 +169,16 @@ with sync_playwright() as p:
             assert box and box["height"]>80, "Workspace scroll viewport collapsed"
             assert content.evaluate("el=>el.scrollHeight>el.clientHeight"), "Content must overflow the bounded viewport"
             header=page.locator(".atlas-finance-header").bounding_box()
+            background=page.evaluate("scrollY")
             page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
             page.mouse.wheel(0,600)
             page.wait_for_function("""() => document.querySelector('.atlas-integrated-layer > div').shadowRoot.querySelector('.pf-workspace-content').scrollTop > 0""")
             assert abs(page.locator(".atlas-finance-header").bounding_box()["y"]-header["y"])<2
+            assert page.evaluate("scrollY")==background, "Research background moved while scrolling Personal AI"
+            content.evaluate("el=>el.scrollTop=el.scrollHeight")
+            page.mouse.wheel(0,900)
+            page.wait_for_timeout(150)
+            assert page.evaluate("scrollY")==background, "Scroll escaped the bottom boundary"
             content.evaluate("el=>el.scrollTop=0")
         assert_workspace_scroll(1100,650)
         assert_workspace_scroll(390,680)
