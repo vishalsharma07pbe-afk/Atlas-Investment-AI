@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import urllib.parse
 
@@ -26,6 +27,22 @@ except ImportError:
 
 MODULES=("finance_message_publisher.py","private_sanitized_source.py","private_encrypted_inbox.py")
 MAX_INPUT=5_100_000
+
+# Only the active interpreter\'s installed library directories may be passed
+# into the isolated child. Never use PYTHONPATH, user-site or repository paths.
+def dependency_paths():
+    roots={Path(sys.prefix).resolve(),Path(sys.base_prefix).resolve()}
+    paths=[]
+    for kind in ("purelib","platlib"):
+        p=Path(sysconfig.get_path(kind)).resolve()
+        if p.is_dir() and any(root in p.parents for root in roots) and p.name=="site-packages" and p not in paths:
+            paths.append(p)
+    return tuple(paths)
+
+class PublicationRejected(Rejected):
+    def __init__(self,stage):
+        self.stage=stage
+        super().__init__("Isolated local publication unavailable ["+stage+"]; encrypted archive retained")
 
 def publisher_profile(python,source,out,work,port):
     if type(port) is not int or not 1<=port<=65535:
@@ -50,6 +67,7 @@ def publish_local(base,token,packet,*,expected_recipient):
                    separators=(",",":")).encode()
     if len(raw)>MAX_INPUT:
         raise Rejected("Publisher input capacity")
+    stage="WORKER_SETUP"
     try:
         with tempfile.TemporaryDirectory(prefix="atlas-publisher-") as tmp:
             root=Path(tmp).resolve()
@@ -61,21 +79,36 @@ def publish_local(base,token,packet,*,expected_recipient):
                 target.chmod(0o600)
             python=worker_python(sys.executable)
             policy=publisher_profile(python,source,out,work,urllib.parse.urlsplit(origin).port)
+            deps=dependency_paths()
             code="""import json,sys
-sys.path.insert(0,sys.argv[1])
-from finance_message_publisher import publish
+# Explicit trusted venv paths are needed when a resolved interpreter loses
+# pyvenv.cfg discovery. -I remains enabled and no .pth files are executed.
+sys.path[:0]=sys.argv[1:]
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from finance_message_publisher import publish
+except Exception:
+    raise SystemExit(21)
 try:
     value=json.loads(sys.stdin.buffer.read(5100001))
+except Exception:
+    raise SystemExit(22)
+try:
     revision=publish(value["origin"],value["token"],value["packet"],expected_recipient=value["recipient"])
     print(revision)
 except Exception:
-    raise SystemExit(1)
+    raise SystemExit(23)
 """
-            proc=subprocess.run([str(SANDBOX),"-p",policy,str(python),"-I","-B","-c",code,str(work)],
+            stage="WORKER_EXECUTION"
+            proc=subprocess.run([str(SANDBOX),"-p",policy,str(python),"-I","-B","-c",code,str(work),*map(str,deps)],
                                 input=raw,capture_output=True,timeout=60,check=False,cwd=work,
                                 env={"PATH":"/usr/bin:/bin","HOME":str(work),"TMPDIR":str(work),"LC_ALL":"C"})
-            if proc.returncode or not re.fullmatch(rb"[1-9][0-9]{0,18}\n?",proc.stdout):
-                raise Rejected("Isolated local publication unavailable")
+            if proc.returncode:
+                raise PublicationRejected({21:"WORKER_DEPENDENCIES",22:"WORKER_INPUT",23:"LOCAL_INBOX_REQUEST"}.get(proc.returncode,"WORKER_EXECUTION"))
+            if not re.fullmatch(rb"[1-9][0-9]{0,18}\n?",proc.stdout):
+                raise PublicationRejected("WORKER_RECEIPT")
             return int(proc.stdout)
+    except PublicationRejected:
+        raise
     except Exception:
-        raise Rejected("Isolated local publication unavailable; encrypted archive retained") from None
+        raise PublicationRejected(stage) from None
