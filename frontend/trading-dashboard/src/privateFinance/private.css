@@ -126,3 +126,20 @@
 
 /* Start with the question composer, not with account summaries. */
 .pf-agent-idle .pf-agent-intro{order:0}.pf-agent-idle .pf-agent-composer{order:1}.pf-agent-idle .pf-agent-status{order:2}.pf-agent-idle .pf-agent-starters{order:3}.pf-agent-idle .pf-agent-brief{order:4}.pf-agent-idle .pf-inline{order:5}.pf-agent-idle .pf-agent-privacy{order:6}.pf-agent-idle .pf-agent-tools{order:7}.pf-agent-active .pf-agent-brief{display:none}.pf-agent-active .pf-agent-intro p{display:none}
+
+.pf-personal-home{display:grid;gap:12px;min-width:0;margin-bottom:16px}
+.pf-personal-period{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pf-personal-period>div{display:flex;gap:6px}
+.pf-personal-dates,.pf-personal-metrics,.pf-personal-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pf-personal-dates label{min-width:0}.pf-personal-dates input{width:100%;min-width:0;box-sizing:border-box}
+.pf-personal-metrics article{background:var(--pf-surface);border:1px solid var(--pf-border);border-radius:12px;padding:12px;display:grid;gap:5px;min-width:0}
+.pf-personal-metrics strong{font-size:1.15rem;overflow-wrap:anywhere}
+.pf-personal-ring{width:150px;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;margin:12px auto}
+.pf-personal-ring>div{width:76%;aspect-ratio:1;background:var(--pf-surface);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;overflow-wrap:anywhere;text-align:center}
+.private-finance .pf-personal-category{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;text-align:left;background:var(--pf-control);color:var(--pf-text);border:1px solid var(--pf-border);margin:5px 0}
+.pf-personal-history{display:grid;gap:7px;margin-top:12px;overflow-wrap:anywhere}.pf-personal-history summary{cursor:pointer}
+.pf-personal-trend{display:flex;gap:4px;justify-content:space-between}.pf-personal-trend>div{flex:1;min-width:0;text-align:center}.pf-personal-trend>div>div{height:80px;display:flex;align-items:flex-end;gap:2px;justify-content:center}.pf-personal-trend i{width:36%;background:#159e83;border-radius:3px 3px 0 0}.pf-personal-trend i+i{background:#e39c46}.pf-personal-trend small{font-size:.62rem}
+.private-finance .pf-personal-actions button{background:var(--pf-control);color:var(--pf-text);border:1px solid var(--pf-border);min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+@container (max-width:650px){.private-finance.pf-embedded{padding:12px;min-height:100%}.pf-embedded .pf-columns,.pf-embedded .pf-grid,.pf-embedded .pf-nav-groups,.pf-embedded .pf-welcome-grid{grid-template-columns:minmax(0,1fr)}.pf-embedded .pf-quick-grid,.pf-embedded .pf-hero-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-embedded .pf-panel{min-width:0;overflow-wrap:anywhere}.pf-embedded .pf-topbar-actions{flex-wrap:wrap}.pf-embedded .pf-local-search{min-width:0}.pf-embedded .pf-personal-dates{grid-template-columns:minmax(0,1fr)}}
+
+.pf-personal-category>span:first-child{min-width:0;overflow-wrap:anywhere}.pf-personal-category>span:first-child i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}.pf-personal-category small{display:block;font-weight:400}.pf-personal-actions button{font-size:.85rem}

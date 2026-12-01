@@ -1,0 +1,31 @@
+import {useMemo,useState} from "react";
+import {day,type Ledger,type Category} from "./ledger";
+import {categoryPayments,personalMoney,type MoneyPeriod} from "./personalMoney";
+import {financialCalendar} from "./financialInsights";
+import {unreadAlerts} from "./notifications";
+const palette=["#2788d9","#159e83","#b985db","#e39c46","#df6688","#7999ae","#8b9e48"];
+export default function PersonalMoneyHome({ledger,show,period,setPeriod,onOpen}:{ledger:Ledger;show:(n:number)=>string;period:MoneyPeriod;setPeriod:(p:MoneyPeriod)=>void;onOpen:(id:string)=>void}){
+ const data=useMemo(()=>personalMoney(ledger,period),[ledger,period]);
+ const due=useMemo(()=>financialCalendar(ledger,day(),30).filter(c=>c.type!=="Expected income").slice(0,3),[ledger]);
+ const attention=useMemo(()=>unreadAlerts(ledger,day()).filter(a=>a.priority<=2).slice(0,3),[ledger]);
+ const [selected,setSelected]=useState<Category|null>(null),[page,setPage]=useState(1);
+ const payments=useMemo(()=>selected?categoryPayments(ledger,period,selected):[],[ledger,period,selected]);
+ const positive=data.categories.filter(([,n])=>n>0),sum=positive.reduce((a,[,n])=>a+n,0);
+ let cursor=0;const gradient=positive.map(([,n],i)=>{const from=cursor;cursor+=n/sum*100;return palette[i%palette.length]+" "+from+"% "+cursor+"%";}).join(",");
+ const colorFor=new Map(positive.map(([c],i)=>[c,palette[i%palette.length]]));
+ const trend=data.trend.slice(-12),max=Math.max(1,...trend.flatMap(([,v])=>[v.income,Math.abs(v.expenses)]));
+ const choose=(c:Category)=>{setSelected(c);setPage(1);};
+ return <section className="pf-personal-home" aria-label="Personal AI money overview">
+ <div className="pf-personal-period"><strong>Money overview</strong><div><button type="button" onClick={()=>setPeriod({start:day().slice(0,7)+"-01",end:day()})}>Month</button><button type="button" onClick={()=>setPeriod({start:day().slice(0,4)+"-01-01",end:day()})}>Year</button></div></div>
+ <div className="pf-personal-dates"><label>From<input type="date" value={period.start} max={period.end} onChange={e=>{if(e.target.value&&e.target.value<=period.end)setPeriod({...period,start:e.target.value});}}/></label><label>To<input type="date" value={period.end} min={period.start} max={day()} onChange={e=>{if(e.target.value&&e.target.value>=period.start&&e.target.value<=day())setPeriod({...period,end:e.target.value});}}/></label></div>
+ <div className="pf-personal-metrics">{([["Income",data.totals.income,data.observations.income],["Expenses",data.totals.expenses,data.observations.expenses],["Invested",data.totals.invested,data.observations.invested],["Recorded cash flow",data.totals.cashFlow,data.observations.cashFlow]] as const).map(([label,n,observed])=><article key={label}><small>{label}</small><strong>{observed?show(n):"—"}</strong></article>)}</div>
+ <small>Recorded activity only; cash flow is not an account balance. {data.unresolved?data.unresolved+" unresolved movements need review. ":""}{!data.entries.length?"No activity in this period.":""}</small>
+ <section className="pf-panel"><h2>Spending by category</h2>{sum>0&&<div className="pf-personal-ring" role="img" aria-label="Positive net category spending; refunds and negative categories listed separately" style={{background:"conic-gradient("+gradient+")"}}><div><small>Net expenses</small><strong>{show(data.totals.expenses)}</strong></div></div>}
+ {data.categories.length?data.categories.map(([c,n])=><button key={c} type="button" className="pf-personal-category" aria-pressed={selected===c} onClick={()=>choose(c)}><span><i aria-hidden="true" style={{background:colorFor.get(c)??"transparent"}}/>{c}</span><strong>{show(n)}</strong><span aria-hidden="true">›</span></button>):<small>No net category spending recorded.</small>}
+ {selected&&<section className="pf-personal-history"><h3>{selected} payments</h3><small>Net category amount {show(payments.reduce((n,p)=>n+p.amount,0))} · {payments.length} records</small>{payments.slice(0,page*20).map(({entry,amount})=><details key={entry.id}><summary>{entry.date} · {entry.method} · {show(amount)}</summary><small>{entry.kind} · Whole payment {show(entry.paise)} · Category allocation {show(amount)}</small></details>)}{payments.length>page*20&&<button type="button" onClick={()=>setPage(v=>v+1)}>Show more payments</button>}<button type="button" onClick={()=>setSelected(null)}>Close category history</button></section>}</section>
+ <section className="pf-panel"><h2>Income & expenses</h2>{trend.length?<><div className="pf-personal-trend">{trend.map(([m,v])=><div key={m}><div role="img" aria-label={m+" income "+show(v.income)+", net expenses "+show(v.expenses)}><i style={{height:v.income/max*100+"%"}}/><i style={{height:Math.abs(v.expenses)/max*100+"%"}}/></div><small>{m.slice(2)}</small></div>)}</div><small>Latest 12 observed months in range. Negative expense bars represent refund magnitude.</small></>:<small>No recorded trend yet.</small>}</section>
+ {due.length>0&&<section className="pf-panel"><h2>Upcoming commitments</h2>{due.map(c=><button type="button" className="pf-personal-category" key={c.key} onClick={()=>onOpen(c.target)}><span>{c.label}<small>{c.date} · {c.type}</small></span><strong>{c.amount===null?"Unconfirmed":show(c.amount)}</strong><span aria-hidden="true">›</span></button>)}<button type="button" onClick={()=>onOpen("pf-calendar")}>Open calendar</button><small>Expected dates, not recorded expenses.</small></section>}
+ {attention.length>0&&<section className="pf-panel"><h2>Needs attention</h2>{attention.map(a=><button type="button" className="pf-personal-category" key={a.key} onClick={()=>onOpen(a.target)}><span>{a.label}<small>{a.detail}</small></span><span/><span aria-hidden="true">›</span></button>)}<button type="button" onClick={()=>onOpen("pf-notifications")}>All notifications</button></section>}
+ <div className="pf-personal-actions">{([["Transactions","pf-money"],["Budgets & accounts","pf-money"],["Wealth & goals","pf-wealth"],["Loans & protection","pf-protection"],["Tax & planning","pf-guidance"],["Financial Doctor","pf-intelligence"],["Calendar & reports","pf-calendar"],["Notifications","pf-notifications"],["Connections","pf-capture"],["Privacy & settings","pf-vault"]] as const).map(([label,id])=><button type="button" key={label} onClick={()=>onOpen(id)}>{label}</button>)}</div>
+ </section>;
+}

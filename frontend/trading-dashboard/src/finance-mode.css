@@ -17,3 +17,21 @@
 .atlas-context-prompts{display:flex;justify-content:center;flex-wrap:wrap;gap:8px}.atlas-context-response{width:100%;max-width:780px;margin:0 auto;display:grid;gap:12px}.atlas-context-response section{border:1px solid var(--finance-border);border-radius:14px;padding:16px}.atlas-context-response h3,.atlas-context-response h4{margin:0 0 8px;color:inherit}.atlas-context-response dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:0}.atlas-context-response dt{font-size:12px;opacity:.75}.atlas-context-response dd{margin:5px 0;font-weight:700;font-size:20px;overflow-wrap:anywhere}.atlas-context-response p{font-size:13px;line-height:1.5}.atlas-context-agent>small,.atlas-context-agent>.secondary{align-self:center;text-align:center}.atlas-context-return{position:absolute;right:14px;bottom:14px;z-index:2;background:var(--finance-shell)}
 
 .atlas-legacy-layer{height:100%;min-height:0}.atlas-legacy-layer[hidden]{display:none!important}
+
+/* Personal AI: reserve space for research on wide screens, nonmodal sheet on narrow screens.
+   No body scroll lock and no route change. The iframe is only an explicit legacy test action. */
+.atlas-finance-dock{inset:0 0 0 auto;margin:0;height:100dvh;max-height:none;max-width:100vw;border-radius:20px 0 0 20px;z-index:60;box-sizing:border-box}
+.atlas-finance-dock:not([hidden]){display:block}
+.atlas-finance-dock[hidden]{display:none!important}
+.atlas-finance-dock .atlas-finance-header{padding:12px;gap:6px;flex-wrap:wrap}
+.atlas-finance-dock .atlas-finance-brand,.atlas-finance-dock .atlas-finance-controls{gap:6px}
+.atlas-finance-dock .atlas-finance-private{display:none}
+.atlas-finance-dock .atlas-finance-body{display:flex;flex-direction:column;min-height:0}
+.atlas-finance-resize{display:flex;align-items:center;gap:10px;padding:5px 14px;font-size:11px;border-bottom:1px solid var(--finance-border)}
+.atlas-finance-resize input{flex:1;min-width:0}
+.atlas-integrated-layer,.atlas-finance-dock .atlas-legacy-layer{flex:1;min-height:0;min-width:0;overflow:hidden}
+.atlas-finance-dock .atlas-finance-loading{position:relative;flex:1}
+.dashboard:has(.atlas-finance-dock:not([hidden])) .atlas-finance-launch{right:calc(var(--atlas-finance-width,440px) + 16px)}
+@media(min-width:1180px){.dashboard:has(.atlas-finance-dock:not([hidden])) .layout{margin-right:var(--atlas-finance-width,440px)}.dashboard:has(.atlas-finance-dock:not([hidden])) .content{min-width:0;flex:1;padding:18px}}
+@media(max-width:1179px){.dashboard:has(.atlas-finance-dock:not([hidden])) .atlas-finance-launch{visibility:hidden}.atlas-finance-dock{width:min(100vw,620px)!important;box-shadow:-12px 0 60px #0005}.atlas-finance-resize{display:none}}
+@media(max-width:650px){.atlas-finance-dock{border-radius:0;width:100vw!important}.atlas-finance-dock .atlas-finance-header{flex-wrap:nowrap}}

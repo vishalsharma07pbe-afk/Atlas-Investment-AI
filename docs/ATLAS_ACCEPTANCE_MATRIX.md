@@ -78,3 +78,10 @@ See [ATLAS_3_RELEASE_READINESS.md](ATLAS_3_RELEASE_READINESS.md) for exact-commi
 | UF13 | Cross-domain goal/SIP sensitivity with evidence gates and explicit scenario assumptions | Code added; qualified personalized allocation, independent validation and CI pending |
 
 Voice deferred. Synthetic finance records only until new trust boundary and independent acceptance pass.
+
+## 1 December Personal AI revision — initial slice
+| Gate | Evidence / status |
+|---|---|
+| UI-01/02 | Docked panel, explicit legacy fallback, width control and responsive CSS; browser tests updated, unverified. |
+| UI-03/CAT-02 | Ledger-derived period overview and net category drill-down with paging; selector test added, unverified. Full hierarchy/merchant/account/export/source detail remains incomplete. |
+| SRC/LED/LOAN/DEBT/WLT/PNL/TAX/AI/PRIV/SEC/OPS/REG/PROD | Prior requirements retained; not certified by this slice. |
