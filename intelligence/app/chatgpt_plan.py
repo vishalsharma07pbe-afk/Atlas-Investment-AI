@@ -25,6 +25,7 @@ RESOURCE="https://api.openai.com/v1"
 TOKEN=ISSUER+"/api/accounts/oauth/token"
 AUTHORIZE=ISSUER+"/api/accounts/authorize"
 JWKS=ISSUER+"/.well-known/jwks.json"
+RESEARCH_DOMAINS=("nseindia.com","nseindia.in","bseindia.com","amfiindia.com","sebi.gov.in","rbi.org.in")
 REDIRECT="http://127.0.0.1:1455/auth/callback"
 SCOPE="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 REQUIRED={"resource.invoke","chatgpt.tokens.use.direct"}
@@ -193,7 +194,7 @@ def generate(prompt,schema,schema_name,*,source_links=None):
             if source_links is None:
                 payload["text"]={"format":{"type":"json_schema","name":schema_name,"strict":True,"schema":schema}}
             else:
-                payload["tools"]=[{"type":"web_search","filters":{"allowed_domains":["nseindia.com","bseindia.com","amfiindia.com","sebi.gov.in","rbi.org.in"]}}]
+                payload["tools"]=[{"type":"web_search","filters":{"allowed_domains":list(RESEARCH_DOMAINS)}}]
             with client() as c,c.stream("POST",RESOURCE+"/responses",json=payload,
                     headers={"Authorization":"Bearer "+s["access_token"],"Accept":"text/event-stream"}) as r:
                 if r.status_code!=200:

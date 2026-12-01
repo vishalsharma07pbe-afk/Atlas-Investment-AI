@@ -9,8 +9,9 @@ from . import ai_failover,ai_budgets,automatic_ai_review as cache,chatgpt_plan
 from .investment_analyst import rows
 VERSION="PUBLIC-SOURCE-DISCOVERY-3"
 MAX_DOCUMENT_BYTES=2_000_000
-DOCUMENT_HOSTS={host for d in ("nseindia.com","bseindia.com","amfiindia.com","sebi.gov.in","rbi.org.in") for host in (d,"www."+d)}|{"nsearchives.nseindia.com","archives.nseindia.com","portal.amfiindia.com"}
-DOMAINS=("nseindia.com","bseindia.com","amfiindia.com","sebi.gov.in","rbi.org.in")
+DOMAINS=chatgpt_plan.RESEARCH_DOMAINS
+DOCUMENT_HOSTS={host for d in DOMAINS for host in (d,"www."+d)}|{
+    "nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com","portal.amfiindia.com"}
 NOTICE="Search citations are unverified document leads, not independently checked facts. Model agreement cannot validate the contents of a source."
 
 def enabled():

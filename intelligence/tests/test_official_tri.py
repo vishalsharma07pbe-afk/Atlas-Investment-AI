@@ -126,14 +126,15 @@ class OfficialTRITest(unittest.TestCase):
                 self.assertEqual(before["archived_chunk_count"],5)
                 self.assertEqual(before["indices"],{})
                 def denied(*args):
-                    httpx.Response(403,request=httpx.Request("POST",t.WEBSITE)).raise_for_status()
+                    httpx.Response(302,headers={"Location":"/Sitefinity/Login"},
+                                   request=httpx.Request("POST",t.WEBSITE)).raise_for_status()
                 later=NOW+timedelta(hours=8)
                 self.assertFalse(t.refresh_website(later,connect=connect,loader=denied))
                 after=t.read_website(later,connect=connect)
                 self.assertEqual(after["archived_chunk_count"],5)
                 self.assertEqual(after["available_chunk_count"],4)
                 self.assertEqual(after["failed_chunk_count"],1)
-                self.assertEqual(after["failure_counts"],{"ACCESS_DENIED":1})
+                self.assertEqual(after["failure_counts"],{"PUBLISHER_LOGIN_REQUIRED":1})
                 self.assertEqual(after["indices"],{})
                 self.assertTrue(after["publisher_blocked_until"])
                 self.assertFalse(t.refresh_website(later+timedelta(minutes=15),connect=connect,loader=lambda *a:self.fail("cooldown")))

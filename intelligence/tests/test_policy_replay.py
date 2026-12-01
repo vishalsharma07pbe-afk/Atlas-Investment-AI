@@ -160,3 +160,34 @@ class PolicyReplayTests(TestCase):
         row["share_action"]["known_on"]=target["date"]
         with self.assertRaisesRegex(ValueError,"UNRECONCILED_SHARE_ACTION"):
             replay.replay(inputs,self.connect,FIRST+timedelta(days=6))
+
+    def test_stock_dividend_accrues_for_prior_holder_and_survives_sale(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        def simulate():
+            return replay.replay(inputs,self.connect,FIRST+timedelta(days=6))["cost_sensitivity"][0]
+        original=simulate()
+        ex=inputs["sessions"][2]
+        distribution={"kind":"STOCK_CASH_DIVIDEND","ex_date":ex["date"],"known_on":FIRST.isoformat(),
+                      "source_sha256":"d"*64,"gross_per_share":2,"tax_scenario_bps":1000,
+                      "cash_available_on":(FIRST+timedelta(days=5)).isoformat()}
+        key="S:"+STOCKS[0]
+        ex["marks"][key]["cash_distribution"]=distribution
+        accrued=simulate()
+        self.assertEqual(accrued["gross_dividends"],200)
+        self.assertEqual(accrued["scenario_dividend_tax"],20)
+        self.assertEqual(accrued["dividend_receivable"],180)
+        self.assertEqual(accrued["sales"],original["sales"])
+        self.assertAlmostEqual(accrued["ending_wealth"]-original["ending_wealth"],180)
+        distribution["cash_available_on"]=inputs["sessions"][-1]["date"]
+        settled=simulate()
+        self.assertEqual(settled["dividend_receivable"],0)
+        self.assertEqual(settled["ending_wealth"],accrued["ending_wealth"])
+        ex["marks"][key].pop("cash_distribution")
+        entry=inputs["sessions"][1]
+        entry["marks"][key]["cash_distribution"]={**distribution,"ex_date":entry["date"]}
+        self.assertEqual(simulate()["gross_dividends"],0)
+        entry["marks"][key]["cash_distribution"]["known_on"]=entry["date"]
+        with self.assertRaisesRegex(ValueError,"UNRECONCILED_CASH_DISTRIBUTION"):
+            simulate()

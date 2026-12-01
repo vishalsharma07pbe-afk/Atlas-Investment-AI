@@ -7,6 +7,10 @@ class SourceDiscoveryTests(unittest.TestCase):
         self.assertEqual(d.links(["https://www.nseindia.com/filing.pdf","https://nseindia.com.evil.test/a",
             "https://amfiindia.com@evil.test/a","http://sebi.gov.in/a","https://sebi.gov.in/a?token=secret",
             "https://www.nseindia.com/filing.pdf"]),["https://www.nseindia.com/filing.pdf"])
+        approved="https://nsearchives.nseindia.in/corporate/filing.html"
+        self.assertTrue(d.document_url(approved))
+        self.assertFalse(d.document_url(approved.replace("nsearchives","private")))
+        self.assertFalse(d.document_url(approved.replace(".in/",".in.evil.test/")))
     def test_only_citations_from_complete_response(self):
         links=[]
         p.parse_stream(['data: {"type":"response.output_text.delta","delta":"ok"}',

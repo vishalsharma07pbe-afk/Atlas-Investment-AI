@@ -110,7 +110,7 @@ with sync_playwright() as p:
         expect(private.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         private.get_by_label("Confirm category").select_option("Food")
         expect(private.get_by_text("Payments to review · 0",exact=True)).to_be_visible()
-        private.get_by_role("heading",name="Money in & out",exact=True,level=1).press("Escape")
+        private.get_by_role("heading",name="Transactions & spending",exact=True,level=1).press("Escape")
         expect(dialog).not_to_be_visible()
         page.get_by_role("button",name="Change theme").click()
         launch.click()
@@ -161,9 +161,9 @@ with sync_playwright() as p:
         expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
         initial=snapshot["revision"]
         assert initial>=1 and snapshot["envelope"]
-        page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Activity",exact=True).click()
+        page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
-        page.get_by_role("button",name="Save activity").click()
+        page.get_by_role("button",name="Save transaction",exact=True).click()
         expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         # A durable revision must be observable before testing lock/reopen.
         for _ in range(100):

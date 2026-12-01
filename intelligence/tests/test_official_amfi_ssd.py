@@ -35,6 +35,29 @@ class SSDTests(unittest.TestCase):
         for bad in (TEXT.replace("Direct - Growth - 146549","Direct - IDCW - 146549"),TEXT.replace("30 SEBI Codes MAHM/O/E /LCF/18/09/0009","30 SEBI Codes NA"),TEXT.replace("Direct - Growth - 146549","Direct - Growth - 146549, Direct - Growth - 146552")):
             with self.assertRaises(ValueError):s.parse_text(bad)
         self.assertFalse(s.valid_url("https://portal.amfiindia.com.evil.test/spages/SSD_11826.pdf"))
+
+    def test_identifier_first_layout_requires_exact_direct_growth_label(self):
+        reversed_codes=TEXT.replace("Regular Plan - Growth - 146551, Direct - Growth - 146549, Direct Plan - IDCW - 146550",
+                                    "146549-Direct Plan - Growth Option; 146550-Direct Plan - IDCW; 146551-Regular Plan - Growth")
+        self.assertEqual(s.parse_text(reversed_codes),s.parse_text(TEXT))
+        conflicting=reversed_codes.replace("146551-Regular Plan - Growth","146551-Direct Plan - Growth")
+        unlabeled=reversed_codes.replace("146549-Direct Plan - Growth Option","146549")
+        for bad in (conflicting,unlabeled):
+            with self.assertRaisesRegex(ValueError,"SSD_DIRECT_IDENTITY"):
+                s.parse_text(bad)
+
+    def test_unlabelled_lists_can_only_confirm_an_exact_independent_nav_pair(self):
+        lists=TEXT.replace("Regular Plan - Growth - INF174V01697, Direct Plan - Growth - INF174V01721, Direct - IDCW - INF174V01739",
+                           "INF174V01697, INF174V01739, INF174V01721,").replace(
+                               "Regular Plan - Growth - 146551, Direct - Growth - 146549, Direct Plan - IDCW - 146550",
+                               "146549,146550,146551,")
+        pair={(146549,"INF174V01721")}
+        self.assertEqual(s.parse_text(lists,expected=pair),s.parse_text(TEXT))
+        for expected in ((),{(146553,"INF174V01721")},pair|{(146550,"INF174V01739")}):
+            with self.assertRaisesRegex(ValueError,"SSD_DIRECT_IDENTITY"):
+                s.parse_text(lists,expected=expected)
+        with self.assertRaisesRegex(ValueError,"SSD_DIRECT_IDENTITY"):
+            s.parse_text(lists.replace("146550","wrong code"),expected=pair)
     def test_unsupported_document_does_not_block_other_approved_documents(self):
         other="https://portal.amfiindia.com/spages/SSD_14008.pdf"
         with tempfile.TemporaryDirectory() as d:
