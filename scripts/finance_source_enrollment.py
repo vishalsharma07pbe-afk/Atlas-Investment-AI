@@ -69,7 +69,7 @@ class GrantVault:
         fd=os.open(self.directory/(self.provider+".lock"),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
         try:
             info=os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:
                 raise Rejected("Invalid grant lock")
             fcntl.flock(fd,fcntl.LOCK_EX)
             yield
@@ -77,13 +77,13 @@ class GrantVault:
             os.close(fd)
     def load(self):
         try:
-            fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW)
+            fd=os.open(self.path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
             return None
         try:
             with os.fdopen(fd,"rb") as f:
                 info=os.fstat(f.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:
+                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:
                     raise Rejected("Invalid grant permissions")
                 data=f.read(MAX_GRANT+29)
             if len(data)<28 or len(data)>MAX_GRANT+28:
