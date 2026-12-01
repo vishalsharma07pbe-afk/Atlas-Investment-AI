@@ -103,6 +103,8 @@ jobs:
         run: python3 -m pip install -r scripts/requirements-private-source.txt
       - name: Verify strict local payment adapter
         run: python3 -m unittest tests.test_private_sanitized_source tests.test_private_source_agent tests.test_private_encrypted_inbox tests.test_finance_message_publisher tests.test_public_finance_evidence tests.test_private_local_router tests.test_release_readiness -v
+      - name: Verify synthetic source privacy, enrollment, restart and archive recovery
+        run: python3 -m unittest discover -s tests -p 'test_finance_*.py' -v
       - name: Validate optional local-model Compose contract
         env:
           ATLAS_LOCAL_MODEL: synthetic-test
