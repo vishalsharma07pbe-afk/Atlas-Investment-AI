@@ -110,7 +110,7 @@ with sync_playwright() as p:
         expect(private.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         private.get_by_label("Confirm category").select_option("Food")
         expect(private.get_by_text("Payments to review · 0",exact=True)).to_be_visible()
-        private.get_by_role("heading",name="Money in & out",exact=True,level=1).press("Escape")
+        private.get_by_role("heading",name="Transactions & spending",exact=True,level=1).press("Escape")
         expect(dialog).not_to_be_visible()
         page.get_by_role("button",name="Change theme").click()
         launch.click()
@@ -159,11 +159,29 @@ with sync_playwright() as p:
         page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
         page.get_by_role("button",name="Create financial records").click()
         expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
+        # Verify real scroll input, not just presence of an overflow style.
+        def assert_workspace_scroll(width, height):
+            page.set_viewport_size({"width":width,"height":height})
+            content=page.locator(".pf-integrated .pf-workspace-content")
+            expect(content).to_be_visible()
+            content.evaluate("el => el.scrollTop=0")
+            box=content.bounding_box()
+            assert box and box["height"]>80, "Workspace scroll viewport collapsed"
+            assert content.evaluate("el=>el.scrollHeight>el.clientHeight"), "Content must overflow the bounded viewport"
+            header=page.locator(".atlas-finance-header").bounding_box()
+            page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
+            page.mouse.wheel(0,600)
+            page.wait_for_function("""() => document.querySelector('.atlas-integrated-layer > div').shadowRoot.querySelector('.pf-workspace-content').scrollTop > 0""")
+            assert abs(page.locator(".atlas-finance-header").bounding_box()["y"]-header["y"])<2
+            content.evaluate("el=>el.scrollTop=0")
+        assert_workspace_scroll(1100,650)
+        assert_workspace_scroll(390,680)
+        page.set_viewport_size({"width":1440,"height":900})
         initial=snapshot["revision"]
         assert initial>=1 and snapshot["envelope"]
-        page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Activity",exact=True).click()
+        page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
-        page.get_by_role("button",name="Save activity").click()
+        page.get_by_role("button",name="Save transaction").click()
         expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         # A durable revision must be observable before testing lock/reopen.
         for _ in range(100):
