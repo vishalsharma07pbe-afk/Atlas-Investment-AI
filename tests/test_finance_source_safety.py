@@ -148,6 +148,28 @@ class SourceSafety(unittest.TestCase):
             self.assertEqual(len(spool.load(DATE)["entries"]),1)
             self.assertEqual(runner.load()["start"],START)
 
+    def test_merchant_allowlist_projects_category_only(self):
+        rule={**RULE,"template":"INR {amount} debited at {merchant} on {date}."}
+        notices=[msg(1,"INR 150.25 debited at FLIPKART on 2026-11-29."),
+                 msg(2,"INR 150.25 debited at SOME PRIVATE PERSON on 2026-11-29."),
+                 msg(3,"INR 150.25 debited at FLIPKART EXTRA on 2026-11-29.")]
+        packet,counts=collect_diagnosed({"sms":{"rules":[rule]}},KEY,{},notices,today=DATE)
+        self.assertEqual(len(packet["entries"]),1)
+        self.assertEqual(packet["entries"][0]["category"],"Shopping")
+        self.assertEqual(packet["entries"][0]["kind"],"Unclassified debit")
+        self.assertEqual(packet["entries"][0]["status"],"Pending")
+        self.assertEqual(counts["template_mismatch"],2)
+        self.assertNotIn("FLIPKART",json.dumps(packet))
+        self.assertNotIn("SOME PRIVATE PERSON",json.dumps(packet))
+        with tempfile.TemporaryDirectory() as tmp:
+            spool=ObservationSpool(tmp,KEY,"a"*64)
+            spool.retain_and_publish(packet,lambda _:None,DATE)
+            self.assertEqual(spool.load(DATE)["entries"][0]["category"],"Shopping")
+        for field,value in [("category","Health"),("kind","Unclassified credit"),("status","Confirmed"),("source","Sanitized statement")]:
+            from scripts.private_sanitized_source import validate_packet
+            bad={**packet,"entries":[{**packet["entries"][0],field:value}]}
+            with self.assertRaises(Rejected):validate_packet(bad,DATE)
+
     def test_offline_default_does_not_authorize_or_resume(self):
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{},clear=True):
             c=Controller(Store(Path(tmp),KEY))
