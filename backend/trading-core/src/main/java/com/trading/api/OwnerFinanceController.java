@@ -67,6 +67,12 @@ public class OwnerFinanceController {
       ?db.update("INSERT INTO owner_financial_snapshots(user_id,revision,envelope) VALUES (?,1,?) ON CONFLICT(user_id) DO NOTHING",owner,value)
       :db.update("UPDATE owner_financial_snapshots SET revision=revision+1,envelope=?,updated_at=clock_timestamp() WHERE user_id=? AND revision=?",value,owner,expected);
     if(changed!=1)throw new ResponseStatusException(HttpStatus.CONFLICT,"Finance snapshot changed; reopen before saving");
+    if(value==null){
+      // Revoke the encrypted inbox and write-only capability in the same transaction.
+      // Keep the revision tombstone so a stale publisher cannot recreate the snapshot.
+      db.update("UPDATE owner_financial_inboxes SET revision=revision+1,public_spki=NULL,recipient_hash=NULL,envelope=NULL,updated_at=clock_timestamp() WHERE user_id=? AND recipient_hash IS NOT NULL",owner);
+      db.update("DELETE FROM owner_finance_publishers WHERE user_id=?",owner);
+    }
     return snapshot(owner);
   }
 }

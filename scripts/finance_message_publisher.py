@@ -242,7 +242,7 @@ def collect(config, key, tokens, sms=(), fetch=request, today=None):
     validate_packet(packet, today)
     return packet
 
-def publish(base, token, packet, fetch=request):
+def publish(base, token, packet, fetch=request, expected_recipient=None):
     from cryptography.hazmat.primitives.serialization import load_der_public_key
     from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
     parsed = urllib.parse.urlsplit(base)
@@ -257,7 +257,7 @@ def publish(base, token, packet, fetch=request):
     der = base64.b64decode(recipient["publicSpki"], validate=True)
     key = load_der_public_key(der)
     digest = hashlib.sha256(der).hexdigest()
-    if not isinstance(key, RSAPublicKey) or key.key_size != 3072 or key.public_numbers().e != 65537 or digest != recipient["recipient"]:
+    if not isinstance(key, RSAPublicKey) or key.key_size != 3072 or key.public_numbers().e != 65537 or digest != recipient["recipient"] or expected_recipient is not None and digest != expected_recipient:
         raise Rejected("Invalid public recipient")
     validate_packet(packet)
     # An empty scan must not discard an earlier pending snapshot.
@@ -284,7 +284,13 @@ def main():
         if type(sms) is not list or len(sms) > LIMIT:
             raise Rejected("Invalid selected SMS batch")
         packet = collect(config, key, {"gmail": os.environ.get("ATLAS_GMAIL_ACCESS_TOKEN"), "outlook": os.environ.get("ATLAS_OUTLOOK_ACCESS_TOKEN")}, sms)
-        publish(os.environ["ATLAS_FINANCE_ORIGIN"], os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"], packet)
+        try:
+            from .finance_observation_spool import ObservationSpool
+        except ImportError:
+            from finance_observation_spool import ObservationSpool
+        recipient = os.environ["ATLAS_FINANCE_RECIPIENT_HASH"]
+        spool = ObservationSpool(os.environ["ATLAS_FINANCE_SPOOL_DIR"], base64.b64decode(os.environ["ATLAS_FINANCE_SPOOL_KEY"], validate=True), recipient)
+        spool.retain_and_publish(packet, lambda retained: publish(os.environ["ATLAS_FINANCE_ORIGIN"], os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"], retained, expected_recipient=recipient))
         print("Encrypted test payment snapshot delivered")
         return 0
     except Exception:

@@ -817,7 +817,9 @@ class AuthIsolationIntegrationTest {
     String rotated=mapper.readTree(mvc.perform(post(path+"/publisher").header("Authorization",a)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("token").asText();
     mvc.perform(get(path+"/publisher/recipient").header(header,token)).andExpect(status().isUnauthorized());
     mvc.perform(get(path+"/publisher/recipient").header(header,rotated)).andExpect(status().isOk());
-    mvc.perform(delete(path+"/recipient").header("Authorization",a).param("revision","2")).andExpect(status().isOk());
+    mvc.perform(put("/api/v1/finance/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0,\"envelope\":null}")).andExpect(status().isOk());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(3)).andExpect(jsonPath("$.recipient").doesNotExist()).andExpect(jsonPath("$.envelope").doesNotExist());
     mvc.perform(get(path+"/publisher/recipient").header(header,rotated)).andExpect(status().isUnauthorized());
+    mvc.perform(put(path+"/publisher/snapshot").header(header,rotated).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isUnauthorized());
   }
 }

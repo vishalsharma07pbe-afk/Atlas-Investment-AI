@@ -13,11 +13,11 @@ async function request(path="",method="GET",body?:unknown,signal?:AbortSignal){
  const res=await fetch(ENDPOINT+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",signal,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
  if(!res.ok)throw Error("Inbox request rejected");return checked(await res.json());
 }
-export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImport}:{ledger:Ledger;paused:boolean;saved:boolean;onRecipient:(key:InboxKey)=>void;onImport:(clear:string,publicSpki:string)=>void}){
+export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImport}:{ledger:Ledger;paused:boolean;saved:boolean;onRecipient:(key:InboxKey)=>void;onImport:(clear:string,publicSpki:string)=>boolean}){
  const key=ledger.operations.inboxKey;
  const [consent,setConsent]=useState(false),[status,setStatus]=useState("Not connected"),[busy,setBusy]=useState(false),[inbox,setInbox]=useState<Inbox|null>(null);
- const latest=useRef({key,paused,saved,onRecipient,onImport,consent});latest.current={key,paused,saved,onRecipient,onImport,consent};
- const generation=useRef(0),lastImported=useRef<string|null>(null),running=useRef(false);
+ const latest=useRef({ledger,key,paused,saved,onRecipient,onImport,consent});latest.current={ledger,key,paused,saved,onRecipient,onImport,consent};
+ const generation=useRef(0),lastImported=useRef<{envelope:string;ledger:Ledger}|null>(null),running=useRef(false);
  const [publisher,setPublisher]=useState<{token:string;expiresAt:string}|null>(null);
  useEffect(()=>{if(paused||!consent)setPublisher(null);},[paused,consent]);
  useEffect(()=>{return()=>{generation.current++;};},[]);
@@ -35,11 +35,15 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImp
     if(!current.key||p.publicSpki!==current.key.publicSpki){setStatus(p.recipient?"Different recipient registered; review before replacing":"No registered recipient");return;}
     if(!p.envelope){setStatus("Connected · awaiting an approved encrypted source");return;}
     if(!current.saved){setStatus("Waiting for current changes to save");return;}
-    if(lastImported.current===p.envelope){setStatus("Encrypted snapshot checked");return;}
+    if(lastImported.current?.envelope===p.envelope&&lastImported.current.ledger===current.ledger){setStatus("Encrypted snapshot verified against saved records");return;}
     const clear=await decryptInbox(p.envelope,current.key);
     if(!alive||token!==generation.current||latest.current.paused||!latest.current.consent||latest.current.key?.publicSpki!==current.key.publicSpki||!latest.current.saved)return;
-    latest.current.onImport(clear,current.key.publicSpki);
-    lastImported.current=p.envelope;setStatus("Encrypted payment snapshot applied; verify financial records");
+    const before=latest.current.ledger;
+    const changed=latest.current.onImport(clear,current.key.publicSpki);
+    // Only an idempotent replay against a durably saved ledger is acknowledged.
+    // A restored older backup (new ledger identity) must be checked again.
+    if(changed){lastImported.current=null;setStatus("Encrypted payments applied; awaiting durable save");}
+    else{lastImported.current={envelope:p.envelope,ledger:before};setStatus("Encrypted snapshot verified against saved records");}
    }catch{if(alive&&!controller.signal.aborted)setStatus("Inbox unavailable or rejected; existing records retained");}
    finally{running.current=false;}
   }
