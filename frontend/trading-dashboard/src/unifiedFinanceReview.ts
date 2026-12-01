@@ -3,6 +3,9 @@ import {wealth,type Asset} from "./privateFinance/planning";
 import {integratedPlan} from "./privateFinance/integratedPlan";
 import {agentAnswers,type AgentRequest} from "./privateFinance/financialAgent";
 import {taxReview} from "./privateFinance/taxPreparation";
+import {protectionOverview} from "./privateFinance/protection";
+import {personalDebtOverview} from "./privateFinance/personalDebts";
+import {financialCalendar} from "./privateFinance/financialInsights";
 import type {LocalAnswer} from "./privateFinance/localQuestions";
 import {sipContext,type PortfolioContext,type SipPlan,type Source,type RealizedJournal} from "./financialContext";
 
@@ -43,7 +46,18 @@ export function combinedAnswers(request:AgentRequest,ledger:Ledger,portfolio:Sou
  }
  if(!projected)return [missing];
  const result=agentAnswers(request,projected,now);
- return request.kind==="afford"?capacity(result):result;
+ return request.kind==="afford"?[...capacity(result),affordabilityContext(ledger,sips,now)]:result;
+}
+export function affordabilityContext(l:Ledger,sips:Source<SipPlan[]>,now=day()):LocalAnswer{
+ const p=protectionOverview(l,now),sip=sipContext(sips),debts=personalDebtOverview(l,now),calendar=financialCalendar(l,now,30),loans=calendar.filter(r=>r.type==="Loan"),unknown=loans.some(r=>r.amount===null);
+ const personal=debts.filter(r=>r.terms.direction==="Borrowed"&&r.valuePaise>0);
+ return {title:"EMI, personal debt and SIP commitments",rows:[
+  {label:"Recorded loan and personal payable balance",...(l.assets.some(a=>a.kind==="Other debt")?{amount:p.debt}:{text:"No recorded loan balances"})},
+  {label:"Modeled monthly loan payment",...(p.monthlyLoan===null||!p.loans.length?{text:"Needs verified terms"}:{amount:p.monthlyLoan})},
+  {label:"Unpaid modeled loan obligations through next 30 days",...(unknown||!loans.length?{text:"Needs verified schedule"}:{amount:loans.reduce((n,r)=>n+(r.amount??0),0)})},
+  {label:"Open personal payables",...(personal.length?{amount:personal.reduce((n,r)=>n+r.valuePaise,0)}:{text:"No recorded personal payables"})},
+  {label:"Saved monthly SIP commitments",...(sip?{amount:sip.monthlyPaise}:{text:"Unavailable"})}
+ ],note:"These are separate recorded obligations, not an additive total. Check that SIPs and EMIs already in expenses or recurring commitments are not reserved twice. Personal receivables are not spendable cash. No affordability approval while cash or commitment evidence is incomplete.",workspace:"review",action:"pf-protection"};
 }
 // The scenario treats every saved SIP as additional to the historical
 // net cash flow. It is conservative and may reserve the same SIP twice;
@@ -65,6 +79,6 @@ export function combinedTax(ledger:Ledger,now=day(),journal:RealizedJournal|null
   // A sale can have special-rate income even if the journal net is zero.
   // Preserve the saved tax facts; do not silently certify an ordinary-only scope.
   const estimate=saleEvidence?null:t.estimate;
-  return {title:"Tax preparation · "+f.period,rows:[{label:"Recorded income receipts (not taxable income)",amount:t.receipts.recorded},...(estimate?[{label:"Old regime ordinary-income scenario",amount:estimate.old.tax},{label:"New regime ordinary-income scenario",amount:estimate.modern.tax},{label:"Remaining ordinary-income scenario after entered credits",amount:estimate.lower==="Old"?estimate.old.remaining:estimate.modern.remaining}]:[])],note:saleEvidence?"Recorded investment sales exist in this period. The ordinary-only estimate is withheld until taxable gains, losses, statutory basis and applicable sections are reviewed.":estimate?"Scoped ordinary-income scenario · "+estimate.ruleVersion+". This is not verified total tax payable; complete investment-sale and filing eligibility review separately.":t.reason,workspace:"review",action:"pf-guidance"};
+  return {title:"Tax preparation · "+f.period,rows:[{label:"Recorded income receipts (not taxable income)",amount:t.receipts.recorded},{label:"Pending or unclassified annual movements",text:String(t.evidence.pending+t.evidence.unclassified)},{label:"Recorded redemptions without basis",text:String(t.evidence.unknownBasis)},...(estimate?[{label:"Old regime ordinary-income scenario",amount:estimate.old.tax},{label:"New regime ordinary-income scenario",amount:estimate.modern.tax},{label:"Remaining ordinary-income scenario after entered credits",amount:estimate.lower==="Old"?estimate.old.remaining:estimate.modern.remaining}]:[])],note:saleEvidence?"Recorded investment sales exist in this period. The ordinary-only estimate is withheld until taxable gains, losses, statutory basis and applicable sections are reviewed.":estimate?"Scoped ordinary-income scenario · "+estimate.ruleVersion+". This is not verified total tax payable; complete investment-sale and filing eligibility review separately.":t.reason,workspace:"review",action:"pf-guidance"};
  });
 }

@@ -24,3 +24,9 @@ it("withholds wealth and capacity if sources are missing without discarding expe
  expect(combinedAnswers({kind:"afford",paise:10000},l,missing,s,now)[0].rows).toEqual([]);
  expect(combinedTax(l,now)[0].note).toContain("No confirmed annual tax facts");
 });
+
+it("shows loan and SIP context on compound affordability without certifying capacity",()=>{
+ const result=combinedAnswers({kind:"afford",paise:120000000},emptyLedger(),p,s,now);
+ expect(result[0].rows.some(r=>r.text==="Needs SIP and cash-flow reconciliation"||r.text==="Needs reconciled records")).toBe(true);
+ expect(result[1].rows.find(r=>r.label==="Saved monthly SIP commitments")?.amount).toBe(50000);
+});

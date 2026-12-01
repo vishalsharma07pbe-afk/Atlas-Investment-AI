@@ -26,6 +26,9 @@ const shiftMonth=(now:string,delta:number)=>new Date(Date.UTC(Number(now.slice(0
 export function agentRoute(raw:string,now=day(),prior:AgentRequest|null=null):AgentRequest|null{
  if(typeof raw!=="string"||!raw.trim()||raw.length>180||/[@<>]|https?:|[\r\n]/i.test(raw))return null;
  const text=normalize(raw);
+ // Bounded compound affordability phrasing; never forward free text or identities.
+ const compound=text.match(/^(can i afford.+?) while paying (?:my )?(?:emis|loans) and (?:continuing|paying|keeping) (?:my )?sips$/);
+ if(compound){const r=agentRoute(compound[1],now,prior);return r?.kind==="afford"?r:null;}
  // Explicitly bounded purchase amounts, never account/card identifiers.
  const purchase=text.match(/^can i afford(?: (?:a|an|this))?(?: (?:car|house|phone|purchase))?(?: (?:for|costing))? (?:₹|rs\.? |inr )?([0-9]{1,6}(?:\.[0-9]{1,2})?)\s*(lakh|lakhs|lac|crore|crores|k)?(?: (?:car|house|phone|purchase))?$/);
  if(purchase){const unit=purchase[2]??"",factor=unit.startsWith("crore")?10000000:unit.startsWith("la")?100000:unit==="k"?1000:1;const paise=Math.round(Number(purchase[1])*factor*100);return Number.isSafeInteger(paise)&&paise>0&&paise<=1e12?{kind:"afford",paise}:null;}

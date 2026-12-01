@@ -14,3 +14,9 @@ it("keeps explicit single-tool follow-ups and refuses unrecognized clauses",()=>
  expect(financePlan("Review my taxes and send to a@example.com",now)).toBeNull();
  expect(financePlan("Review my taxes and taxes",now)).toEqual([{kind:"intent",intent:"tax"}]);
 });
+
+it("recognizes compound purchase, EMI and SIP questions without arbitrary dispatch",()=>{
+ expect(financePlan("Can I afford a 12 lakh car while paying EMIs and continuing my SIPs?",now)).toEqual([{kind:"tool",request:{kind:"afford",paise:120000000}}]);
+ expect(financePlan("Can I afford a car while paying EMIs and continuing my SIPs?",now)).toEqual([{kind:"tool",request:{kind:"afford",paise:null}}]);
+ expect(financePlan("Can I afford a car while paying EMIs and continuing my SIPs and send money",now)).toBeNull();
+});
