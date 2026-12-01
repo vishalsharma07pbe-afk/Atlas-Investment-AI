@@ -10,7 +10,8 @@ PRIVATE = "http://127.0.0.1:5181"
 URL = HOST + "/scripts/finance-overlay-fixture.html"
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True)
+    webkit_scroll = os.environ.get("ATLAS_WEBKIT_SCROLL") == "1"
+    browser = (p.webkit if webkit_scroll else p.chromium).launch(headless=True)
     context = browser.new_context(viewport={"width":1440,"height":900},reduced_motion="reduce")
     page = context.new_page()
     unexpected = []
@@ -45,6 +46,29 @@ with sync_playwright() as p:
     context.route("**/*",route)
     page.on("pageerror",lambda _:errors.append("runtime exception"))
     try:
+        if webkit_scroll:
+            page.goto(URL+"?integrated=1",wait_until="domcontentloaded")
+            page.get_by_role("button",name="Open Personal AI").click()
+            page.get_by_role("button",name="Create your private workspace").click()
+            page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
+            page.get_by_role("button",name="Create financial records").click()
+            expect(page.locator(".pf-reference-home:not(.pf-reference-locked)")).to_be_visible(timeout=20000)
+            page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
+            for width,height in ((1100,650),(390,680)):
+                page.set_viewport_size({"width":width,"height":height})
+                surface=page.locator(".atlas-finance-scroll-surface")
+                expect(surface).to_be_visible()
+                surface.evaluate("el=>el.scrollTop=0")
+                assert surface.evaluate("el=>el.scrollHeight>el.clientHeight")
+                background=page.evaluate("scrollY")
+                box=surface.bounding_box()
+                page.mouse.move(box["x"]+box["width"]*.75,box["y"]+box["height"]*.6)
+                page.mouse.wheel(0,600)
+                page.wait_for_function("document.querySelector('.atlas-finance-scroll-surface').scrollTop>0")
+                assert page.evaluate("scrollY")==background
+            assert not unexpected and not errors
+            print("WebKit integrated native scroll and background isolation passed")
+            raise SystemExit(0)
         page.goto(URL,wait_until="domcontentloaded")
         page.get_by_role("button",name="Research counter 0").click()
         page.evaluate("window.scrollTo(0,180)")
