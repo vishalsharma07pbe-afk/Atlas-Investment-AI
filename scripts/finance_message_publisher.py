@@ -283,7 +283,16 @@ def main():
         sms = json.loads(sys.stdin.read(MAX_RESPONSE + 1)) if "sms" in config else []
         if type(sms) is not list or len(sms) > LIMIT:
             raise Rejected("Invalid selected SMS batch")
-        packet = collect(config, key, {"gmail": os.environ.get("ATLAS_GMAIL_ACCESS_TOKEN"), "outlook": os.environ.get("ATLAS_OUTLOOK_ACCESS_TOKEN")}, sms)
+        tokens={"gmail": os.environ.get("ATLAS_GMAIL_ACCESS_TOKEN"), "outlook": os.environ.get("ATLAS_OUTLOOK_ACCESS_TOKEN")}
+        if os.environ.get("ATLAS_FINANCE_SOURCE_OAUTH_PREVIEW")=="approved-test-account":
+            try:
+                from .finance_source_enrollment import source_token
+            except ImportError:
+                from finance_source_enrollment import source_token
+            for provider in ("gmail","outlook"):
+                if provider in config:
+                    tokens[provider]=source_token(provider,config[provider])
+        packet = collect(config, key, tokens, sms)
         try:
             from .finance_observation_spool import ObservationSpool
         except ImportError:
