@@ -7,10 +7,10 @@ from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:5181"
 HOME_TITLE = "Personal Financial & Wealth Intelligence"
-PAGES = (HOME_TITLE, "Money in & out", "Payment sources",
-         "Financial Doctor", "Calendar & reports", "My wealth & goals",
-         "Invest smarter", "Loans & protection", "Plan my money",
-         "Financial journeys", "Family finance & documents", "Financial agent",
+PAGES = (HOME_TITLE, "Transactions & spending", "Connections",
+         "Financial Doctor", "Calendar & reports", "Assets & goals",
+         "Investment research", "Loans & protection", "Tax & financial planning",
+         "Financial journeys", "Family finance & documents", "Personal assistant",
          "Notifications", "Privacy & files")
 
 def run():
@@ -54,7 +54,7 @@ def run():
                     for title in PAGES:
                         go(title)
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), f"private viewport overflow: {title}/{width}/{theme}"
-            go("Money in & out")
+            go("Transactions & spending")
             page.get_by_label("Amount (₹)", exact=True).fill("150.25")
             page.get_by_role("button", name="Save activity").click()
             expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
