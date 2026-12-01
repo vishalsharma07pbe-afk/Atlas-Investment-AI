@@ -75,3 +75,16 @@
 .private-finance.pf-integrated #pf-capture .pf-advanced-import[open]{display:grid;gap:12px}
 .private-finance.pf-integrated #pf-capture :is(select,input:not([type=checkbox]),textarea){min-height:42px;padding:9px 12px;font-size:13px}
 @container(max-width:760px){.private-finance.pf-integrated{padding:10px!important}.private-finance.pf-integrated #pf-capture :is(.pf-panel,.pf-source-overview){padding:12px}.private-finance.pf-integrated #pf-capture .pf-source-grid{grid-template-columns:1fr}}
+
+/* Category shares are independent horizontal bars, never a decorative ring. */
+.private-finance.pf-integrated .pf-spending-total{display:flex;align-items:center;justify-content:space-between;padding:8px 0 14px;gap:8px}
+.private-finance.pf-integrated .pf-spending-total strong{font-size:20px;font-variant-numeric:tabular-nums}
+.private-finance.pf-integrated .pf-category-bars{display:grid;grid-template-columns:1fr;gap:9px;margin-bottom:16px}
+.private-finance.pf-integrated .pf-category-bars .pf-category-tile{min-height:44px;padding:6px 2px;grid-template-columns:22px minmax(0,1fr) 10px;gap:9px;font-size:12px}
+.private-finance.pf-integrated .pf-category-bars .pf-category-bar-content{display:grid;gap:6px}
+.private-finance.pf-integrated .pf-category-bar-label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.private-finance.pf-integrated .pf-category-bars strong{font-size:12px}
+.pf-category-progress{display:block;height:8px;background:var(--pf-track);border-radius:6px;overflow:hidden}
+.pf-category-progress i{display:block;height:100%;border-radius:6px}
+.private-finance.pf-integrated .pf-category-bars .pf-category-tile:focus-visible{outline:2px solid var(--pf-focus)}
+.private-finance.pf-integrated .pf-pending-summary{text-align:left;padding:12px;white-space:normal}

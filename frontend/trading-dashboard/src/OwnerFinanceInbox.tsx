@@ -52,8 +52,10 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
    }catch{if(alive&&!controller.signal.aborted)setStatus("Inbox unavailable or rejected; existing records retained");}
    finally{running.current=false;}
   }
-  void tick();const timer=window.setInterval(()=>void tick(),30000);
-  return()=>{alive=false;controller.abort();window.clearInterval(timer);};
+  const refresh=()=>{if(document.visibilityState!=="hidden")void tick();};
+  refresh();const timer=window.setInterval(refresh,5000);
+  document.addEventListener("visibilitychange",refresh);window.addEventListener("focus",refresh);
+  return()=>{alive=false;controller.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("focus",refresh);};
  },[consent,paused,key?.publicSpki]);
  async function enable(){
   if(paused||busy)return;
