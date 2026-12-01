@@ -80,10 +80,10 @@ def write_private(path,data):
         if os.path.exists(tmp):os.unlink(tmp)
 
 def read_private(path,limit):
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    fd=os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as f:
         info=os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe source file")
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:raise Rejected("Unsafe source file")
         data=f.read(limit+1)
     if len(data)>limit:raise Rejected("Source file limit")
     return data
@@ -98,7 +98,7 @@ def keychain_key(root):
             subprocess.run(["/usr/bin/xcrun","swiftc",str(source),"-o",str(built)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=120)
             built.chmod(0o700);os.replace(built,helper)
     info=helper.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe Keychain helper")
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:raise Rejected("Unsafe Keychain helper")
     account=hashlib.sha256(str(root.resolve()).encode()).hexdigest()
     def run(action):
         return subprocess.run([str(helper),action,account],capture_output=True,timeout=90,check=False)
@@ -464,7 +464,7 @@ def main():
         root=private_dir(args.root)
         instance_fd=os.open(root/"instance.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
         info=os.fstat(instance_fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe setup lock")
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:raise Rejected("Unsafe setup lock")
         fcntl.flock(instance_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         controller=Controller(Store(root,keychain_key(root)))
         # Resume only previously enabled configuration; no new grant is opened on startup.
