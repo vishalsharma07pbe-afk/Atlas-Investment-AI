@@ -38,6 +38,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.x509.oid import NameOID
 try:
     from .finance_message_publisher import checked_rules, collect_diagnosed, exact, publish, request, Rejected, mail_preview_enabled
+    from .finance_source_local_publish import publish_local
     from .finance_observation_spool import ObservationSpool
     from .finance_source_enrollment import GrantVault, enroll_loopback, source_scope
     from .finance_source_sync import SourceSync
@@ -46,6 +47,7 @@ try:
     from .private_sanitized_source import unique_keys
 except ImportError:
     from finance_message_publisher import checked_rules, collect_diagnosed, exact, publish, request, Rejected, mail_preview_enabled
+    from finance_source_local_publish import publish_local
     from finance_observation_spool import ObservationSpool
     from finance_source_enrollment import GrantVault, enroll_loopback, source_scope
     from finance_source_sync import SourceSync
@@ -312,7 +314,7 @@ class Controller:
             p=self.state["pairing"];mail=dict(self.state["mail"]);sms=self.sms_server is not None
         if not p:return
         spool=self.spool(p)
-        def send(packet):return publish(p["origin"],p["token"],packet,expected_recipient=p["recipient"])
+        def send(packet):return publish_local(p["origin"],p["token"],packet,expected_recipient=p["recipient"])
         for provider,c in mail.items():
             if not mail_preview_enabled():
                 with self.lock:self.status[provider]="Mail access unavailable: test-account mode disabled"
