@@ -10,7 +10,9 @@
 .dashboard[data-custom-palette=true] .canvas i:nth-child(2){background:radial-gradient(circle,color-mix(in srgb,var(--accent-2) 35%,transparent),transparent 68%)}
 .dashboard[data-custom-palette=true] .canvas i:nth-child(3){background:radial-gradient(circle,color-mix(in srgb,var(--accent) 25%,transparent),transparent 68%)}
 .dashboard[data-custom-palette=true] .canvas i:nth-child(4){background:radial-gradient(circle,color-mix(in srgb,var(--accent-2) 13%,transparent),transparent 68%)}
-.dashboard[data-custom-palette=true] .canvas-texture{display:none}
+/* Reference variants use their own ribbon artwork. Keep the original Light
+   and Auto texture contract; the base stylesheet already hides dark dots. */
+.dashboard[data-custom-palette=true]:not([data-palette=light]):not([data-palette=system]) .canvas-texture{display:none}
 .dashboard[data-custom-palette=true] :is(.brandicon,.appearance-spark,.atlas-finance-launch){background:linear-gradient(135deg,var(--accent),var(--accent-2));color:var(--canvas-base)}
 .dashboard[data-custom-palette=true] nav button.active{background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 18%,transparent),color-mix(in srgb,var(--accent-2) 23%,transparent));border-color:var(--glass-border);box-shadow:inset 3px 0 var(--accent)}
 .dashboard[data-custom-palette=true] :is(.appearance-trigger,.theme-picker button.selected){background:color-mix(in srgb,var(--accent-2) 18%,transparent);border-color:var(--glass-border)}
