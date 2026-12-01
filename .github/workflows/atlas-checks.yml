@@ -152,7 +152,7 @@ jobs:
       - name: Install private browser test dependency
         run: |
           python3 -m pip install playwright==1.51.0
-          python3 -m playwright install --with-deps chromium
+          python3 -m playwright install --with-deps chromium webkit
       - name: Verify private browser workflows and responsive layouts
         run: python3 scripts/private_browser_smoke.py --disposable-ci-stack
       - name: Verify integrated Finance Mode overlay in Chromium
@@ -168,6 +168,7 @@ jobs:
           done
           cd ../..
           python3 scripts/finance_overlay_browser_smoke.py
+          ATLAS_WEBKIT_SCROLL=1 python3 scripts/finance_overlay_browser_smoke.py
       - name: Private compartment diagnostics on failure
         if: failure()
         run: |
