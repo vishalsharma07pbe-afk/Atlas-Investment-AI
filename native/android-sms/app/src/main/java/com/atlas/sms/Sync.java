@@ -48,7 +48,7 @@ final class Sync {
                     if(body==null||!body.moveToFirst())throw new IOException("Approved source changed during scan");
                     SmsParser.Observation o=SmsParser.extract(sender,body.getString(0),id,received,cfg.rules,cfg.eventKey,LocalDate.now(Config.INDIA));
                     if(body.moveToNext())throw new IOException("Ambiguous source identity");
-                    if(o!=null)entries.put(new JSONObject().put("id",o.id).put("date",o.date).put("paise",o.paise).put("kind",o.kind).put("method",o.method).put("category","Review").put("source","Sanitized SMS notice").put("status","Pending").put("confidence","Reported"));
+                    if(o!=null)entries.put(new JSONObject().put("id",o.id).put("date",o.date).put("paise",o.paise).put("kind",o.kind).put("method",o.method).put("category",o.category).put("source","Sanitized SMS notice").put("status","Pending").put("confidence","Reported"));
                 }
             }
         }
