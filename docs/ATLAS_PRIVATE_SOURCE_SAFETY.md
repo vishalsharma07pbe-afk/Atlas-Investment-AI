@@ -10,8 +10,16 @@ Do not connect the primary mailbox or banking messages. Neither a green CI run n
 - Latest completed mail window counts accepted notices and fixed rejection reasons, encrypted with the existing checkpoint. Overlap can repeat counts; this is not lifetime unique count or evidence that every payment was imported. Raw rejected content stays at the provider. Old checkpoints remain readable.
 - The cumulative encrypted archive, authenticated recipient, durable before-checkpoint writes, retries and explicit review are retained.
 
+## Additional hardening (draft PR #317)
+- Reject hardlinked and non-regular encrypted archives, source checkpoints, grant files and setup files. Open reads nonblocking before validating file metadata; FIFO inputs cannot stall the read path. Existing owner-only file permissions remain mandatory.
+- Outlook next-page requests must preserve the original folder, metadata projection, page size and received-time filter, plus one bounded cursor. Reject duplicate JSON fields in HTTP responses. A provider pagination format not matching this policy stops the scan without advancing its checkpoint; actual-provider compatibility remains unverified.
+- Desktop amount/date slots use ASCII digits consistently with the native parsers.
+- `scripts/finance_source_archive.py` provides authenticated recovery copies of sanitized encrypted observations and their encrypted checkpoints. No grants, source rules, keys, raw notices or provider credentials are copied. The source lock keeps the snapshot consistent. Verify the persisted bundle, reject wrong keys/recipient or tampering, and restore only into a new directory with workers stopped. Owner-only bundle directory required. This is a recovery mechanism, not long-term rollover, an import acknowledgement, automatic backup scheduling, or production certification.
+- Synthetic CLI (only with an isolated preview spool, existing test environment and its original recovery key/recipient): `python3 scripts/finance_source_archive.py backup --bundle /private/test-backups/recovery.enc`; use `verify` with the same bundle; `restore --bundle ... --target /private/new-test-spool` requires a new target. If the original directory is lost, use a new empty private spool directory for the key-bound verification context. Preserve the original source configuration separately; do not point a live worker at a restore until its source scopes and checkpoints are verified.
+- New tests and exact-revision CI evidence remain pending. No actual owner/device, provider or independent host review has been performed.
+
 ## Synthetic acceptance
-Run `python3 -m unittest tests.test_finance_source_safety tests.test_finance_message_publisher tests.test_finance_source_sync tests.test_finance_observation_spool tests.test_finance_source_setup -v` in the existing test environment. Native parser tests exercise masked acceptance and full-number rejection. CI must pass on the exact candidate SHA.
+Run `python3 -m unittest discover -s tests -p 'test_finance_*.py' -v` in the existing test environment (install `scripts/requirements-private-source.txt` first). The Compose/syntax CI job now runs this suite, including enrollment, OAuth, mobile ingress, source safety, sync and recovery. Native parser tests exercise masked acceptance and full-number rejection. CI must pass on the exact candidate SHA.
 
 ## Open gates — not certified
 1. Independent host-level egress enforcement on the actual Mac, DNS/TLS and local process inspection. Application URL checks are not an OS sandbox.
