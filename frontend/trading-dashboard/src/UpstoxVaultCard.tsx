@@ -18,12 +18,18 @@ export default function UpstoxVaultCard({onConnected}:{onConnected?:()=>void|Pro
 
 function EquityFillComparison(){
  const [day,setDay]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
- async function compare(event:React.FormEvent){
-   event.preventDefault();setBusy(true);setMessage("");
+ async function compare(kind:"fills"|"charges"){
+   setBusy(true);setMessage("");
    try{
-     const response=await fetch("/api/v1/portfolio/reconcile/upstox/equity-fills?day="+encodeURIComponent(day),{method:"POST"});
+     const response=await fetch("/api/v1/portfolio/reconcile/upstox/equity-"+kind+"?day="+encodeURIComponent(day),{method:"POST"});
      if(!response.ok)throw Error();
      const result=await response.json();
+     if(kind==="charges"){
+       if(result.status!=="BROKER_EQ_CHARGES_REPORTED"||result.report_date!==day||result.currency!=="INR"||result.settlement_verified!==false||
+         typeof result.total!=="number"||!Number.isFinite(result.total)||result.total<0)throw Error();
+       setMessage(`Reported equity charges for ${day} total ${new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR"}).format(result.total)}. Settlement requires separate evidence.`);
+       return;
+     }
      const labels:Record<string,string>={GROSS_TOTALS_MATCH:"Gross totals match",EMPTY_DAY:"No executions or recorded trades",RECONCILIATION_REQUIRED:"Review differences"};
      const counts=[result.execution_count,result.matched_groups,result.unmatched_groups,result.unresolved_journal_rows];
      if(!Object.prototype.hasOwnProperty.call(labels,result.status)||result.trade_date!==day||!counts.every(v=>Number.isSafeInteger(v)&&v>=0))throw Error();
@@ -33,8 +39,9 @@ function EquityFillComparison(){
  }
  return <details className="terminal-broker-credentials"><summary>Compare equity executions with your journal</summary>
    <p>Read the account’s completed equity fills for one day and compare gross quantities and amounts by ISIN and trade side. Settlement and fees require separate evidence.</p>
-   <form onSubmit={compare}><label>Completed trading date<input type="date" value={day} required disabled={busy} onChange={e=>{setDay(e.target.value);setMessage("");}}/></label>
-     <button disabled={!day||busy}>{busy?"Comparing…":"Read and compare fills"}</button></form>
+   <form onSubmit={e=>{e.preventDefault();void compare("fills");}}><label>Completed trading date<input type="date" value={day} required disabled={busy} onChange={e=>{setDay(e.target.value);setMessage("");}}/></label>
+     <button disabled={!day||busy}>Read and compare fills</button>
+     <button type="button" disabled={!day||busy} onClick={()=>void compare("charges")}>Read reported charges</button></form>
    {message&&<p role="status">{message}</p>}
  </details>;
 }

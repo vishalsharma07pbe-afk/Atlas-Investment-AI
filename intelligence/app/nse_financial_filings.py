@@ -18,6 +18,7 @@ import re
 import stat
 import httpx
 from .nse_pledge_filings import ARCHIVE_HOSTS, Tables, fetch, complementary_available, filing_failure, record_filing_attempt
+from . import audited_capital
 from .replay_evidence import exact_isin
 from .automatic_company_evidence import identify_priority, identify_sample
 from .company_venues import collect
@@ -349,6 +350,7 @@ def discover(symbol,isin,today,document_loader=load):
 
 
 def _table(db):
+    audited_capital.table(db)
     db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filings(
       isin TEXT PRIMARY KEY,period TEXT NOT NULL,source_url TEXT NOT NULL,attempted_at TEXT NOT NULL,next_due TEXT NOT NULL,status TEXT NOT NULL,payload TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filing_rotation(
@@ -462,6 +464,9 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         annual_old={r["isin"]:r for r in db.execute("SELECT * FROM nse_annual_financial_filings")}
         if any(r["attempted_at"]>(instant-timedelta(seconds=INTERVAL)).isoformat() or
                r["status"]=="RUNNING" and r["attempted_at"]>(instant-timedelta(hours=1)).isoformat() for r in [*old.values(),*annual_old.values()]):return False
+        if db.execute("""SELECT 1 FROM nse_audited_capital WHERE attempted_at>?
+            OR (status='RUNNING' AND next_due>?) LIMIT 1""",
+            ((instant-timedelta(seconds=INTERVAL)).isoformat(),stamp)).fetchone():return False
         def changed(i):
             if i not in old:return True
             row=old[i]
@@ -632,7 +637,8 @@ def attach(snapshot,connect,instant,path=PATH):
             """, ((instant-timedelta(days=30)).isoformat(), instant.isoformat()))}
         annual_saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_annual_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
             ((instant-timedelta(days=30)).isoformat(),instant.isoformat()))}
-    matched=set();annual_matched=set()
+        audited=audited_capital.cached(db,instant) if allow_index and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" else {}
+    matched=set();annual_matched=set();audited_matched=set()
     for item,isin in identify_priority(snapshot):
         item.pop("independent_financial_evidence",None)
         item.pop("independent_annual_financial_evidence",None)
@@ -650,6 +656,15 @@ def attach(snapshot,connect,instant,path=PATH):
                             **annual_e, "retrieved_at": annual_row["attempted_at"],
                             "status": "REPORTED_ANNUAL_FILING", "qualified": False}
                         annual_matched.add(isin)
+                        row=audited.get(isin)
+                        if row and row["annual_hash"]==annual_e["source_sha256"]:
+                            note=json.loads(row["payload"])
+                            if (note["annual_source_sha256"]==row["annual_hash"] and audited_capital.agrees_with_annual(note,annual_e)
+                                    and audited_capital.archive_url(note["source_url"],note["nse_symbol"],period)
+                                    and all(re.fullmatch(r"[a-f0-9]{64}",note[k]) for k in ("source_sha256","index_sha256"))):
+                                item["independent_annual_financial_evidence"]["audited_share_observation"]={
+                                    **note,"retrieved_at":row["attempted_at"]}
+                                audited_matched.add(isin)
             except (ValueError, TypeError, KeyError, AttributeError):
                 pass
         if isin not in saved:continue
@@ -681,6 +696,7 @@ def attach(snapshot,connect,instant,path=PATH):
     summary.update(status="REPORTED_FILINGS_AVAILABLE" if matched or annual_matched else
                    "AWAITING_EVIDENCE" if links or annual_links or allow_index else "AWAITING_OFFICIAL_LINKS",
                    matched_companies=len(matched), annual_matched_companies=len(annual_matched),
+                   audited_share_matched_companies=len(audited_matched),
                    supplied_links=len(links), supplied_annual_links=len(annual_links),
                    annual_manifest_status="INVALID" if annual_manifest_links is None else
                    "CONFIGURED" if annual_links else "NO_LINKS")

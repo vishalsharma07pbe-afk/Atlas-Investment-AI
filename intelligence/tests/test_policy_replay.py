@@ -191,3 +191,24 @@ class PolicyReplayTests(TestCase):
         entry["marks"][key]["cash_distribution"]["known_on"]=entry["date"]
         with self.assertRaisesRegex(ValueError,"UNRECONCILED_CASH_DISTRIBUTION"):
             simulate()
+
+    def test_dated_sale_receipts_remain_unsettled_until_evidenced_session_close(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        def simulate():
+            return replay.replay(inputs,self.connect,FIRST+timedelta(days=6))["cost_sensitivity"][0]
+        baseline=simulate()
+        sold=inputs["sessions"][2]
+        funding={"scope":"PUBLIC_RESEARCH_SCENARIO","known_on":sold["date"],"source_sha256":"f"*64,
+                 "available_on":(FIRST+timedelta(days=6)).isoformat()}
+        sold["marks"]["S:"+STOCKS[0]]["sale_cash_settlement"]=funding
+        pending=simulate()
+        self.assertEqual(pending["dated_settlement_sales"],1)
+        self.assertGreater(pending["cash_unsettled"],baseline["cash_unsettled"])
+        self.assertEqual(pending["ending_wealth"],baseline["ending_wealth"])
+        funding["available_on"]=inputs["sessions"][-1]["date"]
+        self.assertEqual(simulate()["cash_unsettled"],baseline["cash_unsettled"])
+        funding["available_on"]=sold["date"]
+        with self.assertRaisesRegex(ValueError,"SALE_SETTLEMENT_PROVENANCE"):
+            simulate()

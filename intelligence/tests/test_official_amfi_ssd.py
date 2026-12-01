@@ -167,7 +167,7 @@ class SSDTests(unittest.TestCase):
                     payload={"scheme_code":"146549","isin":row["isin_growth"],"plan":"DIRECT","category":"Large Cap Fund","fund_id":"11826","source":fd.SOURCE}
                     db.execute("INSERT INTO fund_disclosure_snapshot VALUES(?,?,?)",("146549",json.dumps(payload),NOW.isoformat()))
                 s.refresh_identities(NOW,loader)
-                self.assertEqual(calls,["LARGE_CAP","MID_CAP","SMALL_CAP"])
+                self.assertEqual(calls,["LARGE_CAP","MID_CAP","SMALL_CAP","AGGRESSIVE_HYBRID","CORPORATE_BOND"])
                 self.assertEqual(s.automatic_sources(NOW),({URL:9},{URL:{(146549,row["isin_growth"])}}))
                 diagnostic=s.acquisition_diagnostics(NOW)
                 self.assertEqual(diagnostic["identity_count"],1)
@@ -180,3 +180,29 @@ class SSDTests(unittest.TestCase):
                 self.assertEqual(s.automatic_sources(NOW+timedelta(hours=7)),({},{}))
                 with connect() as db:
                     self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='nav_schemes'").fetchone())
+
+    def test_extended_identity_collection_rotates_without_dropping_exact_scope(self):
+        from app import fund_disclosures as fd
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            flexi={"scheme_code":146549,"isin_growth":"INF174V01721","scheme_name":"Public Direct Growth",
+                "nav_date":"2026-11-27","amfi_metadata_date":"2026-11-27","amfi_plan":"DIRECT","amfi_option":"GROWTH",
+                "category":"Open Ended Schemes(Equity Scheme - Flexi Cap Fund)","observations":750,"sources":["AMFI"],"nav":100}
+            calls=[]
+            def loader(path):
+                category=path.split("=")[-1];calls.append(category)
+                return {"category":category,"comparison_date":"2026-11-27","items":[flexi] if category=="FLEXI_CAP" else []}
+            with patch.object(s,"automatic_permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                with connect() as db:
+                    fd._table(db);s._directory_table(db)
+                    db.execute("INSERT INTO official_amfi_ssd_directory VALUES(1,?,'AVAILABLE',?,?)",
+                               (NOW.timestamp(),"a"*64,json.dumps({"11826":9})))
+                    payload={"scheme_code":"146549","isin":flexi["isin_growth"],"plan":"DIRECT","category":"Flexi Cap Fund",
+                             "fund_id":"11826","source":fd.SOURCE}
+                    db.execute("INSERT INTO fund_disclosure_snapshot VALUES(?,?,?)",("146549",json.dumps(payload),NOW.isoformat()))
+                s.refresh_identities(NOW,loader)
+                later=NOW+timedelta(minutes=15)
+                s.refresh_identities(later,loader)
+                self.assertIn("FLEXI_CAP",calls)
+                self.assertEqual(s.automatic_sources(later),({URL:9},{URL:{(146549,flexi["isin_growth"])}}))

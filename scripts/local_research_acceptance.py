@@ -865,7 +865,7 @@ def advanced_engine_acceptance(overview,review):
     valuations=sum(_obj(r.get("valuation_scenario")).get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and len(_list(_obj(r.get("valuation_scenario")).get("scenarios")))==3 for r in stocks)
     auto_counts={"FCFF":0,"FCFE":0}
     valuation_gaps={};both_models_count=0
-    allowed_gaps={"REVIEWED_SOURCE_BASIS_REQUIRED","CURRENT_RAW_PRICE_REQUIRED","ANNUAL_FILING_REQUIRED","EXACT_SHARE_FILING_REQUIRED","SHARE_ACTION_RECONCILIATION_REQUIRED","CASH_DEBT_RECONCILIATION_REQUIRED","REVIEWED_ASSUMPTIONS_REQUIRED","SCENARIO_INPUTS_INCOMPLETE"}
+    allowed_gaps={"REVIEWED_SOURCE_BASIS_REQUIRED","CURRENT_RAW_PRICE_REQUIRED","ANNUAL_FILING_REQUIRED","EXACT_SHARE_FILING_REQUIRED","SHARE_ACTION_RECONCILIATION_REQUIRED","CONFLICTING_DILUTED_SHARE_EVIDENCE","CASH_DEBT_RECONCILIATION_REQUIRED","REVIEWED_ASSUMPTIONS_REQUIRED","SCENARIO_INPUTS_INCOMPLETE"}
     for row in stocks:
         v=_obj(row.get("automated_valuation"))
         if v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS" and v.get("qualified") is False:

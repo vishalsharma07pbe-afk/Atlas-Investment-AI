@@ -12,19 +12,19 @@ Rows marked UNVERIFIED await present-revision evidence. Historical audit is a le
 | D02 | Dated NSE/BSE eligible universe and issuer identity, venue prices, cross-listing/IPO/delisting/special session | UNVERIFIED |
 | D03 | Prefilter, prioritized fair acquisition, rate limits, queue throughput/backfill/restart and coverage denominator | UNVERIFIED |
 | D04 | Both venues raw/adjusted/total-return history, corporate-action reconciliation/gap/correction invalidation | UNVERIFIED |
-| S01 | Automatic official filing extraction with traceable period/scope/units/source/revisions, changed filing | Partial with live automatic acquisition. The annual job can retain a verified index lead when the quarterly document is unusable, or read a separately authorized annual manifest. Provenance and withdrawal tests passed. Ten live FY2026 consolidated annual filings and eleven quarterly receipts were available on 1 December at 22:38 IST. ARVIND was attached automatically after an official index-to-archive job. Amendment and complete valuation evidence remain open. |
+| S01 | Automatic official filing extraction with traceable period/scope/units/source/revisions, changed filing | Partial with live automatic acquisition. The annual job can retain a verified index lead when the quarterly document is unusable, or read a separately authorized annual manifest. Provenance and withdrawal tests passed. Eleven live FY2026 consolidated annual filings and twelve quarterly receipts were available at 00:04 IST on 2 December. ARVIND was attached automatically after an official index-to-archive job. Amendment and complete valuation evidence remain open. |
 | S02 | Sector-appropriate fundamentals/quality/earnings estimates and forecast errors | UNVERIFIED |
-| S03 | Source-bound valuation, dilution/assumptions, bear/base/bull, risk and quarterly scenarios; real financial/nonfinancial cases | Partial. ARVIND's exact annual bytes reconciled fiscal cash equivalents of 88 crore and borrowings plus lease liabilities of 1,659.52 crore. The reviewed historical debt bridge can consume this dated subtotal. All four current stock watches still lacked annual, diluted-share and reviewed-basis evidence for a complete valuation. |
+| S03 | Source-bound valuation, dilution/assumptions, bear/base/bull, risk and quarterly scenarios; real financial/nonfinancial cases | Partial. ARVIND audited PDF and exchange iXBRL reconcile exact FY2026 weighted diluted EPS shares, fiscal-close shares and parent options, plus the verified fiscal cash and debt subtotal. Scheduled PDF lane added. Current diluted shares and approved financial/model basis remain required for real scenarios. |
 | S04 | Verified technical calculations per horizon, risk/entry/invalidation | UNVERIFIED |
 | S05 | FIP and all advertised strategy families, exclusions/criteria, ranking, up to ten deduped eligible selections | Partial. Fixed rules and limited adaptations are exposed by the catalog. Verified earnings without a qualifying surprise are now distinguished from missing estimate evidence. Fixture tests passed. Broad live coverage and full versions of the listed proxy strategies remain open. |
 | S06 | Catalysts, emerging opportunities, confirmed/expected distinctions, revisions and alert outcomes | UNVERIFIED |
 | F01 | Exact AMFI plan/option and historical NAV/scheme identity, merger/distribution | UNVERIFIED |
-| F02 | Authorized TER crosswalk and representative multi-AMC current facts/holdings/fees, conflict handling | Partially verified live. Three exact mappings across two AMCs. The 1 December scheduled request produced 0.92% for ITI Large Cap Direct Growth (148353), matched with the exact official NAV and published in the normal research report with zero fee conflicts. Mid/small-cap fees and broader holdings coverage remain open. |
+| F02 | Authorized TER crosswalk and representative multi-AMC current facts/holdings/fees, conflict handling | Partially verified live. Six live exact mappings on 2 December. The first bounded expansion batch increased exact current NAV identities from 81 to 130 and document leads from 48 to 76. The same gates cover all ten supported categories. The 1 December scheduled request produced 0.92% for ITI Large Cap Direct Growth (148353), matched with the exact official NAV and published in the normal research report with zero fee conflicts. Mid/small-cap fees and broader holdings coverage remain open. |
 | F03 | Exact authorized TRI, rolling returns/risk/costs/benchmark switch and no double TER | Partial. Scheme-effective chaining, proxy rejection, shared direct/website lease and partial ingest protection tested. Runtime showed zero current indices and zero of 15 expected chunks after publisher rejections. The website projection now preserves login-specific diagnostics. The publisher requires authorized gross TRI transport or an official permitted export. Authorized exact-match TRI and broad coverage outstanding. |
 | F04 | Core cap categories, distinct methods for other supported fund types, shortlist/outlook and drilldown | UNVERIFIED |
 | F05 | Mutual fund holdings create/sync, exact plan, SIP/lots, look-through and overlap coverage | UNVERIFIED |
 | O01 | Persisted owner mandate, consent/change, isolation, differing suitability | Partial. V40 and owner-scoped mandate API/form deployed. Save, conflicting revision, isolation and revocation passed in disposable database. Real owner acceptance and broader mandate constraints pending. |
-| O02 | Holdings/cash/lots/fees/tax/actions reconciliation, live P&L and idempotent partial fills | Partial. Dated cash anchor, conservative cash-journal reconciliation and exact equity ISIN matching in provisional FIFO tested. Mixed canonical and legacy evidence is withheld. Read-only Upstox day comparison and same-price multi-fill journal handling implemented. Broker-settled cash, folios, statutory basis, fees and actual owner matches remain open. |
+| O02 | Holdings/cash/lots/fees/tax/actions reconciliation, live P&L and idempotent partial fills | Partial. Dated cash anchor, conservative cash-journal reconciliation and exact equity ISIN matching in provisional FIFO tested. Mixed canonical and legacy evidence is withheld. Read-only Upstox day comparison and same-price multi-fill journal handling implemented. The new owner-only daily EQ report reconciles reported brokerage and statutory charge components, and exposes the aggregate without treating it as settled money. Broker-settled cash, folios, statutory basis, fees and actual owner matches remain open. |
 | O03 | Meaningful Portfolio Doctor and alternatives beyond P&L | UNVERIFIED |
 | O04 | Owner-local background authoritative sizing, browser closed; stale hold and reproducibility | Partial. Local scheduled backend plan with persisted inputs and expiry deployed. Disposable tests passed for browser-independent refresh, repeat-call deduplication, holdings-change withdrawal, sizing and stale inputs. Concurrent claims, expiry, recalculation and immediate browser expiry passed disposable tests. Real owner acceptance pending. |
 | O05 | Whole-portfolio feasibility/reserves/after-cost alternatives including SIP redirection/switch/hold | UNVERIFIED |
@@ -33,7 +33,7 @@ Rows marked UNVERIFIED await present-revision evidence. Historical audit is a le
 | A01 | Provider-specific router, budgets/health/fallback, actual valid inference; four reviewer diagnostics repaired where authorized | Live verification on 1 December. Two archived public committee packets had a validated decision from each of ChatGPT Plan, Gemini, Ollama and Groq. The 15:55 current watch packet had zero attached reviews. Invalid decisions and new evidence remain subject to the normal gates. |
 | A02 | Source-bound committee claim/schema validation, injection resistance, independence and deterministic fallback | Partial. Typed committee responses, exact citation enums and legal reason/decision pairs passed tests including unsupported citations, exhausted budgets and deterministic withholding. Four live provider lanes validated across separate packets. Current-packet agreement and coverage remain open. |
 | V01 | Authorized point-in-time long history, delisted/inactive, vintage evidence, independent reconciliation | UNVERIFIED |
-| V02 | Full after-cost walk-forward, baselines/regimes/cost stress; strict replay and channel/shared-cash experiments | Partial implementation. Exact archived ranks now replay against a bounded execution corpus with shared settled cash, prior liquidity, overlap, stop/target risk, illustrative dated charges/load and gains tax, cash and TRI controls, and holdout and stress results. Fixture tests passed. Split/bonus conservation, dated public scenario contributions and dividend accrual and settlement passed fixture tests. Exact owner-policy replay, authorized execution history and observed maturity remain open. |
+| V02 | Full after-cost walk-forward, baselines/regimes/cost stress; strict replay and channel/shared-cash experiments | Partial implementation. Exact archived ranks now replay against a bounded execution corpus with shared settled cash, prior liquidity, overlap, stop/target risk, illustrative dated charges/load and gains tax, cash and TRI controls, and holdout and stress results. Fixture tests passed. Split/bonus conservation, dated public scenario contributions, dividend accrual and separately evidenced sale settlement passed fixture tests. Exact owner-policy replay, authorized execution history and observed maturity remain open. |
 | V03 | Frozen prospective decisions/abstentions with alternatives, mature/immature/unobservable counts and uncertainty | Partial. New daily immutable public trace records exact candidates, observed dates, ranks, dispositions and coverage. Local 1 December audit found three archived daily observations (29 November–1 December) and two completed scans (30 November–1 December). Mature outcomes and broad private decision recording remain open. |
 | V04 | Predeclared policy effectiveness criteria, promotion/suspension/rollback, no synthetic maturity | UNVERIFIED |
 | V05 | Evidence lineage and exact as-issued/corrected replay | Partial. Immutable first observation plus first completed scan retain exact eligible identities, rank, timestamps, risk/benchmark anchors and digest. Replay verifies those inputs. Reconciled split and bonus conservation, dated closing flows, unitized returns, equal-flow TRI controls and dividend ex-date versus settlement tested. Corrected replay and independent historical vintages remain open. |
@@ -48,12 +48,47 @@ Rows marked UNVERIFIED await present-revision evidence. Historical audit is a le
 | R04 | Safe migration, backup/isolated restore incl. mounts, rollback, load and recovery objectives | Partial local. Pre-V41 backup `20261130T164503Z` passed checksums, eight SQLite integrity checks and an isolated TimescaleDB restore with all 38 prior SQL migrations. The V41 production-format rehearsal restored three SQLite databases, exact alert and scheduler state, and PostgreSQL migrations, counts and holding ownership. Gateway passed 100 requests before and after restart. Real evidence mounts, production rollback and recovery/load objectives remain pending. |
 | X01 | Representative unattended stock and fund workflows through revision and healthy no-action | Partial. Automatic NSE annual acquisition and the AMFI fee-to-research-report path verified with real issuers. Latest public run had four stock and fifteen fund watches, with zero priority results. Full valuation, dated mandate TRI, live publisher revision and expanded matched coverage remain open. |
 | X02 | Closed-browser owner workflow, authorized test owner and real-data acceptance | Pending. Disposable owner API isolation passed and no-session request returned 401. Actual authorized owner login required. |
-| X03 | Full-stack/production image/security regression on exact intended release | Partial. Exact `f376b899` security and native passed. Production gateway, load, disposable restore, Java and cross-service checks passed. The sole app CI failure, the integrated browser test, passed locally after updating three obsolete locators. Working tree passed 1,026 intelligence, 91 ops, 506 frontend tests and the frontend build. Hosted checks on the final diff and authenticated owner acceptance remain open. |
-| X04 | Reconcile original 18 priorities/54 tasks and all current audit findings; explicit scope and external dependencies | UNVERIFIED |
+| X03 | Full-stack/production image/security regression on exact intended release | Partial. Exact merged `eef9b2f9` application and security passed. All three hosted native jobs passed on the second attempt after the initial macOS cancellation. Working tree passed 1,032 intelligence, 91 operations and 317 Java tests, plus 507 frontend tests, production build and the synthetic local macOS sandbox. Exact hosted checks for the corrective diff and authenticated owner acceptance remain open. |
+| X04 | Reconcile original 18 priorities/54 tasks and all current audit findings; explicit scope and external dependencies | Partial. The cross-reference below carries each original work item into its applicable acceptance IDs. Requirement-by-requirement live proof and unresolved inputs remain marked in those rows. |
 
 For each ID record actual evidence inline or in referenced durable test artifacts; no credentials or private records. Keep separate engineering, operational, authorized-data, policy and effectiveness gates. A healthy no-action day can pass operational acceptance. External entitlements and elapsed market time cannot be synthesized. Final engineering acceptance requires all independently implementable major blockers resolved, operational acceptance requires actual runtime and authorized source proof, and actionable policy requires its own validation.
 
 For the 1 December continuation, exact release evidence and unresolved authorization/validation gates, see the [implementation checkpoint](ATLAS_IMPLEMENTATION_STATUS.md#engine-continuation-on-the-personal-ai-branch-1-december-2026-ist).
+
+## Original unattended-engine backlog cross-reference
+
+Every acceptance condition and implementation link remains in the [original backlog](AUTONOMOUS_INVESTMENT_ENGINE_BACKLOG.md). The matrix IDs below link each original work item to its continuing verification scope.
+
+| Original work item | Acceptance IDs |
+|---|---|
+| Immediate sizing policy, mandate TRI, shadow qualification, release parity and grants | P01–P05 |
+| Instrument coverage and identity | D01–D03 |
+| Price history and return basis | D04, V01 |
+| Financial statements and official evidence | S01, S02 |
+| Independent valuation | S03 |
+| Business quality and forward estimates | S02, S05, V03 |
+| Opportunity breadth and upcoming events | S04–S06, M01 |
+| Ranking and invalidation | P01, P03, S04–S06, O06, U01 |
+| Scheme and plan history | F01 |
+| Multi-AMC disclosures | F02, F05 |
+| Benchmark, performance and costs | P02, F03 |
+| Different fund types | F04 |
+| Portfolio look-through and SIP decisions | F05, O03, O05 |
+| One-time investment mandate | O01 |
+| Holdings, cash and transaction reconciliation | O02 |
+| Background planning | O04, X02 |
+| Portfolio choices and trade-offs | O03, O05 |
+| User action and feedback | O06, U01–U05 |
+| Change monitoring | O06, U02, R01 |
+| Evidence lineage and replay | V05 |
+| AI and official-source research | A01, A02, S01, F02, F03 |
+| Historical data | D04, V01 |
+| Walk-forward and portfolio replay | V02, V05 |
+| Prospective performance | V03 |
+| Policy release and retirement | P03, V04 |
+| Scheduling and repairs | D03, R01 |
+| Observability and continuity | P05, R02, R04 |
+| Privacy, operations and release | P04, R03–R04, X01–X04 |
 
 ## Personal finance expansion
 PF01–PF12 are additional mandatory requirements tracked in [ATLAS_3_PRIVATE_FINANCE.md](ATLAS_3_PRIVATE_FINANCE.md), including implementation and independent launch acceptance. Current partial code is not runtime or security certification.

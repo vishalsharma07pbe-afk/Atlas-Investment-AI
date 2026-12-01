@@ -19,7 +19,7 @@ from . import action_effectiveness as audit, capital_eligibility, decision_quali
 from .independent_valuation import bounded_read
 
 VERSION = "AS-ISSUED-SHARED-CAPITAL-1"
-CALCULATION_VERSION = 3
+CALCULATION_VERSION = 4
 PATH = history.PATH.with_name("policy-replay-execution.json")
 IST = ZoneInfo("Asia/Kolkata")
 MAX_SESSIONS = 3000
@@ -30,7 +30,7 @@ FUND = re.compile(r"F:[1-9][0-9]{5,8}")
 NOTICE = ("Frozen public ranking within each scope under an illustrative fixed mandate. Next-session stock open or fund NAV, "
           "shared settled cash, recorded liquidity, supplied cost/tax scenarios and a gross authorized TRI. "
           "Documented splits and bonuses preserve cost basis. Stock dividends accrue on the ex-date and settle on the supplied session. "
-          "Dated public-scenario cash flows are booked at session close. "
+          "Source-dated sale proceeds become available at session close. Dated public-scenario cash flows are booked at session close. "
           "Returns exclude external flows. Other discontinuities require separate reconciliation. Descriptive research only.")
 
 
@@ -71,6 +71,7 @@ class Mark:
     short_tax_days: int
     share_ratio: tuple[int, int]
     dividend: Dividend | None
+    sale_cash_date: date | None
 
 
 def _mark(key, row, day):
@@ -105,6 +106,14 @@ def _mark(key, row, day):
             raise ValueError("DISTRIBUTION_SETTLEMENT_DATE")
         dividend = Dividend(settlement, _decimal(distribution["gross_per_share"], .000001, 1e7),
                             D(_integer(distribution["tax_scenario_bps"], 0, 10000)) / BPS)
+    sale_cash_date = None
+    sale_cash = row.get("sale_cash_settlement")
+    if sale_cash is not None:
+        sale_cash_date = date.fromisoformat(sale_cash["available_on"])
+        if (sale_cash["scope"]!="PUBLIC_RESEARCH_SCENARIO" or not 0<(sale_cash_date-day).days<=30
+                or date.fromisoformat(sale_cash["known_on"])>day
+                or not re.fullmatch(r"[a-f0-9]{64}",sale_cash["source_sha256"])):
+            raise ValueError("SALE_SETTLEMENT_PROVENANCE")
     prior = date.fromisoformat(row["prior_turnover_on"])
     if not day - timedelta(days=7) <= prior < day:
         raise ValueError("TURNOVER_NOT_POINT_IN_TIME")
@@ -121,7 +130,7 @@ def _mark(key, row, day):
                 _integer(row["settlement_sessions"], 1, 7), *rates,
                 _integer(row["exit_load_days"], 0, 3650),
                 _integer(row["short_tax_bps"], 0, 5000), _integer(row["long_tax_bps"], 0, 5000),
-                _integer(row["short_tax_days"], 0, 3650), ratio, dividend)
+                _integer(row["short_tax_days"], 0, 3650), ratio, dividend, sale_cash_date)
 
 
 def _parse(corpus, today):
@@ -161,6 +170,9 @@ def _parse(corpus, today):
     if any(mark.dividend and mark.dividend.settlement_day <= dates[-1] and mark.dividend.settlement_day not in sessions
            for day_marks in marks for mark in day_marks.values()):
         raise ValueError("DISTRIBUTION_SETTLEMENT_SESSION_REQUIRED")
+    if any(mark.sale_cash_date and mark.sale_cash_date<=dates[-1] and mark.sale_cash_date not in sessions
+           for day_marks in marks for mark in day_marks.values()):
+        raise ValueError("SALE_SETTLEMENT_SESSION_REQUIRED")
     return initial, dates, marks, tri, dates.index(split), flows, benchmark["name"]
 
 
@@ -251,13 +263,14 @@ def _comparison(parsed, signals, stress):
     marks_by_day = dict(zip(dates, marks))
     remaining_signals = iter(sorted(signals))
     next_signal = next(remaining_signals, None)
-    cash, pending, receivables, held = initial, {}, {}, {}
+    cash, pending, dated_sales, receivables, held = initial, {}, {}, {}, {}
     path, exposures = [], []
     turnover = fees = taxes = D(0)
     fund_units, unit_value = initial, D(1)
     cash_control, tri_units = initial, initial / tri[0]
     action_count = 0
     gross_dividends = dividend_tax = D(0)
+    dated_settlement_sales = 0
     buys = sales = capacity_skips = overlapping = absent_marks = 0
     for index, (day, prices) in enumerate(zip(dates, marks)):
         cash += pending.pop(index, D(0)) + receivables.pop(day, D(0))
@@ -274,7 +287,7 @@ def _comparison(parsed, signals, stress):
         if any(key not in prices or prices[key].venue != p.venue for key,p in held.items()):
             raise ValueError("MISSING_POSITION_MARK")
         prior_marks = marks_by_day.get(previous, {})
-        equity = cash + sum(pending.values()) + sum(receivables.values()) + sum(p.units * prior_marks[k].close for k,p in held.items())
+        equity = cash + sum(pending.values()) + sum(dated_sales.values()) + sum(receivables.values()) + sum(p.units * prior_marks[k].close for k,p in held.items())
         for key, position in held.items():
             mark = prices[key]
             dividend = mark.dividend
@@ -349,15 +362,22 @@ def _comparison(parsed, signals, stress):
             charge = gross * D(mark.sell_bps + stress + load) / BPS
             rate = mark.short_tax_bps if age < mark.short_tax_days else mark.long_tax_bps
             tax = max(D(0), gross-charge-position.cost) * D(rate) / BPS
-            due = index + mark.settlement
-            pending[due] = pending.get(due, D(0)) + gross-charge-tax
+            net = gross-charge-tax
+            if mark.sale_cash_date:
+                due = mark.sale_cash_date
+                dated_sales[due] = dated_sales.get(due,D(0)) + net
+                dated_settlement_sales += 1
+            else:
+                due_index = index + mark.settlement
+                pending[due_index] = pending.get(due_index,D(0)) + net
             fees += charge
             taxes += tax
             turnover += gross
             del held[key]
             sales += 1
+        cash += dated_sales.pop(day,D(0))
         invested = sum(p.units * prices[k].close for k,p in held.items())
-        wealth = cash + sum(pending.values()) + sum(receivables.values()) + invested
+        wealth = cash + sum(pending.values()) + sum(dated_sales.values()) + sum(receivables.values()) + invested
         unit_value = wealth / fund_units
         flow = flows[index]
         cash += flow
@@ -378,7 +398,8 @@ def _comparison(parsed, signals, stress):
             "ending_wealth":round(float(wealth+flows[-1]),2),"ending_cash_control":round(float(cash_control),2),
             "ending_tri_control":round(float(tri_units*tri[-1]),2),
             "chronological_reference":stats(0,split),"held_out":stats(split-1,len(dates)),
-            "buys":buys,"sales":sales,"open_positions":len(held),"cash_unsettled":round(float(sum(pending.values())),2),
+            "buys":buys,"sales":sales,"open_positions":len(held),"cash_unsettled":round(float(sum(pending.values())+sum(dated_sales.values())),2),
+            "dated_settlement_sales":dated_settlement_sales,
             "turnover":round(float(turnover),2),"charges":round(float(fees),2),"scenario_tax":round(float(taxes),2),
             "gross_dividends":round(float(gross_dividends),2),"scenario_dividend_tax":round(float(dividend_tax),2),
             "dividend_receivable":round(float(sum(receivables.values())),2),

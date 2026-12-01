@@ -140,14 +140,20 @@ import org.springframework.transaction.annotation.Transactional;
     ""","%"+term+"%","%"+term+"%","%"+term+"%",term,term+"%",term+"%");
  }
  private String token(UUID user){String t=vault.decrypt(user,"UPSTOX");if(t==null||t.isBlank())throw new IllegalStateException("Upstox credential unavailable");return t;}
- public Map<String,Object> compareHistoricalFills(UUID owner,LocalDate day)throws Exception{
+ private static int fiscalYear(LocalDate day){return day.getYear()-(day.getMonthValue()<4?1:0);}
+ private static void validateCompletedTradeDate(LocalDate day){
   LocalDate today=LocalDate.now(MarketCalendarService.IST);
-  int fiscalYear=today.getYear()-(today.getMonthValue()<4?1:0);
-  if(day==null||!day.isBefore(today)||day.isBefore(LocalDate.of(fiscalYear-2,4,1)))
+  if(day==null||!day.isBefore(today)||day.isBefore(LocalDate.of(fiscalYear(today)-2,4,1)))
     throw new IllegalArgumentException("Choose a completed date within the last three financial years");
-  String credential=token(owner);
-  var reader=json.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
+ }
+ private ObjectReader accountStatementReader(){
+  return json.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
       DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+ }
+ public Map<String,Object> compareHistoricalFills(UUID owner,LocalDate day)throws Exception{
+  validateCompletedTradeDate(day);
+  String credential=token(owner);
+  var reader=accountStatementReader();
   var fills=new BrokerFillComparison(day);
   String url="https://api.upstox.com/v2/charges/historical-trades?segment=EQ&start_date="+day+
       "&end_date="+day+"&page_size="+BrokerFillComparison.PAGE_SIZE+"&page_number=";
@@ -162,6 +168,39 @@ import org.springframework.transaction.annotation.Transactional;
       AND transaction_type IN ('BUY','SELL') ORDER BY id LIMIT 5001
       """,owner,day);
   return fills.compare(journal);
+ }
+ public Map<String,Object> reportEquityCharges(UUID owner,LocalDate day)throws Exception{
+  validateCompletedTradeDate(day);
+  int year=fiscalYear(day);
+  String fy=String.format(Locale.ROOT,"%02d%02d",year%100,(year+1)%100);
+  String date=day.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-uuuu",Locale.ROOT));
+  String url="https://api.upstox.com/v2/trade/profit-loss/charges?segment=EQ&financial_year="+fy+
+      "&from_date="+date+"&to_date="+date;
+  JsonNode body=accountStatementReader().readTree(http.text(url,token(owner),65_536));
+  if(body==null||!"success".equals(body.path("status").asText())
+      ||!body.path("errors").isMissingNode()&&!body.path("errors").isNull())
+    throw new IllegalStateException("Broker charge report unavailable");
+  JsonNode breakdown=body.path("data").path("charges_breakdown");
+  BigDecimal total=reportedCharge(breakdown.path("total"));
+  BigDecimal parts=reportedCharge(breakdown.path("brokerage"));
+  JsonNode taxes=breakdown.path("taxes"),charges=breakdown.path("charges");
+  for(String name:List.of("gst","stt","stamp_duty"))parts=parts.add(reportedCharge(taxes.path(name)));
+  for(String name:List.of("transaction","clearing","others","sebi_turnover","demat_transaction"))
+    parts=parts.add(reportedCharge(charges.path(name)));
+  // IPFT is explicitly nullable in the publisher's response. The total
+  // still has to reconcile to the numeric components actually reported.
+  if(!charges.path("ipft").isNull())parts=parts.add(reportedCharge(charges.path("ipft")));
+  if(total.subtract(parts).abs().compareTo(new BigDecimal("0.01"))>0)
+    throw new IllegalStateException("Broker charge components do not reconcile");
+  return Map.of("status","BROKER_EQ_CHARGES_REPORTED","report_date",day,"currency","INR","total",total,
+      "settlement_verified",false);
+ }
+ private static BigDecimal reportedCharge(JsonNode value){
+  if(!value.isNumber())throw new IllegalStateException("Incomplete broker charge components");
+  BigDecimal amount=value.decimalValue();
+  if(amount.signum()<0||amount.compareTo(BigDecimal.TEN.pow(12))>=0||amount.stripTrailingZeros().scale()>8)
+    throw new IllegalStateException("Invalid broker charge component");
+  return amount;
  }
  public JsonNode quote(UUID user,String key)throws Exception{
   if(!Integer.valueOf(1).equals(jdbc.queryForObject("""

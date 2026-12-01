@@ -1,0 +1,382 @@
+"""Exact share observations in a supported consolidated annual-report layout."""
+
+from contextlib import closing
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
+import io
+import json
+import re
+import subprocess
+import sys
+import time
+
+import httpx
+
+from .nse_pledge_filings import ARCHIVE_HOSTS, fetch
+from .company_venues import collect
+
+INDEX = "https://www.nseindia.in/api/annual-reports"
+MAX_PDF_BYTES = 32_000_000
+MAX_PAGES = 500
+VERSION = "AUDITED-CAPITAL-NOTES-1"
+STATUS = "RECONCILED_AUDITED_HISTORICAL_SHARE_NOTES"
+NOTICE = ("Audited fiscal-year EPS denominator and disclosed parent capital. The share count used for EPS is a weighted "
+          "average. Fiscal-close options reflect the disclosed parent plan only. A complete current diluted valuation "
+          "denominator and financing treatment require additional reconciled evidence.")
+
+
+def archive_url(url, symbol, period):
+    if not isinstance(url, str) or len(url) > 300:
+        return False
+    p = urlsplit(url)
+    name = re.escape(symbol)
+    years = f"{period.year-1}_{period.year}"
+    return bool(p.scheme == "https" and p.netloc in ARCHIVE_HOSTS and not p.query and not p.fragment
+                and re.fullmatch(rf"/annual_reports/AR_[0-9]+_{name}_{years}_A_(?:[0-9]+_)?[0-9]{{14}}\.pdf", p.path))
+
+
+def select_index(raw, symbol, period, today):
+    value = json.loads(raw)
+    rows = value.get("data") if isinstance(value, dict) else None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
+        raise ValueError("AUDITED_REPORT_INDEX_SCHEMA")
+    candidates = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("AUDITED_REPORT_INDEX_SCHEMA")
+        if row.get("fromYr") != str(period.year-1) or row.get("toYr") != str(period.year):
+            continue
+        company, url = row.get("companyName"), row.get("fileName")
+        stamp = datetime.strptime(row["broadcast_dttm"], "%d-%b-%Y %H:%M:%S")
+        if (not archive_url(url, symbol, period) or not isinstance(company,str)
+                or not re.fullmatch(r"[A-Za-z0-9.,&() -]{2,160}", company)
+                or not period <= stamp.date() <= today):
+            raise ValueError("AUDITED_REPORT_INDEX_SCOPE")
+        candidates.append((stamp, url, company))
+    if not candidates:
+        raise ValueError("AUDITED_REPORT_INDEX_MISSING")
+    latest = max(c[0] for c in candidates)
+    match = {(u,n) for s,u,n in candidates if s==latest}
+    if len(match) != 1 or len({n.casefold() for _,_,n in candidates})!=1:
+        raise ValueError("AUDITED_REPORT_INDEX_REVISION")
+    return next(iter(match))
+
+
+def _one(values):
+    if len(values) != 1:
+        raise ValueError("AUDITED_NOTE_AMBIGUOUS")
+    return values[0]
+
+
+def _note(page, title):
+    return bool(re.search(r"^\s*Note \d+\s*:\s*"+title+r"\s*$", page, re.M|re.I))
+
+
+def _cells(line):
+    return re.split(r" {2,}", line.strip())
+
+
+def _columns(page, label, width):
+    return _one([cells[1:] for line in page.splitlines() if (cells:=_cells(line))
+                 and len(cells)==width+1 and re.fullmatch(label,cells[0],re.I)])
+
+
+def _count(value):
+    if value in ("-", "–", "—"):
+        return 0
+    if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3})",value):
+        raise ValueError("AUDITED_NOTE_SHARE_COUNT")
+    count=int(value.replace(",",""))
+    if count>10**13:
+        raise ValueError("AUDITED_NOTE_SHARE_COUNT")
+    return count
+
+
+def _amount(value):
+    if not re.fullmatch(r"[0-9]{1,14}(?:\.[0-9]{1,4})?",value):
+        raise ValueError("AUDITED_NOTE_AMOUNT")
+    return Decimal(value)
+
+
+def _period_header(page, period):
+    def label(year):
+        return f"March 31, {year}"
+    if not any(any(label(period.year) in a and label(period.year-1) in b
+                   for a,b in zip(cells,cells[1:]))
+               for line in page.splitlines() if (cells:=_cells(line))):
+        raise ValueError("AUDITED_NOTE_PERIOD")
+
+
+def _audit(page, company, period):
+    # In multi-column reports the opinion belongs to the auditor's left column.
+    left = " ".join(_cells(line)[0] for line in page.splitlines()).replace("’","'")
+    left = " ".join(left.split())
+    if not all(label.casefold() in left.casefold() for label in (
+            "Independent Auditor's Report", "Report on the Audit of the Consolidated Financial Statements",
+            f"To The Members of {company}", f"March 31, {period.year}",
+            "true and fair view", "Basis for Opinion")):
+        raise ValueError("AUDITED_REPORT_SCOPE")
+    if re.search(r"\b(?:qualified opinion|adverse opinion|disclaimer of opinion|except for)\b",left,re.I):
+        raise ValueError("AUDITED_REPORT_MODIFIED_OPINION")
+
+
+def extract_notes(audit, balance, capital, eps, options, company, period):
+    _audit(audit, company, period)
+    if not _note(capital,"Equity Share Capital") or not _note(eps,"Earnings Per Share"):
+        raise ValueError("AUDITED_NOTE_LAYOUT")
+    if not re.search(r"^\s*Consolidated Balance Sheet\s*$",balance,re.M|re.I):
+        raise ValueError("AUDITED_REPORT_SCOPE")
+    for page in (balance, capital, eps, options):
+        _period_header(page, period)
+    note_no=re.search(r"^\s*Note (\d+)\s*:\s*Equity Share Capital\s*$",capital,re.M|re.I)[1]
+    balance_capital = _columns(balance,r"\(a\) Equity Share Capital",3)
+    section = re.split(r"Issued, Subscribed and Paid-up Share Capital",capital,flags=re.I)
+    if len(section)!=2:
+        raise ValueError("AUDITED_NOTE_CAPITAL")
+    paid = section[1].split("Reconciliation of equity shares outstanding",1)[0]
+    equity = _one([_cells(line) for line in paid.splitlines() if re.fullmatch(r"Equity Shares of ₹[0-9]+ each",_cells(line)[0],re.I)])
+    face = _amount(re.search(r"₹([0-9]+)",equity[0])[1])
+    if len(equity)!=5 or face<=0:
+        raise ValueError("AUDITED_NOTE_CAPITAL")
+    closing, previous = _count(equity[1]), _count(equity[3])
+    opening_row = _columns(capital,"Outstanding at the beginning of the year",4)
+    closing_row = _columns(capital,"Outstanding at the end of the year",4)
+    allotted = _columns(capital,"Add: Shares allotted pursuant to exercise of Employee Stock Option",4)
+    if (not closing or _count(opening_row[0]) != previous or _count(closing_row[0])!=closing
+            or closing!=previous+_count(allotted[0]) or balance_capital[0]!=note_no
+            or _amount(balance_capital[1])!=_amount(equity[2])
+            or abs(_amount(equity[2])-Decimal(closing)*face/10_000_000)>Decimal("0.01")):
+        raise ValueError("AUDITED_NOTE_CAPITAL_RECONCILIATION")
+
+    def eps_row(label, unit):
+        row = _columns(eps,label,3)
+        if row[0]!=unit:
+            raise ValueError("AUDITED_NOTE_UNIT")
+        return row[1:]
+    basic = eps_row(r"Weighted Average Number of Equity Shares for Basic EPS \(a\)","No.")
+    dilution = eps_row(r"Effect of Potential Ordinary Shares on Outstanding Employee Stock Options \(b\)","No.")
+    diluted = eps_row(r"Weighted Average Number of Ordinary Shares in Computing Diluted Earnings per Share","No.")
+    profit = eps_row("Profit Attributable to Owners of the Company","₹ in Crores")
+    eps_values = [eps_row(k+" Earnings per Share","₹") for k in ("Basic","Diluted")]
+    for i in range(2):
+        b,d = _count(basic[i]),_count(diluted[i])
+        if not b or d!=b+_count(dilution[i]):
+            raise ValueError("AUDITED_NOTE_EPS_RECONCILIATION")
+        for shares, values in zip((b,d),eps_values):
+            calculated = _amount(profit[i])*10_000_000/shares
+            if abs(calculated-_amount(values[i]))>Decimal("0.0055"):
+                raise ValueError("AUDITED_NOTE_EPS_RECONCILIATION")
+
+    if (not _note(eps,"Share Based Payments") or not _note(options,r"Share Based Payments \(Contd\.\)")
+            or not re.search(rf"^\s*{re.escape(company)}\s*\([^\n]+\)\s*$",eps,re.M|re.I)
+            or "Through allotment of one equity share for each option granted" not in eps):
+        raise ValueError("AUDITED_NOTE_PARENT_OPTIONS")
+    def option(label):
+        return _count(_columns(options,label,4)[0])
+    opening_options = option("Outstanding at the beginning of the year")
+    options_close = option("Outstanding at the end of the year")
+    exercised = option("Exercised during the year")
+    if (closing-previous!=exercised or opening_options+option("Granted during the year")
+            -option("Lapsed/Forfeited during the year")-exercised-option("Expired during the year")!=options_close):
+        raise ValueError("AUDITED_NOTE_OPTION_RECONCILIATION")
+    return {"status":STATUS,"methodology":VERSION,"period":period.isoformat(),"scope":"CONSOLIDATED",
+            "basic_weighted_average_shares":_count(basic[0]),"diluted_weighted_average_shares":_count(diluted[0]),
+            "fiscal_close_outstanding_shares":closing,"disclosed_parent_options":options_close,
+            "fiscal_close_parent_options_full_conversion":closing+options_close,"face_value_inr":float(face),
+            "paid_up_capital_cr":float(_amount(equity[2])),"attributable_profit_cr":float(_amount(profit[0])),
+            "basic_eps_inr":float(_amount(eps_values[0][0])),"diluted_eps_inr":float(_amount(eps_values[1][0])),
+            "qualified":False,"notice":NOTICE}
+
+
+def extract(raw, company, period):
+    from pypdf import PdfReader
+    if not 0<len(raw)<=MAX_PDF_BYTES or not raw.startswith(b"%PDF-"):
+        raise ValueError("AUDITED_REPORT_BYTES")
+    pdf=PdfReader(io.BytesIO(raw),strict=True)
+    if pdf.is_encrypted or not 1<=len(pdf.pages)<=MAX_PAGES:
+        raise ValueError("AUDITED_REPORT_PAGES")
+    auditor=[];balance=[];capital=[];eps=[]
+    for i,page in enumerate(pdf.pages):
+        plain=page.extract_text() or ""
+        if len(plain)>180_000:
+            raise ValueError("AUDITED_REPORT_TEXT_LIMIT")
+        text=" ".join(plain.casefold().split())
+        if "report on the audit of the consolidated financial statements" in text:
+            layout=page.extract_text(extraction_mode="layout")
+            try:_audit(layout,company,period)
+            except ValueError:continue
+            auditor.append((i,layout))
+        if not auditor:
+            continue
+        if "report on the audit of the standalone financial statements" in text:
+            break
+        if "consolidated balance sheet" in text and "equity share capital" in text:
+            layout=page.extract_text(extraction_mode="layout")
+            if re.search(r"^\s*Consolidated Balance Sheet\s*$",layout,re.M|re.I):balance.append((i,layout))
+        if "equity share capital" in text and "reconciliation of equity shares outstanding" in text:
+            layout=page.extract_text(extraction_mode="layout")
+            if _note(layout,"Equity Share Capital"):capital.append((i,layout))
+        if "weighted average number of ordinary shares in computing diluted earnings per share" in text:
+            layout=page.extract_text(extraction_mode="layout")
+            if _note(layout,"Earnings Per Share"):eps.append((i,layout))
+    a, b, cap, e=(_one(v) for v in (auditor,balance,capital,eps))
+    if not a[0]<b[0]<cap[0]<e[0]<len(pdf.pages)-1:
+        raise ValueError("AUDITED_REPORT_PAGE_ORDER")
+    options=pdf.pages[e[0]+1].extract_text(extraction_mode="layout")
+    result=extract_notes(a[1],b[1],cap[1],e[1],options,company,period)
+    return {**result,"document_pages":{"auditor":a[0]+1,"balance":b[0]+1,"capital":cap[0]+1,
+                                       "eps":e[0]+1,"parent_options":e[0]+2}}
+
+
+def parse_pdf(raw, company, period):
+    result=subprocess.run([sys.executable,"-m","app.audited_capital",company,period.isoformat()],
+        input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=60,check=False)
+    if result.returncode or not 0<len(result.stdout)<=4096:
+        raise ValueError("AUDITED_REPORT_EXTRACTION_FAILED")
+    return json.loads(result.stdout)
+
+
+def agrees_with_annual(note, annual):
+    try:
+        shares=annual["reported_share_inputs"]
+        facts={"face_value_inr":shares["face_value_inr"]["year_to_date"],
+               "paid_up_capital_cr":shares["paid_up_equity_capital_cr"]["year_to_date"],
+               "attributable_profit_cr":annual["year_to_date"]["owners_profit"],
+               "basic_eps_inr":shares["basic_eps_continuing_inr"]["year_to_date"],
+               "diluted_eps_inr":shares["diluted_eps_continuing_inr"]["year_to_date"]}
+        return (note["status"]==STATUS and note["period"]==annual["period"] and note["qualified"] is False
+                and all(type(v) in (int,float) and abs(v-note[key])<=.010001 for key,v in facts.items()))
+    except (KeyError,TypeError,ValueError):return False
+
+
+def download(symbol, period, today):
+    with httpx.Client(timeout=15,follow_redirects=False,trust_env=False) as client:
+        index=fetch(client,INDEX,{"index":"equities","symbol":symbol})
+        url,company=select_index(index,symbol,period,today)
+        start=time.monotonic();raw=bytearray()
+        with client.stream("GET",url,headers={"Accept":"application/pdf","User-Agent":"ATLAS-Research/2.0"}) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                if len(raw)+len(chunk)>MAX_PDF_BYTES or time.monotonic()-start>40:
+                    raise ValueError("AUDITED_REPORT_DOWNLOAD_LIMIT")
+                raw.extend(chunk)
+    return {**parse_pdf(bytes(raw),company,period),"source_url":url,"source_sha256":sha256(raw).hexdigest(),
+            "index_sha256":sha256(index).hexdigest()}
+
+
+def table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_audited_capital(
+      isin TEXT PRIMARY KEY, annual_hash TEXT NOT NULL, attempted_at TEXT NOT NULL,
+      next_due TEXT NOT NULL, status TEXT NOT NULL, reason TEXT, payload TEXT)""")
+
+
+def refresh(snapshot, connect, instant, loader=download):
+    from . import nse_financial_filings as f
+    if snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or not snapshot.get("enabled") or not f.index_permitted():
+        return False,False
+    today=instant.astimezone(f.IST).date()
+    eligible={}
+    for isin,rows in collect(snapshot,instant).items():
+        nse=[r for r in rows if r.get("exchange")=="NSE" and r.get("as_of")]
+        if len(nse)==1 and re.fullmatch(r"[A-Z0-9._&-]{1,40}",nse[0].get("symbol","")):
+            eligible[isin]=nse[0]["symbol"]
+    stamp=instant.isoformat();cut=(instant-timedelta(seconds=f.INTERVAL)).isoformat()
+    with closing(connect()) as db,db:
+        f._table(db)
+        db.execute("BEGIN IMMEDIATE")
+        block=db.execute("SELECT blocked_until FROM nse_financial_filing_cooldown WHERE singleton=1").fetchone()
+        if block and block[0]>stamp:return False,False
+        for lane in ("nse_financial_filings","nse_annual_financial_filings"):
+            if db.execute(f"SELECT 1 FROM {lane} WHERE attempted_at>? OR (status='RUNNING' AND next_due>?) LIMIT 1",(cut,stamp)).fetchone():
+                return False,False
+        if db.execute("SELECT 1 FROM nse_audited_capital WHERE attempted_at>? LIMIT 1",
+                      ((instant-timedelta(hours=2)).isoformat(),)).fetchone():return False,False
+        old={row["isin"]:row for row in db.execute("SELECT * FROM nse_audited_capital")}
+        due=[]
+        for row in db.execute("SELECT * FROM nse_annual_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+                              ((instant-timedelta(days=30)).isoformat(),stamp)):
+            isin=row["isin"]
+            if isin not in eligible:
+                continue
+            try:
+                annual=json.loads(row["payload"])
+                period=date.fromisoformat(annual["period"])
+                if not f.annual_document_valid(annual,isin,period,row["source_url"],today):
+                    continue
+                if not f.annual_provenance_matches(annual,annual.get("index_sha256")):
+                    continue
+                previous=old.get(isin)
+                if previous and previous["annual_hash"]==annual["source_sha256"] and previous["next_due"]>stamp:
+                    continue
+                due.append((previous["attempted_at"] if previous else "",isin,period,annual))
+            except (TypeError,ValueError,KeyError,AttributeError):
+                continue
+        if not due:return False,False
+        _,isin,period,annual=min(due)
+        digest=annual["source_sha256"]
+        db.execute("INSERT OR REPLACE INTO nse_audited_capital VALUES(?,?,?,?,'RUNNING',NULL,NULL)",
+                   (isin,digest,stamp,(instant+timedelta(hours=1)).isoformat()))
+    result=None;reason=None;blocked=None
+    try:
+        value=loader(eligible[isin],period,today)
+        if (not agrees_with_annual(value,annual) or not archive_url(value["source_url"],eligible[isin],period)
+                or any(not re.fullmatch(r"[a-f0-9]{64}",value[key]) for key in ("source_sha256","index_sha256"))):
+            raise ValueError("AUDITED_REPORT_RECONCILIATION")
+        result={**value,"nse_symbol":eligible[isin],"annual_source_sha256":digest}
+    except (ValueError,TypeError,KeyError,OSError,httpx.HTTPError,subprocess.SubprocessError) as error:
+        reason=("TRANSPORT_TIMEOUT" if isinstance(error,httpx.TimeoutException) else
+                "PUBLISHER_HTTP_REJECTED" if isinstance(error,httpx.HTTPStatusError) else
+                "TRANSPORT_UNAVAILABLE" if isinstance(error,(httpx.HTTPError,OSError)) else
+                str(error) if isinstance(error,ValueError) and re.fullmatch(r"AUDITED_REPORT_[A-Z_]+",str(error))
+                else "AUDITED_REPORT_INVALID")
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            deadline=instant+timedelta(hours=6)
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                proposed=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if proposed.tzinfo is not None:deadline=max(deadline,proposed)
+            except (ValueError,TypeError,OverflowError):pass
+            blocked=deadline.isoformat()
+    with closing(connect()) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""UPDATE nse_audited_capital SET status=?,reason=?,payload=?,next_due=?
+            WHERE isin=? AND attempted_at=? AND status='RUNNING'""",
+            ("AVAILABLE" if result else "UNAVAILABLE",reason,json.dumps(result,allow_nan=False) if result else None,
+             (instant+timedelta(days=7 if result else 1)).isoformat(),isin,stamp))
+        if blocked:
+            db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)
+                ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(blocked,))
+    return True,result is not None
+
+
+def cached(db, instant):
+    table(db)
+    return {row["isin"]:row for row in db.execute("""SELECT * FROM nse_audited_capital
+        WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?""",
+        ((instant-timedelta(days=14)).isoformat(),instant.isoformat()))}
+
+
+def diagnostics(connect, instant):
+    from . import nse_financial_filings as f
+    if not f.index_permitted():
+        return {"status":"DISABLED_OR_NOT_AUTHORIZED","fresh_receipts":0,"failure_counts":{}}
+    failures={}
+    with closing(connect()) as db:
+        receipts=len(cached(db,instant))
+        for code,count in db.execute("""SELECT reason,count(*) FROM nse_audited_capital
+            WHERE status='UNAVAILABLE' AND attempted_at BETWEEN ? AND ? GROUP BY reason""",
+            ((instant-timedelta(days=14)).isoformat(),instant.isoformat())):
+            if isinstance(code,str) and re.fullmatch(r"(?:AUDITED_REPORT_[A-Z_]+|TRANSPORT_TIMEOUT|TRANSPORT_UNAVAILABLE|PUBLISHER_HTTP_REJECTED)",code):
+                failures[code]=count
+    return {"status":"AVAILABLE" if receipts else "AWAITING_EVIDENCE","fresh_receipts":receipts,"failure_counts":failures}
+
+
+if __name__=="__main__":
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU,(40,40))
+    resource.setrlimit(resource.RLIMIT_AS,(900*1024*1024,900*1024*1024))
+    value=extract(sys.stdin.buffer.read(MAX_PDF_BYTES+1),sys.argv[1],date.fromisoformat(sys.argv[2]))
+    print(json.dumps(value,allow_nan=False))

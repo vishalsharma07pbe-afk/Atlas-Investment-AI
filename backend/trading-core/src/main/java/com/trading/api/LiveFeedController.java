@@ -26,6 +26,10 @@ public class LiveFeedController {
  public Map<String,Object> equityFills(@RequestParam LocalDate day)throws Exception{
   return stocks.compareHistoricalFills(AuthSecurity.currentUser(),day);
  }
+ @PostMapping("/portfolio/reconcile/upstox/equity-charges")
+ public Map<String,Object> equityCharges(@RequestParam LocalDate day)throws Exception{
+  return stocks.reportEquityCharges(AuthSecurity.currentUser(),day);
+ }
  @GetMapping("/mutual-funds/search") public List<Map<String,Object>> fundSearch(@RequestParam String q){AuthSecurity.currentUser();return funds.search(q);}
  @GetMapping("/mutual-funds/{schemeCode}/performance") public Map<String,Object> performance(@PathVariable long schemeCode){AuthSecurity.currentUser();return funds.performance(schemeCode);}
  @PostMapping("/mutual-funds/{schemeCode}/history/sync") public Map<String,Object> history(@PathVariable long schemeCode)throws Exception{AuthSecurity.currentUser();return Map.of("written",funds.history(schemeCode));}

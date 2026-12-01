@@ -380,6 +380,29 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThatThrownBy(()->stocks.compareHistoricalFills(owner,day)).isInstanceOf(IllegalStateException.class);
   verify(vault,never()).decrypt(other,"UPSTOX");
  }
+ @Test void reportedEquityChargesAreOwnerScopedAndCannotCertifySettlement()throws Exception{
+  UUID owner=UUID.randomUUID();
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(3);
+  int year=day.getYear()-(day.getMonthValue()<4?1:0);
+  String scope="financial_year="+String.format(Locale.ROOT,"%02d%02d",year%100,(year+1)%100)
+      +"&from_date="+day.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-uuuu"));
+  String report="""
+    {"status":"success","data":{"charges_breakdown":{"total":154.23,"brokerage":97.23,
+     "taxes":{"gst":20.93,"stt":15,"stamp_duty":2},
+     "charges":{"transaction":0.56,"clearing":0,"ipft":null,"others":0,"sebi_turnover":0.01,"demat_transaction":18.50}}}}
+    """;
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("synthetic-equity-charge-token");
+  when(http.text(contains("/v2/trade/profit-loss/charges?segment=EQ&"+scope),
+       eq("synthetic-equity-charge-token"),eq(65_536))).thenReturn(report,report.replace("154.23","154.99"));
+  user(owner);
+  mvc.perform(post("/api/v1/portfolio/reconcile/upstox/equity-charges").param("day",day.toString()))
+     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BROKER_EQ_CHARGES_REPORTED"))
+     .andExpect(jsonPath("$.total").value(154.23)).andExpect(jsonPath("$.settlement_verified").value(false));
+  assertThatThrownBy(()->stocks.reportEquityCharges(owner,day))
+     .isInstanceOf(IllegalStateException.class).hasMessage("Broker charge components do not reconcile");
+  assertThatThrownBy(()->stocks.reportEquityCharges(UUID.randomUUID(),day))
+     .isInstanceOf(IllegalStateException.class).hasMessage("Upstox credential unavailable");
+ }
  @Test void postHoldingsSyncIsScopedToAuthenticatedOwner()throws Exception{
   UUID a=UUID.randomUUID(),b=UUID.randomUUID();
   db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,'feed-owner-a@example.test','test'),(?,'feed-owner-b@example.test','test') ON CONFLICT DO NOTHING",a,b);

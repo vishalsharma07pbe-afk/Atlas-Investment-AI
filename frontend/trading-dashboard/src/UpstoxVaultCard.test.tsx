@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
-import {AutomaticHoldingsSync} from "./UpstoxVaultCard";
+import UpstoxVaultCard,{AutomaticHoldingsSync} from "./UpstoxVaultCard";
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 it("requires explicit opt-in and shows credential recovery without exposing a token",async()=>{
@@ -26,4 +26,19 @@ it("does not assume consent or display an enabled state when status is unavailab
  expect(await screen.findByRole("alert")).toBeTruthy();
  expect(screen.queryByRole("button",{name:"Enable automatic holdings sync"})).toBeNull();
  expect(screen.getByRole("button",{name:"Refresh sync status"})).toBeTruthy();
+});
+
+it("reads charges only for the explicitly selected date and withholds settlement claims",async()=>{
+ const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({enabled:false,status:"DISABLED"})})
+   .mockResolvedValueOnce({ok:true,json:async()=>({status:"BROKER_EQ_CHARGES_REPORTED",report_date:"2026-11-30",
+     total:154.23,currency:"INR",settlement_verified:false})});
+ vi.stubGlobal("fetch",fetcher);
+ render(<UpstoxVaultCard/>);
+ await screen.findByText("Automatic sync: DISABLED");
+ fireEvent.click(screen.getByText("Compare equity executions with your journal"));
+ fireEvent.change(screen.getByLabelText("Completed trading date"),{target:{value:"2026-11-30"}});
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ fireEvent.click(screen.getByRole("button",{name:"Read reported charges"}));
+ expect(await screen.findByText(/₹154.23.*Settlement requires separate evidence/)).toBeTruthy();
+ expect(fetcher).toHaveBeenLastCalledWith("/api/v1/portfolio/reconcile/upstox/equity-charges?day=2026-11-30",{method:"POST"});
 });

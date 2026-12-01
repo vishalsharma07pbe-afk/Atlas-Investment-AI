@@ -13,10 +13,11 @@ import csv,io,json,os,re,sqlite3,stat,subprocess,sys,time
 import httpx
 from . import nav_catalog, fund_local_evidence as local
 from .entitlement_registry import within_source_grant
+from .fund_categories import LABELS
 
 MAX_BYTES=2_000_000
 DIRECTORY_URL="https://raw.githubusercontent.com/captn3m0/india-mutual-funds-info/main/amfi_funds.csv"
-CORE_CATEGORIES=("Large Cap Fund","Mid Cap Fund","Small Cap Fund")
+CORE_CATEGORIES=("LARGE_CAP","MID_CAP","SMALL_CAP")
 VERSION="AMFI-SSD-SOURCES-1"
 DIRECT_GROWTH=r"Direct\s*(?:Plan\s*)?[-–:]\s*Growth(?:\s*Option)?"
 FIELD_SEPARATOR=r"\s*[-–:]\s*"
@@ -222,17 +223,20 @@ def refresh_identities(instant,loader=None):
     if not automatic_permitted():return
     from .market_client import backend_json
     from .mutual_fund_recommendations import _official_history_candidates
-    from .fund_categories import LABELS
     from zoneinfo import ZoneInfo
     loader=loader or backend_json
     ts=instant.timestamp();today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
-    categories=("LARGE_CAP","MID_CAP","SMALL_CAP")
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         _identity_table(db)
         old={r["category"]:r for r in db.execute("SELECT category,attempted_at,status FROM official_amfi_ssd_identities")}
+    def due(category):
+        previous=old.get(category)
+        return not previous or previous["attempted_at"]<=ts-(18000 if previous["status"]=="AVAILABLE" else 900)
+    # Preserve core coverage and stage at most two additional local requests.
+    extended=sorted((key for key in LABELS if key not in CORE_CATEGORIES and due(key)),
+                    key=lambda key:(old[key]["attempted_at"] if key in old else 0,key))
+    categories=[key for key in CORE_CATEGORIES if due(key)] + extended[:2]
     for category in categories:
-        prior=old.get(category)
-        if prior and prior["attempted_at"]>ts-(18000 if prior["status"]=="AVAILABLE" else 900):continue
         values=[]
         try:
             data=loader("/api/v1/mutual-funds/historical-watch?category="+category)
@@ -255,7 +259,6 @@ def refresh_identities(instant,loader=None):
 
 
 def identity_rows(db,instant):
-    from .fund_categories import LABELS
     from . import fund_disclosures
     from zoneinfo import ZoneInfo
     ts=instant.timestamp();today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
@@ -263,7 +266,7 @@ def identity_rows(db,instant):
     out={}
     conflicts=set()
     for row in db.execute("SELECT * FROM official_amfi_ssd_identities WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",(ts-21600,ts)):
-        if row["category"] not in ("LARGE_CAP","MID_CAP","SMALL_CAP"):continue
+        if row["category"] not in LABELS:continue
         items=json.loads(row["payload"])
         if not isinstance(items,list) or len(items)>40:continue
         for item in items:
@@ -321,7 +324,7 @@ def automatic_sources(instant):
     from zoneinfo import ZoneInfo
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     ts=instant.timestamp()
-    grouped={k.lower():{} for k in CORE_CATEGORIES}
+    grouped={label:{} for label in LABELS.values()}
     try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
             _directory_table(db)

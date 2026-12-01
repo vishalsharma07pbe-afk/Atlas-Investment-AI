@@ -735,6 +735,11 @@ def job_status():
     result["company_acquisition"]=automatic_company_evidence.acquisition_status(read_market_snapshot(),_connect,current)
     result["fund_disclosure_acquisition"]=fund_disclosures.ingestion_coverage(current)
     result["official_company_acquisition"]=nse_pledge_filings.acquisition_diagnostics(_connect,current)
+    from . import audited_capital
+    try:
+        result["audited_share_acquisition"]=audited_capital.diagnostics(_connect,current)
+    except (OSError,sqlite3.Error,ValueError,TypeError):
+        result["audited_share_acquisition"]={"status":"UNAVAILABLE"}
     # Project aggregate source readiness only. Never expose manifests, scheme
     # identities, URLs or raw publisher payloads through the job endpoint.
     try:
@@ -799,7 +804,12 @@ def _execute_job(job):
         return "PASS_COMPLETED" if sector_benchmarks.refresh(_connect,now()) else "WAITING_EVIDENCE"
     if job=="NSE_FINANCIAL_FILINGS":
         if not nse_financial_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
-        return "PASS_COMPLETED" if nse_financial_filings.refresh(read_market_snapshot(),_connect,now()) else "WAITING_EVIDENCE"
+        from . import audited_capital
+        snapshot=read_market_snapshot();instant=now()
+        attempted,available=audited_capital.refresh(snapshot,_connect,instant)
+        if not attempted:
+            available=nse_financial_filings.refresh(snapshot,_connect,instant)
+        return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="NSE_PLEDGE_FILINGS":
         if not nse_pledge_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if nse_pledge_filings.refresh(read_market_snapshot(),_connect,now()) else "WAITING_EVIDENCE"

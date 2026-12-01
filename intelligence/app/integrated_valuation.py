@@ -9,7 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from hashlib import sha256
 import json,re
-from . import independent_valuation as iv, nse_financial_filings as filings, nse_pledge_filings as pledge, company_venues
+from . import independent_valuation as iv, nse_financial_filings as filings, nse_pledge_filings as pledge, company_venues, audited_capital
 from .replay_evidence import exact_isin
 from zoneinfo import ZoneInfo
 
@@ -121,6 +121,12 @@ def calculate(review,annual,share,price,events,today):
         if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" and (price.get("source")!="NSE_UDIFF_FINAL" or price.get("exchange")!="NSE" or not digest(price.get("source_sha256"))):return blocked("CURRENT_RAW_PRICE_REQUIRED")
         hashes=[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]]
         if not all(digest(h) for h in hashes) or len(set(hashes))!=3:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
+        note=obj(annual.get("audited_share_observation"))
+        if note.get("period")==share["period"] and audited_capital.agrees_with_annual(note,annual):
+            cap=share["share_capital"]
+            if (cap.get("outstanding_shares")!=note.get("fiscal_close_outstanding_shares")
+                    or cap.get("esop_shares")!=note.get("disclosed_parent_options")):
+                return blocked("CONFLICTING_DILUTED_SHARE_EVIDENCE")
         shares=share_basis(review,share,price,events)
         if shares is None:return blocked("SHARE_ACTION_RECONCILIATION_REQUIRED")
         if review.get("reference_balance_date")!=ref.isoformat() or review.get("financial_basis_reviewed") is not True:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
