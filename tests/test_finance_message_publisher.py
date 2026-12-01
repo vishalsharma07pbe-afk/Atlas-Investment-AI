@@ -65,6 +65,34 @@ class FinanceMessagePublisherTest(unittest.TestCase):
         with self.assertRaises(Rejected):
             list(outlook_messages(folder, "test", fake))
 
+    def test_outlook_pagination_cannot_expand_scope_or_read_bodies(self):
+        from urllib.parse import urlsplit, parse_qs, urlencode, urlunsplit
+        folder = "abcdefghijklmnopqrstuv"
+        def check(change, accepted):
+            calls=[]
+            def fake(url, token, **kwargs):
+                calls.append(url)
+                if len(calls)>1:
+                    return {"value":[]}
+                parsed=urlsplit(url)
+                query=parse_qs(parsed.query)
+                query["$skiptoken"]=["synthetic-cursor"]
+                change(query)
+                return {"value":[], "@odata.nextLink":urlunsplit(parsed._replace(query=urlencode(query,doseq=True)))}
+            if accepted:
+                self.assertEqual(list(outlook_messages(folder,"test",fake,received_range=(1794000000,1794086400))),[])
+                self.assertEqual(len(calls),2)
+            else:
+                with self.assertRaises(Rejected):
+                    list(outlook_messages(folder,"test",fake,received_range=(1794000000,1794086400)))
+                self.assertEqual(len(calls),1)
+        check(lambda q:None,True)
+        check(lambda q:q.update({"$select":["id,body"]}),False)
+        check(lambda q:q.pop("$filter"),False)
+        check(lambda q:q.update({"$top":["999"]}),False)
+        check(lambda q:q.update({"$expand":["attachments"]}),False)
+        check(lambda q:q.update({"$skiptoken":["one","two"]}),False)
+
     def test_sms_is_explicit_and_duplicate_event_is_idempotent(self):
         packet = collect({"sms": {"rules": [RULE]}}, KEY, {}, [MESSAGE, MESSAGE], today=DAY)
         self.assertEqual(len(packet["entries"]), 1)
