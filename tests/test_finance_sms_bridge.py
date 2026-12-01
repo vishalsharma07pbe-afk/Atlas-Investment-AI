@@ -11,13 +11,17 @@ from scripts.finance_message_publisher import collect
 KEY = bytes(range(32))
 DAY = dt.date(2026, 11, 30)
 RULE = {"sender":"TESTBANK", "template":"INR {amount} debited on {date}.", "direction":"debit", "method":"UPI"}
-def packet(identity):
-    return collect({"sms":{"rules":[RULE]}}, KEY, {}, [{"id":identity,"sender":"TESTBANK","subject":"","body":"INR 150.25 debited on 2026-11-29."}], today=DAY)
+def packet(identity, sms=True):
+    value = collect({"sms":{"rules":[RULE]}}, KEY, {}, [{"id":identity,"sender":"TESTBANK","subject":"","body":"INR 150.25 debited on 2026-11-29."}], today=DAY)
+    if sms:
+        for row in value["entries"]:
+            row["source"]="Sanitized SMS notice"
+    return value
 class SmsBridgeTest(unittest.TestCase):
     def test_durable_ack_replay_and_shared_mail_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             spool=ObservationSpool(tmp,KEY,"a"*64)
-            spool.retain_and_publish(packet("prior-mail-fixture"),lambda _:None,DAY)
+            spool.retain_and_publish(packet("prior-mail-fixture",sms=False),lambda _:None,DAY)
             raw=json.dumps(packet("phone-fixture")).encode()
             ack=accept_packet(spool,raw,DAY)
             self.assertEqual(ack["sha256"],hashlib.sha256(raw).hexdigest())
@@ -25,6 +29,8 @@ class SmsBridgeTest(unittest.TestCase):
             restarted=ObservationSpool(tmp,KEY,"a"*64)
             self.assertEqual(accept_packet(restarted,raw,DAY),ack)
             self.assertEqual(len(restarted.load(DAY)["entries"]),2)
+            self.assertEqual({row["source"] for row in restarted.load(DAY)["entries"]},{"Sanitized payment notice","Sanitized SMS notice"})
+            with self.assertRaises(Rejected):accept_packet(restarted,json.dumps(packet("wrong-channel",sms=False)).encode(),DAY)
             seen=[]
             prior=publish_cycle(restarted,seen.append,now=100)
             self.assertEqual(len(seen[0]["entries"]),2)

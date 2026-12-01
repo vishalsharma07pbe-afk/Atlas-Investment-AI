@@ -32,7 +32,7 @@ def _validated(packet, today):
         raise Rejected("Unsupported observation spool schema")
     rows = {}
     for row in packet["entries"]:
-        if row["status"] != "Pending" or row["confidence"] != "Reported" or row["kind"] not in ("Unclassified debit", "Unclassified credit") or row["category"] != "Review" or row["source"] != "Sanitized payment notice":
+        if row["status"] != "Pending" or row["confidence"] != "Reported" or row["kind"] not in ("Unclassified debit", "Unclassified credit") or row["category"] != "Review" or row["source"] not in {"Sanitized payment notice", "Sanitized SMS notice"}:
             raise Rejected("Only pending sanitized notice observations may be retained")
         if packet["schema_version"] == 5 and any(row[k] is not None for k in ("incomeCategory", "sourceAlias", "transferAlias")):
             raise Rejected("Unexpected source fields")

@@ -50,7 +50,7 @@ def accept_packet(spool, payload, today=None):
     try:
         packet = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_keys)
         validate_packet(packet, today)
-        if packet["schema_version"] != 2 or not packet["entries"]:
+        if packet["schema_version"] != 2 or not packet["entries"] or any(row["source"] != "Sanitized SMS notice" for row in packet["entries"]):
             raise Rejected("Only nonempty schema-2 sanitized notices accepted")
         with spool.locked():
             merged = merge_packets(spool.load(today), packet, today)

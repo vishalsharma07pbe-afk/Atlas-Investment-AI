@@ -49,8 +49,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Verify Android SDK
+        run: test -f "$ANDROID_HOME/platforms/android-35/android.jar" && sdkmanager --version
       - name: Compile and test Android SMS preview
         working-directory: native/android-sms
         run: gradle --no-daemon testDebugUnitTest assembleDebug

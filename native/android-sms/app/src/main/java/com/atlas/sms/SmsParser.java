@@ -12,17 +12,17 @@ import javax.crypto.spec.SecretKeySpec;
 public final class SmsParser {
     private static final Pattern SECURITY=Pattern.compile("\\b(?:otp|one[\\s-]*time|passcode|password|pin|cvv|verification|verify|authentication|login|sign[\\s-]*in|security code|aadhaar|aadhar|pan)\\b",Pattern.CASE_INSENSITIVE);
     private static final Pattern UNSAFE=Pattern.compile("https?://|www\\.|[\\r\\n]|[A-Z]{5}\\d{4}[A-Z]",Pattern.CASE_INSENSITIVE);
-    private static final Set<String> METHODS=Set.of("UPI","Bank","Debit card","Credit card","Credit card UPI","NEFT","IMPS","RTGS","Bank auto debit");
+    private static final Set<String> METHODS=Collections.unmodifiableSet(new HashSet<>(Arrays.asList("UPI","Bank","Debit card","Credit card","Credit card UPI","NEFT","IMPS","RTGS","Bank auto debit")));
     public static final class Rule {
         final String sender, direction, method;
         final Pattern pattern;
         public Rule(String sender,String template,String direction,String method) {
             if(sender==null||!sender.matches("(?:[A-Za-z0-9-]{2,32})")||
                 !(sender.matches("[0-9]{3,8}")||sender.matches(".*[A-Za-z].*"))||
-                !Set.of("debit","credit").contains(direction)||!METHODS.contains(method)||
+                !("debit".equals(direction)||"credit".equals(direction))||!METHODS.contains(method)||
                 template==null||template.length()<15||template.length()>180||SECURITY.matcher(template).find())throw new IllegalArgumentException("Unsupported approved template");
             this.sender=sender;this.direction=direction;this.method=method;
-            String[] parts=template.split("(?=\\{amount\\}|\\{date\\})|(?<=\\{amount\\}|\\{date\\})",-1);
+            String[] parts=template.replace("{amount}","\u0001{amount}\u0001").replace("{date}","\u0001{date}\u0001").split("\u0001",-1);
             int amounts=0,dates=0;
             StringBuilder regex=new StringBuilder();
             for(String part:parts){

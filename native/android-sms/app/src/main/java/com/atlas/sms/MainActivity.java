@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             try(InputStream in=getContentResolver().openInputStream(data.getData())){if(in==null)throw new IOException();byte[] buffer=new byte[2048];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>64000)throw new IOException();out.write(buffer,0,n);}}
             JSONObject raw=new JSONObject(out.toString("UTF-8"));Config cfg=new Config(raw);
+            if(cfg.start<java.time.LocalDate.now(Config.INDIA).minusDays(366).atStartOfDay(Config.INDIA).toInstant().toEpochMilli())throw new IllegalArgumentException("Backfill limit");
             synchronized(Store.LOCK){Store store=new Store(this);if(store.read()!=null){status.setText("Disconnect existing pairing before replacing it.");return;}
                 store.write(new JSONObject().put("config",raw).put("enabled",false).put("generation",UUID.randomUUID().toString()).put("through",cfg.start).put("pendingThrough",cfg.start).put("pending","").put("status","Paired; waiting for consent"));}
             consent.setChecked(false);refresh();

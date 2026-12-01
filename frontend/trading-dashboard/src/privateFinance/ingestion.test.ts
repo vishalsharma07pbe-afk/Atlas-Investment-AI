@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
-import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
-import {coverage,parseSanitizedCsv,resolveCapture} from "./ingestion";
+import {activeEntries,emptyLedger,importSanitized,summarize,undoDuplicate,validate} from "./ledger";
+import {coverage,parseSanitizedCsv,pendingDuplicateCandidates,resolveCapture,resolvePendingDuplicate} from "./ingestion";
 const row={id:"00000000-0000-4000-8000-000000000001",date:"2025-01-01",paise:15000,kind:"Expense",method:"UPI",category:"Food",source:"Sanitized statement",status:"Pending",confidence:"Reported"};
 const packet=(entries:unknown[])=>({schema_version:2,currency:"INR",entries});
 describe("strict sanitized source ingestion",()=>{
@@ -29,4 +29,22 @@ describe("strict sanitized source ingestion",()=>{
   expect(()=>parseSanitizedCsv("account,amount\n12345,2000")).toThrow();
   expect(()=>parseSanitizedCsv(csv.replace("15000","=15000"))).toThrow();
  });
+});
+
+it("retains separate SMS evidence and resolves a confirmed duplicate without double booking",()=>{
+ const email={...row,kind:"Unclassified debit",category:"Review",source:"Sanitized payment notice"};
+ const sms={...email,id:"00000000-0000-4000-8000-000000000002",source:"Sanitized SMS notice"};
+ let l=importSanitized(emptyLedger(),packet([email,sms]));
+ expect(pendingDuplicateCandidates(l).size).toBe(0);
+ l=resolveCapture(l,email.id,"Confirmed");
+ expect(pendingDuplicateCandidates(l).get(sms.id)).toEqual([{id:email.id,source:email.source}]);
+ l=resolvePendingDuplicate(l,sms.id,email.id);
+ expect(l.captures).toHaveLength(2);
+ expect(activeEntries(l)).toHaveLength(1);
+ expect(l.operations.matches[0]).toMatchObject({kind:"Duplicate",leftId:email.id,rightId:sms.id});
+ expect(importSanitized(l,packet([email,sms]))).toEqual(l);
+ expect(activeEntries(undoDuplicate(l,l.operations.matches[0].id))).toHaveLength(2);
+ const separate=importSanitized(resolveCapture(importSanitized(emptyLedger(),packet([email])),email.id,"Confirmed"),packet([{...sms,paise:sms.paise+1}]));
+ expect(pendingDuplicateCandidates(separate).size).toBe(0);
+ expect(()=>resolvePendingDuplicate(separate,sms.id,email.id)).toThrow();
 });

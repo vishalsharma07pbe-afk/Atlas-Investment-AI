@@ -22,7 +22,7 @@ final class Config {
         if(eventKey.length!=32)throw new IllegalArgumentException("Invalid event key");
         LocalDate date=LocalDate.parse(j.getString("startDate"));
         LocalDate today=LocalDate.now(INDIA);
-        if(date.isBefore(today.minusDays(366))||date.isAfter(today))throw new IllegalArgumentException("Unsupported backfill date");
+        if(date.isBefore(LocalDate.of(2000,1,1))||date.isAfter(today))throw new IllegalArgumentException("Unsupported backfill date");
         start=date.atStartOfDay(INDIA).toInstant().toEpochMilli();
         JSONArray list=j.getJSONArray("rules");
         if(list.length()<1||list.length()>50)throw new IllegalArgumentException("Approved rules required");
