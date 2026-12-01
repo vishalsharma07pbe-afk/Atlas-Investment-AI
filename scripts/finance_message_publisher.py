@@ -474,7 +474,11 @@ def main():
             from finance_observation_spool import ObservationSpool
         recipient = os.environ["ATLAS_FINANCE_RECIPIENT_HASH"]
         spool = ObservationSpool(os.environ["ATLAS_FINANCE_SPOOL_DIR"], base64.b64decode(os.environ["ATLAS_FINANCE_SPOOL_KEY"], validate=True), recipient)
-        spool.retain_and_publish(packet, lambda retained: publish(os.environ["ATLAS_FINANCE_ORIGIN"], os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"], retained, expected_recipient=recipient))
+        if __package__:
+            from .finance_source_local_publish import publish_local
+        else:
+            from finance_source_local_publish import publish_local
+        spool.retain_and_publish(packet, lambda retained: publish_local(os.environ["ATLAS_FINANCE_ORIGIN"], os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"], retained, expected_recipient=recipient))
         print("Encrypted test payment snapshot delivered")
         return 0
     except Exception:
