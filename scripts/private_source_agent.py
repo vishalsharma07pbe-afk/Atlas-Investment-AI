@@ -19,12 +19,12 @@ import tempfile
 if __package__:
     from .private_sanitized_source import Rejected, SUFFIX, private_directory, synchronize
     from .private_encrypted_inbox import ENCRYPTED_SUFFIX, synchronize_encrypted, recipient_key
-    from .private_source_sandbox import SANDBOX, probe
+    from .private_source_sandbox import SANDBOX, probe, worker_python
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from private_sanitized_source import Rejected, SUFFIX, private_directory, synchronize
     from private_encrypted_inbox import ENCRYPTED_SUFFIX, synchronize_encrypted, recipient_key
-    from private_source_sandbox import SANDBOX, probe
+    from private_source_sandbox import SANDBOX, probe, worker_python
 
 LABEL = "local.atlas.private-sanitized-source"
 LAUNCHCTL = "/bin/launchctl"
@@ -154,7 +154,7 @@ def install(home, source, output, interval, domain, recipient=None):
         raise Rejected("Agent already installed; uninstall before replacing")
     checked_inputs(source, output, recipient)
     runner = work / "private_source_agent.py"
-    python = Path(sys.executable).resolve()
+    python = worker_python(sys.executable)
     # No fallback for a new installed worker if the OS boundary cannot be demonstrated.
     rules = probe(python, source, output.parent, work, recipient)
     sandbox_profile = work / "source-worker.sb"
