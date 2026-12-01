@@ -82,7 +82,7 @@ final class Sync {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             try(InputStream in=conn.getInputStream()){byte[] buf=new byte[256];int n;while((n=in.read(buf))!=-1){if(out.size()+n>4096)throw new IOException("Receipt limit");out.write(buf,0,n);}}
             JSONObject ack=new JSONObject(out.toString("UTF-8"));Config.exact(ack,"sha256","retained");
-            if(!hash(raw).equals(ack.getString("sha256"))||ack.getInt("retained")!=new JSONObject(packet).getJSONArray("entries").length)throw new IOException("Durable receipt mismatch");
+            if(!hash(raw).equals(ack.getString("sha256"))||ack.getInt("retained")!=new JSONObject(packet).getJSONArray("entries").length())throw new IOException("Durable receipt mismatch");
         }finally{conn.disconnect();}
     }
     static void run(Context c,BooleanSupplier active)throws Exception{
