@@ -113,11 +113,27 @@ def keychain_key(root):
     if len(key)!=32:raise Rejected("Invalid Keychain key")
     return key
 
+def publisher_expiry(value):
+    # Java Instant.toString() emits up to nine fractional digits. Python
+    # 3.9/3.10 fromisoformat only supports three or six; normalize to
+    # microseconds before parsing, without extending the credential lifetime.
+    if not isinstance(value,str):
+        raise Rejected("Invalid publisher expiry")
+    match=re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(Z|[+-][0-9]{2}:[0-9]{2})",value)
+    if not match:
+        raise Rejected("Invalid publisher expiry")
+    base,fraction,zone=match.groups()
+    if zone!="Z" and (int(zone[1:3])>23 or int(zone[4:6])>59):
+        raise Rejected("Invalid publisher expiry")
+    try:
+        return dt.datetime.fromisoformat(base+"."+((fraction or "").ljust(6,"0")[:6])+("+00:00" if zone=="Z" else zone))
+    except ValueError:
+        raise Rejected("Invalid publisher expiry") from None
+
 def validate_pair(raw,now=None,verify=False,fetch=request):
     x=exact(raw,{"version","origin","recipient","token","expiresAt"})
-    if type(x["version"]) is not int or x["version"]!=1 or x["origin"] not in ORIGINS or not isinstance(x["recipient"],str) or not re.fullmatch(r"[a-f0-9]{64}",x["recipient"]) or not isinstance(x["token"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",x["token"]):raise Rejected("Invalid local setup package")
-    expiry=dt.datetime.fromisoformat(x["expiresAt"].replace("Z","+00:00"))
-    if expiry.tzinfo is None:raise Rejected("Invalid publisher expiry")
+    if type(x["version"]) is not int or x["version"]!=1 or not isinstance(x["origin"],str) or x["origin"] not in ORIGINS or not isinstance(x["recipient"],str) or not re.fullmatch(r"[a-f0-9]{64}",x["recipient"]) or not isinstance(x["token"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",x["token"]):raise Rejected("Invalid local setup package")
+    expiry=publisher_expiry(x["expiresAt"])
     if verify:
         now=now or dt.datetime.now(dt.timezone.utc)
         if expiry<=now or expiry>now+dt.timedelta(days=31):raise Rejected("Expired or invalid publisher credential")
@@ -444,6 +460,7 @@ def handler_for_setup(controller,host,csrf):
                 if action=="pair":
                     stage="PAIR_PACKAGE_FORMAT"
                     package=json.loads(f["package"],object_pairs_hook=unique_keys)
+                    stage="PAIR_PACKAGE_FIELDS"
                     validate_pair(package)
                     stage="PAIR_RECIPIENT_OR_STORAGE"
                     controller.pair(package)
