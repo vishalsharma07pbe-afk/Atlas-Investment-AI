@@ -18,9 +18,9 @@ import tempfile
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 try:
-    from .private_sanitized_source import validate_packet, Rejected
+    from .private_sanitized_source import validate_packet, Rejected, MERCHANT_CATEGORIES
 except ImportError:
-    from private_sanitized_source import validate_packet, Rejected
+    from private_sanitized_source import validate_packet, Rejected, MERCHANT_CATEGORIES
 
 MAX_ROWS = 10000
 MAX_BYTES = 5_000_000
@@ -32,7 +32,7 @@ def _validated(packet, today):
         raise Rejected("Unsupported observation spool schema")
     rows = {}
     for row in packet["entries"]:
-        if row["status"] != "Pending" or row["confidence"] != "Reported" or row["kind"] not in ("Unclassified debit", "Unclassified credit") or row["category"] != "Review" or row["source"] not in {"Sanitized payment notice", "Sanitized SMS notice"}:
+        if row["status"] != "Pending" or row["confidence"] != "Reported" or row["kind"] not in ("Unclassified debit", "Unclassified credit") or row["category"] not in (MERCHANT_CATEGORIES | {"Review"}) or row["source"] not in {"Sanitized payment notice", "Sanitized SMS notice"}:
             raise Rejected("Only pending sanitized notice observations may be retained")
         if packet["schema_version"] == 5 and any(row[k] is not None for k in ("incomeCategory", "sourceAlias", "transferAlias")):
             raise Rejected("Unexpected source fields")
