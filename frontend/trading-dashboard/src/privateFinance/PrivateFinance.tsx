@@ -75,7 +75,7 @@ export default function PrivateFinance({integrated}:{integrated?:IntegratedFinan
  const contentRef=useRef<HTMLDivElement>(null);
  const openWorkspace=(id:string)=>{const view=activityTarget(id);if(view){setActivityView(view);id="pf-money";}else if(id==="pf-money")setActivityView("transactions");if(!isWorkspace(id))return;setWorkspace(id);if(!ledger&&integrated)setSetupOpen(id!=="home"&&id!=="pf-capture");};
  useEffect(()=>{if(integrated?.navigation?.sequence&&isWorkspace(integrated.navigation.id)){setWorkspace(integrated.navigation.id);setSetupOpen(false);}},[integrated?.navigation?.sequence]);
- useEffect(()=>{if(ledger){heading.current?.focus({preventScroll:true});if(!integrated)heading.current?.scrollIntoView?.({block:"start",behavior:"auto"});else {contentRef.current?.scrollTo?.({top:0,behavior:"auto"});}}},[workspace,activityView,!!ledger,!!integrated]);
+ useEffect(()=>{if(ledger){heading.current?.focus({preventScroll:true});if(!integrated)heading.current?.scrollIntoView?.({block:"start",behavior:"auto"});else {const root=contentRef.current?.getRootNode();if(root instanceof ShadowRoot)root.host.scrollTo({top:0,behavior:"auto"});else contentRef.current?.scrollTo?.({top:0,behavior:"auto"});}}},[workspace,activityView,!!ledger,!!integrated]);
  const [incomeCategory,setIncomeCategory]=useState<IncomeCategory>("Unclassified income");
  const [kind,setKind]=useState<Kind>("Expense"),[method,setMethod]=useState<Method>("Cash"),[category,setCategory]=useState<Category>("Review"),[amount,setAmount]=useState(""),[date,setDate]=useState(day());
  const [remember,setRemember]=useState(false),[importConfirmed,setImportConfirmed]=useState(false),[previewConfirmed,setPreviewConfirmed]=useState(!!integrated);
