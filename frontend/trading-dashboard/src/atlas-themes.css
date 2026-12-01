@@ -16,3 +16,5 @@
 .dashboard[data-custom-palette=true] :is(.appearance-trigger,.theme-picker button.selected){background:color-mix(in srgb,var(--accent-2) 18%,transparent);border-color:var(--glass-border)}
 .dashboard[data-custom-palette=true] .setting-group input[type=range]{background:linear-gradient(90deg,var(--accent),var(--accent-2),var(--blue))}
 .atlas-assistant-mark{display:block;width:42px;height:42px;flex:none;filter:drop-shadow(0 3px 9px color-mix(in srgb,var(--atlas-secondary,var(--accent-2,#a78bfa)) 30%,transparent))}
+
+.dashboard[data-custom-palette=true] .canvas::before{background:radial-gradient(ellipse at 68% 20%,color-mix(in srgb,var(--accent-2) 14%,transparent),transparent 58%),radial-gradient(ellipse at 18% 90%,color-mix(in srgb,var(--blue) 12%,transparent),transparent 58%);opacity:.8}

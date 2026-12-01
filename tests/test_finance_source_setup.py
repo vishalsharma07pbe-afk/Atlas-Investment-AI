@@ -27,6 +27,9 @@ class SetupTest(unittest.TestCase):
             root=Path(tmp);root.chmod(0o700);store=Store(root,bytes(32));c=Controller(store)
             p,fetch=fixture();c.pair(p,fetch)
             self.assertEqual(Store(root,bytes(32)).load()["pairing"],p)
+            self.assertEqual(c.public_status(p["origin"],p["recipient"]),{"version":1,"gmail":"not-configured","outlook":"not-configured","sms":"not-configured"})
+            for origin,recipient in [("https://example.test",p["recipient"]),(p["origin"],"b"*64)]:
+                with self.assertRaises(Rejected):c.public_status(origin,recipient)
             self.assertNotIn(p["token"].encode(),(root/"setup.enc").read_bytes())
             self.assertNotIn(p["token"].encode(),render(c,"csrf"))
             self.assertEqual(os.stat(root/"setup.enc").st_mode&0o777,0o600)

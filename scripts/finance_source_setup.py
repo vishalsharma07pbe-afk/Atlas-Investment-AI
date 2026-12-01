@@ -8,6 +8,7 @@ rules are encrypted under a dedicated owner Keychain key.
 """
 from __future__ import annotations
 import argparse
+import fcntl
 import base64
 import datetime as dt
 import hashlib
@@ -125,9 +126,9 @@ def validate_pair(raw,now=None,verify=False,fetch=request):
 
 def today():return dt.datetime.now(INDIA).date()
 
-def start_day(value):
+def start_day(value,fresh=False):
     d=dt.date.fromisoformat(value)
-    if d>today() or (today()-d).days>366:raise Rejected("Select a start date within the previous year")
+    if d>today() or d<dt.date(2000,1,1) or (fresh and (today()-d).days>366):raise Rejected("Invalid start date; new selections must be within the previous year")
     return value
 
 def mail_settings(provider,x):
@@ -200,6 +201,25 @@ class Controller:
             old=self.state["pairing"]
             if old and (old["recipient"],old["origin"])!=(p["recipient"],p["origin"]):raise Rejected("Different owner or origin; retain existing setup")
             self.save({**self.state,"pairing":p});self.wake.set()
+    def public_status(self,origin,recipient):
+        # A paired local origin and matching public fingerprint are required.
+        # Never return credentials, addresses, payment values or provider IDs.
+        with self.lock:
+            p=self.state["pairing"]
+            if not p or p["origin"]!=origin or not hmac.compare_digest(p["recipient"],recipient):raise Rejected("Pairing required")
+            def mail_code(provider):
+                c=self.state["mail"].get(provider);s=self.status.get(provider,"")
+                if s=="Waiting for explicit provider consent":return "authorizing"
+                if not c:return "not-configured"
+                if not c["enabled"]:return "paused"
+                if s=="Verified test scan":return "scan-verified"
+                if s=="Verified test scan; encrypted publication pending":return "publication-pending"
+                if s=="Read-only test grant stored; scan not yet verified":return "authorized"
+                if "unavailable" in s.lower():return "attention"
+                return "awaiting-scan"
+            sms=self.state["sms"]
+            sms_code="not-configured" if not sms else "paused" if not sms["enabled"] else "attention" if not self.sms_server else "publication-pending" if "awaiting retry" in self.status.get("sms","") else "receiver-ready"
+            return {"version":1,"gmail":mail_code("gmail"),"outlook":mail_code("outlook"),"sms":sms_code}
     def binding(self):
         p=self.state["pairing"]
         if p is None:raise Rejected("Pair the encrypted ATLAS inbox first")
@@ -213,6 +233,7 @@ class Controller:
         with self.lock:
             p=self.binding()
             old=self.state["mail"].get(provider)
+            if not old:start_day(c["start"],fresh=True)
             if provider in self.busy or old and {k:v for k,v in old.items() if k!="enabled"}!={k:v for k,v in c.items() if k!="enabled"}:raise Rejected("Preserve existing source selection; disconnect or use a new reviewed setup")
             self.busy.add(provider);self.status[provider]="Waiting for explicit provider consent"
         def task():
@@ -253,6 +274,7 @@ class Controller:
             p=self.binding()
             if self.sms_server:raise Rejected("Pause existing receiver before changing it")
             old=self.state["sms"]
+            if not old:start_day(c["start"],fresh=True)
             if old and any(old[k]!=c[k] for k in ("address","port","rules","start")):raise Rejected("Preserve original pairing scope; use a new reviewed setup for changes")
             cert,key=certificate(self.store.root,c["address"])
             context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2;context.load_cert_chain(cert,key)
@@ -280,7 +302,7 @@ class Controller:
             cert,_=certificate(self.store.root,c["address"])
             with tempfile.TemporaryDirectory(dir=self.store.root) as tmp:
                 path=Path(tmp)/"atlas-sms-pairing.json"
-                pair_file(path,c["address"],c["port"],cert,c["token"],self.store.derive("sms-event",p["recipient"]),c["rules"],c["start"])
+                pair_file(path,c["address"],c["port"],cert,c["token"],self.store.derive("sms-event",p["recipient"]),c["rules"],max(dt.date.fromisoformat(c["start"]),today()-dt.timedelta(days=366)).isoformat())
                 return read_private(path,64000)
     def cycle(self):
         with self.lock:
@@ -290,7 +312,7 @@ class Controller:
         def send(packet):return publish(p["origin"],p["token"],packet,expected_recipient=p["recipient"])
         for provider,c in mail.items():
             with self.lock:
-                if not c["enabled"] or provider in self.busy:continue
+                if self.state["mail"].get(provider)!=c or not c["enabled"] or provider in self.busy:continue
                 self.busy.add(provider)
             try:
                 cfg={"folder":c["folder"],"rules":c["rules"]}
@@ -364,15 +386,25 @@ def handler_for_setup(controller,host,csrf):
     origin="http://"+host
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*_):pass
-        def reply(self,status,body,content="text/html; charset=utf-8",attachment=False):
+        def reply(self,status,body,content="text/html; charset=utf-8",attachment=False,cors=None):
             self.send_response(status);self.send_header("Content-Type",content)
             self.send_header("Cache-Control","no-store");self.send_header("Referrer-Policy","no-referrer")
             self.send_header("X-Content-Type-Options","nosniff");self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("X-Frame-Options","DENY")
+            if cors:self.send_header("Access-Control-Allow-Origin",cors);self.send_header("Vary","Origin")
             if attachment:self.send_header("Content-Disposition",'attachment; filename="atlas-sms-pairing.json"')
             self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
         def valid(self):
             return self.headers.get_all("Host",[])==[host] and self.path=="/"
         def do_GET(self):
+            if self.path.startswith("/status?"):
+                try:
+                    origins=self.headers.get_all("Origin",[])
+                    if self.headers.get_all("Host",[])!=[host] or len(origins)!=1 or origins[0] not in ORIGINS or not re.fullmatch(r"/status\?recipient=[a-f0-9]{64}",self.path):raise Rejected("Invalid status request")
+                    value=controller.public_status(origins[0],self.path.split("=",1)[1])
+                    self.reply(200,json.dumps(value,separators=(",",":")).encode(),"application/json",cors=origins[0])
+                except Exception:self.reply(403,b"Unavailable","text/plain")
+                return
             if not self.valid():self.reply(400,b"Rejected","text/plain");return
             self.reply(200,render(controller,csrf))
         def do_POST(self):
@@ -413,10 +445,15 @@ def main():
     parser.add_argument("--root",type=Path,default=Path.home()/"Library"/"Application Support"/"ATLAS"/"FinanceSourceSetup")
     args=parser.parse_args()
     if not args.confirm_synthetic_preview:print("Explicit synthetic preview consent required",file=sys.stderr);return 1
-    controller=None
+    controller=None;instance_fd=None
     try:
         os.umask(0o077)
-        root=private_dir(args.root);controller=Controller(Store(root,keychain_key(root)))
+        root=private_dir(args.root)
+        instance_fd=os.open(root/"instance.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        info=os.fstat(instance_fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe setup lock")
+        fcntl.flock(instance_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        controller=Controller(Store(root,keychain_key(root)))
         # Resume only previously enabled configuration; no new grant is opened on startup.
         c=controller.state["sms"]
         if c and c["enabled"]:
@@ -439,5 +476,6 @@ def main():
         print("Local source setup unavailable; encrypted data retained",file=sys.stderr);return 1
     finally:
         if controller:controller.close()
+        if instance_fd is not None:os.close(instance_fd)
 
 if __name__=="__main__":raise SystemExit(main())

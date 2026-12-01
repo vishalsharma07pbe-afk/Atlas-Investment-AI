@@ -21,6 +21,8 @@ jobs:
           cache-dependency-path: frontend/trading-dashboard/package-lock.json
       - working-directory: frontend/trading-dashboard
         run: npm ci
+      - name: Compile local source Keychain helper
+        run: swiftc native/macos/FinanceSourceKeychain.swift -o "$RUNNER_TEMP/atlas-source-keychain"
       - name: Compile, sign preview and run synthetic store test
         run: bash scripts/build-native-preview.sh "$RUNNER_TEMP/atlas-native-preview"
       - uses: actions/setup-python@v5
