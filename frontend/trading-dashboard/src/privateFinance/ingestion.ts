@@ -2,7 +2,7 @@ import {applyRecurringRules} from "./recurringRules";
 import {applyIncomeRules} from "./incomeRules";
 // Strict-mode payment import. No raw statement, receipt or email parser.
 // Sources must supply already-sanitized fields with a random stable event ID.
-import {activeEntries,addEntries,entry,isCreditMethod,resolveMatch,validate,type Entry,type Ledger,type Category,correct,day} from "./ledger";
+import {activeEntries,addEntries,entry,categories,isCreditMethod,resolveMatch,validate,type Entry,type Ledger,type Category,correct,day} from "./ledger";
 import {reconcileSourceEvidence} from "./sourceEvidence";
 import {applySourceRules} from "./classification";
 export const captureSources=["Sanitized statement","Sanitized payment notice","Sanitized SMS notice","Sanitized receipt","Sanitized manual export","Earlier sanitized import"] as const;
@@ -125,7 +125,28 @@ export function resolveCapture(l:Ledger,id:string,status:"Confirmed"|"Failed"):L
  if(!c||c.status!=="Pending")throw Error("Only pending items can be confirmed");
  return merge(l,[{...c,status,confidence:"User confirmed"}]);
 }
-// A merchant hint is never evidence of payment completion or expense nature.
+// One explicit category selection records the completed expense atomically.
+export function classifyPendingExpense(l:Ledger,id:string,category:Category):Ledger{
+ const c=l.captures.find(x=>x.event.id===id);
+ if(!c||c.status!=="Pending"||c.event.kind!=="Unclassified debit"||c.evidence||!categories.includes(category)||category==="Review"||pendingDuplicateCandidates(l).has(id))throw Error("Review conflicting payment first");
+ const next=resolveCapture(l,id,"Confirmed");
+ return correct(correct(next,{id:crypto.randomUUID(),entryId:id,date:day(),action:"Confirm nature",category:null}),{id:crypto.randomUUID(),entryId:id,date:day(),action:"Category",category});
+}
+// Only the opted-in encrypted inbox path calls this. Captures remain
+// source-reported. Nearby same amounts, including credits, block auto-posting.
+export function autoRecordMerchantExpenses(l:Ledger,eligibleIds:ReadonlySet<string>):Ledger{
+ if(!l.operations.autoMerchantExpenses||!l.operations.inboxImportEnabled)return l;
+ const nearby=(a:Entry,b:Entry)=>a.id!==b.id&&a.paise===b.paise&&Math.abs(Date.parse(a.date)-Date.parse(b.date))<=86400000;
+ const candidates=l.captures.filter(c=>eligibleIds.has(c.event.id)&&c.status==="Pending"&&c.confidence==="Reported"&&c.merchantCategory&&c.event.kind==="Unclassified debit"&&!c.evidence&&!c.signer&&c.source==="Sanitized payment notice"&&!l.captures.some(x=>nearby(c.event,x.event))&&!l.entries.some(e=>nearby(c.event,e)));
+ let next=l;
+ for(const c of candidates){
+  next=merge(next,[{...c,status:"Confirmed",confidence:"Reported"}]);
+  next=correct(next,{id:crypto.randomUUID(),entryId:c.event.id,date:day(),action:"Confirm nature",category:null});
+  next=correct(next,{id:crypto.randomUUID(),entryId:c.event.id,date:day(),action:"Category",category:c.merchantCategory!});
+ }
+ return next;
+}
+// A merchant hint alone is never independently verified payment completion.
 export function confirmMerchantExpense(l:Ledger,id:string):Ledger{
  const c=l.captures.find(x=>x.event.id===id);
  if(!c||c.status!=="Pending"||!c.merchantCategory||c.event.kind!=="Unclassified debit")throw Error("Pending merchant hint required");

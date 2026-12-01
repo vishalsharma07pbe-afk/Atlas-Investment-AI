@@ -3,6 +3,7 @@
 // a separate verified source protocol is used.
 import {validate,type Ledger} from "./ledger";
 import {MAX_SOURCE_BYTES,mergeSource} from "./sourceRefresh";
+import {autoRecordMerchantExpenses} from "./ingestion";
 export type InboxKey={publicSpki:string;privatePkcs8:string};
 const DOMAIN="atlas.private.encrypted.payments.v1";
 const encoder=new TextEncoder();
@@ -54,9 +55,13 @@ export async function importEncryptedInbox(l:Ledger,raw:string){
 
 // Apply verified decrypted content synchronously to the current unlocked vault.
 // The caller must recheck the active recipient after asynchronous decryption.
-export function mergeDecryptedInbox(l:Ledger,clear:string,expectedPublicSpki:string){
+export function mergeDecryptedInbox(l:Ledger,clear:string,expectedPublicSpki:string,automatic=false){
  if(l.operations.inboxKey?.publicSpki!==expectedPublicSpki)throw Error("Inbox recipient changed");
- return mergeSource(l,clear,"json");
+ const merged=mergeSource(l,clear,"json");
+ if(!automatic||!l.operations.autoMerchantExpenses)return merged;
+ const packet=JSON.parse(clear) as {entries:{id:string}[]};
+ const next=autoRecordMerchantExpenses(merged.ledger,new Set(packet.entries.map(e=>e.id)));
+ return {ledger:next,changed:merged.changed||next!==merged.ledger};
 }
 
 /** Only owner-confirmed consent is stored, inside the encrypted ledger. */
