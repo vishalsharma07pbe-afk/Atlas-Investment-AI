@@ -102,3 +102,19 @@ it("failed split legs do not consume principal when an authenticated retry succe
  expect(summarize(next,"2025-01")).toMatchObject({income:0,expenses:0,moneyInTransit:0});
  expect(next.entries.some(e=>e.id===failed.id)).toBe(false);
 });
+
+it("reconciles a signed three-source duplicate cluster against one approved wallet and keeps the original root on later arrivals",()=>{
+ const signer="a".repeat(64),c=id(15),p=(entries:unknown[])=>({schema_version:6,currency:"INR",entries});
+ const first={...row(2,"Expense",a),kind:"Unclassified debit",relation:"Duplicate observation"};
+ const second={...row(3,"Expense",b),kind:"Unclassified debit",source:"Sanitized receipt",relation:"Duplicate observation"};
+ const third={...row(1,"Expense",c),kind:"Unclassified debit",source:"Sanitized payment notice",relation:"Duplicate observation"};
+ let l=approveSource(approveSource(applyImport(setup(),p([first,second]),signer),a,wa),b,wa);
+ expect(l.operations.matches).toHaveLength(1);expect(l.operations.matches[0].leftId).toBe(id(2));
+ l=approveSource(applyImport(l,p([third]),signer),c,wa);
+ expect(l.operations.matches).toHaveLength(2);expect(l.operations.matches.every(m=>m.leftId===id(2))).toBe(true);
+ expect(walletBalances(l).wallets.find(w=>w.id===wa)?.paise).toBe(-100000);
+ expect(applyImport(l,p([third]),signer)).toEqual(l);
+ const undone=undoSourceMatch(l,l.operations.matches[1].id);
+ expect(applyImport(undone,p([third]),signer)).toEqual(undone);
+ expect(()=>applyImport(l,p([{...third,id:id(9),sourceAlias:id(16),source:"Sanitized manual export",paise:200000}]),signer)).toThrow();
+});
