@@ -58,3 +58,11 @@ export function mergeDecryptedInbox(l:Ledger,clear:string,expectedPublicSpki:str
  if(l.operations.inboxKey?.publicSpki!==expectedPublicSpki)throw Error("Inbox recipient changed");
  return mergeSource(l,clear,"json");
 }
+
+/** Only owner-confirmed consent is stored, inside the encrypted ledger. */
+export function setInboxImportConsent(l:Ledger,enabled:boolean,key?:InboxKey){
+ if(typeof enabled!=="boolean"||key&&!enabled)throw Error("Invalid source consent");
+ const next=key?setInboxKey(l,key):l;
+ if(enabled&&!next.operations.inboxKey)throw Error("Create a recipient before enabling import");
+ return validate({...next,operations:{...next.operations,inboxImportEnabled:enabled}});
+}
