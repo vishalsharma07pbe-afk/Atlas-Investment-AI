@@ -1,4 +1,6 @@
 import {useEffect,useRef,useState} from "react";
+import AtlasAssistantMark from "./AtlasAssistantMark";
+import {referenceTitle,type AtlasTheme} from "./atlasThemes";
 import {day,type Ledger} from "./privateFinance/ledger";
 import {financePlan,planTitle,type FinanceStep} from "./financePlan";
 import {modelEnabled,modelFinancePlan,safePlannerWords} from "./financeModel";
@@ -6,7 +8,7 @@ import {combinedReview,combinedAnswers,combinedTax} from "./unifiedFinanceReview
 import {checkedSips,checkedResearchContext,sipContext,type ResearchContext,type FinanceIntent,type Source,type SipPlan,type PortfolioContext} from "./financialContext";
 const money=(p:number|null)=>p===null?"Unavailable":new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR"}).format(p/100);
 const suggestions=[["review","Review my finances"],["investments","Review my investments"],["sip","Review my SIPs"],["tax","Review my taxes"],["expenses","Review my expenses"],["goals","Plan my goals"]] as const;
-export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,onOpen,show}:{portfolio:Source<PortfolioContext>;onLegacy:()=>void;active:boolean;ledger?:Ledger;onOpen?:(id:string)=>void;show?:(paise:number)=>string}){
+export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,onOpen,show,theme}:{portfolio:Source<PortfolioContext>;onLegacy:()=>void;active:boolean;ledger?:Ledger;onOpen?:(id:string)=>void;show?:(paise:number)=>string;theme?:AtlasTheme}){
  const [sips,setSips]=useState<Source<SipPlan[]>>({state:"loading"});
  const [input,setInput]=useState(""),[steps,setSteps]=useState<FinanceStep[]>([]),[notice,setNotice]=useState("");
  const has=(intent:FinanceIntent)=>steps.some(s=>s.kind==="intent"&&s.intent===intent);
@@ -74,8 +76,8 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
  }):[];
  const answers=rawAnswers.filter((a,i)=>rawAnswers.findIndex(b=>JSON.stringify(b)===JSON.stringify(a))===i);
  return <section className="atlas-context-agent" aria-label="Unified financial intelligence">
-  <div className="atlas-context-intro"><span className="atlas-finance-mark" aria-hidden="true">✦</span><h2>How can I help with your financial life?</h2><p>Your existing ATLAS holdings and saved SIP plans are available directly, without a file transfer.</p></div>
-  <form className="atlas-context-composer" onSubmit={e=>{e.preventDefault();void ask();}}><input aria-label="Ask about your financial life" value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about your finances…" maxLength={180} autoComplete="off"/><button type="submit" disabled={!input.trim()||planning}>{planning?"Planning…":"Ask ↑"}</button></form>
+  <div className="atlas-context-intro"><AtlasAssistantMark/><div><small>YOUR FINANCIAL ASSISTANT</small><h2 data-reference-hero-heading>{theme?referenceTitle(theme):"How can I help with your financial life?"}</h2><p>Your personal AI for expenses, wealth, goals, tax and financial planning — inside ATLAS.</p></div></div>
+  <form className="atlas-context-composer" onSubmit={e=>{e.preventDefault();void ask();}}><span className="pf-reference-spark" aria-hidden="true">✦</span><input aria-label="Ask about your financial life" value={input} onChange={e=>setInput(e.target.value)} placeholder="Ask about your finances…" maxLength={180} autoComplete="off"/><button type="submit" disabled={!input.trim()||planning}>{planning?"Planning…":"Ask ↑"}</button></form>
   <div className="atlas-context-prompts">{suggestions.map(([id,label])=><button type="button" key={id} aria-pressed={has(id)} onClick={()=>select(id)}>{label}</button>)}</div>
   {planner&&ledger&&<label className="pf-inline"><input type="checkbox" checked={plannerConsent} onChange={e=>{setPlannerConsent(e.target.checked);if(!e.target.checked){planAbort.current?.abort();setPlanning(false);}}}/> Allow isolated model to interpret supported financial wording. No balances, holdings, identifiers or arbitrary private prompts are sent.</label>}
   {notice&&<p role="status">{notice}</p>}
@@ -89,6 +91,6 @@ export default function FinancialContextAgent({portfolio,onLegacy,active,ledger,
    {!ledger&&<section><h4>Connect your financial records</h4><p>Unlock or migrate the existing encrypted ledger to combine expenses, other assets, liabilities, tax facts and goals with this portfolio. A full financial assessment is unavailable until then.</p><button type="button" onClick={onLegacy}>Open financial records (test data only)</button></section>}
   </div>}
   <small>Integrated preview · verified tool contracts · optional isolated model · no external AI or financial execution. New finance records are synthetic only.</small>
-  {ledger&&onOpen?<div className="atlas-context-prompts">{([["pf-money","Money activity"],["pf-wealth","Other assets & goals"],["pf-guidance","Tax & guidance"],["pf-capture","Payment sources"],["pf-invest","Investment planning"],["pf-notifications","Notifications"]] as const).map(([id,label])=><button type="button" key={id} onClick={()=>onOpen(id)}>{label}</button>)}</div>:<button type="button" className="secondary" onClick={onLegacy}>Connect financial records</button>}
+  {!ledger&&<button type="button" className="secondary" onClick={onLegacy}>Connect financial records</button>}
  </section>;
 }

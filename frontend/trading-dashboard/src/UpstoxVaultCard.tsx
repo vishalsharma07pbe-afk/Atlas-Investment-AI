@@ -11,8 +11,32 @@ export default function UpstoxVaultCard({onConnected}:{onConnected?:()=>void|Pro
   <details className="terminal-broker-credentials"><summary>Manage optional account credential</summary><form onSubmit={save}><label><span>Access token</span><input aria-label="Upstox access token" type="password" autoComplete="off" value={token} onChange={event=>setToken(event.target.value)} placeholder="Paste locally—not in chat" required/></label><label><span>Token expiry</span><input aria-label="Upstox token expiry" type="datetime-local" value={expiresAt} onChange={event=>setExpiresAt(event.target.value)} required/></label><button className="primary" disabled={busy||!token}>{busy?"Connecting…":"Save and connect"}</button></form></details>
   {notice&&<p className="holding-notice" role="status">{notice}</p>}
   <AutomaticHoldingsSync key={credentialRevision}/>
+  <EquityFillComparison/>
   <small className="muted">Enter the actual expiry shown by Upstox. This credential is encrypted and is only necessary for account-specific access; market pricing uses the configured read-only market-data connection.</small>
  </section>;
+}
+
+function EquityFillComparison(){
+ const [day,setDay]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ async function compare(event:React.FormEvent){
+   event.preventDefault();setBusy(true);setMessage("");
+   try{
+     const response=await fetch("/api/v1/portfolio/reconcile/upstox/equity-fills?day="+encodeURIComponent(day),{method:"POST"});
+     if(!response.ok)throw Error();
+     const result=await response.json();
+     const labels:Record<string,string>={GROSS_TOTALS_MATCH:"Gross totals match",EMPTY_DAY:"No executions or recorded trades",RECONCILIATION_REQUIRED:"Review differences"};
+     const counts=[result.execution_count,result.matched_groups,result.unmatched_groups,result.unresolved_journal_rows];
+     if(!Object.prototype.hasOwnProperty.call(labels,result.status)||result.trade_date!==day||!counts.every(v=>Number.isSafeInteger(v)&&v>=0))throw Error();
+     setMessage(`${labels[result.status]} for ${day}. ${counts[0]} broker fills, ${counts[1]} matched security and side groups, ${counts[2]} unmatched groups, ${counts[3]} unresolved journal rows.`);
+   }catch{setMessage("Comparison unavailable. Check the trading date and account access.");}
+   finally{setBusy(false);}
+ }
+ return <details className="terminal-broker-credentials"><summary>Compare equity executions with your journal</summary>
+   <p>Read the account’s completed equity fills for one day and compare gross quantities and amounts by ISIN and trade side. Settlement and fees require separate evidence.</p>
+   <form onSubmit={compare}><label>Completed trading date<input type="date" value={day} required disabled={busy} onChange={e=>{setDay(e.target.value);setMessage("");}}/></label>
+     <button disabled={!day||busy}>{busy?"Comparing…":"Read and compare fills"}</button></form>
+   {message&&<p role="status">{message}</p>}
+ </details>;
 }
 
 type SyncStatus={enabled:boolean;status:string;token_expires_at:string|null;last_attempt_at:string|null;last_success_at:string|null;next_attempt_at:string|null;error_code:string|null};

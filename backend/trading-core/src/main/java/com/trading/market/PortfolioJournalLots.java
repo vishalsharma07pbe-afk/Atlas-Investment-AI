@@ -36,11 +36,13 @@ final class PortfolioJournalLots {
   }
   record RealizedLot(LocalDate acquired,LocalDate sold,BigDecimal quantity,BigDecimal cost,BigDecimal proceeds){}
   record Replay(String status,Deque<Lot> lots,List<RealizedLot> realized){}
+  record DailyTrade(String type, BigDecimal quantity, BigDecimal price, boolean referenced){}
   private static Replay replay(List<Map<String,Object>> history,LocalDate today){
     Deque<Lot> lots=new ArrayDeque<>();
     List<RealizedLot> realized=new ArrayList<>();
     String status=null;
-    Map<LocalDate,Set<String>> types=new HashMap<>();Set<String> refs=new HashSet<>();
+    Map<LocalDate,DailyTrade> days=new TreeMap<>();
+    Set<String> refs=new HashSet<>();
     for(var t:history){
       LocalDate d=day(t.get("transaction_date"));String type=String.valueOf(t.get("transaction_type"));
       BigDecimal q=amount(t,"quantity"),p=amount(t,"unit_price"),cash=amount(t,"cash_amount");
@@ -49,14 +51,26 @@ final class PortfolioJournalLots {
          cash==null||cash.signum()<=0||q.multiply(p).subtract(cash).abs().compareTo(new BigDecimal("0.01"))>0){
         status="INVALID_OR_UNRECONCILED_TRADE";break;
       }
-      if(!types.computeIfAbsent(d,x->new HashSet<>()).add(type)&&"BUY".equals(type)){status="AMBIGUOUS_SAME_DAY_ACQUISITIONS";break;}
-      if(types.get(d).size()>1){status="AMBIGUOUS_SAME_DAY_TRADES";break;}
-      if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!refs.add(ref)){status="DUPLICATE_SOURCE_REFERENCE";break;}
+      String ref=t.get("source_reference") instanceof String value ? value.strip() : "";
+      if(!ref.isEmpty()&&!refs.add(ref.strip())){status="DUPLICATE_SOURCE_REFERENCE";break;}
+      DailyTrade previous=days.get(d);
+      if(previous!=null){
+        if(!previous.type().equals(type)){status="AMBIGUOUS_SAME_DAY_TRADES";break;}
+        // Journal dates have no intraday ordering. Only equivalent prices with
+        // distinct references can be combined without changing FIFO results.
+        if(!previous.referenced()||ref.isEmpty()||p.compareTo(previous.price())!=0){
+          status="BUY".equals(type)?"AMBIGUOUS_SAME_DAY_ACQUISITIONS":"AMBIGUOUS_SAME_DAY_TRADES";
+          break;
+        }
+        q=q.add(previous.quantity());
+      }
+      days.put(d,new DailyTrade(type,q,p,!ref.isEmpty()));
     }
     if(status==null){
-      for(var t:history.stream().sorted(Comparator.comparing(x->day(x.get("transaction_date")))).toList()){
-        BigDecimal q=amount(t,"quantity"),p=amount(t,"unit_price");LocalDate date=day(t.get("transaction_date"));
-        if("BUY".equals(t.get("transaction_type")))lots.addLast(new Lot(date,q,p));
+      for(var entry:days.entrySet()){
+        DailyTrade trade=entry.getValue();
+        BigDecimal q=trade.quantity(),p=trade.price();LocalDate date=entry.getKey();
+        if("BUY".equals(trade.type()))lots.addLast(new Lot(date,q,p));
         else{
           while(q.signum()>0&&!lots.isEmpty()){
             Lot first=lots.removeFirst();BigDecimal consumed=q.min(first.quantity());
@@ -119,7 +133,7 @@ final class PortfolioJournalLots {
       var ref=r.get("source_reference");
       if(a==null||a.signum()<=0||d==null||d.isAfter(today)||d.isBefore(LocalDate.of(1970,1,1))||
           !covered.containsKey(key(r))||r.get("quantity")!=null||r.get("unit_price")!=null||
-          duplicateRefs.contains(ref)||fingerprints.getOrDefault(List.of(key(r),String.valueOf(r.get("transaction_type")),
+          (ref instanceof String sourceRef && duplicateRefs.contains(sourceRef.strip()))||fingerprints.getOrDefault(List.of(key(r),String.valueOf(r.get("transaction_type")),
           String.valueOf(d),a.stripTrailingZeros().toPlainString()),0)>1){excluded++;continue;}
       if("DIVIDEND".equals(r.get("transaction_type"))){dividends=dividends.add(a);dc++;}
       else{fees=fees.add(a);fc++;}
@@ -153,7 +167,9 @@ final class PortfolioJournalLots {
     List<Holding> results=new ArrayList<>();
     Map<String,List<RealizedLot>> covered=new HashMap<>();Set<String> closed=new HashSet<>();
     Set<String> globallyDuplicated=new HashSet<>(),seenReferences=new HashSet<>();
-    for(var t:journal)if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!seenReferences.add(ref))globallyDuplicated.add(ref);
+    for(var t:journal)if(t.get("source_reference") instanceof String ref&&!ref.isBlank()&&!seenReferences.add(ref.strip()))globallyDuplicated.add(ref.strip());
+    java.util.function.Predicate<Map<String,Object>> duplicate=t->
+      t.get("source_reference") instanceof String ref && globallyDuplicated.contains(ref.strip());
     Set<String> usedKeys=new HashSet<>();
     for(var h:holdings){
       String symbol=String.valueOf(h.get("symbol")),asset=String.valueOf(h.get("asset_type"));
@@ -168,6 +184,7 @@ final class PortfolioJournalLots {
           !Set.of("EQUITY","MUTUAL_FUND").contains(asset))status="AMBIGUOUS_RECORDED_HOLDING";
       else if(!legacy.isEmpty() && (!exact.isEmpty() || symbolCounts.get(symbolKey)!=1L))status="AMBIGUOUS_JOURNAL_IDENTITY";
       else if(history.isEmpty())status="NO_RECORDED_TRADES";
+      else if(history.stream().anyMatch(duplicate))status="DUPLICATE_SOURCE_REFERENCE";
       Replay replay=status==null?replay(history,today):new Replay(status,new ArrayDeque<>(),List.of());
       status=replay.status();Deque<Lot> lots=replay.lots();
       BigDecimal journalQuantity=null,journalCost=null;List<OpenLot> visible=List.of();
@@ -184,7 +201,7 @@ final class PortfolioJournalLots {
       }
       // Mark both exact and legacy aliases as occupied, even if ambiguous.
       usedKeys.add(k);usedKeys.add(symbolKey);
-      if("PROVISIONAL_JOURNAL_RECONCILED".equals(status)&&history.stream().noneMatch(t->globallyDuplicated.contains(t.get("source_reference"))))
+      if("PROVISIONAL_JOURNAL_RECONCILED".equals(status))
         covered.put(exact.isEmpty()?symbolKey:k,replay.realized());
       results.add(new Holding(symbol,asset,status,quantity,journalQuantity,journalCost,cost,visible));
     }
@@ -198,7 +215,7 @@ final class PortfolioJournalLots {
     boolean unknownFundAlias=byKey.keySet().stream().anyMatch(k->k.startsWith("MUTUAL_FUND:")&&!k.matches("MUTUAL_FUND:[1-9][0-9]{5,8}"));
     for(var e:byKey.entrySet()){
       String k=e.getKey();
-      if(usedKeys.contains(k)||!(k.matches("EQUITY:INE[A-Z0-9]{9}")&&!unknownEquityAlias&&!unresolvedEquityHolding||k.matches("MUTUAL_FUND:[1-9][0-9]{5,8}")&&!unknownFundAlias)||e.getValue().stream().anyMatch(t->globallyDuplicated.contains(t.get("source_reference"))))continue;
+      if(usedKeys.contains(k)||!(k.matches("EQUITY:INE[A-Z0-9]{9}")&&!unknownEquityAlias&&!unresolvedEquityHolding||k.matches("MUTUAL_FUND:[1-9][0-9]{5,8}")&&!unknownFundAlias)||e.getValue().stream().anyMatch(duplicate))continue;
       Replay replay=replay(e.getValue(),today);
       if(replay.status()==null&&replay.lots().isEmpty()&&!replay.realized().isEmpty()){
         covered.put(k,replay.realized());closed.add(k);

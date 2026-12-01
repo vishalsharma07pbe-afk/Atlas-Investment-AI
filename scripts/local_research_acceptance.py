@@ -641,7 +641,7 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
                 "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
             "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
                 **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},
-                "failure_counts":{k:v for k,v in _obj(tri.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID") and _count(v)},
+                "failure_counts":{k:v for k,v in _obj(tri.get("failure_counts")).items() if k in ("ACCESS_DENIED","PUBLISHER_LOGIN_REQUIRED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID") and _count(v)},
                 "publisher_cooldown_active":tri.get("publisher_cooldown_active") if type(tri.get("publisher_cooldown_active")) is bool else None}}
 
     company_sources=_obj(jobs.get("official_company_acquisition"))
@@ -866,8 +866,10 @@ def advanced_engine_acceptance(overview,review):
                 if m.get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and m.get("qualified") is False and [c.get("case") for c in cases if isinstance(c,dict)]==["BEAR","BASE","BULL"]:
                     auto_counts[model]+=1;observed.add(model)
             if observed==set(auto_counts):both_models_count+=1
-        gap=v.get("reason")
-        if isinstance(gap,str) and gap in allowed_gaps:valuation_gaps[gap]=valuation_gaps.get(gap,0)+1
+        gaps={gap for gap in [v.get("reason"),*_list(v.get("missing_dependencies"))]
+              if isinstance(gap,str) and gap in allowed_gaps}
+        for gap in gaps:
+            valuation_gaps[gap]=valuation_gaps.get(gap,0)+1
     def mandate_match(row):
         context = _obj(_obj(row.get("fund_evidence")).get("benchmark_context"))
         series = context.get("mandate_series_id")

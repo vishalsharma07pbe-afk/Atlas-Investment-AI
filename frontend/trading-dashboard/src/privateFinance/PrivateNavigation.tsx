@@ -1,8 +1,9 @@
 import {useState,useEffect} from "react";
+import {themeLabel} from "../atlasThemes";
 import {navigationGroups,workspaceMatches,themes,type PrivateTheme} from "./experience";
 import {workspaceTitles,type Workspace} from "./workspace";
 export function ThemeControl({theme,onTheme}:{theme:PrivateTheme;onTheme:(t:PrivateTheme)=>void}){
- return <label className="pf-theme-control"><span>Appearance</span><select aria-label="Appearance" value={theme} onChange={e=>onTheme(e.target.value as PrivateTheme)}>{themes.map(t=><option key={t} value={t}>{t==="system"?"System":t==="light"?"Light":"Dark"}</option>)}</select></label>;
+ return <label className="pf-theme-control"><span>Appearance</span><select aria-label="Appearance" value={theme} onChange={e=>onTheme(e.target.value as PrivateTheme)}>{themes.map(t=><option key={t} value={t}>{themeLabel(t)}</option>)}</select></label>;
 }
 export default function PrivateNavigation({workspace,onOpen}:{workspace:Workspace;onOpen:(id:string)=>void}){
  const [query,setQuery]=useState(""),[expanded,setExpanded]=useState(false);

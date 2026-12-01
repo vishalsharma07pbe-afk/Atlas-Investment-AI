@@ -3,6 +3,8 @@
 from playwright.sync_api import sync_playwright, expect
 import json
 from datetime import datetime, timezone
+import os
+from pathlib import Path
 HOST = "http://127.0.0.1:5173"
 PRIVATE = "http://127.0.0.1:5181"
 URL = HOST + "/scripts/finance-overlay-fixture.html"
@@ -47,9 +49,10 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Research counter 0").click()
         page.evaluate("window.scrollTo(0,180)")
         before = page.evaluate("scrollY")
+        layout_before=page.locator(".layout").bounding_box()["width"]
         launch=page.get_by_role("button",name="Open Personal AI")
         launch.click()
-        dialog=page.get_by_role("complementary",name="Personal AI")
+        dialog=page.get_by_role("dialog",name="Personal AI")
         expect(dialog).to_be_visible()
         expect(page.locator("iframe")).to_have_count(0)
         page.get_by_role("button",name="Open isolated test workspace",exact=True).click()
@@ -59,13 +62,10 @@ with sync_playwright() as p:
         assert page.evaluate("document.querySelector('iframe').contentDocument===null")
         assert page.evaluate("document.querySelector('#atlas-personal-ai').getBoundingClientRect().width < innerWidth")
         assert page.evaluate("getComputedStyle(document.body).overflow") != "hidden"
-        page.get_by_role("button",name="Research counter 1").click()
-        expect(page.get_by_role("button",name="Research counter 2")).to_be_visible()
-        page.evaluate("window.scrollTo(0,180)")
-        before = page.evaluate("scrollY")
-        page.get_by_label("Panel width").fill("520")
-        assert page.evaluate("document.querySelector('#atlas-personal-ai').getBoundingClientRect().width") == 520
-        assert page.evaluate("document.querySelector('.layout').getBoundingClientRect().right <= document.querySelector('#atlas-personal-ai').getBoundingClientRect().left + 1")
+        assert abs(page.locator(".layout").bounding_box()["width"]-layout_before)<2
+        assert page.evaluate("getComputedStyle(document.querySelector('#atlas-personal-ai'),'::backdrop').backdropFilter")!="none"
+        assert page.evaluate("document.querySelector('#atlas-personal-ai').matches(':modal')")
+        expect(page.get_by_label("Panel width")).to_have_count(0)
         private.get_by_role("button",name="Explore empty workspace").click()
         expect(private.get_by_role("heading",name="Personal Financial & Wealth Intelligence",exact=True)).to_be_visible()
         expect(private.get_by_role("heading",name="How can I help you with your money?")).to_be_visible()
@@ -102,7 +102,7 @@ with sync_playwright() as p:
         expect(private.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         page.get_by_role("button",name="Minimize Personal AI panel").click()
         expect(dialog).not_to_be_visible()
-        expect(page.get_by_role("button",name="Research counter 2")).to_be_visible()
+        expect(page.get_by_role("button",name="Research counter 1")).to_be_visible()
         assert page.url == URL
         assert page.evaluate("scrollY") == before
         # Minimize is a presentation change, not a vault reload or new browser tab.
@@ -135,14 +135,33 @@ with sync_playwright() as p:
         page.goto(URL+"?integrated=1",wait_until="domcontentloaded")
         page.set_viewport_size({"width":1440,"height":900})
         page.get_by_role("button",name="Open Personal AI").click()
+        expect(page.locator(".pf-reference-locked [data-reference-hero-heading]")).to_be_visible()
+        expect(page.get_by_label("Passphrase",exact=True)).to_have_count(0)
+        expect(page.locator(".pf-reference-home.pf-reference-locked")).to_be_visible()
+        expect(page.locator(".pf-reference-rail")).to_be_visible()
+        screenshots=os.environ.get("ATLAS_REFERENCE_SCREENSHOTS")
+        if screenshots: Path(screenshots).mkdir(parents=True,exist_ok=True)
+        page.get_by_role("button",name="Personal AI appearance").click()
+        for theme in ["Dark","Light","Lavender Cloud","Peach Serenity","Midnight Orbit","Electric Prism","Emerald Graphite","Indigo Nebula","Midnight Gold","Coral Quartz","Sunset Ember","Jade Forest","Cyber Magenta","Blue Violet Aurora"]:
+            page.get_by_role("group",name="Theme").get_by_role("button",name=theme,exact=True).click()
+            expect(page.get_by_role("group",name="Theme").get_by_role("button",name=theme,exact=True)).to_have_attribute("aria-pressed","true")
+            assert page.locator(".pf-reference-home .atlas-assistant-mark").evaluate("el=>getComputedStyle(el).backgroundImage.length>8")
+            if screenshots:
+                page.get_by_role("button",name="Personal AI appearance").click()
+                page.get_by_role("dialog",name="Personal AI").screenshot(path=str(Path(screenshots)/(theme.lower().replace(" ","-")+"-locked.png")),animations="disabled")
+                page.get_by_role("button",name="Personal AI appearance").click()
+        expect(page.locator(".dashboard")).to_have_attribute("data-palette","aurora")
+        expect(page.locator("main.private-finance")).to_have_attribute("data-palette","aurora")
+        page.get_by_role("button",name="Personal AI appearance").click()
+        page.get_by_role("button",name="Create your private workspace").click()
         expect(page.get_by_role("heading",name="Open your financial records",exact=True)).to_be_visible()
         expect(page.locator("iframe[title='Private financial workspace']")).to_have_count(0)
         page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
         page.get_by_role("button",name="Create financial records").click()
-        expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
+        expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
         initial=snapshot["revision"]
         assert initial>=1 and snapshot["envelope"]
-        page.get_by_role("button",name="Transactions",exact=True).click()
+        page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Activity",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
         page.get_by_role("button",name="Save activity").click()
         expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
@@ -156,15 +175,25 @@ with sync_playwright() as p:
         expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
         expect(page.get_by_role("button",name="Lock",exact=True)).to_be_enabled(timeout=20000)
         page.get_by_role("button",name="Lock",exact=True).click()
+        page.get_by_role("button",name="Unlock your workspace").click()
         page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
         page.get_by_role("button",name="Unlock saved financial records").click()
-        expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
+        expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
         expect(page.get_by_role("region",name="Personal AI money overview")).to_be_visible()
         overview=page.get_by_role("region",name="Personal AI money overview")
         overview.locator("button.pf-personal-category[aria-pressed]").filter(has_text="Review").click()
         expect(overview.get_by_role("heading",name="Review payments",exact=True)).to_be_visible()
         expect(overview.get_by_text("Net category amount",exact=False)).to_contain_text("150.25")
         overview.get_by_role("button",name="Close category history").click()
+        expect(page.locator(".pf-reference-home:not(.pf-reference-locked)")).to_be_visible()
+        if screenshots:
+            page.get_by_role("button",name="Personal AI appearance").click()
+            for theme in ["Dark","Light","Lavender Cloud","Peach Serenity","Midnight Orbit","Electric Prism","Emerald Graphite","Indigo Nebula","Midnight Gold","Coral Quartz","Sunset Ember","Jade Forest","Cyber Magenta","Blue Violet Aurora"]:
+                page.get_by_role("group",name="Theme").get_by_role("button",name=theme,exact=True).click()
+                page.get_by_role("button",name="Personal AI appearance").click()
+                page.get_by_role("dialog",name="Personal AI").screenshot(path=str(Path(screenshots)/(theme.lower().replace(" ","-")+"-unlocked.png")),animations="disabled")
+                page.get_by_role("button",name="Personal AI appearance").click()
+            page.get_by_role("button",name="Personal AI appearance").click()
         page.get_by_role("button",name="Review my finances",exact=True).click()
         expect(page.get_by_text("Planned monthly contribution",exact=True)).to_be_visible()
         expect(page.get_by_text("Holdings requiring attention",exact=True)).to_be_visible()

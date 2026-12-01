@@ -13,13 +13,15 @@ async function request(path="",method="GET",body?:unknown,signal?:AbortSignal){
  const res=await fetch(ENDPOINT+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",signal,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
  if(!res.ok)throw Error("Inbox request rejected");return checked(await res.json());
 }
-export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImport}:{ledger:Ledger;paused:boolean;saved:boolean;onRecipient:(key:InboxKey)=>void;onImport:(clear:string,publicSpki:string)=>boolean}){
+export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImport}:{ledger:Ledger;paused:boolean;saved:boolean;onConsent:(enabled:boolean,key?:InboxKey)=>void;onImport:(clear:string,publicSpki:string)=>boolean}){
  const key=ledger.operations.inboxKey;
- const [consent,setConsent]=useState(false),[status,setStatus]=useState("Not connected"),[busy,setBusy]=useState(false),[inbox,setInbox]=useState<Inbox|null>(null);
- const latest=useRef({ledger,key,paused,saved,onRecipient,onImport,consent});latest.current={ledger,key,paused,saved,onRecipient,onImport,consent};
+ const consent=ledger.operations.inboxImportEnabled===true;
+ const [setupRequested,setSetupRequested]=useState(false);
+ const [status,setStatus]=useState("Not connected"),[busy,setBusy]=useState(false),[inbox,setInbox]=useState<Inbox|null>(null);
+ const latest=useRef({ledger,key,paused,saved,onConsent,onImport,consent});latest.current={ledger,key,paused,saved,onConsent,onImport,consent};
  const generation=useRef(0),lastImported=useRef<{envelope:string;ledger:Ledger}|null>(null),running=useRef(false);
  const [publisher,setPublisher]=useState<{token:string;expiresAt:string}|null>(null);
- useEffect(()=>{if(paused||!consent)setPublisher(null);},[paused,consent]);
+ useEffect(()=>{if(paused||!consent){setPublisher(null);if(paused)setSetupRequested(false);}},[paused,consent]);
  useEffect(()=>{return()=>{generation.current++;};},[]);
  useEffect(()=>{
   if(paused||!consent)return;
@@ -50,13 +52,21 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImp
   void tick();const timer=window.setInterval(()=>void tick(),30000);
   return()=>{alive=false;controller.abort();window.clearInterval(timer);};
  },[consent,paused,key?.publicSpki]);
- async function generate(){
-  if(!consent||paused||busy||key)return;const token=generation.current;setBusy(true);
-  try{const k=await createInboxKey();if(token===generation.current&&latest.current.consent&&!latest.current.paused&&!latest.current.key){latest.current.onRecipient(k);setStatus("Recipient created. Save before connecting.");}}catch{setStatus("Could not create recipient");}finally{setBusy(false);}
+ async function enable(){
+  if(paused||busy)return;
+  if(!confirm("Enable automatic import of authorized sanitized test observations while this workspace is unlocked? No mailbox access is granted by this step."))return;
+  const token=generation.current;setBusy(true);
+  try{const k=key?undefined:await createInboxKey();if(token===generation.current&&!latest.current.paused){
+   latest.current.onConsent(true,k);setSetupRequested(true);setStatus("Saving encrypted recipient…");
+  }}catch{setStatus("Could not prepare recipient");}finally{setBusy(false);}
  }
+ function pauseImport(){
+  generation.current++;setSetupRequested(false);setPublisher(null);setInbox(null);onConsent(false);setStatus("Import paused");
+ }
+ useEffect(()=>{if(setupRequested&&saved&&key&&consent&&!paused&&!busy){setSetupRequested(false);void register();}},[setupRequested,saved,key,consent,paused,busy]);
  async function register(){
   if(!consent||paused||busy||!key||!saved)return;setBusy(true);
-  try{const p=await request();if(latest.current.paused||!latest.current.consent||latest.current.key?.publicSpki!==key.publicSpki)return;if(p.recipient&&p.publicSpki!==key.publicSpki)throw Error("Revoke first");const next=await request("/recipient","PUT",{revision:p.revision,publicSpki:key.publicSpki});if(next.recipient!==await inboxRecipient(key))throw Error("Wrong recipient");setInbox(next);setStatus("Recipient registered. Awaiting authorized encrypted payments.");}catch{setStatus("Registration rejected; existing recipient retained");}finally{setBusy(false);}
+  try{const p=await request();if(latest.current.paused||!latest.current.consent||latest.current.key?.publicSpki!==key.publicSpki)return;if(p.recipient&&p.publicSpki!==key.publicSpki)throw Error("Revoke first");if(p.publicSpki===key.publicSpki){setInbox(p);setStatus("Encrypted inbox registered; awaiting authorized observations");return;}const next=await request("/recipient","PUT",{revision:p.revision,publicSpki:key.publicSpki});if(next.recipient!==await inboxRecipient(key))throw Error("Wrong recipient");setInbox(next);setStatus("Recipient registered. Awaiting authorized encrypted payments.");}catch{setStatus("Registration rejected; existing recipient retained");}finally{setBusy(false);}
  }
  async function publisherAction(create:boolean){
   if(!consent||paused||busy||!key||!saved||inbox?.publicSpki!==key.publicSpki)return;
@@ -74,7 +84,7 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImp
  }
  async function revoke(){
   if(!consent||paused||busy||!confirm("Revoke this inbox recipient and remove the pending encrypted source snapshot? Previously imported financial records remain."))return;setBusy(true);
-  try{const p=await request();if(latest.current.paused||!latest.current.consent)return;if(p.recipient){const next=await request("/recipient?revision="+p.revision,"DELETE");setInbox(next);}generation.current++;lastImported.current=null;setPublisher(null);setConsent(false);setStatus("Inbox revoked; imported records retained");}catch{setStatus("Revocation rejected; reopen inbox to check");}finally{setBusy(false);}
+  try{const p=await request();if(latest.current.paused||!latest.current.consent)return;if(p.recipient){const next=await request("/recipient?revision="+p.revision,"DELETE");setInbox(next);}generation.current++;lastImported.current=null;setPublisher(null);onConsent(false);setSetupRequested(false);setStatus("Inbox revoked; imported records retained");}catch{setStatus("Revocation rejected; reopen inbox to check");}finally{setBusy(false);}
  }
  async function publish(file:File){
   if(!key||!saved||!consent||paused||busy)return;setBusy(true);
@@ -91,11 +101,24 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onRecipient,onImp
    const next=await request("/snapshot","PUT",{revision:p.revision,envelope:raw});setInbox(next);setStatus("Encrypted snapshot delivered; automatic import will check it.");
   }catch{setStatus("Encrypted snapshot rejected; previous source retained");}finally{setBusy(false);}
  }
- return <section className="pf-panel"><h2>Connected payment inbox</h2><small>ATLAS stores only encrypted, already-sanitized snapshots for this owner. The private recipient key remains in your encrypted ledger. The source must keep its original approved records until reconciliation. Gmail and Outlook test collectors and the Android SMS companion can share the same encrypted archive. Device pairing, permissions and live-source acceptance remain separate.</small>
- <label className="pf-inline"><input type="checkbox" checked={consent} disabled={paused} onChange={e=>{generation.current++;setConsent(e.target.checked);setStatus(e.target.checked?"Checking connection…":"Import paused");if(!e.target.checked)setInbox(null);}}/> Enable authorized encrypted test-source import</label>
- {!key?<button type="button" disabled={!consent||paused||busy} onClick={()=>void generate()}>Create inbox recipient</button>:<><button type="button" disabled={!consent||paused||busy||!saved||inbox?.publicSpki===key.publicSpki} onClick={()=>void register()}>Register recipient with ATLAS</button>
- {inbox?.publicSpki===key.publicSpki&&<><button type="button" disabled={paused} onClick={()=>{const url=URL.createObjectURL(new Blob([key.publicSpki+"\n"],{type:"text/plain"})),a=document.createElement("a");a.href=url;a.download="atlas-inbox-recipient.txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export public recipient key</button><label>Upload encrypted cumulative payment snapshot<input type="file" accept=".json,application/json" disabled={!consent||paused||busy||!saved} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void publish(f);}}/></label></>}</>}
- {inbox?.publicSpki===key?.publicSpki&&key&&<details><summary>Connect email or Android SMS sources</summary><p>Android: pair the owner-operated SMS preview with your desktop TLS receiver, grant restricted SMS permission where permitted, and enable scheduled collection. Use the same encrypted archive as email. SMS observations are pending until reviewed. iPhone supports selected-message automations only; no full inbox access. See the repository's native/android-sms/README.md for test-device setup.</p><p>For a trusted collector of already-sanitized test payment notices. Its credential can only read the public inbox recipient and publish encrypted cumulative records. It cannot access your portfolio or financial history.</p><button type="button" disabled={!consent||paused||busy||!saved} onClick={()=>void publisherAction(true)}>Create or rotate publisher credential</button><button type="button" disabled={!consent||paused||busy||!saved} onClick={()=>void publisherAction(false)}>Revoke publisher credential</button>{publisher&&!paused&&consent&&<section className="pf-panel"><label>Publisher credential (one-time display)<input readOnly type="password" autoComplete="off" value={publisher.token}/></label><small>Expires {publisher.expiresAt}. Save it in the trusted collector's secret store, never in source code.</small><button type="button" onClick={()=>{void navigator.clipboard.writeText(publisher.token).then(()=>setStatus("Credential copied"),()=>setStatus("Copy unavailable; select the credential instead"));}}>Copy credential</button><button type="button" onClick={()=>setPublisher(null)}>Hide credential</button></section>}</details>}
+ function copyPairing(){
+  if(!publisher||!inbox?.recipient||paused||!consent)return;
+  const origin=window.location.origin;
+  if(!["http://localhost:5173","http://127.0.0.1:5173","http://localhost:8088","http://127.0.0.1:8088"].includes(origin)){setStatus("Use the standard local ATLAS origin");return;}
+  if(!confirm("Copy a temporary inbox-only setup credential to the clipboard? Paste it only into your local ATLAS source setup helper. Clear the clipboard afterwards."))return;
+  const packet=JSON.stringify({version:1,origin,recipient:inbox.recipient,token:publisher.token,expiresAt:publisher.expiresAt});
+  void navigator.clipboard.writeText(packet).then(()=>setStatus("Setup credential copied; paste it only into the local helper"),()=>setStatus("Clipboard unavailable; no credential transferred"));
+ }
+ return <section className="pf-panel pf-connection-inbox"><div className="pf-section-heading"><h2>Secure payment inbox</h2><small>{consent?"Import enabled":"Import paused"}</small></div>
+ <small>One encrypted inbox for approved email and SMS test records. No raw messages or payment credentials enter ATLAS.</small>
+ {!consent?<button type="button" disabled={paused||busy||!saved} onClick={()=>void enable()}>{key?"Resume authorized import":"Set up encrypted inbox"}</button>:<button type="button" className="pf-secondary" disabled={paused||busy} onClick={pauseImport}>Pause automatic import</button>}
+ {consent&&key&&inbox?.publicSpki!==key.publicSpki&&<button type="button" disabled={paused||busy||!saved||setupRequested} onClick={()=>void register()}>Register saved recipient</button>}
+ {consent&&key&&inbox?.publicSpki===key.publicSpki&&<>
+ <div className="pf-source-ready"><strong>Encrypted inbox ready</strong><small>Mailbox or phone authorization is still required.</small></div>
+ <button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(true)}>Create local setup credential</button>
+ {publisher&&!paused&&<section className="pf-panel"><small>One-time display · expires {publisher.expiresAt}</small><button type="button" onClick={copyPairing}>Copy local setup package</button><button type="button" className="pf-secondary" onClick={()=>setPublisher(null)}>Hide credential</button></section>}
+ <details><summary>Advanced inbox controls</summary><button type="button" disabled={paused} onClick={()=>{const url=URL.createObjectURL(new Blob([key.publicSpki+"\\n"],{type:"text/plain"})),a=document.createElement("a");a.href=url;a.download="atlas-inbox-recipient.txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export public recipient key</button><label>Upload encrypted cumulative payment snapshot<input type="file" accept=".json,application/json" disabled={paused||busy||!saved} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void publish(f);}}/></label><button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(false)}>Revoke publisher credential</button></details>
+ </>}
  {inbox?.recipient&&<button type="button" disabled={!consent||paused||busy} onClick={()=>void revoke()}>Revoke payment inbox</button>}
- <small role="status">{status}</small><small>Imports while unlocked and enabled. No raw emails, OTPs, identifiers or external AI. Encryption does not authenticate the source or prove payment completion.</small></section>;
+ <small role="status">{status}</small><small>Import resumes after vault unlock if enabled. Observations require confirmation; encryption does not prove payment completion.</small></section>;
 }

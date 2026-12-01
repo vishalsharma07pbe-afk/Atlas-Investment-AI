@@ -105,7 +105,7 @@ def post_form(url, form):
         raise Rejected("Unexpected OAuth endpoint")
     try:
         request=urllib.request.Request(url,data=urllib.parse.urlencode(form).encode("ascii"),headers={"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"},method="POST")
-        with urllib.request.build_opener(NoRedirect()).open(request,timeout=20) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(request,timeout=20) as r:
             raw=r.read(65537)
             if len(raw)>65536:
                 raise Rejected("OAuth response too large")

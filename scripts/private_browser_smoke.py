@@ -6,7 +6,8 @@ from time import perf_counter
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:5181"
-PAGES = ("Personal Financial & Wealth Intelligence", "Money in & out", "Payment sources",
+HOME_TITLE = "Personal Financial & Wealth Intelligence"
+PAGES = (HOME_TITLE, "Money in & out", "Payment sources",
          "Financial Doctor", "Calendar & reports", "My wealth & goals",
          "Invest smarter", "Loans & protection", "Plan my money",
          "Financial journeys", "Family finance & documents", "Financial agent",
@@ -31,13 +32,15 @@ def run():
             page.goto(BASE + "/private-finance.html", wait_until="domcontentloaded")
             page.get_by_role("button", name="Open test workspace").click()
             page.get_by_role("button", name="Start a new vault").click()
-            expect(page.get_by_role("heading", name="Personal Financial & Wealth Intelligence", exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name=HOME_TITLE, exact=True, level=1)).to_be_visible()
             print(f"Private preview launch to unlocked synthetic workspace: {perf_counter()-started:.3f}s (CI only)")
+            def open_navigation():
+                menu=page.locator("details.pf-agent-navigation")
+                if not menu.evaluate("el => el.open"):
+                    menu.locator("summary").click()
             def go(title):
+                open_navigation()
                 nav = page.get_by_role("navigation", name="Private workspaces")
-                navigation = page.locator("details.pf-agent-navigation")
-                if not navigation.evaluate("el=>el.open"):
-                    navigation.locator("summary").click()
                 toggle = nav.get_by_role("button", name="Browse workspaces")
                 if toggle.is_visible():
                     toggle.click()
@@ -57,16 +60,15 @@ def run():
             expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
             page.get_by_label("Confirm category").select_option("Food")
             expect(page.get_by_text("Payments to review · 0",exact=True)).to_be_visible()
-            go("Personal Financial & Wealth Intelligence")
+            go(HOME_TITLE)
             page.locator("details.pf-agent-records > summary").click()
             expect(page.get_by_role("img",name="1 recorded observations",exact=False)).to_be_visible()
-            navigation=page.locator("details.pf-agent-navigation")
-            if not navigation.evaluate("el=>el.open"): navigation.locator("summary").click()
+            open_navigation()
             search=page.get_by_role("searchbox",name="Find a workspace")
             search.fill("calendar reports")
             page.get_by_role("navigation",name="Private workspaces").get_by_role("button",name="Calendar & reports",exact=True).click()
             page.get_by_role("button",name="90 days",exact=True).click()
-            go("Personal Financial & Wealth Intelligence")
+            go(HOME_TITLE)
             go("Calendar & reports")
             expect(page.get_by_role("button",name="90 days",exact=True)).to_have_attribute("aria-pressed","true")
             page.get_by_role("button",name="Hide amounts").click()
@@ -75,8 +77,7 @@ def run():
             expect(page.get_by_role("button",name="Notifications",exact=True)).to_have_count(0)
             assert page.locator("fieldset.pf-fieldset").evaluate("el=>el.hidden")
             page.get_by_role("button",name="Show amounts").click()
-            navigation=page.locator("details.pf-agent-navigation")
-            if not navigation.evaluate("el=>el.open"): navigation.locator("summary").click()
+            open_navigation()
             expect(page.get_by_role("searchbox")).to_be_visible()
             page.emulate_media(media="print")
             assert page.locator("main.private-finance").evaluate("el=>getComputedStyle(el).display")== "none"

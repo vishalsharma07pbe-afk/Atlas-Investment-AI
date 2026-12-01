@@ -1,13 +1,19 @@
-import {useEffect,useRef,useState,lazy,Suspense,type ReactNode} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,lazy,Suspense,type ReactNode} from "react";
+import AtlasThemePicker from "./AtlasThemePicker";
 import {financeFrameOrigin,frameEvent,type FinanceTheme} from "./financeOverlayProtocol";
 import "./finance-mode.css";
+import AtlasAssistantMark from "./AtlasAssistantMark";
+import {referenceFor} from "./atlasThemes";
 import type {PortfolioContext,Source} from "./financialContext";
 const IntegratedFinanceWorkspace=lazy(()=>import("./IntegratedFinanceWorkspace"));
-export default function FinanceMode({theme,connections,portfolio}:{theme:FinanceTheme;connections:ReactNode;portfolio?:Source<PortfolioContext>}){
+export default function FinanceMode({theme,connections,portfolio,onThemeChange}:{theme:FinanceTheme;connections:ReactNode;portfolio?:Source<PortfolioContext>;onThemeChange?:(t:FinanceTheme)=>void}){
  const [open,setOpen]=useState(false),[started,setStarted]=useState(false),[ready,setReady]=useState(false),[slow,setSlow]=useState(false),[attempt,setAttempt]=useState(0);
- const [legacy,setLegacy]=useState(false),[width,setWidth]=useState(440);
+ const [legacy,setLegacy]=useState(false);
+ const [navigation,setNavigation]=useState<{id:string;sequence:number}>({id:"home",sequence:0});
+ const [appearance,setAppearance]=useState(false);
+ const openConnections=()=>{setLegacy(false);setNavigation(n=>({id:"pf-capture",sequence:n.sequence+1}));};
  const [recordsStarted,setRecordsStarted]=useState(false);
- const dialog=useRef<HTMLElement>(null),frame=useRef<HTMLIFrameElement>(null),trigger=useRef<HTMLButtonElement>(null);
+ const dialog=useRef<HTMLDialogElement>(null),frame=useRef<HTMLIFrameElement>(null),trigger=useRef<HTMLButtonElement>(null);
  // The isolated test document enforces form-action none in both its CSP header and HTML.
  // allow-forms permits local React submit events; native form navigation remains forbidden.
  const origin=financeFrameOrigin(window.location.origin);
@@ -22,19 +28,12 @@ export default function FinanceMode({theme,connections,portfolio}:{theme:Finance
   };
   window.addEventListener("message",receive);return()=>window.removeEventListener("message",receive);
  },[origin]);
- useEffect(()=>{
-  const root=dialog.current?.closest<HTMLElement>(".dashboard");
-  if(!root)return;
-  root.style.setProperty("--atlas-finance-width",width+"px");
-  return()=>{root.style.removeProperty("--atlas-finance-width");};
- },[width]);
- useEffect(()=>{
-  if(!open)return;
-  const key=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!e.defaultPrevented&&dialog.current?.contains(document.activeElement)){e.preventDefault();setOpen(false);requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));}};
-  document.addEventListener("keydown",key);
-  return()=>document.removeEventListener("keydown",key);
+ useLayoutEffect(()=>{
+  const node=dialog.current;if(!node)return;
+  if(open&&!node.open)node.showModal();
+  if(!open&&node.open)node.close();
  },[open]);
- const close=()=>{setOpen(false);requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));};
+ const close=()=>{setAppearance(false);setOpen(false);requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));};
  useEffect(()=>{
   if(!started||!origin)return;
   // The wire format is deliberately exact; retry only before the handshake.
@@ -45,16 +44,19 @@ export default function FinanceMode({theme,connections,portfolio}:{theme:Finance
  },[started,origin,attempt,ready,open,theme,legacy,portfolio!==undefined]);
  return <>
  <button ref={trigger} type="button" className="atlas-finance-launch" aria-controls="atlas-personal-ai" aria-expanded={open} aria-label={open?"Minimize Personal AI":"Open Personal AI"} onClick={()=>{window.dispatchEvent(new Event("atlas:close-appearance"));window.dispatchEvent(new Event("atlas:close-notifications"));if(open){close();return;}if(portfolio)setRecordsStarted(true);setOpen(true);}}>
- <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 18V7a2 2 0 0 1 2-2h11a3 3 0 0 1 3 3v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M20 11h-5a2 2 0 0 0 0 4h5M8 9h3"/><path d="M18 2v4M16 4h4"/></svg><span>Personal AI</span></button>
- <aside id="atlas-personal-ai" ref={dialog} hidden={!open} className="atlas-finance-dialog atlas-finance-dock" aria-labelledby="atlas-finance-title" style={{width:"min("+width+"px, 100vw)"}}>
+ <AtlasAssistantMark/><span>Personal AI</span></button>
+ <dialog id="atlas-personal-ai" ref={dialog} className="atlas-finance-dialog atlas-finance-overlay" data-reference-layout={referenceFor(theme).layout} aria-labelledby="atlas-finance-title" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===dialog.current)close();}}>
  <div className="atlas-finance-shell">
- <header className="atlas-finance-header"><div className="atlas-finance-brand"><span className="atlas-finance-mark" aria-hidden="true">✦</span><div><small>ATLAS</small><h2 id="atlas-finance-title">Personal AI</h2></div></div><div className="atlas-finance-controls"><span className="atlas-finance-private"><i/> {legacy?"Isolated test":"Test preview"}</span><details className="atlas-finance-connections"><summary>Connections</summary><div>{connections}<button type="button" className="secondary" onClick={()=>{setLegacy(true);setStarted(true);}}>Open previous isolated test workspace</button></div></details><button type="button" className="atlas-finance-minimize" aria-label="Minimize Personal AI panel" onClick={close}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 12h12"/></svg></button></div></header>
+ <header className="atlas-finance-header"><div className="atlas-finance-brand"><AtlasAssistantMark/><div><small>ATLAS</small><h2 id="atlas-finance-title">Personal AI</h2></div><span className="atlas-finance-private" title="Encrypted test workspace · real-source acceptance pending"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="6" y="10" width="12" height="11" rx="2"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg>Private preview</span></div><div className="atlas-finance-controls">
+ {portfolio&&<button type="button" className="atlas-finance-link" aria-label="Connections" title="Connections" onClick={openConnections}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M14 17l-3 3a5 5 0 0 1-7-7l3-3M8 16l8-8"/></svg><span>Connections</span></button>}
+ {onThemeChange&&<div className="atlas-finance-appearance"><button className="atlas-finance-minimize" type="button" aria-expanded={appearance} aria-label="Personal AI appearance" onClick={()=>setAppearance(v=>!v)}>⚙</button>{appearance&&<section className="atlas-finance-palette" aria-label="Shared appearance"><strong>ATLAS appearance</strong><AtlasThemePicker value={theme} onChange={onThemeChange}/><small>Applies to the entire application.</small></section>}</div>}
+ <details className="atlas-finance-connections"><summary>Advanced</summary><div>{connections}<button type="button" className="secondary" onClick={()=>{setLegacy(true);setStarted(true);}}>Open previous isolated test workspace</button></div></details>
+ <button type="button" className="atlas-finance-minimize" aria-label="Minimize Personal AI panel" onClick={close}>−</button><button type="button" className="atlas-finance-minimize" aria-label="Close Personal AI panel" onClick={close}>×</button></div></header>
  <div className="atlas-finance-body">
- <label className="atlas-finance-resize">Panel width <input type="range" min={380} max={620} step={20} value={width} onChange={e=>setWidth(Number(e.target.value))}/></label>
- {portfolio&&recordsStarted&&<div hidden={legacy} className="atlas-integrated-layer"><Suspense fallback={<p role="status">Opening financial records…</p>}><IntegratedFinanceWorkspace portfolio={portfolio} theme={theme} active={open&&!legacy}/></Suspense></div>}
+ {portfolio&&recordsStarted&&<div hidden={legacy} className="atlas-integrated-layer"><Suspense fallback={<p role="status">Opening financial records…</p>}><IntegratedFinanceWorkspace portfolio={portfolio} theme={theme} active={open&&!legacy} navigation={navigation}/></Suspense></div>}
  {!portfolio&&!legacy&&<div className="atlas-finance-loading"><strong>Sign in to use Personal AI</strong><p>Financial records are available in the authenticated ATLAS workspace. The separate isolated test compartment is optional.</p><button type="button" onClick={()=>{setLegacy(true);setStarted(true);}}>Open isolated test workspace</button></div>}
  {legacy&&<button className="atlas-context-return atlas-legacy-return" type="button" onClick={()=>setLegacy(false)}>← Personal AI</button>}
  <div hidden={!legacy} className="atlas-legacy-layer">{!origin?<div className="atlas-finance-loading"><strong>Open ATLAS on its standard local port</strong><p>The financial agent supports localhost or 127.0.0.1 on ports 5173 and 8088.</p></div>:started&&<><iframe key={attempt} ref={frame} title="Private financial workspace" className="atlas-finance-frame" src={origin+"/private-finance.html"} sandbox="allow-scripts allow-same-origin allow-downloads allow-modals allow-forms" referrerPolicy="no-referrer" onLoad={send} style={{visibility:ready?"visible":"hidden"}}/>{!ready&&<div className="atlas-finance-loading" role="status"><span className="atlas-finance-mark">✦</span><strong>{slow?"Financial agent unavailable":"Opening your financial agent"}</strong><p>{slow?"Start the isolated private-finance Docker services, then retry. Your research screen stays open.":"Connecting locally. No financial data is sent to the research dashboard."}</p>{slow&&<button type="button" onClick={()=>{setSlow(false);setReady(false);setAttempt(a=>a+1);}}>Retry connection</button>}</div>}</> }</div>
  </div></div>
- </aside></>;
+ </dialog></>;
 }

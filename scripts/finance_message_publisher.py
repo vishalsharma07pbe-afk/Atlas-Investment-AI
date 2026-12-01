@@ -47,7 +47,7 @@ def request(url, token, *, method="GET", body=None, publisher=False, headers=Non
         data = json.dumps(body, separators=(",", ":")).encode()
         h["Content-Type"] = "application/json"
     try:
-        with urllib.request.build_opener(NoRedirect()).open(urllib.request.Request(url, data=data, headers=h, method=method), timeout=20) as response:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(urllib.request.Request(url, data=data, headers=h, method=method), timeout=20) as response:
             raw = response.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
                 raise Rejected("Response too large")

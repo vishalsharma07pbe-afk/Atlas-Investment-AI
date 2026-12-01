@@ -59,10 +59,13 @@ import UpstoxVaultCard from "./UpstoxVaultCard";
 import HistoricalInvestments from "./HistoricalInvestments";
 import PortfolioVisuals from "./PortfolioVisuals";
 import "./terminal.css";
+import "./atlas-themes.css";
+import AtlasThemePicker from "./AtlasThemePicker";
+import {readAtlasTheme,baseTheme,themeVariables,type AtlasTheme} from "./atlasThemes";
 
 type Holding = {id:number;symbol:string;asset_type:string;quantity:number;average_cost:number;last_price:number|null;previous_close:number|null;invested:number;market_value:number|null;unrealized_pnl:number|null;one_day_change:number|null;price_as_of:string|null;valuation_status?:string;notes:string|null};
 type Analysis = {holdingCount:number;invested:number;pricedMarketValue:number;pricedCostBasis:number;pricedUnrealizedPnl:number;unpricedHoldings:number;valuationComplete:boolean;recentRecordedHoldings?:number;stalePriceHoldings?:number;undatedPriceHoldings?:number;futureDatedPriceHoldings?:number;recordedReturnPercent?:number|null;valuationFreshnessStatus?:string;valuationFreshnessNotice?:string;riskFlags:string[]};
-type Theme = "system" | "dark" | "light";
+type Theme = AtlasTheme;
 type Appearance = {theme:Theme;opacity:number;blur:number;border:boolean};
 type Coverage = {exchange:string;instruments:number;candle_count:number;first_date:string|null;latest_date:string|null};
 type HealthSource = {source_code:string;display_name:string;access_mode:string;license_scope:string;instruments:number;instruments_with_candles:number;latest_candle:string|null};
@@ -86,7 +89,7 @@ const getSavedTab = () => {
 const getSavedAppearance = ():Appearance => {
   try {
     const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || "null");
-    const theme:Theme = ["system", "dark", "light"].includes(saved?.theme) ? saved.theme : DEFAULT_APPEARANCE.theme;
+    const theme:Theme = readAtlasTheme(saved?.theme);
     return {theme, opacity:clamp(saved?.opacity, 0, 100, 72), blur:clamp(saved?.blur, 0, 40, 20), border:typeof saved?.border === "boolean" ? saved.border : true};
   } catch { return DEFAULT_APPEARANCE; }
 };
@@ -100,9 +103,7 @@ export function AppearanceControls({value, onChange, open, onOpenChange}:{value:
     <button ref={triggerRef} className="appearance-trigger" type="button" aria-label="Open appearance settings" aria-haspopup="dialog" aria-expanded={open} onClick={toggle}><span className="appearance-spark" aria-hidden="true">✦</span><span className="terminal-action-label">Appearance</span></button>
     {open && <><section ref={panelRef} tabIndex={-1} className="appearance-panel" role="dialog" aria-label="Appearance settings">
       <div className="appearance-title"><div><small>DISPLAY</small><strong>Liquid Glass</strong></div><button type="button" aria-label="Close appearance settings" onClick={() => onOpenChange(false)}>×</button></div>
-      <div className="setting-group"><label>Theme</label><div className="theme-picker" role="group" aria-label="Theme">
-        {(["system", "dark", "light"] as Theme[]).map(theme => <button type="button" key={theme} className={value.theme === theme ? "selected" : ""} aria-pressed={value.theme === theme} onClick={() => update("theme", theme)}>{theme === "system" ? "◐" : theme === "dark" ? "☾" : "☀"}<span>{theme === "system" ? "Auto" : theme}</span></button>)}
-      </div><p className="theme-help">Auto follows your Mac or browser light/dark appearance.</p></div>
+      <div className="setting-group"><label>Theme · entire ATLAS</label><AtlasThemePicker value={value.theme} onChange={t=>update("theme",t)}/><p className="theme-help">14 palettes. Auto follows the system. Changes apply immediately to research and Personal AI.</p></div>
       <div className="setting-group"><div className="setting-label"><label htmlFor="panel-opacity">Panel opacity</label><output>{value.opacity}%</output></div><input id="panel-opacity" type="range" min="0" max="100" value={value.opacity} onChange={event => update("opacity", Number(event.target.value))}/><p>{value.opacity === 0 ? "Perfectly clear · blur disabled" : value.opacity === 100 ? "Fully solid surface" : "Background alpha only"}</p></div>
       <div className="setting-group"><div className="setting-label"><label htmlFor="panel-blur">Background &amp; backdrop blur</label><output>{value.blur}px</output></div><input id="panel-blur" type="range" min="0" max="40" value={value.blur} onChange={event => update("blur", Number(event.target.value))}/><p>{value.opacity===0?"Background blur stays active; clear panels remain transparent.":"Softens the background and translucent panels."}</p></div>
       <label className="border-toggle"><span><strong>Subtle border</strong><small>Independent of opacity</small></span><input type="checkbox" checked={value.border} onChange={event => update("border", event.target.checked)}/><i aria-hidden="true"/></label>
@@ -268,7 +269,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
     catch(e){setError(String(e));}finally{setLoading(false);}
   }
 
-  const style = {"--panel-alpha":(appearance.opacity / 100).toFixed(2), "--canvas-blur":`${appearance.blur}px`, "--panel-blur":`${appearance.opacity === 0 ? 0 : appearance.blur}px`, "--panel-border-color":appearance.border ? "var(--glass-border)" : "transparent"} as React.CSSProperties;
+  const style = {...themeVariables(appearance.theme),"--panel-alpha":(appearance.opacity / 100).toFixed(2), "--canvas-blur":`${appearance.blur}px`, "--panel-blur":`${appearance.opacity === 0 ? 0 : appearance.blur}px`, "--panel-border-color":appearance.border ? "var(--glass-border)" : "transparent"} as React.CSSProperties;
   const activePage = pages[tab] || pages[0];
   function navigate(id:number){setEliteTarget(undefined);setReportTarget(undefined);setTab(validPage(id));window.scrollTo({top:0,behavior:"auto"});}
   function navigateElite(target:EliteTarget){navigate(7);setEliteTarget(target);}
@@ -277,7 +278,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
     setReportTarget(target);
   }
 
-  return <div className="dashboard" data-theme={appearance.theme} data-panel-clear={appearance.opacity === 0 ? "true" : undefined} data-blur-zero={appearance.opacity === 0 || appearance.blur === 0 ? "true" : undefined} data-appearance-open={appearanceOpen ? "true" : undefined} style={style}>
+  return <div className="dashboard" data-theme={baseTheme(appearance.theme)} data-palette={appearance.theme} data-custom-palette="true" data-panel-clear={appearance.opacity === 0 ? "true" : undefined} data-blur-zero={appearance.opacity === 0 || appearance.blur === 0 ? "true" : undefined} data-appearance-open={appearanceOpen ? "true" : undefined} style={style}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <div className="canvas" aria-hidden="true"><i/><i/><i/><i/></div><div className="canvas-texture" aria-hidden="true"/>
     <div className="layout">
@@ -356,7 +357,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         <footer>ATLAS · Local-first investment research · Not financial advice · No automated trading</footer>
       </main>
     </div>
-    <FinanceMode key={identity.id} theme={appearance.theme} portfolio={identity.id==="preview"?undefined:portfolioContext(holdings,analysis,!!portfolioLoadError)} connections={<><small>Optional local aggregate transfer. No private records are returned to research.</small><button className="secondary" type="button" disabled={!portfolioPacket(holdings,analysis)} onClick={()=>{const p=portfolioPacket(holdings,analysis);if(!p||!confirm("Export only the recorded total and oldest price date? Use synthetic holdings for the private preview."))return;const url=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="atlas-portfolio-summary.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export portfolio summary</button><PortfolioPublisher packet={portfolioPacket(holdings,analysis)}/></>}/>
+    <FinanceMode key={identity.id} theme={appearance.theme} onThemeChange={t=>setAppearance(v=>({...v,theme:t}))} portfolio={identity.id==="preview"?undefined:portfolioContext(holdings,analysis,!!portfolioLoadError)} connections={<><small>Optional local aggregate transfer. No private records are returned to research.</small><button className="secondary" type="button" disabled={!portfolioPacket(holdings,analysis)} onClick={()=>{const p=portfolioPacket(holdings,analysis);if(!p||!confirm("Export only the recorded total and oldest price date? Use synthetic holdings for the private preview."))return;const url=URL.createObjectURL(new Blob([JSON.stringify(p)],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="atlas-portfolio-summary.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export portfolio summary</button><PortfolioPublisher packet={portfolioPacket(holdings,analysis)}/></>}/>
   </div>;
 }
 
