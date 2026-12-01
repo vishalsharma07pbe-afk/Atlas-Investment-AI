@@ -16,7 +16,8 @@ function sourceTypeFor(a:Account,v:unknown):v is WalletSourceType{return typeof 
 type Assignment={entryId:string;legs:(string|null)[]};
 type Route={method:Method;account:Account;walletId:string};
 type Check={walletId:string;date:string;paise:number};
-export type SourceBinding={sourceAlias:string;walletId:string};
+// Older bindings remain readable but require explicit re-approval before new automatic allocations.
+export type SourceBinding={sourceAlias:string;walletId:string;signer?:string|null};
 export type CardStatement={walletId:string;asOf:string;dueOn:string;balancePaise:number;minimumPaise:number};
 export type CardTerms={walletId:string;limitPaise:number;billingDay:number};
 export type WalletHold={walletId:string;asOf:string;paise:number};
@@ -71,9 +72,10 @@ export function validateWalletState(raw:unknown,entries:Entry[],voided:Set<strin
   if(new Set(opened).size!==opened.length||opened.length>1&&opened.includes(null))throw Error("Resolve pooled opening before adding another wallet opening");
  }
  const sourceBindings=hasBindings?unique(list(v.sourceBindings,100).map(x=>{
-  const b=exact(x,["sourceAlias","walletId"]);
-  if(!validId(b.sourceAlias)||!validId(b.walletId)||!ids.has(b.walletId))throw Error("Invalid anonymous source binding");
-  return {sourceAlias:b.sourceAlias,walletId:b.walletId};
+  const pinned=!!x&&typeof x==="object"&&Object.prototype.hasOwnProperty.call(x,"signer");
+  const b=exact(x,["sourceAlias","walletId",...(pinned?["signer"]:[])]);
+  if(!validId(b.sourceAlias)||!validId(b.walletId)||!ids.has(b.walletId)||pinned&&b.signer!==null&&(typeof b.signer!=="string"||!/^[a-f0-9]{64}$/.test(b.signer)))throw Error("Invalid anonymous source binding");
+  return {sourceAlias:b.sourceAlias,walletId:b.walletId,...(pinned?{signer:b.signer as string|null}:{})};
  }),b=>b.sourceAlias):[];
  // Different explicitly approved exporter aliases may describe the same wallet.
  // Each alias remains unique and all matching still requires explicit evidence.
