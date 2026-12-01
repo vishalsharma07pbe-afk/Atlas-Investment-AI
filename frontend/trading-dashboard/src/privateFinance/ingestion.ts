@@ -2,7 +2,7 @@ import {applyRecurringRules} from "./recurringRules";
 import {applyIncomeRules} from "./incomeRules";
 // Strict-mode payment import. No raw statement, receipt or email parser.
 // Sources must supply already-sanitized fields with a random stable event ID.
-import {activeEntries,addEntries,entry,isCreditMethod,resolveMatch,validate,type Entry,type Ledger} from "./ledger";
+import {activeEntries,addEntries,entry,isCreditMethod,resolveMatch,validate,type Entry,type Ledger,type Category,correct,day} from "./ledger";
 import {reconcileSourceEvidence} from "./sourceEvidence";
 import {applySourceRules} from "./classification";
 export const captureSources=["Sanitized statement","Sanitized payment notice","Sanitized SMS notice","Sanitized receipt","Sanitized manual export","Earlier sanitized import"] as const;
@@ -12,7 +12,9 @@ export type CaptureState=typeof captureStates[number];
 export const relations=["Fee transfer","Returned transfer","Card repayment","Split transfer","Duplicate observation"] as const;
 export type Relation=typeof relations[number];
 export type SourceEvidence={sourceAlias:string;transferAlias:string|null;relation?:Relation};
-export type Capture={event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed";evidence?:SourceEvidence;signer?:string};
+const merchantCategories=["Food","Groceries","Shopping","Travel","Transport"] as const;
+type MerchantCategory=typeof merchantCategories[number];
+export type Capture={merchantCategory?:MerchantCategory;event:Entry;source:CaptureSource;status:CaptureState;confidence:"Reported"|"User confirmed";evidence?:SourceEvidence;signer?:string};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function alias(v:unknown):v is string{return typeof v==="string"&&UUID.test(v);}
 function exact(v:unknown,keys:string[]):Record<string,unknown>{
@@ -23,10 +25,12 @@ function member<T extends string>(v:unknown,list:readonly T[]):v is T{return typ
 function capture(v:unknown):Capture{
  const hasEvidence=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"evidence");
  const hasSigner=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"signer");
- const c=exact(v,["event","source","status","confidence",...(hasEvidence?["evidence"]:[]),...(hasSigner?["signer"]:[])]);
+ const hasMerchant=!!v&&typeof v==="object"&&Object.prototype.hasOwnProperty.call(v,"merchantCategory");
+ const c=exact(v,["event","source","status","confidence",...(hasMerchant?["merchantCategory"]:[]),...(hasEvidence?["evidence"]:[]),...(hasSigner?["signer"]:[])]);
  if(hasSigner&&(typeof c.signer!=="string"||!/^[a-f0-9]{64}$/.test(c.signer)))throw Error("Invalid exporter provenance");
  if(!member(c.source,captureSources)||!member(c.status,captureStates)||!member(c.confidence,["Reported","User confirmed"] as const))throw Error("Invalid source or payment status");
  const event=entry(c.event);if(event.kind==="Wallet transfer")throw Error("Wallet transfers require local allocation");
+ if(hasMerchant&&(!member(c.merchantCategory,merchantCategories)||event.kind!=="Unclassified debit"||event.category!=="Review"||!["Sanitized payment notice","Sanitized SMS notice"].includes(c.source)||hasEvidence))throw Error("Invalid merchant hint");
  let evidence:SourceEvidence|undefined;
  if(hasEvidence){
   const hasRelation=!!c.evidence&&typeof c.evidence==="object"&&Object.prototype.hasOwnProperty.call(c.evidence,"relation");
@@ -35,7 +39,7 @@ function capture(v:unknown):Capture{
   if(hasRelation&&(!member(e.relation,relations)||e.transferAlias===null||!["Unclassified debit","Unclassified credit"].includes(event.kind)|| (e.relation==="Card repayment"?(isCreditMethod(event.method)!==(event.kind==="Unclassified credit")):isCreditMethod(event.method))))throw Error("Invalid explicit movement relation");
   evidence={sourceAlias:e.sourceAlias,transferAlias:e.transferAlias,...(hasRelation?{relation:e.relation as Relation}:{})};
  }
- return {event,source:c.source,status:c.status,confidence:c.confidence,...(evidence?{evidence}:{}),...(hasSigner?{signer:c.signer as string}:{})};
+ return {event,source:c.source,status:c.status,confidence:c.confidence,...(hasMerchant?{merchantCategory:c.merchantCategory as MerchantCategory}:{}),...(evidence?{evidence}:{}),...(hasSigner?{signer:c.signer as string}:{})};
 }
 function same(a:Entry,b:Entry){return JSON.stringify(a)===JSON.stringify(b);}
 export function validateCaptures(raw:unknown,entries:Entry[]):Capture[]{
@@ -52,7 +56,9 @@ function fromRow(v:unknown,version=2,signer?:string):Capture{
  const {source,status,confidence,incomeCategory,sourceAlias,transferAlias,relation,...event}=r;
  if(version===6&&relation!==null&&(sourceAlias===null||transferAlias===null))throw Error("Explicit relation requires anonymous correlation");
  if(version>=4&&sourceAlias===null&&transferAlias!==null)throw Error("Transfer evidence requires an anonymous source");
- return capture({event:{...event,...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version>=4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias,...(version===6&&relation!==null?{relation}:{})}}:{}),...(signer?{signer}:{})});
+ const hint=event.kind==="Unclassified debit"&&event.category!=="Review";
+ if(hint&&(!member(event.category,merchantCategories)||!["Sanitized payment notice","Sanitized SMS notice"].includes(String(source))||status!=="Pending"||confidence!=="Reported"||sourceAlias!=null||transferAlias!=null||incomeCategory!=null||relation!=null))throw Error("Invalid pending merchant hint");
+ return capture({...(hint?{merchantCategory:event.category}:{}),event:{...event,...(hint?{category:"Review"}:{}),...(version>=3&&incomeCategory!==null?{incomeCategory}:{})},source,status,confidence,...(version>=4&&sourceAlias!==null?{evidence:{sourceAlias,transferAlias,...(version===6&&relation!==null?{relation}:{})}}:{}),...(signer?{signer}:{})});
 }
 function merge(l:Ledger,incoming:Capture[]):Ledger{
  if(incoming.length>10000)throw Error("Import batch too large");
@@ -60,7 +66,7 @@ function merge(l:Ledger,incoming:Capture[]):Ledger{
  for(const c of incoming){
   const id=c.event.id,prior=map.get(id),existing=posted.get(id);
   if(prior){
-   if(!same(prior.event,c.event)||prior.source!==c.source||JSON.stringify(prior.evidence)!==JSON.stringify(c.evidence)||prior.signer!==c.signer)throw Error("Conflicting event identity");
+   if(!same(prior.event,c.event)||prior.source!==c.source||JSON.stringify(prior.evidence)!==JSON.stringify(c.evidence)||prior.signer!==c.signer||prior.merchantCategory!==c.merchantCategory)throw Error("Conflicting event identity");
    if(prior.status===c.status){
     // Only an independently authenticated final observation may upgrade local
     // confirmation. Identical signed identity and immutable event were checked above.
@@ -118,6 +124,14 @@ export function resolveCapture(l:Ledger,id:string,status:"Confirmed"|"Failed"):L
  const c=l.captures.find(c=>c.event.id===id);
  if(!c||c.status!=="Pending")throw Error("Only pending items can be confirmed");
  return merge(l,[{...c,status,confidence:"User confirmed"}]);
+}
+// A merchant hint is never evidence of payment completion or expense nature.
+export function confirmMerchantExpense(l:Ledger,id:string):Ledger{
+ const c=l.captures.find(x=>x.event.id===id);
+ if(!c||c.status!=="Pending"||!c.merchantCategory||c.event.kind!=="Unclassified debit")throw Error("Pending merchant hint required");
+ const next=resolveCapture(l,id,"Confirmed");
+ const nature=correct(next,{id:crypto.randomUUID(),entryId:id,date:day(),action:"Confirm nature",category:null});
+ return correct(nature,{id:crypto.randomUUID(),entryId:id,date:day(),action:"Category",category:c.merchantCategory as Category});
 }
 export function coverage(l:Ledger){
  const groups=new Map<string,{source:string;confirmed:number;pending:number;failed:number;first:string;last:string}>();
