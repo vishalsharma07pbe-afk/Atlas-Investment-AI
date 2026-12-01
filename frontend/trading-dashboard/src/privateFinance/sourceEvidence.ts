@@ -64,15 +64,17 @@ export function validateSourceMatches(captures:Capture[],matches:Match[]){
  }
 }
 export function sourceReview(l:Ledger){
- const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
+ const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b]));
  const grouped=new Map<string,Capture[]>();
  for(const c of l.captures){const a=c.evidence?.sourceAlias;if(!a)continue;const rows=grouped.get(a)??[];rows.push(c);grouped.set(a,rows);}
  return [...grouped].map(([alias,rows])=>{
   const accountKinds=new Set(rows.flatMap(c=>walletLegs(c.event).map(([a])=>a)));
   const signerKinds=new Set(rows.map(c=>c.signer??"Unsigned"));
   const account=accountKinds.size===1&&signerKinds.size===1?[...accountKinds][0]:null;
-  const walletId=bindings.get(alias)??null;
-  return {alias,account,walletId,signer:signerKinds.size===1?[...signerKinds][0]:null,count:rows.length,last:rows.reduce((last,c)=>c.event.date>last?c.event.date:last,""),eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
+  const binding=bindings.get(alias),walletId=binding?.walletId??null;
+  const signer=signerKinds.size===1?[...signerKinds][0]:null;
+  const provenance=binding&&signer!==null&&binding.signer!==undefined&&binding.signer===(signer==="Unsigned"?null:signer);
+  return {alias,account,walletId,signer,provenance:!!provenance,count:rows.length,last:rows.reduce((last,c)=>c.event.date>last?c.event.date:last,""),eligible:l.walletState.wallets.filter(w=>w.account===account).map(w=>({id:w.id,label:walletSourceLabel(w)+" "+(l.walletState.wallets.filter(x=>walletSourceLabel(x)===walletSourceLabel(w)).findIndex(x=>x.id===w.id)+1)}))};
  });
 }
 export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledger{
@@ -84,7 +86,7 @@ export function approveSource(l:Ledger,sourceAlias:string,walletId:string):Ledge
   const linked=signed.some(c=>l.captures.some(b=>other.some(o=>o.sourceAlias===b.evidence?.sourceAlias)&&b.status==="Confirmed"&&b.confidence==="Reported"&&b.signer===c.signer&&b.evidence?.transferAlias===c.evidence?.transferAlias&&b.evidence?.relation==="Duplicate observation"&&pair([c,b])?.[2]==="Duplicate"));
   if(!linked)throw Error("Additional source for this wallet requires signed duplicate correlation");
  }
- const sourceBindings=[...(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias),{sourceAlias,walletId}];
+ const sourceBindings=[...(l.walletState.sourceBindings??[]).filter(b=>b.sourceAlias!==sourceAlias),{sourceAlias,walletId,signer:row.signer==="Unsigned"?null:row.signer}];
  return reconcileSourceEvidence(validate({...l,walletState:{...l.walletState,sourceBindings}}));
 }
 export function approveNewSourceWallet(l:Ledger,sourceAlias:string):Ledger{
@@ -99,14 +101,15 @@ export function revokeSource(l:Ledger,sourceAlias:string):Ledger{
 }
 // Batch in one validated ledger write. Never overwrite existing manual allocations.
 export function reconcileSourceEvidence(l:Ledger):Ledger{
- const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b.walletId]));
+ const bindings=new Map((l.walletState.sourceBindings??[]).map(b=>[b.sourceAlias,b]));
  if(!bindings.size)return l;
- const sourceKinds=new Map(sourceReview(l).map(r=>[r.alias,r.account]));
+ const sourceKinds=new Map(sourceReview(l).map(r=>[r.alias,r.provenance?r.account:null]));
  const wallets=new Map(l.walletState.wallets.map(w=>[w.id,w])),active=new Map(activeEntries(l).map(e=>[e.id,e])),assignments=new Map(l.walletState.assignments.map(a=>[a.entryId,a]));
  const eligible=new Map<string,string>();
  for(const c of l.captures){
   if(c.status!=="Confirmed"||!c.evidence||!active.has(c.event.id))continue;
-  const walletId=bindings.get(c.evidence.sourceAlias),w=walletId?wallets.get(walletId):null,legs=walletLegs(c.event);
+  const binding=bindings.get(c.evidence.sourceAlias),walletId=binding?.walletId,w=walletId?wallets.get(walletId):null,legs=walletLegs(c.event);
+  if(!binding||binding.signer===undefined||binding.signer!==(c.signer??null))continue;
   if(!walletId||!w||sourceKinds.get(c.evidence.sourceAlias)!==w.account||legs.length!==1||legs[0][0]!==w.account)continue;
   const prior=assignments.get(c.event.id);
   if(prior&&prior.legs[0]!==null&&prior.legs[0]!==walletId)continue;
