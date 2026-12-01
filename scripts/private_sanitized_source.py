@@ -30,7 +30,7 @@ KINDS = {"Expense", "Income", "Refund", "Cash withdrawal", "Cash deposit", "Open
 METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank", "NEFT", "RTGS", "IMPS", "Net banking", "Cheque", "Wallet payment", "Prepaid card", "Bank auto debit", "Credit card UPI"}
 CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Transport", "Fitness", "Entertainment", "Subscriptions", "Insurance", "Financial fees", "Taxes", "Gifts", "Donations", "Personal care", "Family support", "Professional", "Pets", "Utilities", "Review"}
 INCOME_CATEGORIES = {"Salary", "Bonus", "Business income", "Freelance income", "Interest income", "Dividend income", "Rental income", "Pension income", "Government benefits", "Gift received", "Royalty income", "Other income", "Unclassified income"}
-SOURCES = {"Sanitized statement", "Sanitized payment notice", "Sanitized receipt", "Sanitized manual export", "Earlier sanitized import"}
+SOURCES = {"Sanitized statement", "Sanitized payment notice", "Sanitized SMS notice", "Sanitized receipt", "Sanitized manual export", "Earlier sanitized import"}
 STATES = {"Confirmed", "Pending", "Failed"}
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 

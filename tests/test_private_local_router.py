@@ -45,3 +45,24 @@ class TestLocalRouter(unittest.TestCase):
             for patch in [{"ATLAS_LOCAL_MODEL_IMAGE":"model:latest"},{"ATLAS_LOCAL_MODEL_DIR":"relative"},{"ATLAS_LOCAL_MODEL":"http://external.example"}]:
                 with self.assertRaises(ValueError):
                     validate_config({**good,**patch})
+
+
+class TestIntegratedPlanner(unittest.TestCase):
+    def test_multiple_routes_and_no_private_words(self):
+        from scripts.private_local_router import classify_plan, safe_plan_words, validate_plan
+        q="could you give me a breakdown of my expenses and income"
+        route={"tool":"spending","month":"2026-11","category":None}
+        income={"tool":"income","month":"2026-11","category":None}
+        def fake(req,timeout):
+            payload=json.loads(req.data)
+            self.assertEqual(req.full_url,MODEL_URL)
+            self.assertEqual(payload["messages"][1]["content"],q)
+            self.assertEqual(payload["format"]["properties"]["routes"]["maxItems"],4)
+            return Response(json.dumps({"message":{"content":json.dumps({"routes":[route,income]})}}).encode())
+        self.assertEqual(classify_plan(q,"2026-11","test-model",fake),[route,income])
+        for unsafe in ["income 50000","send money","account abcde1234f","email me","my secret note"]:
+            self.assertFalse(safe_plan_words(unsafe))
+        with self.assertRaises(ValueError):
+            validate_plan({"routes":[{**route,"tool":"execute"}]},"2026-11")
+        with self.assertRaises(ValueError):
+            validate_plan({"routes":[{**route,"month":"2026-12"}]},"2026-11")

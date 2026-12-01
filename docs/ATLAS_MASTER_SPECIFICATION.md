@@ -88,3 +88,6 @@ Use authorized access only; verify rights and current schema: https://www.nseind
 
 ## ATLAS 3.0 integrated expansion
 See [ATLAS_3_PRIVATE_FINANCE.md](ATLAS_3_PRIVATE_FINANCE.md) for cumulative commercial-grade privacy, personal finance, planning, knowledge, UX and launch requirements. This expansion supersedes personal-use-only *launch intent*, not the research-only execution boundary; commercial regulated functionality remains gated. Existing investment qualification rules remain unchanged.
+
+## Personal AI revision — 1 December 2026
+The owner-approved Personal AI final blueprint supersedes conflicting prior finance UX: authenticated right-side dock, no normal iframe/second app, money-first overview, automatic consented capture, unified accounting and full category history, loans/EMIs/IOUs, wealth/P&L, tax, local reasoning, alerts and strict privacy. Preserve prior nonconflicting investment and release gates. All engineering phases remain required.

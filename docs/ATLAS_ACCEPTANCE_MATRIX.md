@@ -58,3 +58,30 @@ PF01–PF12 are additional mandatory requirements tracked in [ATLAS_3_PRIVATE_FI
 
 ## ATLAS 3 final release controls
 See [ATLAS_3_RELEASE_READINESS.md](ATLAS_3_RELEASE_READINESS.md) for exact-commit engineering gate and 13 independent external review gates. No existing UNVERIFIED row is promoted merely by adding automation. Actual authorized device, legal, source and security acceptance remain required.
+
+## Unified finance migration acceptance (PR #315)
+| Gate | Required evidence | State |
+|---|---|---|
+| UF01 | Existing portfolio, SIP and owner research fetched directly, no manual file dependency or duplicate wealth | Code and synthetic tests added; CI/runtime unverified |
+| UF02 | V42 owner snapshot, authentication, strict envelope shape, no-store, compare-and-swap, stale revision and erase isolation | Code and PostgreSQL integration test added; CI/runtime unverified |
+| UF03 | Legacy encrypted backup migration retains complete validated ledger, preserves original, reopens after save, no profile overwrite | Code added; synthetic create/reopen smoke added; actual legacy backup round trip remains to be verified |
+| UF04 | Existing finance workflows reachable in same app, no separate service required, responsive and accessible, legacy fallback retained | Code and browser fixture added; actual browser/device acceptance pending |
+| UF05 | Combined recorded finance and tax/goal/expense analysis, no duplicate portfolio or planned SIPs, missing/stale evidence withheld | Deterministic code/tests added; qualification and end-to-end evidence pending |
+| UF06 | Secure approved backend private computation, autonomous jobs with restart/revocation and no external private egress | Not implemented by opaque encrypted snapshot |
+| UF07 | Authorized email/SMS ingestion, source permissions, transient sanitization, replay and cross-source reconciliation | Existing sanitized import reusable; provider integrations/acceptance pending |
+| UF08 | Advanced general reasoning with validated tool calls, qualified cross-domain optimization and personalized tax lots | Partial typed tool review only; pending |
+| UF09 | V43 encrypted inbox owner isolation, recipient-bound format, revision conflicts, explicit revocation and integrated unlocked import | Code and API integration test added; CI/runtime pending. Actual provider authorization and least-privilege publisher access remain UF07 dependencies. |
+
+| UF10 | V44 publisher limited scope, hash-only credential, rotation/revocation, selected Gmail/Outlook/SMS extraction, no security messages, encrypted pending records | Code + synthetic regressions added; actual provider/device grants, worker and exact-head verification pending |
+| UF11 | Integrated isolated model planner, vocabulary restriction, validated multi-tool output, no external fallback | Code + tests + Compose contract added; actual approved model execution and CI pending |
+| UF12 | Realized journal FIFO coverage incl. exact fully sold identities, separate FY results, no duplicate redemption/tax assumption | Code + tests added; statutory lots, source reconciliation and CI pending |
+| UF13 | Cross-domain goal/SIP sensitivity with evidence gates and explicit scenario assumptions | Code added; qualified personalized allocation, independent validation and CI pending |
+
+Voice deferred. Synthetic finance records only until new trust boundary and independent acceptance pass.
+
+## 1 December Personal AI revision — initial slice
+| Gate | Evidence / status |
+|---|---|
+| UI-01/02 | Docked panel, explicit legacy fallback, width control and responsive CSS; browser tests updated, unverified. |
+| UI-03/CAT-02 | Ledger-derived period overview and net category drill-down with paging; selector test added, unverified. Full hierarchy/merchant/account/export/source detail remains incomplete. |
+| SRC/LED/LOAN/DEBT/WLT/PNL/TAX/AI/PRIV/SEC/OPS/REG/PROD | Prior requirements retained; not certified by this slice. |

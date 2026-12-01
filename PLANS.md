@@ -14,3 +14,9 @@ Use status to select a high-impact incomplete slice. Check current code and test
 
 ## Independent ATLAS 3.0 branch
 Use docs/ATLAS_3_PRIVATE_FINANCE.md and PF01–PF12. First implement strict local ingestion/accounting/visual workflows; then full reconciliation, wealth and deterministic financial models; official knowledge, tax/property/goal journeys; local AI; isolated packaging, privacy audits and launch acceptance. Do not merge this work into main without owner approval. Continue existing engine independently.
+
+## Unified financial agent supersedes local-only UX
+Owner direction (1 December 2026): primary financial UX and storage must use the existing authenticated ATLAS application/backend; preserve the complete existing finance feature set and reuse its calculators. Transition in cohesive, verified vertical slices. First integrated encrypted snapshot/migration and combined owner context are in PR #315. Do not treat opaque snapshot storage as server-side private intelligence. Finish exact CI/runtime acceptance, then implement explicitly consented secure server-side private-processing/key lifecycle, authorized email/SMS sanitization bridges, unified tax lots and reviewed financial tool orchestration, cross-domain suitability, scheduler and proactive actions. Keep voice deferred and existing source/market/legal/security gates; no external private prompts or broker/payment execution. Preserve rollback and original encrypted backups.
+
+## Personal AI revision 2026-12-01
+Use the owner-approved final blueprint and reuse roadmap; docked same-app home first, then source reconciliation, commitments, wealth, tax, unified reasoning and release. Existing security and investment gates remain binding.

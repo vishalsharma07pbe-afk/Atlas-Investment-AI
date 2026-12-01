@@ -174,7 +174,7 @@ export function candidatePairs(ledger:Ledger,limit=40):[Entry,Entry][]{
  const raw=new Map(ledger.entries.map(e=>[e.id,e.kind]));
  const groups=new Map<string,Entry[]>(),out:[Entry,Entry][]=[];
  for(const e of activeEntries(ledger)){
-  if(e.expenseSplit||!["Expense","Income","Refund","Investment","Debt payment","Credit card payment","Unclassified debit","Unclassified credit"].includes(e.kind))continue;
+  if(e.expenseSplit||e.capitalActivity||!["Expense","Income","Refund","Investment","Debt payment","Credit card payment","Unclassified debit","Unclassified credit"].includes(e.kind))continue;
   const k=[e.date,e.paise,e.method,raw.get(e.id),e.kind].join("/");
   const prior=groups.get(k)??[];
   for(const p of prior){if(!known.has([p.id,e.id].sort().join("/"))){out.push([p,e]);if(out.length>=limit)return out;}}

@@ -5,6 +5,7 @@ import {budgetStatus,budgetLabel} from "./budgetPlans";
 import {answerQuestion,questions,type Answer} from "./reports";
 import {integratedPlan} from "./integratedPlan";
 import {debtOverview} from "./decisionScenarios";
+import {personalDebtOverview} from "./personalDebts";
 import {financialHealth,spendingComparison} from "./financialHealth";
 import {cardOverview} from "./wallets";
 import {expenseBehavior} from "./classification";
@@ -35,7 +36,7 @@ export function routeQuestion(raw:string,now:string):Query|null{
  else if(/^(what should i review next|what needs attention|financial doctor|show alerts)$/.test(q))tool="review";
  else if(/^(show (?:my )?budgets?|budgets?|spending limits|am i over budget)$/.test(q))tool="budget";
  else if(/^(how much can i save|saving capacity|monthly savings capacity|how much can i invest)$/.test(q))tool="saving";
- else if(/^(how much do i owe|show (?:my )?(?:debt|loans)|my loans|debt)$/.test(q))tool="debt";
+ else if(/^(how much do i owe|show (?:my )?(?:debt|loans|personal debts|money lent|money borrowed)|my loans|debt|money lent|money borrowed|how much am i owed)$/.test(q))tool="debt";
  else if(/^(show (?:my )?(?:calendar|due dates)|financial calendar|what is due)$/.test(q))tool="calendar";
  else if(/^(where is my money invested|how much did i invest|show (?:my )?investments|investments)$/.test(q))tool="investment";
  else if(/^(financial health|show my financial health|what should i improve)$/.test(q))tool="health";
@@ -61,7 +62,7 @@ export function localAnswer(q:Query,l:Ledger,now:string):LocalAnswer{
  case "review":return answerQuestion(questions[5],l,now);
  case "budget":return {title:"Current spending limits",rows:[...budgetStatus(l,now).map(b=>({label:budgetLabel(b)+" · "+b.cadence,amount:b.remaining})),...summarize(l,now.slice(0,7)).budgets.map(b=>({label:b.category+" · monthly",amount:b.paise-b.spent}))],note:"Amounts show remaining recorded limits; overlapping limits must not be added.",workspace:"money"};
  case "saving":{const p=integratedPlan(l,now);return {title:"Recorded money capacity",rows:[{label:"Monthly saving capacity",...(p.monthly===null?{text:"Needs checks"}:{amount:p.monthly})},{label:"Cash after recorded reserves and commitments",...(p.cashBoundary===null?{text:"Needs checks"}:{amount:p.cashBoundary})}],note:"Recorded-data scenarios only. No recommendation, verified affordability or guarantee.",workspace:"review",action:"pf-invest"};}
- case "debt":{const d=debtOverview(l,now);return {title:"Recorded money owed",rows:[{label:"Other loans",amount:d.loanBalance},{label:"Card debt",amount:d.cardDebt},{label:"Modeled monthly loan payments",...(d.monthlyLoan===null?{text:"Missing terms"}:{amount:d.monthlyLoan})}],note:"No account details or lender data. Card minimums may be missing.",workspace:"review",action:"pf-protection"};}
+ case "debt":{const d=debtOverview(l,now),personal=personalDebtOverview(l,now);return {title:"Recorded money owed",rows:[{label:"Other loans including personal payables",amount:d.loanBalance},...(personal.length?[{label:"Personal receivables (not spendable cash)",amount:personal.filter(r=>r.terms.direction==="Lent").reduce((n,r)=>n+r.valuePaise,0)},{label:"Personal payables (included in loans)",amount:personal.filter(r=>r.terms.direction==="Borrowed").reduce((n,r)=>n+r.valuePaise,0)}]:[]),{label:"Card debt",amount:d.cardDebt},{label:"Modeled monthly loan payments",...(d.monthlyLoan===null?{text:"Missing terms"}:{amount:d.monthlyLoan})}],note:"No account details or lender data. Card minimums may be missing.",workspace:"review",action:"pf-protection"};}
  case "calendar":return {title:"Next 30 days and overdue",rows:financialCalendar(l,now).slice(0,12).map(r=>({label:r.date+" · "+r.label,...(r.amount===null?{text:"Review"}:{amount:r.amount})})),note:"Dates can overlap. Do not add amounts; no actual payment initiated.",workspace:"review",action:"pf-calendar"};
  }
 }

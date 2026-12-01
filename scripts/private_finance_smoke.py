@@ -22,12 +22,15 @@ for attempt in range(40):
             raise
         time.sleep(2)
 assert "connect-src 'none'" in hdr["Content-Security-Policy"]
-assert "frame-ancestors 'none'" in hdr["Content-Security-Policy"]
+assert "form-action 'none'" in hdr["Content-Security-Policy"]
+assert "frame-ancestors http://localhost:5173 http://127.0.0.1:5173 http://localhost:8088 http://127.0.0.1:8088" in hdr["Content-Security-Policy"]
+assert hdr.get("X-Frame-Options") is None
 assert hdr["Referrer-Policy"] == "no-referrer"
 assert hdr["Cache-Control"] == "no-store"
 assert hdr["Cross-Origin-Opener-Policy"] == "same-origin"
 html = body.decode()
 assert 'name="atlas-private-compartment"' in html
+assert "form-action 'none'" in html
 for asset in re.findall(r'(?:src|href)="(/assets/[^"]+)"', html):
     req(asset)
 for path in ("/", "/api/v1/auth/me", "/intelligence/health", "/index.html"):

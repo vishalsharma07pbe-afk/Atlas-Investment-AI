@@ -11,13 +11,21 @@ function groups(captures:Capture[]){
  for(const c of captures){const key=c.evidence?.transferAlias;if(!key)continue;const list=result.get(key)??[];list.push(c);result.set(key,list);}
  return result;
 }
+// Explicit signed correlation may span several source kinds. Do not infer a
+// duplicate from similar values or from a repeated source alias alone.
+function duplicateGroup(rows:Capture[]):Capture[]|null{
+ if(rows.length<2||rows.length>5||rows.some(c=>c.evidence?.relation!=="Duplicate observation"||!c.signer||c.signer!==rows[0].signer)||new Set(rows.map(c=>c.source)).size!==rows.length||new Set(rows.map(c=>c.evidence!.sourceAlias)).size!==rows.length)return null;
+ const first=rows[0].event;
+ if(rows.some(c=>c.event.kind!==first.kind||c.event.date!==first.date||c.event.method!==first.method||c.event.paise!==first.paise))return null;
+ return rows.filter(c=>c.status==="Confirmed").sort((a,b)=>a.event.id.localeCompare(b.event.id));
+}
 type AutomaticKind="Duplicate"|"Self transfer"|"Transfer with fee"|"Transfer reversal"|"Card settlement";
 function pair(rows:Capture[]):[Capture,Capture,AutomaticKind]|null{
  if(rows.length!==2||rows.some(c=>c.status!=="Confirmed"||!c.evidence))return null;
  // A duplicate token is a signed exporter assertion, not a similarity guess.
  if(rows.every(c=>c.evidence?.relation==="Duplicate observation")){
   const [a,b]=[...rows].sort((a,b)=>a.event.id.localeCompare(b.event.id));
-  if(!a.signer||a.signer!==b.signer||a.source===b.source||a.event.kind!==b.event.kind||a.event.date!==b.event.date||a.event.method!==b.event.method||a.event.paise!==b.event.paise)return null;
+  if(!a.signer||a.signer!==b.signer||a.source===b.source||a.evidence!.sourceAlias===b.evidence!.sourceAlias||a.event.kind!==b.event.kind||a.event.date!==b.event.date||a.event.method!==b.event.method||a.event.paise!==b.event.paise)return null;
   return [a,b,"Duplicate"];
  }
  const a=rows.find(c=>isDebit(c.event.kind)),b=rows.find(c=>isReceipt(c.event.kind));
@@ -46,6 +54,11 @@ export function validateSourceMatches(captures:Capture[],matches:Match[]){
  for(const m of matches.filter(m=>m.origin==="Approved source evidence")){
   const a=byId.get(m.leftId),key=a?.evidence?.transferAlias;
   if(m.kind==="Partial transfer"){const s=key?split(g.get(key)??[]):null;if(!s||s.a.event.id!==m.leftId||!s.credits.some(c=>c.event.id===m.rightId))throw Error("Conflicting split transfer evidence");continue;}
+  if(m.kind==="Duplicate"){
+   const cluster=key?duplicateGroup(g.get(key)??[]):null;
+   if(!cluster||!cluster.some(c=>c.event.id===m.leftId)||!cluster.some(c=>c.event.id===m.rightId))throw Error("Conflicting duplicate source evidence");
+   continue;
+  }
   const p=key?pair(g.get(key)??[]):null;
   if(!p||p[0].event.id!==m.leftId||p[1].event.id!==m.rightId||p[2]!==m.kind)throw Error("Conflicting source evidence; undo automatic match before importing");
  }
@@ -104,6 +117,26 @@ export function reconcileSourceEvidence(l:Ledger):Ledger{
  // Any prior decision involving either leg prevents an automatic override.
  const reviewed=new Set(matches.flatMap(m=>[m.leftId,m.rightId]));
  for(const rows of groups(l.captures).values()){
+  const cluster=duplicateGroup(rows);
+  if(cluster){
+   const ids=new Set(cluster.map(c=>c.event.id));
+   const prior=matches.filter(m=>ids.has(m.leftId)||ids.has(m.rightId));
+   // A rejected/manual decision freezes further automatic changes in the group.
+   if(prior.some(m=>m.kind!=="Duplicate"||m.origin!=="Approved source evidence"||!ids.has(m.leftId)||!ids.has(m.rightId)))continue;
+   const roots=new Set(prior.map(m=>m.leftId));if(roots.size>1)continue;
+   const ready=cluster.filter(c=>c.confidence==="Reported"&&eligible.has(c.event.id)&&active.has(c.event.id)&&!active.get(c.event.id)?.expenseSplit&&!active.get(c.event.id)?.capitalActivity&&!l.corrections.some(x=>x.entryId===c.event.id));
+   const root=roots.size?[...roots][0]:ready[0]?.event.id;
+   if(!root||!ready.some(c=>c.event.id===root))continue;
+   const wallet=eligible.get(root),entry=active.get(root);
+   if(!wallet||!entry)continue;
+   for(const c of ready){
+    const id=c.event.id,e=active.get(id);
+    if(id===root||reviewed.has(id)||eligible.get(id)!==wallet||!e||e.kind!==entry.kind)continue;
+    matches.push({id:crypto.randomUUID(),leftId:root,rightId:id,kind:"Duplicate",origin:"Approved source evidence"});
+    corrections.push({id:crypto.randomUUID(),entryId:id,date:day(),action:"Void",category:null});reviewed.add(id);reviewed.add(root);
+   }
+   continue;
+  }
   const s=split(rows);
   if(s){
    const ai=s.a.event.id,aw=eligible.get(ai),debit=active.get(ai);

@@ -17,6 +17,27 @@ import tempfile
 SANDBOX = Path("/usr/bin/sandbox-exec")
 
 
+def worker_python(python, base_prefix=None, platform=None):
+    """Use the exact framework executable rather than the macOS launcher stub.
+
+    Python.org framework builds can spawn Python.app even with -I. Resolve
+    only the known interpreter inside the current runtime, never authorize
+    general subprocesses or a runtime-wide process-exec rule.
+    """
+    path = Path(python).resolve()
+    prefix = Path(sys.base_prefix if base_prefix is None else base_prefix).resolve()
+    if (sys.platform if platform is None else platform) != "darwin":
+        return path
+    if prefix.parent.name != "Versions" or prefix.parent.parent.name != "Python.framework":
+        return path
+    if not path.is_relative_to(prefix):
+        return path
+    candidate = (prefix / "Resources" / "Python.app" / "Contents" / "MacOS" / "Python").resolve()
+    if candidate.is_relative_to(prefix) and candidate.is_file() and os.access(candidate, os.X_OK):
+        return candidate
+    return path
+
+
 def profile(python, source, output_dir, work, recipient=None, runtime=None):
     python, source, output_dir, work = map(lambda p: Path(p).resolve(), (python, source, output_dir, work))
     home = Path.home().resolve()

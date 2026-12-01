@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from private_source_sandbox import SANDBOX, probe
+from private_source_sandbox import SANDBOX, probe, worker_python
 from private_source_agent import agent_configuration
 from private_sanitized_source import SUFFIX
 
@@ -19,7 +19,7 @@ def main():
         batch.write_text(json.dumps({"schema_version":2,"currency":"INR","entries":[row]}));batch.chmod(0o600)
         for name in ("private_source_agent.py","private_sanitized_source.py","private_encrypted_inbox.py","private_source_sandbox.py"):
             dest=work/name;dest.write_bytes(Path(__file__).with_name(name).read_bytes());dest.chmod(0o600)
-        python=Path(sys.executable).resolve()
+        python=worker_python(sys.executable)
         sb=work/"worker.sb";sb.write_text(probe(python,source,out,work,synthetic_diagnostics=True));sb.chmod(0o600)
         target=out/("combined"+SUFFIX)
         config=agent_configuration(python,work/"private_source_agent.py",source,target,work/"status.json",60,sandbox_profile=sb)

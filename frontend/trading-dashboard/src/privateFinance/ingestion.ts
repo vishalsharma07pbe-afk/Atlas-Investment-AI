@@ -2,10 +2,10 @@ import {applyRecurringRules} from "./recurringRules";
 import {applyIncomeRules} from "./incomeRules";
 // Strict-mode payment import. No raw statement, receipt or email parser.
 // Sources must supply already-sanitized fields with a random stable event ID.
-import {addEntries,entry,isCreditMethod,validate,type Entry,type Ledger} from "./ledger";
+import {activeEntries,addEntries,entry,isCreditMethod,resolveMatch,validate,type Entry,type Ledger} from "./ledger";
 import {reconcileSourceEvidence} from "./sourceEvidence";
 import {applySourceRules} from "./classification";
-export const captureSources=["Sanitized statement","Sanitized payment notice","Sanitized receipt","Sanitized manual export","Earlier sanitized import"] as const;
+export const captureSources=["Sanitized statement","Sanitized payment notice","Sanitized SMS notice","Sanitized receipt","Sanitized manual export","Earlier sanitized import"] as const;
 export const captureStates=["Confirmed","Pending","Failed"] as const;
 export type CaptureSource=typeof captureSources[number];
 export type CaptureState=typeof captureStates[number];
@@ -130,4 +130,35 @@ export function coverage(l:Ledger){
  for(const e of l.entries)if(!ids.has(e.id))add("Manual or earlier records","Confirmed",e.date);
  for(const c of l.captures)add(c.source,c.status,c.event.date);
  return [...groups.values()];
+}
+
+/** Advisory exact-field candidates, never inferred transaction identity.
+ * Use the original recorded entry, not its user-corrected expense category. */
+function paymentFingerprint(e:Entry){return [e.date,e.method,e.kind,e.paise].join("/");}
+export function pendingDuplicateCandidates(l:Ledger){
+ const result=new Map<string,{id:string;source:string}[]>();
+ const active=new Set(activeEntries(l).filter(e=>!e.capitalActivity&&!e.expenseSplit).map(e=>e.id));
+ const blocked=new Set(l.operations.matches.filter(m=>m.kind!=="Different payments"&&m.kind!=="Separate movements"&&m.kind!=="Rejected source match"&&m.kind!=="Rejected card duplicate"&&m.kind!=="Duplicate").flatMap(m=>[m.leftId,m.rightId]));
+ const sourceById=new Map(l.captures.map(c=>[c.event.id,c.source]));
+ const byKey=new Map<string,{id:string;source:string}[]>();
+ for(const e of l.entries){
+  if(!active.has(e.id)||blocked.has(e.id)||!["Unclassified debit","Unclassified credit"].includes(e.kind))continue;
+  const key=paymentFingerprint(e),rows=byKey.get(key)??[];
+  if(rows.length<20)rows.push({id:e.id,source:sourceById.get(e.id)??"Recorded payment"});
+  byKey.set(key,rows);
+ }
+ for(const c of l.captures){
+  if(c.status!=="Pending"||!["Unclassified debit","Unclassified credit"].includes(c.event.kind)||c.evidence)continue;
+  const candidates=byKey.get(paymentFingerprint(c.event))??[];
+  if(candidates.length)result.set(c.event.id,candidates);
+ }
+ return result;
+}
+/** Owner-confirmed duplicate: retain both observations, book once.
+ * A normal confirmation plus canonical duplicate resolution is atomic from
+ * the caller's perspective; validation failure never changes the ledger. */
+export function resolvePendingDuplicate(l:Ledger,id:string,canonicalId:string){
+ if(!pendingDuplicateCandidates(l).get(id)?.some(x=>x.id===canonicalId))throw Error("Review a matching active recorded payment first");
+ const confirmed=resolveCapture(l,id,"Confirmed");
+ return resolveMatch(confirmed,{id:crypto.randomUUID(),leftId:canonicalId,rightId:id,kind:"Duplicate"});
 }

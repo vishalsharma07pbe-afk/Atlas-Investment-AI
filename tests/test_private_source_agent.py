@@ -71,3 +71,32 @@ class TestPrivateSourceAgent(unittest.TestCase):
             self.assertEqual(config["ProgramArguments"][:3],[str(SANDBOX),"-f",str(sb)])
             with self.assertRaises(ValueError):profile(python,source,source,work,runtime=[Path("/usr")])
             with self.assertRaises(ValueError):profile(python,Path.home(),output,work,runtime=[Path("/usr")])
+
+    def test_framework_launcher_resolves_only_known_runtime_executable(self):
+        from scripts.private_source_sandbox import worker_python, profile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            prefix = root / "Python.framework" / "Versions" / "3.12"
+            launcher = prefix / "bin" / "python3.12"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text("synthetic")
+            launcher.chmod(0o700)
+            actual = prefix / "Resources" / "Python.app" / "Contents" / "MacOS" / "Python"
+            actual.parent.mkdir(parents=True)
+            actual.write_text("synthetic")
+            actual.chmod(0o700)
+            self.assertEqual(worker_python(launcher, prefix, "darwin"), actual)
+            self.assertEqual(worker_python(launcher, prefix, "linux"), launcher)
+            outside = root / "outside"
+            outside.write_text("synthetic")
+            outside.chmod(0o700)
+            self.assertEqual(worker_python(outside, prefix, "darwin"), outside)
+            source, output, work = [root / n for n in ("source", "output", "work")]
+            for p in (source, output, work): p.mkdir(mode=0o700)
+            rule = profile(actual, source, output, work, runtime=[prefix])
+            self.assertIn('(allow process-exec (literal "' + str(actual) + '"))', rule)
+            self.assertNotIn('(allow process-exec (subpath', rule)
+            self.assertIn('(deny network*)', rule)
+            actual.unlink()
+            actual.symlink_to(outside)
+            self.assertEqual(worker_python(launcher, prefix, "darwin"), launcher)

@@ -735,4 +735,91 @@ class AuthIsolationIntegrationTest {
       """,Integer.class,other,goal));
   }
 
+
+  @Test void financialSnapshotIsOwnerScopedEncryptedAndRevisionChecked()throws Exception{
+    String a=create("finance-a-"+UUID.randomUUID()+"@example.test"),b=create("finance-b-"+UUID.randomUUID()+"@example.test");
+    String path="/api/v1/finance/snapshot";
+    String envelope=mapper.writeValueAsString(Map.of("version",1,
+      "salt",java.util.Base64.getEncoder().encodeToString(new byte[16]),
+      "iv",java.util.Base64.getEncoder().encodeToString(new byte[12]),
+      "ciphertext",java.util.Base64.getEncoder().encodeToString(new byte[32])));
+    String first=mapper.writeValueAsString(Map.of("revision",0,"envelope",envelope));
+    mvc.perform(get(path)).andExpect(status().isUnauthorized());
+    mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isUnauthorized());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(0));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(first))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1)).andExpect(jsonPath("$.envelope").value(envelope));
+    mvc.perform(get(path).header("Authorization",b)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(0))
+      .andExpect(jsonPath("$.envelope").doesNotExist());
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isConflict());
+    String raw=mapper.writeValueAsString(Map.of("revision",1,"envelope","{\"otp\":\"123456\"}"));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(raw)).andExpect(status().isBadRequest());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.envelope").value(envelope));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content("{\"revision\":1,\"envelope\":null}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2));
+    mvc.perform(put(path).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isConflict());
+    mvc.perform(put(path).header("Authorization",b).contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(status().isOk());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2))
+      .andExpect(jsonPath("$.envelope").doesNotExist());
+  }
+
+  @Test void financeInboxIsOwnerScopedRecipientBoundAndRevocable()throws Exception{
+    String a=create("inbox-a-"+UUID.randomUUID()+"@example.test"),b=create("inbox-b-"+UUID.randomUUID()+"@example.test");
+    String path="/api/v1/finance/inbox";
+    var generator=java.security.KeyPairGenerator.getInstance("RSA");generator.initialize(3072);
+    byte[] publicKey=generator.generateKeyPair().getPublic().getEncoded();
+    var encoder=java.util.Base64.getEncoder();
+    String hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(publicKey));
+    String register=mapper.writeValueAsString(Map.of("revision",0,"publicSpki",encoder.encodeToString(publicKey)));
+    mvc.perform(get(path)).andExpect(status().isUnauthorized());
+    mvc.perform(put(path+"/recipient").contentType(MediaType.APPLICATION_JSON).content(register)).andExpect(status().isUnauthorized());
+    mvc.perform(put(path+"/recipient").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(register))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.recipient").value(hash)).andExpect(jsonPath("$.revision").value(1));
+    String envelope=mapper.writeValueAsString(Map.of("version",1,"type","atlas.private.encrypted.payments.v1","recipient",hash,
+      "nonce",encoder.encodeToString(new byte[12]),"wrappedKey",encoder.encodeToString(new byte[384]),"ciphertext",encoder.encodeToString(new byte[32])));
+    String publish=mapper.writeValueAsString(Map.of("revision",1,"envelope",envelope));
+    mvc.perform(put(path+"/snapshot").header("Authorization",b).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isConflict());
+    mvc.perform(put(path+"/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(publish))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2)).andExpect(jsonPath("$.envelope").value(envelope));
+    mvc.perform(put(path+"/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isConflict());
+    String wrong=mapper.writeValueAsString(Map.of("revision",2,"envelope",envelope.replace(hash,"0".repeat(64))));
+    mvc.perform(put(path+"/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(wrong)).andExpect(status().isConflict());
+    mvc.perform(put(path+"/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON)
+      .content(mapper.writeValueAsString(Map.of("revision",2,"envelope","raw test message")))).andExpect(status().isBadRequest());
+    mvc.perform(get(path).header("Authorization",b)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.revision").value(0)).andExpect(jsonPath("$.envelope").doesNotExist());
+    mvc.perform(delete(path+"/recipient").param("revision","2").header("Authorization",a)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.revision").value(3)).andExpect(jsonPath("$.recipient").doesNotExist()).andExpect(jsonPath("$.envelope").doesNotExist());
+    mvc.perform(put(path+"/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isConflict());
+    mvc.perform(put(path+"/recipient").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(register)).andExpect(status().isConflict());
+  }
+
+  @Test void inboxPublisherCannotReadOwnerDataAndIsRevokedOnRotation()throws Exception{
+    String a=create("publisher-a-"+UUID.randomUUID()+"@example.test"),b=create("publisher-b-"+UUID.randomUUID()+"@example.test");
+    String path="/api/v1/finance/inbox",header="X-Atlas-Inbox-Publisher";
+    var generator=java.security.KeyPairGenerator.getInstance("RSA");generator.initialize(3072);
+    byte[] pub=generator.generateKeyPair().getPublic().getEncoded();
+    var encoder=java.util.Base64.getEncoder();
+    String hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(pub));
+    String register=mapper.writeValueAsString(Map.of("revision",0,"publicSpki",encoder.encodeToString(pub)));
+    mvc.perform(put(path+"/recipient").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(register)).andExpect(status().isOk());
+    mvc.perform(post(path+"/publisher").header("Authorization",b)).andExpect(status().isConflict());
+    mvc.perform(get(path+"/publisher/recipient")).andExpect(status().isUnauthorized());
+    String token=mapper.readTree(mvc.perform(post(path+"/publisher").header("Authorization",a)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("token").asText();
+    mvc.perform(get(path+"/publisher/recipient").header(header,token)).andExpect(status().isOk()).andExpect(jsonPath("$.recipient").value(hash)).andExpect(jsonPath("$.envelope").doesNotHaveJsonPath());
+    mvc.perform(get(path).header(header,token)).andExpect(status().isUnauthorized());
+    mvc.perform(get("/api/v1/portfolio/holdings").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    String envelope=mapper.writeValueAsString(Map.of("version",1,"type","atlas.private.encrypted.payments.v1","recipient",hash,
+      "nonce",encoder.encodeToString(new byte[12]),"wrappedKey",encoder.encodeToString(new byte[384]),"ciphertext",encoder.encodeToString(new byte[32])));
+    String publish=mapper.writeValueAsString(Map.of("revision",1,"envelope",envelope));
+    mvc.perform(put(path+"/publisher/snapshot").header(header,token).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(2)).andExpect(jsonPath("$.envelope").doesNotHaveJsonPath());
+    mvc.perform(put(path+"/publisher/snapshot").header(header,token).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isConflict());
+    String rotated=mapper.readTree(mvc.perform(post(path+"/publisher").header("Authorization",a)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("token").asText();
+    mvc.perform(get(path+"/publisher/recipient").header(header,token)).andExpect(status().isUnauthorized());
+    mvc.perform(get(path+"/publisher/recipient").header(header,rotated)).andExpect(status().isOk());
+    mvc.perform(put("/api/v1/finance/snapshot").header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content("{\"revision\":0,\"envelope\":null}")).andExpect(status().isOk());
+    mvc.perform(get(path).header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(3)).andExpect(jsonPath("$.recipient").doesNotExist()).andExpect(jsonPath("$.envelope").doesNotExist());
+    mvc.perform(get(path+"/publisher/recipient").header(header,rotated)).andExpect(status().isUnauthorized());
+    mvc.perform(put(path+"/publisher/snapshot").header(header,rotated).contentType(MediaType.APPLICATION_JSON).content(publish)).andExpect(status().isUnauthorized());
+  }
 }

@@ -1,0 +1,47 @@
+# Optional server-hosted isolated model planner. No cloud fallback or public model port.
+# Run only after approving a pinned installed model and synthetic finance preview.
+services:
+  backend:
+    environment:
+      ATLAS_FINANCE_MODEL_ENABLED: "true"
+      ATLAS_FINANCE_ROUTER_TOKEN: ${ATLAS_FINANCE_ROUTER_TOKEN:?Set an independent router secret}
+    networks: [default, finance_ai]
+  finance-router:
+    build:
+      context: ./scripts
+      dockerfile: Dockerfile.private-router
+    environment:
+      ATLAS_FINANCE_ROUTER_MODE: integrated
+      ATLAS_FINANCE_ROUTER_TOKEN: ${ATLAS_FINANCE_ROUTER_TOKEN:?Set an independent router secret}
+      ATLAS_LOCAL_MODEL: ${ATLAS_LOCAL_MODEL:?Configure an installed approved model}
+    networks: [finance_ai]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 32
+  finance-model:
+    image: ${ATLAS_LOCAL_MODEL_IMAGE:?Configure a pinned approved model image}
+    pull_policy: never
+    command: ["serve"]
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_MODELS: /models
+      OLLAMA_NOHISTORY: "1"
+      OLLAMA_NOPRUNE: "1"
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ${ATLAS_LOCAL_MODEL_DIR:?Configure approved model-only storage}:/models:ro
+    networks:
+      finance_ai:
+        aliases: [local-model]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 5g
+    pids_limit: 128
+networks:
+  finance_ai:
+    internal: true

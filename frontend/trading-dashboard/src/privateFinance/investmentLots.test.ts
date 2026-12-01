@@ -1,7 +1,7 @@
 import {it,expect} from "vitest";
 import {emptyLedger,addEntries,validate,summarize} from "./ledger";
 import {linkCapitalActivity,undoCapitalActivity} from "./capitalActivities";
-import {addPosition,linkUnits,inventory,undoUnits} from "./investmentLots";
+import {addPosition,linkUnits,inventory,undoUnits,linkInvestmentCash,undoInvestmentCash} from "./investmentLots";
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),asset=id(10);
 const row=(n:number,kind:string,paise:number,date:string)=>({id:id(n),kind,paise,date,method:"Bank",category:"Review"});
 it("derives FIFO basis with exact partial lot conservation and no extra wealth asset",()=>{
@@ -16,4 +16,12 @@ it("derives FIFO basis with exact partial lot conservation and no extra wealth a
  expect(()=>undoUnits(l,l.operations.lotBook!.movements[0].id)).toThrow();
  expect(()=>undoCapitalActivity(l,acts[0].id)).toThrow();
  expect(validate(l)).toEqual(l);
+});
+it("attributes separate dividend and fee cash flows without creating ledger postings",()=>{
+ let l=addEntries(emptyLedger(),[{...row(1,"Income",20000,"2025-01-01"),incomeCategory:"Dividend income"},{...row(2,"Expense",5000,"2025-01-02"),category:"Financial fees"}]);
+ l=validate({...l,assets:[{id:asset,kind:"Other asset",valuePaise:100000,valuedOn:"2025-01-02",maturityOn:null}]});l=addPosition(l,asset,"Equity");const positionId=l.operations.lotBook!.positions[0].id;
+ const before=summarize(l,"2025-01");l=linkInvestmentCash(l,{positionId,entryId:id(1),kind:"Distribution"});l=linkInvestmentCash(l,{positionId,entryId:id(2),kind:"Charge"});
+ expect(inventory(l)[0]).toMatchObject({distributions:20000,charges:5000,recordedCashResult:15000});expect(summarize(l,"2025-01")).toEqual(before);
+ expect(()=>linkInvestmentCash(l,{positionId,entryId:id(1),kind:"Distribution"})).toThrow();
+ l=undoInvestmentCash(l,l.operations.lotBook!.cashLinks![0].id);expect(inventory(l)[0].recordedCashResult).toBe(-5000);
 });
