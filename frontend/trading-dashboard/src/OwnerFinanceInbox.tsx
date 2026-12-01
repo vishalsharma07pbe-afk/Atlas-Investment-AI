@@ -21,6 +21,9 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
  const latest=useRef({ledger,key,paused,saved,onConsent,onImport,consent});latest.current={ledger,key,paused,saved,onConsent,onImport,consent};
  const generation=useRef(0),lastImported=useRef<{envelope:string;ledger:Ledger}|null>(null),running=useRef(false);
  const [publisher,setPublisher]=useState<{token:string;expiresAt:string}|null>(null);
+ const [copyStatus,setCopyStatus]=useState(""),[manualCopy,setManualCopy]=useState(false);
+ const manualField=useRef<HTMLTextAreaElement>(null);
+ useEffect(()=>{setManualCopy(false);setCopyStatus("");},[publisher,paused,consent]);
  useEffect(()=>{if(paused||!consent){setPublisher(null);if(paused)setSetupRequested(false);}},[paused,consent]);
  useEffect(()=>{return()=>{generation.current++;};},[]);
  useEffect(()=>{
@@ -101,13 +104,28 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
    const next=await request("/snapshot","PUT",{revision:p.revision,envelope:raw});setInbox(next);setStatus("Encrypted snapshot delivered; automatic import will check it.");
   }catch{setStatus("Encrypted snapshot rejected; previous source retained");}finally{setBusy(false);}
  }
- function copyPairing(){
-  if(!publisher||!inbox?.recipient||paused||!consent)return;
+ function pairingPacket(){
+  if(!publisher||!inbox?.recipient||paused||!consent||Date.parse(publisher.expiresAt)<=Date.now())return null;
   const origin=window.location.origin;
-  if(!["http://localhost:5173","http://127.0.0.1:5173","http://localhost:8088","http://127.0.0.1:8088"].includes(origin)){setStatus("Use the standard local ATLAS origin");return;}
-  if(!confirm("Copy a temporary inbox-only setup credential to the clipboard? Paste it only into your local ATLAS source setup helper. Clear the clipboard afterwards."))return;
-  const packet=JSON.stringify({version:1,origin,recipient:inbox.recipient,token:publisher.token,expiresAt:publisher.expiresAt});
-  void navigator.clipboard.writeText(packet).then(()=>setStatus("Setup credential copied; paste it only into the local helper"),()=>setStatus("Clipboard unavailable; no credential transferred"));
+  if(!["http://localhost:5173","http://127.0.0.1:5173","http://localhost:8088","http://127.0.0.1:8088"].includes(origin))return null;
+  return JSON.stringify({version:1,origin,recipient:inbox.recipient,token:publisher.token,expiresAt:publisher.expiresAt});
+ }
+ function copyPairing(){
+  const packet=pairingPacket();
+  if(!packet){setCopyStatus("Setup package unavailable or expired. Create a new credential on the standard local ATLAS origin.");return;}
+  // Safari requires clipboard writes to start in the original click gesture.
+  // Do not open a blocking confirm dialog before invoking the clipboard API.
+  try{
+   if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");
+   void navigator.clipboard.writeText(packet).then(
+    ()=>setCopyStatus("Setup package copied. Paste only into the local helper."),
+    ()=>{setCopyStatus("Automatic copy failed. Use the manual copy option below.");setManualCopy(true);}
+   );
+  }catch{setCopyStatus("Automatic copy unavailable. Use the manual copy option below.");setManualCopy(true);}
+ }
+ function selectManual(){
+  const field=manualField.current;
+  if(field&&pairingPacket()){field.focus();field.select();setCopyStatus("Package selected. Press Command+C to copy, then paste into the local helper.");}
  }
  return <section className="pf-panel pf-connection-inbox"><div className="pf-section-heading"><h2>Secure payment inbox</h2><small>{consent?"Import enabled":"Import paused"}</small></div>
  <small>One encrypted inbox for approved email and SMS test records. No raw messages or payment credentials enter ATLAS.</small>
@@ -116,7 +134,7 @@ export default function OwnerFinanceInbox({ledger,paused,saved,onConsent,onImpor
  {consent&&key&&inbox?.publicSpki===key.publicSpki&&<>
  <div className="pf-source-ready"><strong>Encrypted inbox ready</strong><small>Mailbox or phone authorization is still required.</small></div>
  <button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(true)}>Create local setup credential</button>
- {publisher&&!paused&&<section className="pf-panel"><small>One-time display · expires {publisher.expiresAt}</small><button type="button" onClick={copyPairing}>Copy local setup package</button><button type="button" className="pf-secondary" onClick={()=>setPublisher(null)}>Hide credential</button></section>}
+ {publisher&&!paused&&consent&&<section className="pf-panel"><small>One-time credential · expires {publisher.expiresAt}. Paste only into the local ATLAS helper. Do not share or save this package.</small><button type="button" onClick={copyPairing}>Copy local setup package</button><button type="button" className="pf-secondary" onClick={()=>setManualCopy(v=>!v)}>{manualCopy?"Hide manual package":"Manual copy instead"}</button>{manualCopy&&pairingPacket()&&<><label>Private setup package (local use only)<textarea ref={manualField} readOnly value={pairingPacket()??""} rows={4} autoComplete="off" spellCheck={false} autoCorrect="off" autoCapitalize="off"/></label><button type="button" onClick={selectManual}>Select package — then press Command+C</button></>}<small role="status" aria-live="polite">{copyStatus}</small><button type="button" className="pf-secondary" onClick={()=>setPublisher(null)}>Hide credential</button></section>}
  <details><summary>Advanced inbox controls</summary><button type="button" disabled={paused} onClick={()=>{const url=URL.createObjectURL(new Blob([key.publicSpki+"\\n"],{type:"text/plain"})),a=document.createElement("a");a.href=url;a.download="atlas-inbox-recipient.txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export public recipient key</button><label>Upload encrypted cumulative payment snapshot<input type="file" accept=".json,application/json" disabled={paused||busy||!saved} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)void publish(f);}}/></label><button type="button" disabled={paused||busy||!saved} onClick={()=>void publisherAction(false)}>Revoke publisher credential</button></details>
  </>}
  {inbox?.recipient&&<button type="button" disabled={!consent||paused||busy} onClick={()=>void revoke()}>Revoke payment inbox</button>}
