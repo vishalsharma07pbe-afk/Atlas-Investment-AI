@@ -12,6 +12,20 @@ TEXT="""SCHEME SUMMARY DOCUMENT
 31 Minimum Application Amount 1000
 """
 class SSDTests(unittest.TestCase):
+    def test_fee_identity_digest_follows_its_document_across_coverage_changes(self):
+        identity=s.parse_text(TEXT)
+        first={"amc_id":9,"url":URL,"source_hash":"a"*64,"payload":json.dumps(identity)}
+        other="https://portal.amfiindia.com/spages/SSD_14008.pdf"
+        second={**first,"url":other,"source_hash":"b"*64,"payload":json.dumps({
+            **identity,"scheme_code":146550,"isin_growth":"INF174V01739","nsdl_scheme_code":"MAHM/O/E/LCF/18/09/0010"})}
+        sources={URL:9,other:9}
+        key=(9,"146549")
+        original=s._match_documents([first],sources,None)[1][key]
+        expanded=s._match_documents([second,first],sources,None)[1]
+        self.assertEqual(expanded[key],original)
+        self.assertNotEqual(expanded[(9,"146550")],original)
+        self.assertNotEqual(s._match_documents([{**first,"source_hash":"c"*64}],sources,None)[1][key],original)
+        self.assertEqual(s._match_documents([first,{**first,"url":other}],sources,None),({},{}))
     def test_exact_labels_and_rejection(self):
         result=s.parse_text(TEXT)
         self.assertEqual(result["scheme_code"],146549)

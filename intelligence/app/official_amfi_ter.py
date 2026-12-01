@@ -52,10 +52,9 @@ def crosswalk(today,path=PATH):
         codes.add(code);isins.add(isin)
     return by,sha256(raw).hexdigest()
 
-def mapping_digest(digest,amc):
-    # Legacy manual file hashes stay compatible; document-derived mappings
-    # are scoped per AMC so adding another AMC does not erase current evidence.
-    return digest.get(amc) if isinstance(digest,dict) else digest
+def mapping_digest(digest,amc,code):
+    # Manual crosswalks retain their original whole-file digest.
+    return digest.get((amc,code)) if isinstance(digest,dict) else digest
 
 
 def parse(raw,amc,month,today,mapping):
@@ -142,7 +141,8 @@ def _download(amc,month):
         with client.stream("GET",URL,params={"MF_ID":amc,"Month":month,"strCat":"-1","strType":1,"page":1,"pageSize":PAGE_SIZE}) as response:
             response.raise_for_status()
             for part in response.iter_bytes():
-                if time.monotonic()>deadline or len(raw)+len(part)>MAX_BYTES:raise ValueError("RESPONSE_LIMIT")
+                if time.monotonic()>deadline:raise httpx.ReadTimeout("AMFI TER response exceeded time limit")
+                if len(raw)+len(part)>MAX_BYTES:raise ValueError("RESPONSE_SIZE")
                 raw.extend(part)
     return bytes(raw)
 
@@ -176,7 +176,6 @@ def refresh(instant=None,loader=_download,path=PATH):
         ids=sorted({k[0] for k in mapping},key=lambda a:(attempts[a]["attempted_at"] if a in attempts else 0,a))
         amc=next((a for a in ids if a not in attempts or attempts[a]["next_due"]<=ts),None)
         if amc is None:return 0
-        digest=mapping_digest(digest,amc)
         month=today.strftime("%m-%Y")
         # During the first week, alternate to the prior period after a
         # complete response without current matches. Use the actual previous
@@ -219,7 +218,7 @@ def refresh(instant=None,loader=_download,path=PATH):
                     try:
                         old=json.loads(row["payload"])
                         day=local.day(old["ter_date"])
-                        keep=(row["mapping_hash"]==digest and 0<=(today-day).days<=7
+                        keep=(row["mapping_hash"]==mapping_digest(digest,amc,code) and 0<=(today-day).days<=7
                             and day.strftime("%m-%Y")!=month)
                     except (ValueError,TypeError,KeyError,AttributeError):
                         keep=False
@@ -228,7 +227,7 @@ def refresh(instant=None,loader=_download,path=PATH):
                     elif code in items and day.isoformat()>=items[code]["ter_date"]:
                         del items[code]
                 db.executemany("INSERT OR REPLACE INTO official_amfi_ter_cache VALUES(?,?,?,?,?)",
-                    [(c,amc,digest,instant.isoformat(),json.dumps(v,allow_nan=False)) for c,v in items.items()])
+                    [(c,amc,mapping_digest(digest,amc,c),instant.isoformat(),json.dumps(v,allow_nan=False)) for c,v in items.items()])
             if block:
                 db.execute("UPDATE official_amfi_ter_cooldown SET until=MAX(until,?) WHERE singleton=1",(block,))
     return len(items) if updated else 0
@@ -265,7 +264,7 @@ def read(today,path=PATH):
         out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
     else:
         out.update(crosswalk_status="AUTHORIZED_OPERATOR_CROSSWALK_LOADED",mapped_scheme_count=len(mapping))
-    identities={str(v["scheme_code"]):v for v in mapping.values()}
+    identities={(amc,str(v["scheme_code"])):v for (amc,_),v in mapping.items()}
     try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db:
             _table(db)
@@ -281,8 +280,8 @@ def read(today,path=PATH):
                     if status=="UNAVAILABLE" and reason in TER_FAILURES:
                         out["failure_counts"][reason] = out["failure_counts"].get(reason,0)+1
             for row in db.execute("SELECT * FROM official_amfi_ter_cache"):
-                if row["mapping_hash"]!=mapping_digest(digest,row["amc_id"]):continue
-                code=row["scheme_code"];expected=identities.get(code)
+                code=row["scheme_code"];amc=row["amc_id"];expected=identities.get((amc,code))
+                if row["mapping_hash"]!=mapping_digest(digest,amc,code):continue
                 try:
                     v=json.loads(row["payload"])
                     if (not expected or any(v.get(k)!=value for k,value in expected.items()) or not 0<=(today-local.day(v["ter_date"])).days<=7

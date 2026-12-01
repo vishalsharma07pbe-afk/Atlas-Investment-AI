@@ -20,6 +20,17 @@ def inputs():
         "fcff_inputs":{"ebit_cr":100,"working_capital_increase_cr":5,"tax_rate_percent":25},"scenarios":{"FCFF":cases,"FCFE":cases}}
     return review,annual,share,price
 class IntegratedValuationTests(unittest.TestCase):
+    def test_explicit_debt_scope_uses_only_bound_fiscal_balance(self):
+        review,annual,share,price=inputs()
+        debt=review["debt_bridge"]
+        debt["closing_debt_basis"]="REPORTED_BORROWINGS_PLUS_LEASES"
+        debt.pop("closing_debt_cr")
+        self.assertIsNone(v.cash_basis(review,annual))
+        annual["annual_balance_sheet"]={"basis":debt["closing_debt_basis"],"units":"INR_CRORE",
+            "period":annual["period"],"borrowings_plus_leases_cr":35}
+        self.assertEqual(v.cash_basis(review,annual)["net_debt_cr"],25)
+        debt["closing_debt_cr"]=36
+        self.assertIsNone(v.cash_basis(review,annual))
     def test_both_models_and_fail_closed(self):
         review,annual,share,price=inputs()
         result=v.calculate(review,annual,share,price,[],DAY)

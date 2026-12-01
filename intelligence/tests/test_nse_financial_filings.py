@@ -19,6 +19,21 @@ def html(declaration="Statement on impact of audit qualification"):
     return ("<table>"+"".join(row([k,v]) for k,v in meta.items())+"</table><table>"+"".join(row(["",*r]) for r in income)+"</table><table>"+"".join(row(r) for r in cash)+"</table><table>"+row(["Auditor's opinion","Qualified opinion"])+"</table>").encode()
 
 class FinancialFilingTests(unittest.TestCase):
+    def test_annual_balance_sheet_reconciles_sections_and_preserves_absence(self):
+        start=date(2025,4,1);end=date(2026,3,31)
+        rows=[[f.PERIOD_START,"01-04-2025"],[f.PERIOD_END,"31-03-2026"],[f.SCOPE,"Consolidated"],
+              [f.AUDITED,"Audited"],["","Cash and cash equivalents","100"],["","Total assets","1200"],
+              ["","Total equity","500"],["","Non-current liabilities",""],["","Borrowings, non-current","200"],
+              ["1","Lease Liabilities","15"],["","Total non-current liabilities","400"],
+              ["","Current liabilities",""],["","Borrowings, current","75"],["1","Lease Liabilities","10"],
+              ["","Total current liabilities","300"],["","Total liabilities","700"],["","Total equity and liabilites","1200"]]
+        valid=f.annual_balance_sheet([rows],start,end)
+        self.assertEqual(valid["borrowings_plus_leases_cr"],3)
+        self.assertEqual(valid["cash_equivalents_cr"],1)
+        for invalid in (rows[:8]+rows[9:],rows+[rows[-1]],rows[:-1]+[["","Total equity and liabilites","1100"]]):
+            self.assertIsNone(f.annual_balance_sheet([invalid],start,end))
+        self.assertIsNone(f.annual_balance_sheet([rows,rows],start,end))
+        self.assertIsNone(f.annual_balance_sheet([rows],start,PERIOD))
     def test_current_publisher_alias_and_unaudited_declaration(self):
         current=URL.replace(".com/",".in/")
         self.assertTrue(f.valid_url(current))

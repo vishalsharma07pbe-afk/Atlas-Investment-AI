@@ -93,7 +93,15 @@ def cash_basis(review,annual):
     if any(s*values[k]<0 for k in (*CAPEX,"borrowing_repayments_cr","lease_payments_cr")) or min(values[k] for k in DEBT[:2])<0:return None
     capex=sum(s*values[k] for k in CAPEX)
     net=values[DEBT[0]]+values[DEBT[1]]-s*(values[DEBT[2]]+values[DEBT[3]])
-    debt=obj(review.get("debt_bridge"));required=("opening_debt_cr","closing_debt_cr","noncash_debt_change_cr","reference_debt_cr","reference_cash_cr","interest_outside_cfo_cr")
+    debt=dict(obj(review.get("debt_bridge")))
+    if debt.get("closing_debt_basis")=="REPORTED_BORROWINGS_PLUS_LEASES":
+        sheet=obj(annual.get("annual_balance_sheet"))
+        reported=sheet.get("borrowings_plus_leases_cr")
+        if (sheet.get("period")!=annual.get("period") or sheet.get("units")!="INR_CRORE"
+                or sheet.get("basis")!=debt["closing_debt_basis"] or not amount(reported) or reported<0):return None
+        if "closing_debt_cr" in debt and (not amount(debt["closing_debt_cr"]) or not near(debt["closing_debt_cr"],reported)):return None
+        debt["closing_debt_cr"]=reported
+    required=("opening_debt_cr","closing_debt_cr","noncash_debt_change_cr","reference_debt_cr","reference_cash_cr","interest_outside_cfo_cr")
     if not all(amount(debt.get(k)) for k in required) or any(debt[k]<0 for k in required if k!="noncash_debt_change_cr"):return None
     if review.get("debt_cashflow_scope_reviewed") is not True or not near(debt["opening_debt_cr"]+net+debt["noncash_debt_change_cr"],debt["closing_debt_cr"]):return None
     # Interest classified as financing is removed from operating cash for FCFE.

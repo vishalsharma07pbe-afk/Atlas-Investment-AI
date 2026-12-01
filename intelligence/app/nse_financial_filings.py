@@ -150,6 +150,44 @@ def cash_components(table):
     return values
 
 
+def annual_balance_sheet(tables,start,end):
+    """Fiscal close only. Borrowings and leases remain distinct from cash."""
+    candidates=[t for t in tables if any("Total assets" in r for r in t)]
+    if len(candidates)!=1:return None
+    table=candidates[0]
+    try:
+        if (field(table,PERIOD_START,1)!=[start.strftime("%d-%m-%Y")]
+                or field(table,PERIOD_END,1)!=[end.strftime("%d-%m-%Y")]
+                or field(table,SCOPE,1)!=["Consolidated"] or field(table,AUDITED,1)!=["Audited"]):return None
+        def value(rows,label):return number(field(rows,label,1)[0])
+        assets=value(table,"Total assets")
+        liabilities=value(table,"Total liabilities")
+        equity=value(table,"Total equity")
+        total_labels=[label for label in ("Total equity and liabilites","Total equity and liabilities")
+                      if any(label in row for row in table)]
+        if len(total_labels)!=1 or assets<=0 or liabilities<0 or abs(assets-liabilities-equity)>2 or abs(value(table,total_labels[0])-assets)>2:return None
+        amounts={"cash_equivalents_cr":value(table,"Cash and cash equivalents")}
+        liability_total=Decimal(0)
+        for period in ("non-current","current"):
+            begin=field(table,period.capitalize()+" liabilities",1)
+            if begin!=[""]:return None
+            first=next(i for i,row in enumerate(table) if period.capitalize()+" liabilities" in row)
+            stop=next(i for i,row in enumerate(table) if "Total "+period+" liabilities" in row)
+            section=table[first+1:stop]
+            borrowings=value(section,"Borrowings, "+period)
+            leases=value(section,"Lease Liabilities")
+            subtotal=value(table,"Total "+period+" liabilities")
+            if subtotal<0 or borrowings+leases>subtotal+2:return None
+            liability_total+=subtotal
+            amounts[period.replace("-","")+"_borrowings_cr"]=borrowings
+            amounts[period.replace("-","")+"_leases_cr"]=leases
+        debt=sum(v for k,v in amounts.items() if k!="cash_equivalents_cr")
+        if abs(liability_total-liabilities)>2 or min(amounts.values())<0 or debt>liabilities+2 or amounts["cash_equivalents_cr"]>assets+2:return None
+        return {"period":end.isoformat(),"basis":"REPORTED_BORROWINGS_PLUS_LEASES","units":"INR_CRORE",
+                **{k:float(v/100) for k,v in amounts.items()},"borrowings_plus_leases_cr":float(debt/100)}
+    except (ValueError,StopIteration):return None
+
+
 def reported_share_inputs(table):
     # Capital is rounded in lakhs, while face value and EPS are INR/share.
     # Do not invert rounded EPS or capital into a diluted share denominator.
@@ -244,7 +282,8 @@ def parse(payload,isin,expected,today,*,annual=False):
     return {"isin":isin,"period":expected.isoformat(),"board_approval_date":board.isoformat(),"scope":"CONSOLIDATED","units":"INR_CRORE",
         "quarter_start":qstart.isoformat(),"year_to_date_start":fy.isoformat(),"quarter_audit_status":audit[0],"year_to_date_audit_status":audit[1],
         "quarter":amounts(0),"year_to_date":amounts(1),"audit_opinion":opinion,"cash_flow_ytd":cash,
-        "reported_share_inputs":reported_share_inputs(table)}
+        "reported_share_inputs":reported_share_inputs(table),
+        **({"annual_balance_sheet":annual_balance_sheet(parser.tables,fy,expected)} if annual else {})}
 
 def load(isin,period,url,today,*,annual=False):
     if not valid_url(url):raise ValueError("FINANCIAL_URL")

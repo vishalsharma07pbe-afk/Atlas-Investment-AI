@@ -633,11 +633,21 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
             "AWAITING_AUTHORIZED_SOURCE","AWAITING_CURRENT_TRI","CURRENT_TRI_AVAILABLE","UNAVAILABLE"}
         crosswalk_allow={"NOT_ENABLED","MISSING_AUTHORIZED_CROSSWALK","INVALID_OR_STALE_CROSSWALK","AUTHORIZED_OPERATOR_CROSSWALK_LOADED","AUTHORIZED_DOCUMENT_CROSSWALK_LOADED","AWAITING_AUTHORIZED_SCHEME_DOCUMENTS"}
         attempt_allow={"RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"}
+        transport={"ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE"}
+        ter_errors=transport|{"RESPONSE_SIZE_INVALID","RESPONSE_ENVELOPE_INVALID","RESPONSE_PAGINATION_INCOMPLETE",
+            "RESPONSE_AMC_OR_MONTH_MISMATCH","RESPONSE_SCHEME_IDENTITY_INVALID","RESPONSE_SCHEME_TYPE_MISMATCH",
+            "RESPONSE_DATE_INVALID","RESPONSE_DATE_DUPLICATE","RESPONSE_COST_INVALID","RESPONSE_COST_COMPONENT_MISMATCH",
+            "RESPONSE_NOT_JSON","RESPONSE_REQUIRED_FIELD_MISSING","RESPONSE_SCHEMA_OR_SCOPE_INVALID"}
+        document_errors=transport|{"DOCUMENT_NOT_FOUND","PDF_RESPONSE_INVALID","IDENTITY_MISMATCH","EXTRACTION_FAILED"}
         evidence["official_fund_acquisition"]={
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
                 "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
                 **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count","identity_count") if _count(ter.get(k))},
                 "directory_status":ter.get("directory_status") if ter.get("directory_status") in ("NOT_ATTEMPTED","RUNNING","AVAILABLE","UNAVAILABLE") else None,
+                "failure_counts":{k:v for k,v in _obj(ter.get("failure_counts")).items() if k in ter_errors and _count(v)},
+                "ssd_failure_counts":{k:v for k,v in _obj(ter.get("ssd_failure_counts")).items() if k in document_errors and _count(v)},
+                "ssd_attempt_counts":{k:v for k,v in _obj(ter.get("ssd_attempt_counts")).items() if k in {"RUNNING","AVAILABLE","UNAVAILABLE"} and _count(v)},
+                "publisher_cooldown_active":ter.get("publisher_cooldown_active") if type(ter.get("publisher_cooldown_active")) is bool else None,
                 "attempt_counts":{k:v for k,v in _obj(ter.get("attempt_counts")).items() if k in attempt_allow and _count(v)}},
             "tri":{"status":tri.get("status") if tri.get("status") in status_allow else None,
                 **{k:tri[k] for k in ("configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count","current_index_count") if _count(tri.get(k))},
@@ -652,7 +662,7 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
             lanes[name]={"enabled":lane.get("enabled") if type(lane.get("enabled")) is bool else None,
                 "fresh_receipts":lane.get("fresh_receipts") if _count(lane.get("fresh_receipts")) else None,
                 "attempt_counts":{k:v for k,v in _obj(lane.get("attempt_counts")).items() if k in ("RUNNING","AVAILABLE","UNAVAILABLE") and _count(v)},
-                "failure_counts":{k:v for k,v in _obj(lane.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID") and _count(v)}}
+                "failure_counts":{k:v for k,v in _obj(lane.get("failure_counts")).items() if k in ("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID","FILING_REQUIRED_FIELDS_MASKED") and _count(v)}}
         evidence["official_company_acquisition"]={"lanes":lanes,"valuation_enabled":company_sources.get("valuation_enabled") if type(company_sources.get("valuation_enabled")) is bool else None}
     global_state=_obj(jobs.get("global_source_recovery"));global_rows=global_state.get("providers")
     global_ok=global_state.get("status")=="PERSISTED_GLOBAL_RECOVERY" and isinstance(global_rows,list) and len(global_rows)==len(GLOBAL_PUBLISHERS)

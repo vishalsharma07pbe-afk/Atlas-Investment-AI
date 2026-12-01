@@ -1,6 +1,6 @@
 """Opt-in independent issuer-reported quarterly promoter encumbrance research.
 
-Only direct NSE archive iXBRL HTML documents of the inspected Table I layout.
+Direct NSE archive Table I HTML and scoped, explicitly reported XBRL facts.
 The candidate website JSON index is not a documented API; never bypass a
 denial, infer archive URLs, substitute another quarter or assume missing zero.
 No individual shareholder names, PANs, raw HTML or provider prose retained.
@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo
 import json
 import os
 import re
+import xml.etree.ElementTree as ET
+from io import StringIO
 import httpx
 from .replay_evidence import exact_isin
 from .company_venues import collect
@@ -41,7 +43,8 @@ def archive_url(url):
     if not isinstance(url,str) or len(url)>300:return None
     p=urlsplit(url)
     if p.scheme!="https" or p.netloc not in ARCHIVE_HOSTS or p.query or p.fragment:return None
-    if not re.fullmatch(r"/corporate/ixbrl/SHP_[A-Za-z0-9_]+_iXBRL_WEB\.html",p.path):return None
+    if not (re.fullmatch(r"/corporate/ixbrl/SHP_[A-Za-z0-9_]+_iXBRL_WEB\.html",p.path)
+            or re.fullmatch(r"/corporate/xbrl/SHP_[0-9]+_[0-9]{14}_WEB\.xml",p.path)):return None
     return url
 
 def quarter(value,today):
@@ -192,12 +195,80 @@ def fetch(client,url,params=None):
             if len(data)>MAX_BYTES:raise ValueError("FILING_BYTES")
     return bytes(data)
 
+
+def parse_native(raw,isin,symbol,period,today):
+    if not exact_isin(isin) or not 0<len(raw)<=MAX_BYTES:raise ValueError("FILING_BYTES_OR_IDENTITY")
+    content=raw.decode("utf-8-sig")
+    if "\x00" in content or re.search(r"<!\s*(?:DOCTYPE|ENTITY)",content,re.I):raise ValueError("FILING_XML_DECLARATION")
+    instance="http://www.xbrl.org/2003/instance"
+    taxonomy="http://www.bseindia.com/xbrl/shp/2025-10-31/in-bse-shp"
+    x="{"+instance+"}";t="{"+taxonomy+"}"
+    try:
+        parser=ET.iterparse(StringIO(content),events=("start-ns","end"))
+        count=0;prefixes=set()
+        for event,node in parser:
+            if event=="start-ns":
+                prefix,uri=node
+                if prefix in ("in-bse-shp","xbrli") and uri!={"in-bse-shp":taxonomy,"xbrli":instance}[prefix]:
+                    raise ValueError("FILING_XML_NAMESPACE")
+                prefixes.add(prefix)
+            else:
+                count+=1
+                if count>100000:raise ValueError("FILING_XML_SIZE")
+        root=parser.root
+    except ET.ParseError as error:raise ValueError("FILING_XML_SCHEMA") from error
+    if root.tag!=x+"xbrl" or not {"xbrli","in-bse-shp"}<=prefixes:raise ValueError("FILING_XML_SCHEMA")
+    def one(nodes):
+        if len(nodes)!=1:raise ValueError("FILING_XML_SCOPE")
+        return nodes[0]
+    def fact(name,context):
+        node=one([n for n in root.findall(t+name) if n.get("contextRef")==context])
+        if len(node) or not node.text or node.get("{http://www.w3.org/2001/XMLSchema-instance}nil") in ("true","1"):raise ValueError("FILING_XML_SCOPE")
+        return node
+    def context(name):
+        return one([n for n in root.findall(x+"context") if n.get("id")==name])
+    def entity(ctx):
+        return one(ctx.findall(x+"entity/"+x+"identifier"))
+    duration=context("MainD");instant=context("MainI")
+    if (any(len(c)!=2 or len(one(c.findall(x+"entity")))!=1 for c in (duration,instant))
+            or not entity(duration).text or entity(duration).text!=entity(instant).text
+            or entity(duration).get("scheme")!=entity(instant).get("scheme")
+            or one(duration.findall(x+"period/"+x+"startDate")).text!=period.replace(month=period.month-2,day=1).isoformat()
+            or one(duration.findall(x+"period/"+x+"endDate")).text!=period.isoformat()
+            or one(instant.findall(x+"period/"+x+"instant")).text!=period.isoformat()
+            or fact("DateOfReport","MainI").text!=period.isoformat() or fact("ISIN","MainD").text!=isin
+            or fact("Symbol","MainD").text!=symbol or quarter(period.strftime("%d-%b-%Y"),today)!=period):raise ValueError("FILING_XML_SCOPE")
+    scope=[fact(k,"MainD").text.strip() for k in ("ClassOfSecurity","TypeOfReport","ShareholdingPatternFiledUnder")]
+    if any(re.fullmatch(r"\*+",value) for value in scope):raise ValueError("FILING_REQUIRED_FIELDS_MASKED")
+    if scope!=["Equity","Quarterly","Regulation 31 (1)(b)"]:raise ValueError("FILING_XML_SCOPE")
+    flags={"pledged":"WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged",
+           "non_disposal":"WhetherAnySharesHeldByPromotersAreEncumberedUnderNonDisposalUndertaking",
+           "other_encumbrance":"WhetherAnySharesHeldByPromotersAreEncumberedOtherThanByWayOfPledgeOrNDU"}
+    declared={}
+    for key,name in flags.items():
+        value=fact(name,"MainI").text
+        if value not in ("true","false"):raise ValueError("FILING_XML_SCOPE")
+        declared[key]=value=="true"
+    group="ShareholdingOfPromoterAndPromoterGroup_ContextI"
+    ctx=context(group);member=one(ctx.findall(x+"scenario/{http://xbrl.org/2006/xbrldi}explicitMember"))
+    if (len(ctx)!=3 or len(one(ctx.findall(x+"scenario")))!=1 or len(one(ctx.findall(x+"entity")))!=1
+            or entity(ctx).text!=entity(duration).text or entity(ctx).get("scheme")!=entity(duration).get("scheme")
+            or one(ctx.findall(x+"period/"+x+"instant")).text!=period.isoformat()
+            or member.get("dimension")!="in-bse-shp:CategoryOfShareholdersAxis"
+            or member.text!="in-bse-shp:ShareholdingOfPromoterAndPromoterGroupMember"):raise ValueError("FILING_XML_SCOPE")
+    count=fact("NumberOfShares",group);unit=one([n for n in root.findall(x+"unit") if n.get("id")==count.get("unitRef")])
+    if len(unit)!=1 or one(unit.findall(x+"measure")).text!="xbrli:shares":raise ValueError("FILING_XML_SCOPE")
+    promoter=shares(count.text)
+    if promoter<=0:raise ValueError("FILING_TOTAL")
+    return {"isin":isin,"period":period.isoformat(),"promoter_shares":promoter,"reported_declarations":declared}
+
 def load(symbol,isin,today):
     # No cookies, access-control bypass, redirects or arbitrary host requests.
     with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
         latest,url=choose_index(json.loads(fetch(client,INDEX,{"index":"equities","symbol":symbol})),symbol,today)
         raw=fetch(client,url)
-    return {**parse(raw,isin,latest,today),"source_url":url,"source_sha256":sha256(raw).hexdigest()}
+    observation=parse_native(raw,isin,symbol,latest,today) if url.endswith(".xml") else parse(raw,isin,latest,today)
+    return {**observation,"source_url":url,"source_sha256":sha256(raw).hexdigest()}
 
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS nse_pledge_filings(
@@ -208,7 +279,7 @@ def _table(db):
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
 
 
-def targets_for(snapshot,instant):
+def targets_for(snapshot,instant,annual_receipts=()):
     if snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return {},set()
     observations=collect(snapshot,instant)
     targets={};priority=set()
@@ -221,8 +292,9 @@ def targets_for(snapshot,instant):
         if not any(r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange") and r.get("as_of")==item.get("as_of") for r in observations.get(isin,[])):continue
         add(isin,item.get("as_of"))
         if isin in targets:priority.add(isin)
-    for venue,isin in identify_sample(snapshot,instant):
-        if venue!="NSE" or isin in targets:continue
+    broad={isin for venue,isin in identify_sample(snapshot,instant) if venue=="NSE"}
+    for isin in broad.union(annual_receipts):
+        if isin in targets:continue
         rows=[r for r in observations.get(isin,[]) if r.get("exchange")=="NSE"]
         if len(rows)==1:add(isin,rows[0].get("as_of"))
     return targets,priority
@@ -238,10 +310,11 @@ def complementary_available(db,table,instant,max_age):
 
 
 FILING_TABLES=("nse_pledge_filings","nse_financial_filings","nse_annual_financial_filings")
-FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID")
+FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID","FILING_REQUIRED_FIELDS_MASKED")
 
 
 def filing_failure(error):
+    if isinstance(error,ValueError) and str(error)=="FILING_REQUIRED_FIELDS_MASKED":return "FILING_REQUIRED_FIELDS_MASKED"
     if isinstance(error,httpx.HTTPStatusError):
         return {401:"ACCESS_DENIED",403:"ACCESS_DENIED",429:"RATE_LIMITED",503:"PUBLISHER_UNAVAILABLE"}.get(error.response.status_code,"HTTP_REJECTED")
     if isinstance(error,httpx.TimeoutException):return "TRANSPORT_TIMEOUT"
@@ -293,7 +366,11 @@ def acquisition_diagnostics(connect,instant):
 def refresh(snapshot,connect,instant,loader=load):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
-    targets,priority=targets_for(snapshot,instant)
+    from . import nse_financial_filings as financials
+    with closing(connect()) as db:
+        annual=(complementary_available(db,"nse_annual_financial_filings",instant,timedelta(days=7))
+                if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and financials.permitted() else set())
+    targets,priority=targets_for(snapshot,instant,annual)
     stamp=instant.isoformat()
     with closing(connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
@@ -314,7 +391,6 @@ def refresh(snapshot,connect,instant,loader=load):
         pool=preferred if preferred and (not broad or streak<2) else broad
         # Preserve the priority/broad and oldest-first rotation; among equally
         # old candidates prefer those with complementary annual evidence.
-        annual=complementary_available(db,"nse_annual_financial_filings",instant,timedelta(days=7))
         quarterly=complementary_available(db,"nse_financial_filings",instant,timedelta(days=1))
         isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in annual,i not in quarterly,i))
         db.execute("INSERT OR REPLACE INTO nse_pledge_filing_rotation VALUES(1,?)",(min(2,streak+1) if isin in priority else 0,))
@@ -367,7 +443,8 @@ def attach(snapshot,connect,instant):
             period=date.fromisoformat(e["period"])
             if e["isin"]!=isin or not archive_url(e["source_url"]) or not 0<=(today-period).days<=150:continue
         except (ValueError,TypeError,KeyError):continue
-        item["independent_pledge_evidence"]={**e,"retrieved_at":row["attempted_at"],"status":"REPORTED_QUARTERLY_AGGREGATE","notice":NOTICE}
+        status="REPORTED_QUARTERLY_DECLARATIONS" if e["source_url"].endswith(".xml") else "REPORTED_QUARTERLY_AGGREGATE"
+        item["independent_pledge_evidence"]={**e,"retrieved_at":row["attempted_at"],"status":status,"notice":NOTICE}
         matched.add(isin)
     summary.update(status="REPORTED_FILINGS_AVAILABLE" if matched else "AWAITING_EVIDENCE",matched_companies=len(matched))
     return snapshot

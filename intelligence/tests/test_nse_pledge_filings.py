@@ -12,6 +12,34 @@ def html(count="20",pct="20"):
     r=["A","Promoter &amp; Promoter Group","3","100","0","0","100","50","100","0","100","50","0","0","0","0","100","50","0","0",count,pct,"10","10","0","0","30","30","100","0","0","0"]
     return ("<table>"+"".join(row([k,v]) for k,v in fields.items())+"</table><table>"+row(header)+row(r)+"</table>").encode()
 class PledgeFilingTests(unittest.TestCase):
+    def test_native_xml_declares_risk_without_creating_encumbrance_amounts(self):
+        group="ShareholdingOfPromoterAndPromoterGroup_ContextI"
+        entity='<xbrli:entity><xbrli:identifier scheme="issuer">123</xbrli:identifier></xbrli:entity>'
+        instant='<xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period>'
+        duration='<xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period>'
+        scenario='<xbrli:scenario><d:explicitMember dimension="in-bse-shp:CategoryOfShareholdersAxis">in-bse-shp:ShareholdingOfPromoterAndPromoterGroupMember</d:explicitMember></xbrli:scenario>'
+        fields={"ISIN":ISIN,"Symbol":"TEST","TypeOfReport":"Quarterly","ClassOfSecurity":"Equity","ShareholdingPatternFiledUnder":"Regulation 31 (1)(b)"}
+        facts="".join(f'<t:{k} contextRef="MainD">{v}</t:{k}>' for k,v in fields.items())
+        flags={"UnderPledged":"true","UnderNonDisposalUndertaking":"false","OtherThanByWayOfPledgeOrNDU":"false"}
+        for suffix,value in flags.items():
+            k="WhetherAnySharesHeldByPromotersAreEncumbered"+suffix
+            facts+=f'<t:{k} contextRef="MainI">{value}</t:{k}>'
+        ns="http://www.bseindia.com/xbrl/shp/2025-10-31/in-bse-shp"
+        raw=(f'<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:t="{ns}" xmlns:in-bse-shp="{ns}" xmlns:d="http://xbrl.org/2006/xbrldi">'
+             f'<xbrli:context id="MainD">{entity}{duration}</xbrli:context><xbrli:context id="MainI">{entity}{instant}</xbrli:context>'
+             f'<xbrli:context id="{group}">{entity}{instant}{scenario}</xbrli:context>'
+             f'<xbrli:unit id="s"><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unit>{facts}'
+             f'<t:DateOfReport contextRef="MainI">2026-09-30</t:DateOfReport><t:NumberOfShares contextRef="{group}" unitRef="s">100</t:NumberOfShares></xbrli:xbrl>').encode()
+        result=p.parse_native(raw,ISIN,"TEST",PERIOD,TODAY)
+        self.assertTrue(result["reported_declarations"]["pledged"])
+        self.assertEqual(result["promoter_shares"],100)
+        self.assertNotIn("pledged_shares",result)
+        self.assertNotIn("share_capital",result)
+        with self.assertRaisesRegex(ValueError,"FILING_REQUIRED_FIELDS_MASKED"):
+            p.parse_native(raw.replace(b">Equity<",b">******<"),ISIN,"TEST",PERIOD,TODAY)
+        for bad in (raw.replace(b"xbrli:shares",b"xbrli:pure"), raw.replace(b">TEST<",b">OTHER<"),
+                    raw.replace(b">2026-07-01",b">2026-06-01")):
+            with self.assertRaises(ValueError):p.parse_native(bad,ISIN,"TEST",PERIOD,TODAY)
     def test_filing_aggregate_and_reconciliation(self):
         result=p.parse(html(),ISIN,PERIOD,TODAY)
         self.assertEqual(result["pledged_percent_of_promoter_shares"],20)
@@ -58,6 +86,19 @@ class PledgeFilingTests(unittest.TestCase):
             db.execute("CREATE TABLE nse_annual_financial_filings(isin TEXT,status TEXT,attempted_at TEXT)")
             db.executemany("INSERT INTO nse_annual_financial_filings VALUES(?,?,?)",[(ISIN,"AVAILABLE",now.isoformat()),("INE009A01021","AVAILABLE",(now-timedelta(days=8)).isoformat()),("INE003A01024","UNAVAILABLE",now.isoformat())])
             self.assertEqual(p.complementary_available(db,"nse_annual_financial_filings",now,timedelta(days=7)),{ISIN})
+
+    def test_annual_receipt_stays_eligible_only_with_unique_current_public_venue(self):
+        from unittest.mock import patch
+        from datetime import datetime,timezone
+        now=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        row={"isin":ISIN,"id":1,"symbol":"TEST","exchange":"NSE","as_of":"2026-11-26"}
+        public={"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
+        with patch.object(p,"identify_priority",return_value=[]),patch.object(p,"identify_sample",return_value=[]),patch.object(p,"collect") as observed:
+            observed.return_value={ISIN:[row]}
+            self.assertEqual(p.targets_for(public,now,{ISIN}),({ISIN:"TEST"},set()))
+            self.assertEqual(p.targets_for({"scope":"OWNER_LOCAL"},now,{ISIN}),({},set()))
+            observed.return_value={ISIN:[row,row]}
+            self.assertEqual(p.targets_for(public,now,{ISIN}),({},set()))
 
     def test_individual_invalid_document_does_not_freeze_all_issuers(self):
         import sqlite3,tempfile

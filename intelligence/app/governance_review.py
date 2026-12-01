@@ -15,6 +15,11 @@ def assess(row,report,today):
     if pledge.get("isin")==row.get("isin") and pledge.get("status")=="REPORTED_QUARTERLY_AGGREGATE":
         if pledge.get("total_encumbered_shares",0)>0:findings.append("ISSUER_REPORTED_PROMOTER_ENCUMBRANCE_REVIEW")
         if pledge.get("pledged_shares",0)>0:findings.append("ISSUER_REPORTED_PROMOTER_PLEDGE_REVIEW")
+    elif pledge.get("isin")==row.get("isin") and pledge.get("status")=="REPORTED_QUARTERLY_DECLARATIONS":
+        declaration=pledge.get("reported_declarations") or {}
+        if any(declaration.get(k) is True for k in ("pledged","non_disposal","other_encumbrance")):
+            findings.append("ISSUER_REPORTED_PROMOTER_ENCUMBRANCE_REVIEW")
+        if declaration.get("pledged") is True:findings.append("ISSUER_REPORTED_PROMOTER_PLEDGE_REVIEW")
     else:pledge={}
     filing=row.get("independent_financial_evidence") or {}
     if filing.get("isin")==row.get("isin") and filing.get("status")=="REPORTED_CONSOLIDATED_FILING":

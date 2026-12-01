@@ -348,14 +348,22 @@ def _match_documents(rows, sources, expected):
             if not re.fullmatch(r"[A-Z0-9]+(?:/[A-Z0-9]+){5,9}",key[1]) or type(p["scheme_code"]) is not int or not 100000<=p["scheme_code"]<=999999999 or not re.fullmatch(r"INF[A-Z0-9]{9}",p["isin_growth"]) or p["plan"]!="DIRECT" or p["option"]!="GROWTH":continue
             identity={k:p[k] for k in ("scheme_code","isin_growth","plan","option")}
             if expected is not None and (p["scheme_code"],p["isin_growth"]) not in expected.get(row["url"],set()):continue
-            candidates.append((key,identity,row["url"]))
+            candidates.append((key,identity,row["url"],row["source_hash"]))
         except (KeyError,ValueError,TypeError,AttributeError):continue
     # Duplicate document identities are ambiguous, not a name-based tie-break.
     from collections import Counter
-    keys=Counter(k for k,p,u in candidates);codes=Counter(p["scheme_code"] for k,p,u in candidates);isins=Counter(p["isin_growth"] for k,p,u in candidates)
-    valid=[(k,p,u) for k,p,u in candidates if keys[k]==codes[p["scheme_code"]]==isins[p["isin_growth"]]==1]
-    result={k:p for k,p,u in valid}
-    digest={a:sha256(json.dumps(sorted((k[1],p,u) for k,p,u in valid if k[0]==a),sort_keys=True,separators=(",",":")).encode()).hexdigest() for a in {k[0] for k in result}}
+    keys=Counter(row[0] for row in candidates)
+    codes=Counter(row[1]["scheme_code"] for row in candidates)
+    isins=Counter(row[1]["isin_growth"] for row in candidates)
+    result={};digest={}
+    for key,identity,url,source_hash in candidates:
+        code=identity["scheme_code"]
+        if keys[key]!=1 or codes[code]!=1 or isins[identity["isin_growth"]]!=1:continue
+        result[key]=identity
+        # Bind the fee to this exact scheme document, including its bytes.
+        # Expanding the same AMC's coverage does not revise this scheme.
+        evidence=json.dumps([key,identity,url,source_hash],sort_keys=True,separators=(",",":")).encode()
+        digest[key[0],str(code)]=sha256(evidence).hexdigest()
     return result,digest
 
 def refresh_one(sources,instant,loader=fetch,extractor=parse_pdf,*,expected=None):
