@@ -66,13 +66,13 @@ class SourceSync:
         return x
     def load(self):
         try:
-            fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW)
+            fd=os.open(self.path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
             return self.empty()
         try:
             with os.fdopen(fd,"rb") as f:
                 info=os.fstat(f.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:
+                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:
                     raise Rejected("Invalid source checkpoint permissions")
                 data=f.read(MAX_STATE+29)
             if len(data)<28 or len(data)>MAX_STATE+28 or not self.spool.path.exists():
