@@ -32,15 +32,17 @@ def backoff(failures):
     return min(3600,60*(2**min(6,failures-1)))
 
 class SourceSync:
-    def __init__(self,spool,config,start,now):
+    def __init__(self,spool,config,start,now,namespace=None):
         if type(config) is not dict or not config or set(config)-{"gmail","outlook"} or type(start) is not int or not 946684800<=start<=now or now-start>5*366*DAY:
             raise Rejected("Choose an explicit bounded mail backfill start")
         self.spool=spool
         self.config=config
         self.scope={p:source_scope(p,c) for p,c in config.items()}
         self.start=start
-        self.path=spool.directory/"source-checkpoints.enc"
-        self.aad=spool.aad+b":source-checkpoints.v1"
+        if namespace is not None and (namespace not in ("gmail","outlook") or set(config)!={namespace}):
+            raise Rejected("Invalid source checkpoint namespace")
+        self.path=spool.directory/("source-checkpoints.enc" if namespace is None else "source-checkpoints-"+namespace+".enc")
+        self.aad=spool.aad+b":source-checkpoints.v1"+(b"" if namespace is None else b":"+namespace.encode("ascii"))
     def empty(self):
         return {"version":1,"start":self.start,"scope":self.scope,"sources":{p:{"through":self.start,"lastSuccess":0,"failures":0,"nextRetry":0} for p in self.config},"publishedDigest":None,"publishedAt":0,"publishFailures":0,"publishRetry":0}
     def checked(self,x):
