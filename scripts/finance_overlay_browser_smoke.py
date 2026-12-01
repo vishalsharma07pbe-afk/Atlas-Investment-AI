@@ -162,7 +162,7 @@ with sync_playwright() as p:
         # Verify real scroll input, not just presence of an overflow style.
         def assert_workspace_scroll(width, height):
             page.set_viewport_size({"width":width,"height":height})
-            content=page.locator(".pf-integrated .pf-workspace-content")
+            content=page.locator(".atlas-finance-scroll-surface")
             expect(content).to_be_visible()
             content.evaluate("el => el.scrollTop=0")
             box=content.bounding_box()
@@ -172,7 +172,7 @@ with sync_playwright() as p:
             background=page.evaluate("scrollY")
             page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
             page.mouse.wheel(0,600)
-            page.wait_for_function("""() => document.querySelector('.atlas-integrated-layer > div').shadowRoot.querySelector('.pf-workspace-content').scrollTop > 0""")
+            page.wait_for_function("""() => document.querySelector('.atlas-finance-scroll-surface').scrollTop > 0""")
             assert abs(page.locator(".atlas-finance-header").bounding_box()["y"]-header["y"])<2
             assert page.evaluate("scrollY")==background, "Research background moved while scrolling Personal AI"
             content.evaluate("el=>el.scrollTop=el.scrollHeight")
