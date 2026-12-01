@@ -1,12 +1,13 @@
 // Local typed protection records only: no insurer, lender, beneficiary,
 // policy number, health details, documents or confidential identifiers.
 import {loanScenario} from "./calculators";
+import {loanSchedule} from "./loanSchedule";
 import type {Asset} from "./planning";
 import type {Ledger} from "./ledger";
 export const policyKinds=["Health","Term life","Vehicle","Home","Other"] as const;
 export const loanKinds=["Home","Education","Vehicle","Personal","Other"] as const;
 export type Policy={id:string;kind:typeof policyKinds[number];coverage:number;premium:number;renewalOn:string;frequency:"Monthly"|"Yearly"};
-export type LoanTerms={kind:typeof loanKinds[number];annualBps:number;months:number;nextDue:string};
+export type LoanTerms={kind:typeof loanKinds[number];annualBps:number;months:number;nextDue:string;schedule?:{principalPaise:number;startedOn:string;firstDue:string}};
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function exact(v:unknown,keys:string[]):Record<string,unknown>{if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.prototype.hasOwnProperty.call(v,k)))throw Error("Unexpected protection fields");return v as Record<string,unknown>;}
 function integer(v:unknown,min:number,max:number):number{if(typeof v!=="number"||!Number.isSafeInteger(v)||v<min||v>max)throw Error("Invalid amount");return v;}
@@ -21,16 +22,29 @@ export function validatePolicies(raw:unknown):Policy[]{
 export function validateLoanTerms(raw:unknown,kind:Asset["kind"],balance:number):LoanTerms|null{
  if(raw===null)return null;
  if(kind!=="Other debt")throw Error("Loan terms require a debt asset");
- const t=exact(raw,["kind","annualBps","months","nextDue"]);
+ const scheduled=!!raw&&typeof raw==="object"&&Object.prototype.hasOwnProperty.call(raw,"schedule");
+ const t=exact(raw,["kind","annualBps","months","nextDue",...(scheduled?["schedule"]:[])]);
  if(!one(t.kind,loanKinds)||!date(t.nextDue))throw Error("Invalid loan details");
  const annualBps=integer(t.annualBps,0,4000),months=integer(t.months,1,480);
+ if(scheduled){
+  const s=exact(t.schedule,["principalPaise","startedOn","firstDue"]);
+  const principalPaise=integer(s.principalPaise,1,100000000000);
+  if(!date(s.startedOn)||!date(s.firstDue)||s.firstDue<s.startedOn||s.firstDue!==t.nextDue||balance>principalPaise)throw Error("Invalid dated loan schedule");
+  const model=loanScenario(principalPaise,annualBps,months);
+  if(Number(s.firstDue.slice(0,4))*12+Number(s.firstDue.slice(5,7))+model.months-1>2099*12+12)throw Error("Loan schedule exceeds supported dates");
+  return {kind:t.kind,annualBps,months,nextDue:t.nextDue,schedule:{principalPaise,startedOn:s.startedOn,firstDue:s.firstDue}};
+ }
  if(balance>0)loanScenario(balance,annualBps,months);
  return {kind:t.kind,annualBps,months,nextDue:t.nextDue};
 }
 const days=(a:string,b:string)=>Math.round((Date.parse(b+"T00:00:00Z")-Date.parse(a+"T00:00:00Z"))/86400000);
 export function protectionOverview(l:Ledger,now:string){
  const policies=l.policies.map(p=>({...p,days:days(now,p.renewalOn)})).sort((a,b)=>a.days-b.days);
- const loans=l.assets.filter(a=>a.kind==="Other debt"&&a.valuePaise>0).map(a=>({id:a.id,balance:a.valuePaise,asOf:a.valuedOn,terms:a.loanTerms??null,days:a.loanTerms?days(now,a.loanTerms.nextDue):null,scenario:a.loanTerms?loanScenario(a.valuePaise,a.loanTerms.annualBps,a.loanTerms.months):null}));
+ const loans=l.assets.filter(a=>a.kind==="Other debt"&&a.valuePaise>0).map(a=>{
+  const schedule=loanSchedule(l,a,now);
+  const due=schedule?schedule.next?.date??null:a.loanTerms?.nextDue??null;
+  return {id:a.id,balance:a.valuePaise,asOf:a.valuedOn,terms:a.loanTerms??null,days:due?days(now,due):null,scenario:schedule?(schedule.reconciled?schedule.model:null):a.loanTerms?loanScenario(a.valuePaise,a.loanTerms.annualBps,a.loanTerms.months):null,schedule};
+ });
  const monthlyPremium=policies.reduce((n,p)=>n+(p.frequency==="Monthly"?p.premium:Math.ceil(p.premium/12)),0);
  const debt=loans.reduce((n,a)=>n+a.balance,0);
  const monthlyLoan=loans.every(a=>a.scenario!==null)?loans.reduce((n,a)=>n+(a.scenario?.emi??0),0):null;

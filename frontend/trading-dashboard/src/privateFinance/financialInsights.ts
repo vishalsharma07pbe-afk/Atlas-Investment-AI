@@ -14,7 +14,12 @@ export function financialCalendar(l:Ledger,now:string,horizon=30){
  for(const a of l.assets)if(a.maturityOn&&a.maturityOn<=end)rows.push({key:"asset/"+a.id,date:a.maturityOn,label:a.kind,amount:null,type:"Maturity",target:"pf-wealth"});
  const p=protectionOverview(l,now);
  for(const a of p.policies)if(a.renewalOn<=end)rows.push({key:"policy/"+a.id,date:a.renewalOn,label:a.kind,amount:a.premium,type:"Insurance",target:"pf-protection"});
- for(const a of p.loans)if(a.terms&&a.terms.nextDue<=end)rows.push({key:"loan/"+a.id,date:a.terms.nextDue,label:a.terms.kind+" loan",amount:a.scenario?.emi??null,type:"Loan",target:"pf-protection"});
+ for(const a of p.loans){
+  if(a.schedule){
+   if(!a.schedule.reconciled){if(a.terms&&a.terms.nextDue<=end)rows.push({key:"loan/"+a.id,date:a.terms.nextDue,label:"Loan schedule needs reconciliation",amount:null,type:"Loan",target:"pf-protection"});continue;}
+   for(const due of a.schedule.rows.filter(r=>r.date<=end&&(r.unpaidPaise??0)>0))rows.push({key:"loan/"+a.id+"/"+due.date,date:due.date,label:(a.terms?.kind??"Recorded")+" loan · modeled installment",amount:due.unpaidPaise,type:"Loan",target:"pf-protection"});
+  }else if(a.terms&&a.terms.nextDue<=end)rows.push({key:"loan/"+a.id,date:a.terms.nextDue,label:a.terms.kind+" loan",amount:a.scenario?.emi??null,type:"Loan",target:"pf-protection"});
+ }
  for(const c of cardOverview(l,now))if(c.statement&&c.statement.dueOn<=end&&(c.statementRemaining===null||c.statementRemaining>0))rows.push({key:"card/"+c.id+"/"+c.statement.asOf,date:c.statement.dueOn,label:c.statementRemaining===null?"Card statement needs reconciliation":"Card statement payment",amount:c.statementRemaining,type:"Card statement",target:"pf-money"});
  for(const goal of effectiveGoals(l.goals,l.assets))if(goal.targetOn<=end&&goalPlan(goal,now).remaining>0)rows.push({key:"goal/"+goal.id,date:goal.targetOn,label:goal.kind,amount:goalPlan(goal,now).remaining,type:"Goal",target:"pf-wealth"});
  for(const j of journeyReminders(l,now,horizon))rows.push({key:"journey/"+j.id,date:j.date,label:j.title,amount:null,type:"Journey review",target:"pf-journeys"});
