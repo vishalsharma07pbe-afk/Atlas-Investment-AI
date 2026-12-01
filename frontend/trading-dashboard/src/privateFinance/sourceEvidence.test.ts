@@ -1,6 +1,6 @@
 import {it,expect} from "vitest";
 import {emptyLedger,importSanitized,summarize,validate} from "./ledger";
-import {approveSource,approveNewSourceWallet,revokeSource,undoSourceMatch} from "./sourceEvidence";
+import {approveSource,approveNewSourceWallet,revokeSource,undoSourceMatch,sourceReview} from "./sourceEvidence";
 import {walletBalances} from "./wallets";
 import {undoPartialTransfer} from "./partialTransfers";
 import {resolveCapture,parseSanitizedCsv,applyImport} from "./ingestion";
@@ -117,4 +117,22 @@ it("reconciles a signed three-source duplicate cluster against one approved wall
  const undone=undoSourceMatch(l,l.operations.matches[1].id);
  expect(applyImport(undone,p([third]),signer)).toEqual(undone);
  expect(()=>applyImport(l,p([{...third,id:id(9),sourceAlias:id(16),source:"Sanitized manual export",paise:200000}]),signer)).toThrow();
+});
+
+it("pins the owner-approved exporter and pauses legacy and conflicting provenance",()=>{
+ const signer="a".repeat(64);
+ const p=packet([row(1,"Expense",a,null)]);
+ let l=approveSource(applyImport(setup(),p,signer),a,wa);
+ expect(l.walletState.sourceBindings?.[0]).toMatchObject({sourceAlias:a,walletId:wa,signer});
+ expect(sourceReview(l)[0].provenance).toBe(true);
+ const legacy=validate({...l,walletState:{...l.walletState,sourceBindings:[{sourceAlias:a,walletId:wa}]}});
+ expect(sourceReview(legacy)[0].provenance).toBe(false);
+ const next=applyImport(legacy,packet([row(2,"Expense",a,null)]),signer);
+ expect(next.walletState.assignments.some(x=>x.entryId===id(2))).toBe(false);
+ const renewed=approveSource(next,a,wa);
+ expect(sourceReview(renewed)[0].provenance).toBe(true);
+ expect(renewed.walletState.assignments.some(x=>x.entryId===id(2))).toBe(true);
+ const conflict=applyImport(l,packet([row(3,"Expense",a,null)]),"b".repeat(64));
+ expect(sourceReview(conflict)[0].provenance).toBe(false);
+ expect(conflict.walletState.assignments.some(x=>x.entryId===id(3))).toBe(false);
 });
