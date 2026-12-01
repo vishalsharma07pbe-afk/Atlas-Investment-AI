@@ -210,9 +210,12 @@ with sync_playwright() as p:
         initial=snapshot["revision"]
         assert initial>=1 and snapshot["envelope"]
         page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
+        page.get_by_role("navigation",name="Activity views").get_by_role("button",name="Add payment",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
         page.get_by_role("button",name="Save transaction",exact=True).click()
-        expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
+        page.get_by_role("navigation",name="Activity views").get_by_role("button",name="Transactions",exact=True).click()
+        expect(page.get_by_role("heading",name="Needs your attention · 1",exact=True)).to_be_visible()
+        expect(page.get_by_role("heading",name="Recent transactions",exact=True)).to_be_visible()
         # A durable revision must be observable before testing lock/reopen.
         for _ in range(100):
             if snapshot["revision"]>initial: break
@@ -220,7 +223,7 @@ with sync_playwright() as p:
         assert snapshot["revision"]>initial
         page.get_by_role("button",name="Minimize Personal AI panel").click()
         page.get_by_role("button",name="Open Personal AI").click()
-        expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
+        expect(page.get_by_role("heading",name="Needs your attention · 1",exact=True)).to_be_visible()
         expect(page.get_by_role("button",name="Lock",exact=True)).to_be_enabled(timeout=20000)
         page.get_by_role("button",name="Lock",exact=True).click()
         page.get_by_role("button",name="Unlock your workspace").click()
