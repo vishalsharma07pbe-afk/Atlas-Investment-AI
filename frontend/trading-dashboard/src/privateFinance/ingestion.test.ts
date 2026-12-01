@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {activeEntries,emptyLedger,importSanitized,summarize,undoDuplicate,validate} from "./ledger";
-import {coverage,parseSanitizedCsv,pendingDuplicateCandidates,resolveCapture,resolvePendingDuplicate} from "./ingestion";
+import {coverage,parseSanitizedCsv,pendingDuplicateCandidates,resolveCapture,resolvePendingDuplicate,confirmMerchantExpense} from "./ingestion";
 const row={id:"00000000-0000-4000-8000-000000000001",date:"2025-01-01",paise:15000,kind:"Expense",method:"UPI",category:"Food",source:"Sanitized statement",status:"Pending",confidence:"Reported"};
 const packet=(entries:unknown[])=>({schema_version:2,currency:"INR",entries});
 describe("strict sanitized source ingestion",()=>{
@@ -47,4 +47,18 @@ it("retains separate SMS evidence and resolves a confirmed duplicate without dou
  const separate=importSanitized(resolveCapture(importSanitized(emptyLedger(),packet([email])),email.id,"Confirmed"),packet([{...sms,paise:sms.paise+1}]));
  expect(pendingDuplicateCandidates(separate).size).toBe(0);
  expect(()=>resolvePendingDuplicate(separate,sms.id,email.id)).toThrow();
+});
+
+it("keeps a merchant hint separate from the ledger until explicit expense approval",()=>{
+ const hint={...row,kind:"Unclassified debit",source:"Sanitized payment notice",category:"Shopping"};
+ const pending=importSanitized(emptyLedger(),packet([hint]));
+ expect(pending.entries).toEqual([]);
+ expect(pending.captures[0]).toMatchObject({merchantCategory:"Shopping",event:{category:"Review"}});
+ const ordinary=resolveCapture(pending,row.id,"Confirmed");
+ expect(activeEntries(ordinary)[0]).toMatchObject({kind:"Unclassified debit",category:"Review"});
+ const confirmed=confirmMerchantExpense(pending,row.id);
+ expect(activeEntries(confirmed)[0]).toMatchObject({kind:"Expense",category:"Shopping"});
+ expect(importSanitized(confirmed,packet([hint]))).toEqual(confirmed);
+ for(const bad of [{...hint,category:"A private name"},{...hint,category:"Health"},{...hint,status:"Confirmed"},{...hint,source:"Sanitized statement"}])expect(()=>importSanitized(emptyLedger(),packet([bad]))).toThrow();
+ expect(()=>importSanitized(pending,packet([{...hint,category:"Food"}]))).toThrow();
 });

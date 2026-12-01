@@ -30,6 +30,7 @@ KINDS = {"Expense", "Income", "Refund", "Cash withdrawal", "Cash deposit", "Open
 METHODS = {"Cash", "UPI", "Debit card", "Credit card", "Bank", "NEFT", "RTGS", "IMPS", "Net banking", "Cheque", "Wallet payment", "Prepaid card", "Bank auto debit", "Credit card UPI"}
 CATEGORIES = {"Food", "Groceries", "Home", "Travel", "Shopping", "Health", "Education", "Bills", "Other", "Transport", "Fitness", "Entertainment", "Subscriptions", "Insurance", "Financial fees", "Taxes", "Gifts", "Donations", "Personal care", "Family support", "Professional", "Pets", "Utilities", "Review"}
 INCOME_CATEGORIES = {"Salary", "Bonus", "Business income", "Freelance income", "Interest income", "Dividend income", "Rental income", "Pension income", "Government benefits", "Gift received", "Royalty income", "Other income", "Unclassified income"}
+MERCHANT_CATEGORIES = {"Food", "Groceries", "Shopping", "Travel", "Transport"}
 SOURCES = {"Sanitized statement", "Sanitized payment notice", "Sanitized SMS notice", "Sanitized receipt", "Sanitized manual export", "Earlier sanitized import"}
 STATES = {"Confirmed", "Pending", "Failed"}
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -81,7 +82,12 @@ def validate_packet(value, today=None):
         kind, method = e["kind"], e["method"]
         if e.get("incomeCategory") is not None and (kind != "Income" or not member(e["incomeCategory"], INCOME_CATEGORIES)):
             raise Rejected("Invalid income category")
-        if kind not in {"Expense", "Refund"} and e["category"] != "Review":
+        merchant_hint = (kind == "Unclassified debit" and e["category"] in MERCHANT_CATEGORIES
+                         and e["source"] in {"Sanitized payment notice", "Sanitized SMS notice"}
+                         and e["status"] == "Pending" and e["confidence"] == "Reported"
+                         and e.get("sourceAlias") is None and e.get("transferAlias") is None
+                         and e.get("incomeCategory") is None and e.get("relation") is None)
+        if kind not in {"Expense", "Refund"} and e["category"] != "Review" and not merchant_hint:
             raise Rejected("Invalid payment category")
         if kind in {"Cash withdrawal", "Cash deposit", "Opening cash", "Opening online"} and method != "Cash":
             raise Rejected("Invalid wallet movement")

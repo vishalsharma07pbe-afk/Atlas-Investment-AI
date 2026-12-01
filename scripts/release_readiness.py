@@ -17,7 +17,8 @@ CHECKS={
   "Production image and gateway integration"},
  "ATLAS security scans": {"OSV full dependency scan / osv-scan","codeql (java-kotlin)",
   "codeql (javascript-typescript)","codeql (python)"},
- "ATLAS native preview":{"Native macOS compile and synthetic storage acceptance"},
+ "ATLAS native preview":{"Native macOS compile and synthetic storage acceptance",
+  "Android SMS compile and synthetic parser tests","iOS selected-message action compile and parser tests"},
 }
 WORKFLOWS={
  "ATLAS checks":"atlas-checks.yml","ATLAS security scans":"security-scans.yml",

@@ -37,7 +37,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.x509.oid import NameOID
 try:
-    from .finance_message_publisher import checked_rules, collect, exact, publish, request, Rejected
+    from .finance_message_publisher import checked_rules, collect_diagnosed, exact, publish, request, Rejected, mail_preview_enabled
+    from .finance_source_local_publish import publish_local
     from .finance_observation_spool import ObservationSpool
     from .finance_source_enrollment import GrantVault, enroll_loopback, source_scope
     from .finance_source_sync import SourceSync
@@ -45,7 +46,8 @@ try:
     from .finance_sms_bridge import IngressServer, checked_address, handler_for, pair_file, publish_cycle
     from .private_sanitized_source import unique_keys
 except ImportError:
-    from finance_message_publisher import checked_rules, collect, exact, publish, request, Rejected
+    from finance_message_publisher import checked_rules, collect_diagnosed, exact, publish, request, Rejected, mail_preview_enabled
+    from finance_source_local_publish import publish_local
     from finance_observation_spool import ObservationSpool
     from finance_source_enrollment import GrantVault, enroll_loopback, source_scope
     from finance_source_sync import SourceSync
@@ -80,10 +82,10 @@ def write_private(path,data):
         if os.path.exists(tmp):os.unlink(tmp)
 
 def read_private(path,limit):
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    fd=os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as f:
         info=os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe source file")
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:raise Rejected("Unsafe source file")
         data=f.read(limit+1)
     if len(data)>limit:raise Rejected("Source file limit")
     return data
@@ -98,7 +100,7 @@ def keychain_key(root):
             subprocess.run(["/usr/bin/xcrun","swiftc",str(source),"-o",str(built)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=120)
             built.chmod(0o700);os.replace(built,helper)
     info=helper.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe Keychain helper")
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:raise Rejected("Unsafe Keychain helper")
     account=hashlib.sha256(str(root.resolve()).encode()).hexdigest()
     def run(action):
         return subprocess.run([str(helper),action,account],capture_output=True,timeout=90,check=False)
@@ -191,7 +193,7 @@ def certificate(root,address):
 class Controller:
     def __init__(self,store):
         self.store=store;self.lock=threading.RLock();self.state=store.load()
-        self.busy=set();self.status={};self.stop=threading.Event();self.wake=threading.Event()
+        self.busy=set();self.status={};self.scan_counts={};self.stop=threading.Event();self.wake=threading.Event()
         self.sms_server=None;self.sms_thread=None;self.last_sms_publish=None
     def save(self,next):
         self.store.save(next);self.state=next
@@ -212,6 +214,7 @@ class Controller:
                 if s=="Waiting for explicit provider consent":return "authorizing"
                 if not c:return "not-configured"
                 if not c["enabled"]:return "paused"
+                if not mail_preview_enabled():return "attention"
                 if s=="Verified test scan":return "scan-verified"
                 if s=="Verified test scan; encrypted publication pending":return "publication-pending"
                 if s=="Read-only test grant stored; scan not yet verified":return "authorized"
@@ -229,6 +232,7 @@ class Controller:
     def vault(self,p,provider,c):
         return GrantVault(self.store.root/"grants",self.store.derive("oauth",p["recipient"]),p["recipient"],provider,c["client"],{"folder":c["folder"],"rules":c["rules"]})
     def authorize(self,provider,c):
+        if not mail_preview_enabled():raise Rejected("Mail access disabled outside explicitly approved test-account mode")
         mail_settings(provider,c)
         with self.lock:
             p=self.binding()
@@ -249,6 +253,7 @@ class Controller:
                 with self.lock:self.busy.discard(provider)
         threading.Thread(target=task,daemon=True).start()
     def mail_action(self,provider,action):
+        if action=="resume" and not mail_preview_enabled():raise Rejected("Mail access disabled outside explicitly approved test-account mode")
         with self.lock:
             if provider in self.busy or provider not in self.state["mail"]:raise Rejected("Source unavailable or busy")
             c=self.state["mail"][provider];p=self.binding()
@@ -309,8 +314,11 @@ class Controller:
             p=self.state["pairing"];mail=dict(self.state["mail"]);sms=self.sms_server is not None
         if not p:return
         spool=self.spool(p)
-        def send(packet):return publish(p["origin"],p["token"],packet,expected_recipient=p["recipient"])
+        def send(packet):return publish_local(p["origin"],p["token"],packet,expected_recipient=p["recipient"])
         for provider,c in mail.items():
+            if not mail_preview_enabled():
+                with self.lock:self.status[provider]="Mail access unavailable: test-account mode disabled"
+                continue
             with self.lock:
                 if self.state["mail"].get(provider)!=c or not c["enabled"] or provider in self.busy:continue
                 self.busy.add(provider)
@@ -318,10 +326,12 @@ class Controller:
                 cfg={"folder":c["folder"],"rules":c["rules"]}
                 start=int(dt.datetime.combine(dt.date.fromisoformat(c["start"]),dt.time.min,INDIA).timestamp())
                 runner=SourceSync(spool,{provider:cfg},start,int(time.time()),namespace=provider)
-                def scan(name,settings,window):return collect({name:settings},self.store.derive("mail-event",p["recipient"]),{name:self.vault(p,name,c).token(client_secret=c["secret"])},received_range=window)
+                def scan(name,settings,window):return collect_diagnosed({name:settings},self.store.derive("mail-event",p["recipient"]),{name:self.vault(p,name,c).token(client_secret=c["secret"])},received_range=window)
                 result=runner.cycle(int(time.time()),scan,send)
                 row=result["sources"][provider]
-                with self.lock:self.status[provider]="Verified test scan; encrypted publication pending" if row["lastSuccess"] and not row["failures"] and result["publicationPending"] else "Verified test scan" if row["lastSuccess"] and not row["failures"] else "Waiting for authorized scan or retry"
+                with self.lock:
+                    self.scan_counts[provider]=row["lastScan"]
+                    self.status[provider]="Verified test scan; encrypted publication pending" if row["lastSuccess"] and not row["failures"] and result["publicationPending"] else "Verified test scan" if row["lastSuccess"] and not row["failures"] else "Waiting for authorized scan or retry"
             except Exception:
                 with self.lock:self.status[provider]="Source unavailable; encrypted archive retained"
             finally:
@@ -354,11 +364,16 @@ def render(controller,csrf,notice=""):
         return '<form method="post" action="/"><input type="hidden" name="csrf" value="'+e(csrf)+'"><input type="hidden" name="action" value="'+e(action)+'">'+content+"</form>"
     def consent():return '<label class="check"><input type="checkbox" name="testConsent" value="yes" required> I approve this test source only.</label>'
     def rulefield():
-        return '<label>Approved payment templates (JSON)<textarea name="rules" rows="5" required placeholder=\'[{"sender":"TESTBANK","template":"INR {amount} debited on {date}.","direction":"debit","method":"UPI"}]\'></textarea></label>'
+        return '<label>Approved exact payment templates (JSON; optional {masked_id} discards a visibly masked account/card suffix)<textarea name="rules" rows="5" required placeholder=\'[{"sender":"TESTBANK","template":"INR {amount} debited on {date}.","direction":"debit","method":"UPI"}]\'></textarea></label>'
     with controller.lock:
-        p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);receiver=controller.sms_server is not None
+        p=controller.state["pairing"];mail=dict(controller.state["mail"]);sms=controller.state["sms"];status=dict(controller.status);counts=dict(controller.scan_counts);receiver=controller.sms_server is not None
     pieces=['<h1>ATLAS · Private source setup</h1><p>Local permission window · approved test sources only. No raw message uploads.</p>']
     if notice:pieces.append('<p role="status">'+e(notice)+'</p>')
+    if not mail_preview_enabled():
+        pieces.append('<p><strong>Mail access blocked:</strong> offline safety preview. Do not authorize a personal mailbox.</p>')
+    for provider,summary in counts.items():
+        if summary is not None:
+            pieces.append('<section><h2>'+e(provider.title())+' · last completed scan window</h2><p>Counts include overlap and are not unique transactions. Skipped notices remain with the provider; no raw rejected content is retained.</p><ul>'+''.join('<li>'+e(reason.replace("_"," ").title())+': '+e(number)+'</li>' for reason,number in summary.items())+'</ul></section>')
     pieces.append('<section><h2>1 · Encrypted ATLAS inbox</h2><p>'+("Recipient verified · rotate expired setup credentials here." if p else "Create and copy a local setup package in Personal AI → Connections.")+"</p>"+form("pair",'<label>Paste setup package<input type="password" name="package" required autocomplete="off"></label><button>Verify and pair</button>')+'</section>')
     if p:
         for provider in PROVIDERS:
@@ -451,7 +466,7 @@ def main():
         root=private_dir(args.root)
         instance_fd=os.open(root/"instance.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
         info=os.fstat(instance_fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:raise Rejected("Unsafe setup lock")
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink != 1:raise Rejected("Unsafe setup lock")
         fcntl.flock(instance_fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         controller=Controller(Store(root,keychain_key(root)))
         # Resume only previously enabled configuration; no new grant is opened on startup.

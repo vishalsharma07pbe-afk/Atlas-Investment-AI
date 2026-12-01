@@ -30,6 +30,10 @@ jobs:
           python-version: '3.12'
       - name: Verify disposable background-worker sandbox
         run: python3 scripts/private_source_sandbox_smoke.py
+      - name: Install pinned source crypto
+        run: python3 -m pip install -r scripts/requirements-private-source.txt
+      - name: Verify paired-port Mac source publication compartment
+        run: python3 scripts/finance_source_local_publish_smoke.py
       - name: Preserve preview package and checksum
         uses: actions/upload-artifact@v4
         with:

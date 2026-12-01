@@ -24,10 +24,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 try:
     from .finance_observation_spool import ObservationSpool, merge_packets, Rejected
     from .finance_message_publisher import checked_rules, publish
+    from .finance_source_local_publish import publish_local
     from .private_sanitized_source import unique_keys, validate_packet
 except ImportError:
     from finance_observation_spool import ObservationSpool, merge_packets, Rejected
     from finance_message_publisher import checked_rules, publish
+    from finance_source_local_publish import publish_local
     from private_sanitized_source import unique_keys, validate_packet
 
 MAX_PACKET = 512000
@@ -175,7 +177,7 @@ def main():
         spool = ObservationSpool(os.environ["ATLAS_FINANCE_SPOOL_DIR"],
                                  base64.b64decode(os.environ["ATLAS_FINANCE_SPOOL_KEY"], validate=True), recipient)
         def send(packet):
-            return publish(os.environ["ATLAS_FINANCE_ORIGIN"], os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"], packet, expected_recipient=recipient)
+            return publish_local(os.environ["ATLAS_FINANCE_ORIGIN"], os.environ["ATLAS_FINANCE_PUBLISHER_TOKEN"], packet, expected_recipient=recipient)
         def worker():
             prior = None
             delay = 30

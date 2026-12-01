@@ -18,9 +18,9 @@ import tempfile
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 try:
-    from .private_sanitized_source import validate_packet, Rejected
+    from .private_sanitized_source import validate_packet, Rejected, MERCHANT_CATEGORIES
 except ImportError:
-    from private_sanitized_source import validate_packet, Rejected
+    from private_sanitized_source import validate_packet, Rejected, MERCHANT_CATEGORIES
 
 MAX_ROWS = 10000
 MAX_BYTES = 5_000_000
@@ -32,7 +32,7 @@ def _validated(packet, today):
         raise Rejected("Unsupported observation spool schema")
     rows = {}
     for row in packet["entries"]:
-        if row["status"] != "Pending" or row["confidence"] != "Reported" or row["kind"] not in ("Unclassified debit", "Unclassified credit") or row["category"] != "Review" or row["source"] not in {"Sanitized payment notice", "Sanitized SMS notice"}:
+        if row["status"] != "Pending" or row["confidence"] != "Reported" or row["kind"] not in ("Unclassified debit", "Unclassified credit") or row["category"] not in (MERCHANT_CATEGORIES | {"Review"}) or row["source"] not in {"Sanitized payment notice", "Sanitized SMS notice"}:
             raise Rejected("Only pending sanitized notice observations may be retained")
         if packet["schema_version"] == 5 and any(row[k] is not None for k in ("incomeCategory", "sourceAlias", "transferAlias")):
             raise Rejected("Unexpected source fields")
@@ -72,7 +72,7 @@ class ObservationSpool:
         fd = os.open(self.directory / "spool.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
                 raise Rejected("Invalid spool lock")
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -81,13 +81,13 @@ class ObservationSpool:
 
     def load(self, today=None):
         try:
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
             return {"schema_version": 5, "currency": "INR", "entries": []}
         try:
             with os.fdopen(fd, "rb") as handle:
                 info = os.fstat(handle.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
                     raise Rejected("Invalid observation archive permissions")
                 blob = handle.read(MAX_BYTES + 29)
             if len(blob) < 28 or len(blob) > MAX_BYTES + 28:
