@@ -143,3 +143,77 @@
 @container (max-width:650px){.private-finance.pf-embedded{padding:12px;min-height:100%}.pf-embedded .pf-columns,.pf-embedded .pf-grid,.pf-embedded .pf-nav-groups,.pf-embedded .pf-welcome-grid{grid-template-columns:minmax(0,1fr)}.pf-embedded .pf-quick-grid,.pf-embedded .pf-hero-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-embedded .pf-panel{min-width:0;overflow-wrap:anywhere}.pf-embedded .pf-topbar-actions{flex-wrap:wrap}.pf-embedded .pf-local-search{min-width:0}.pf-embedded .pf-personal-dates{grid-template-columns:minmax(0,1fr)}}
 
 .pf-personal-category>span:first-child{min-width:0;overflow-wrap:anywhere}.pf-personal-category>span:first-child i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}.pf-personal-category small{display:block;font-weight:400}.pf-personal-actions button{font-size:.85rem}
+
+/* Integrated desktop workspace: one compact header, clear categories, responsive
+   navigation, a single scrolling surface, and no mock financial values. */
+.private-finance.pf-integrated{max-width:none;min-height:100%;padding:12px 18px 18px;font-size:14px;background:radial-gradient(ellipse at 70% 0%,color-mix(in srgb,var(--pf-link) 8%,transparent),transparent 52%),var(--pf-bg)}
+.pf-integrated .pf-topbar{margin:0;padding:0 0 10px;min-height:38px}
+.pf-integrated .pf-topbar-actions button{font-size:12px;min-height:30px}
+.pf-integrated .pf-workspace-shell{display:grid;grid-template-columns:190px minmax(0,1fr);gap:16px;align-items:start}
+.pf-integrated .pf-workspace-content{min-width:0}
+.pf-integrated .pf-workspace-content h1{font-size:20px;line-height:1.2;margin:6px 0 12px;letter-spacing:-.02em;scroll-margin-top:12px}
+.pf-finance-sidebar{display:grid;gap:5px;margin:0;padding:8px;border:1px solid var(--pf-border);background:var(--pf-surface);border-radius:16px;position:sticky;top:12px}
+.private-finance .pf-finance-sidebar button{display:flex;align-items:center;gap:9px;text-align:left;padding:9px 7px;font-size:12px;color:var(--pf-text);background:transparent;border:1px solid transparent;border-radius:10px;min-width:0}
+.pf-finance-sidebar svg{width:20px;height:20px;flex:none;color:var(--pf-link)}
+.private-finance .pf-finance-sidebar button[aria-current=page]{background:color-mix(in srgb,var(--pf-link) 17%,var(--pf-surface));border-color:color-mix(in srgb,var(--pf-link) 35%,transparent)}
+.private-finance .pf-finance-sidebar button:hover{border-color:var(--pf-link)}
+.pf-integrated .pf-panel{border-radius:15px;padding:14px;box-shadow:0 8px 24px #0000000b}
+.pf-integrated h2{font-size:15px;margin:0 0 6px}
+.pf-integrated h3{font-size:14px;margin:5px 0}
+.pf-integrated .pf-vault-onboarding{max-width:470px;margin:16px auto;padding:24px}
+.pf-vault-onboarding details{border-top:1px solid var(--pf-border);padding-top:8px}
+.pf-start-preview{display:grid;gap:12px}
+.pf-assistant-hero{display:flex;align-items:center;justify-content:space-between;gap:16px;border:1px solid var(--pf-border);border-radius:18px;padding:18px;background:radial-gradient(ellipse at 90% 0%,color-mix(in srgb,var(--pf-link) 24%,transparent),transparent 65%),var(--pf-surface)}
+.pf-assistant-hero h2{font-size:clamp(20px,2.2vw,29px);margin:5px 0}
+.pf-assistant-hero p{color:var(--pf-muted);margin:6px 0 14px;font-size:13px}
+.pf-assistant-hero .atlas-assistant-mark{width:112px;height:112px;flex:none}
+.pf-integrated .pf-home-agent{margin:0 0 14px}
+.pf-integrated .atlas-context-agent{padding:12px!important;gap:9px;background:radial-gradient(ellipse at 90% 0%,color-mix(in srgb,var(--pf-link) 15%,transparent),transparent 70%),var(--pf-surface);border:1px solid var(--pf-border);border-radius:17px}
+.pf-integrated .atlas-context-intro{display:flex;align-items:center;text-align:left;gap:14px;margin:0;max-width:none}
+.pf-integrated .atlas-context-intro .atlas-assistant-mark{width:62px;height:62px}
+.pf-integrated .atlas-context-intro h2{font-size:clamp(17px,2vw,25px);margin:2px 0}
+.pf-integrated .atlas-context-intro p{margin:3px 0;font-size:12px}
+.pf-integrated .atlas-context-composer{max-width:none;margin:0;display:flex;gap:8px}
+.pf-integrated .atlas-context-composer input{border:1px solid color-mix(in srgb,var(--pf-link) 45%,var(--pf-border));border-radius:999px;font-size:13px;padding:10px 13px}
+.pf-integrated .atlas-context-composer button{border-radius:999px;padding:8px 16px}
+.pf-integrated .atlas-context-prompts{justify-content:flex-start;gap:6px}
+.pf-integrated .atlas-context-prompts button{font-size:11px;padding:6px 9px;border-radius:999px;color:var(--pf-text);background:var(--pf-control);border:1px solid var(--pf-border)}
+.pf-integrated .atlas-context-agent>small{font-size:10px;text-align:left;align-self:start}
+.pf-integrated .atlas-context-response{max-width:none}
+.pf-integrated .atlas-context-response section{background:var(--pf-surface);border-color:var(--pf-border)}
+.pf-integrated .pf-personal-home{gap:10px}
+.pf-integrated .pf-personal-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.pf-integrated .pf-personal-metrics article{padding:12px;border-radius:13px;background:linear-gradient(140deg,color-mix(in srgb,var(--metric-color,var(--pf-link)) 14%,var(--pf-surface)),var(--pf-surface));border-color:color-mix(in srgb,var(--metric-color,var(--pf-link)) 30%,var(--pf-border))}
+.pf-personal-metrics article[data-tone=income]{--metric-color:#159e83}.pf-personal-metrics article[data-tone=expense]{--metric-color:#df6688}.pf-personal-metrics article[data-tone=investment]{--metric-color:#8f73de}.pf-personal-metrics article[data-tone=cash]{--metric-color:#339fe1}
+.pf-integrated .pf-personal-metrics strong{font-size:clamp(16px,1.9vw,22px);font-variant-numeric:tabular-nums}
+.pf-period-pills{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.pf-period-pills button{font-size:12px;padding:7px 10px;border-radius:999px;background:var(--pf-control);color:var(--pf-text);border:1px solid var(--pf-border)}
+.pf-period-pills button[aria-pressed=true]{background:color-mix(in srgb,var(--pf-link) 22%,var(--pf-control));border-color:var(--pf-link)}
+.pf-period-pills details{position:relative;font-size:12px}.pf-period-pills summary{cursor:pointer;padding:6px}.pf-period-pills details[open] .pf-personal-dates{position:absolute;right:0;top:100%;z-index:3;min-width:260px;padding:12px;border:1px solid var(--pf-border);border-radius:12px;background:var(--pf-surface)}
+.pf-dashboard-panels{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}
+.pf-section-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.pf-section-heading h2{margin:0}
+.pf-section-heading button{font-size:11px!important;padding:5px 8px!important}
+.pf-category-chart{display:grid;grid-template-columns:132px minmax(0,1fr);gap:10px;align-items:start}
+.pf-integrated .pf-personal-ring,.pf-empty-ring{width:124px;aspect-ratio:1;border-radius:50%;margin:8px auto}
+.pf-empty-ring{display:grid;place-items:center;border:18px solid color-mix(in srgb,var(--pf-link) 15%,var(--pf-surface));color:var(--pf-muted)}
+.pf-empty-trend{height:100px;border-bottom:1px solid var(--pf-border);background:repeating-linear-gradient(to bottom,transparent 0,transparent 23px,var(--pf-border) 24px,transparent 25px)}
+.pf-category-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.private-finance .pf-category-tile{grid-template-columns:24px minmax(0,1fr) 8px;gap:5px;margin:0;padding:6px;min-height:49px;font-size:11px}
+.pf-category-tile .pf-category-icon{display:flex;width:24px;height:24px;align-items:center}.pf-category-icon svg{width:19px;height:19px}.pf-category-tile strong{display:block;font-size:12px;margin-top:2px;overflow-wrap:anywhere}.private-finance .pf-category-tile[aria-pressed=true]{border-color:var(--pf-link)}
+.pf-chart-legend{display:flex;gap:12px;font-size:11px;color:var(--pf-muted)}.pf-chart-legend span:first-child{color:var(--pf-link)}
+.pf-integrated .pf-personal-trend>div>div{height:110px;border-bottom:1px solid var(--pf-border);background:repeating-linear-gradient(to bottom,transparent 0,transparent 26px,var(--pf-border) 27px,transparent 28px)}
+.pf-integrated .pf-personal-trend i{background:var(--pf-link)}.pf-integrated .pf-personal-trend i+i{background:var(--atlas-secondary,#e39c46)}
+.pf-portfolio-mini{margin-top:6px;border-top:1px solid var(--pf-border);padding-top:10px;display:grid;gap:5px}.pf-portfolio-mini strong{font-size:22px}
+.pf-dashboard-tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.private-finance .pf-dashboard-tiles button{min-width:0;display:grid;place-items:center;gap:7px;text-align:center;padding:10px 6px;border:1px solid var(--pf-border);border-radius:12px;background:linear-gradient(145deg,color-mix(in srgb,var(--pf-link) 10%,var(--pf-surface)),var(--pf-surface));color:var(--pf-text);font-size:11px}
+.pf-dashboard-tiles svg{width:26px;height:26px;color:var(--pf-link)}
+.pf-source-overview{display:grid;gap:10px;margin:8px 0 16px}.pf-source-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.private-finance .pf-source-card{display:grid;grid-template-columns:38px minmax(0,1fr) 10px;gap:10px;align-items:center;text-align:left;background:var(--pf-surface);color:var(--pf-text);border:1px solid var(--pf-border);border-radius:13px;padding:12px}.pf-source-card small{display:block;margin-top:4px;font-size:11px;font-weight:400}.pf-source-card[aria-pressed=true]{outline:2px solid var(--pf-link)}
+.pf-source-mark{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;color:white;font-size:18px}.pf-source-steps li{padding:4px 0}
+.private-finance.pf-integrated button:not(.pf-secondary):not(.pf-personal-category):not(.pf-category-tile):not(.pf-source-card):not(.pf-dashboard-tiles button):not(.pf-finance-sidebar button):not(.pf-period-pills button):not(.atlas-context-prompts button):not(.pf-topbar-actions button){accent-color:var(--pf-link)}
+.private-finance[data-palette]:not([data-palette=system]):not([data-palette=light]):not([data-palette=dark]) button:not(.pf-secondary):not([aria-current]):not([aria-pressed]){background-color:var(--pf-accent);color:white}
+.private-finance[data-palette]:not([data-palette=system]):not([data-palette=light]):not([data-palette=dark]) :is(.pf-source-card,.pf-dashboard-tiles button,.pf-personal-category,.pf-finance-sidebar button,.pf-topbar-actions button,.atlas-context-prompts button){color:var(--pf-text);background-color:var(--pf-control)}
+.private-finance[data-theme=dark][data-palette]:not([data-palette=dark]):not([data-palette=system]) button:not(.pf-secondary):not([aria-current]):not([aria-pressed]){color:var(--pf-bg)}
+.private-finance[data-palette] :is(.pf-source-card,.pf-dashboard-tiles button,.pf-personal-category,.pf-finance-sidebar button,.pf-topbar-actions button,.atlas-context-prompts button){color:var(--pf-text)!important}
+@container(max-width:970px){.pf-integrated .pf-workspace-shell{grid-template-columns:150px minmax(0,1fr);gap:10px}.pf-category-chart{grid-template-columns:1fr}.pf-dashboard-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(max-width:760px){.pf-integrated .pf-workspace-shell{grid-template-columns:minmax(0,1fr)}.pf-finance-sidebar{position:static;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px}.private-finance .pf-finance-sidebar button{font-size:10px;flex-direction:column;text-align:center;padding:5px;gap:3px}.pf-finance-sidebar svg{width:17px;height:17px}.pf-dashboard-panels{grid-template-columns:minmax(0,1fr)}.pf-integrated .pf-personal-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-category-chart{grid-template-columns:124px minmax(0,1fr)}}
+@container(max-width:460px){.private-finance.pf-integrated{padding:8px}.pf-finance-sidebar{grid-template-columns:repeat(3,minmax(0,1fr))}.pf-category-chart,.pf-source-grid{grid-template-columns:minmax(0,1fr)}.pf-dashboard-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-assistant-hero .atlas-assistant-mark{width:64px;height:64px}.pf-integrated .atlas-context-intro .atlas-assistant-mark{width:42px;height:42px}.pf-period-pills details[open] .pf-personal-dates{min-width:190px}}
