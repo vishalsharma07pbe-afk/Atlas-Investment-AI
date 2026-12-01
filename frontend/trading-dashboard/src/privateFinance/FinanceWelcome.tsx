@@ -1,9 +1,22 @@
 import AtlasAssistantMark from "../AtlasAssistantMark";
+import {referenceTitle,type AtlasTheme} from "../atlasThemes";
 import {financeSections,FinanceIcon} from "./FinanceSidebar";
-export default function FinanceWelcome({saved,ready,onSetup,onOpen}:{saved:boolean;ready:boolean;onSetup:()=>void;onOpen:(id:string)=>void}){
- return <div className="pf-start-preview">
- <section className="pf-assistant-hero"><div><small>ATLAS / PERSONAL AI</small><h2>Make sense of your money.</h2><p>Spending, wealth, goals and planning in one private workspace.</p><button type="button" disabled={!ready} onClick={onSetup}>{!ready?"Checking encrypted records…":saved?"Unlock your workspace":"Create your private workspace"}</button></div><AtlasAssistantMark/></section>
- <section className="pf-personal-home"><div className="pf-personal-metrics">{["Income","Expenses","Invested","Recorded cash flow"].map(label=><article key={label}><small>{label}</small><strong>—</strong><small>{saved?"Locked":"Not recorded"}</small></article>)}</div><div className="pf-dashboard-panels"><section className="pf-panel"><h2>Spending by category</h2><div className="pf-empty-ring" aria-hidden="true"/><small>Unlock or create a workspace to see recorded spending.</small></section><section className="pf-panel"><h2>Income &amp; expenses</h2><div className="pf-empty-trend" aria-hidden="true"/><small>Charts use your recorded activity, not example amounts.</small></section></div></section>
- <div className="pf-dashboard-tiles">{financeSections.filter(s=>["pf-money","pf-wealth","pf-protection","pf-guidance","pf-capture","pf-ask"].includes(s.id)).map(s=><button type="button" key={s.id} onClick={()=>onOpen(s.id)}><FinanceIcon path={s.icon}/><strong>{s.label}</strong></button>)}</div>
- <small>Engineering preview · test records only until real-source security acceptance.</small></div>;
+import {emptyLedger} from "./ledger";
+import {useMemo} from "react";
+import PersonalMoneyHome from "./PersonalMoneyHome";
+import ReferenceRail from "./ReferenceRail";
+import type {MoneyPeriod} from "./personalMoney";
+export default function FinanceWelcome({saved,ready,onSetup,onOpen,period,setPeriod,theme}:{saved:boolean;ready:boolean;onSetup:()=>void;onOpen:(id:string)=>void;period:MoneyPeriod;setPeriod:(p:MoneyPeriod)=>void;theme:AtlasTheme}){
+ const empty=useMemo(()=>emptyLedger(),[]);
+ return <div className="pf-reference-home pf-reference-locked">
+ <div className="pf-reference-center">
+ <section className="pf-home-agent atlas-context-agent pf-reference-welcome" aria-label="Personal AI locked overview">
+ <div className="atlas-context-intro"><AtlasAssistantMark/><div><small>ATLAS PERSONAL AI</small><h2 data-reference-hero-heading>{referenceTitle(theme)}</h2><p>Your personal AI for expenses, wealth, goals, tax and financial planning — inside ATLAS.</p></div></div>
+ <div className="atlas-context-composer"><span className="pf-reference-spark" aria-hidden="true">✦</span><button className="pf-locked-ask" type="button" disabled={!ready} onClick={onSetup}>Ask about your finances…</button><button type="button" disabled={!ready} onClick={onSetup} aria-label="Unlock to ask">➤</button></div>
+ <div className="atlas-context-prompts">{([["Review my expenses","pf-money"],["Plan a goal","pf-wealth"],["Review my investments","pf-invest"],["Check my taxes","pf-guidance"]] as const).map(([label,id])=><button key={id} type="button" onClick={()=>onOpen(id)}><FinanceIcon path={financeSections.find(s=>s.id===id)!.icon}/>{label}</button>)}</div>
+ <button type="button" className="pf-reference-unlock" disabled={!ready} onClick={onSetup}>{!ready?"Checking encrypted records…":saved?"Unlock your workspace":"Create your private workspace"}</button>
+ </section>
+ <PersonalMoneyHome ledger={empty} locked show={()=>"—"} period={period} setPeriod={setPeriod} onOpen={onOpen}/>
+ </div><ReferenceRail locked active={false} onOpen={onOpen}/>
+ </div>;
 }

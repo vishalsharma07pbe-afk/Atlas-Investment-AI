@@ -1,4 +1,5 @@
-// Original local vector mark inspired by the approved final assistant concept.
+// The exact locally bundled reference artwork is selected by --atlas-hero.
+// No replacement drawing or remote service. The common header uses a star mark.
 export default function AtlasAssistantMark({className=""}:{className?:string}){
- return <svg className={"atlas-assistant-mark "+className} viewBox="0 0 100 100" fill="none" aria-hidden="true" focusable="false"><ellipse cx="50" cy="75" rx="43" ry="12" transform="rotate(-13 50 75)" stroke="var(--atlas-secondary,var(--accent-2,#a78bfa))" strokeWidth="2" opacity=".8"/><path d="M35 71 Q50 61 65 71 L72 87 Q50 99 28 87Z" fill="#d9e6ff" stroke="#9ab4d8" strokeWidth="2"/><path d="M12 42 Q6 25 24 18 L31 15 M88 42 Q94 25 76 18" stroke="var(--atlas-primary,var(--accent,#76e7d0))" strokeWidth="7" strokeLinecap="round"/><rect x="13" y="12" width="74" height="65" rx="29" fill="#f1f5ff" stroke="#abc2ed" strokeWidth="2"/><rect x="23" y="23" width="54" height="43" rx="18" fill="#101830"/><path d="M31 46 Q37 34 43 46 M57 46 Q63 34 69 46 M46 52 Q50 57 54 52" stroke="var(--atlas-secondary,var(--accent-2,#a78bfa))" strokeWidth="4" strokeLinecap="round"/><path d="M44 86 L50 74 L56 86 M47 82 H53" stroke="#466eab" strokeWidth="2.5" strokeLinecap="round"/><path d="M27 20 Q40 13 55 16" stroke="white" strokeWidth="3" strokeLinecap="round"/></svg>;
+ return <span className={"atlas-assistant-mark "+className} aria-hidden="true"/>;
 }

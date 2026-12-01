@@ -3,6 +3,7 @@ import AtlasThemePicker from "./AtlasThemePicker";
 import {financeFrameOrigin,frameEvent,type FinanceTheme} from "./financeOverlayProtocol";
 import "./finance-mode.css";
 import AtlasAssistantMark from "./AtlasAssistantMark";
+import {referenceFor} from "./atlasThemes";
 import type {PortfolioContext,Source} from "./financialContext";
 const IntegratedFinanceWorkspace=lazy(()=>import("./IntegratedFinanceWorkspace"));
 export default function FinanceMode({theme,connections,portfolio,onThemeChange}:{theme:FinanceTheme;connections:ReactNode;portfolio?:Source<PortfolioContext>;onThemeChange?:(t:FinanceTheme)=>void}){
@@ -44,10 +45,10 @@ export default function FinanceMode({theme,connections,portfolio,onThemeChange}:
  return <>
  <button ref={trigger} type="button" className="atlas-finance-launch" aria-controls="atlas-personal-ai" aria-expanded={open} aria-label={open?"Minimize Personal AI":"Open Personal AI"} onClick={()=>{window.dispatchEvent(new Event("atlas:close-appearance"));window.dispatchEvent(new Event("atlas:close-notifications"));if(open){close();return;}if(portfolio)setRecordsStarted(true);setOpen(true);}}>
  <AtlasAssistantMark/><span>Personal AI</span></button>
- <dialog id="atlas-personal-ai" ref={dialog} className="atlas-finance-dialog atlas-finance-overlay" aria-labelledby="atlas-finance-title" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===dialog.current)close();}}>
+ <dialog id="atlas-personal-ai" ref={dialog} className="atlas-finance-dialog atlas-finance-overlay" data-reference-layout={referenceFor(theme).layout} aria-labelledby="atlas-finance-title" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===dialog.current)close();}}>
  <div className="atlas-finance-shell">
- <header className="atlas-finance-header"><div className="atlas-finance-brand"><AtlasAssistantMark/><div><small>ATLAS</small><h2 id="atlas-finance-title">Personal AI</h2></div><span className="atlas-finance-private">Private preview</span></div><div className="atlas-finance-controls">
- {portfolio&&<button type="button" className="atlas-finance-link" onClick={openConnections}>Connections</button>}
+ <header className="atlas-finance-header"><div className="atlas-finance-brand"><AtlasAssistantMark/><div><small>ATLAS</small><h2 id="atlas-finance-title">Personal AI</h2></div><span className="atlas-finance-private" title="Encrypted test workspace · real-source acceptance pending"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="6" y="10" width="12" height="11" rx="2"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg>Private preview</span></div><div className="atlas-finance-controls">
+ {portfolio&&<button type="button" className="atlas-finance-link" aria-label="Connections" title="Connections" onClick={openConnections}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M14 17l-3 3a5 5 0 0 1-7-7l3-3M8 16l8-8"/></svg><span>Connections</span></button>}
  {onThemeChange&&<div className="atlas-finance-appearance"><button className="atlas-finance-minimize" type="button" aria-expanded={appearance} aria-label="Personal AI appearance" onClick={()=>setAppearance(v=>!v)}>⚙</button>{appearance&&<section className="atlas-finance-palette" aria-label="Shared appearance"><strong>ATLAS appearance</strong><AtlasThemePicker value={theme} onChange={onThemeChange}/><small>Applies to the entire application.</small></section>}</div>}
  <details className="atlas-finance-connections"><summary>Advanced</summary><div>{connections}<button type="button" className="secondary" onClick={()=>{setLegacy(true);setStarted(true);}}>Open previous isolated test workspace</button></div></details>
  <button type="button" className="atlas-finance-minimize" aria-label="Minimize Personal AI panel" onClick={close}>−</button><button type="button" className="atlas-finance-minimize" aria-label="Close Personal AI panel" onClick={close}>×</button></div></header>

@@ -3,6 +3,8 @@
 from playwright.sync_api import sync_playwright, expect
 import json
 from datetime import datetime, timezone
+import os
+from pathlib import Path
 HOST = "http://127.0.0.1:5173"
 PRIVATE = "http://127.0.0.1:5181"
 URL = HOST + "/scripts/finance-overlay-fixture.html"
@@ -133,12 +135,21 @@ with sync_playwright() as p:
         page.goto(URL+"?integrated=1",wait_until="domcontentloaded")
         page.set_viewport_size({"width":1440,"height":900})
         page.get_by_role("button",name="Open Personal AI").click()
-        expect(page.get_by_role("heading",name="Make sense of your money.",exact=True)).to_be_visible()
+        expect(page.locator(".pf-reference-locked [data-reference-hero-heading]")).to_be_visible()
         expect(page.get_by_label("Passphrase",exact=True)).to_have_count(0)
+        expect(page.locator(".pf-reference-home.pf-reference-locked")).to_be_visible()
+        expect(page.locator(".pf-reference-rail")).to_be_visible()
+        screenshots=os.environ.get("ATLAS_REFERENCE_SCREENSHOTS")
+        if screenshots: Path(screenshots).mkdir(parents=True,exist_ok=True)
         page.get_by_role("button",name="Personal AI appearance").click()
         for theme in ["Dark","Light","Lavender Cloud","Peach Serenity","Midnight Orbit","Electric Prism","Emerald Graphite","Indigo Nebula","Midnight Gold","Coral Quartz","Sunset Ember","Jade Forest","Cyber Magenta","Blue Violet Aurora"]:
             page.get_by_role("group",name="Theme").get_by_role("button",name=theme,exact=True).click()
             expect(page.get_by_role("group",name="Theme").get_by_role("button",name=theme,exact=True)).to_have_attribute("aria-pressed","true")
+            assert page.locator(".pf-reference-home .atlas-assistant-mark").evaluate("el=>getComputedStyle(el).backgroundImage.length>8")
+            if screenshots:
+                page.get_by_role("button",name="Personal AI appearance").click()
+                page.get_by_role("dialog",name="Personal AI").screenshot(path=str(Path(screenshots)/(theme.lower().replace(" ","-")+"-locked.png")),animations="disabled")
+                page.get_by_role("button",name="Personal AI appearance").click()
         expect(page.locator(".dashboard")).to_have_attribute("data-palette","aurora")
         expect(page.locator("main.private-finance")).to_have_attribute("data-palette","aurora")
         page.get_by_role("button",name="Personal AI appearance").click()
@@ -147,10 +158,10 @@ with sync_playwright() as p:
         expect(page.locator("iframe[title='Private financial workspace']")).to_have_count(0)
         page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
         page.get_by_role("button",name="Create financial records").click()
-        expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
+        expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
         initial=snapshot["revision"]
         assert initial>=1 and snapshot["envelope"]
-        page.get_by_role("button",name="Transactions",exact=True).click()
+        page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Activity",exact=True).click()
         page.get_by_label("Amount (₹)",exact=True).fill("150.25")
         page.get_by_role("button",name="Save activity").click()
         expect(page.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
@@ -167,13 +178,22 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Unlock your workspace").click()
         page.get_by_label("Passphrase",exact=True).fill("synthetic-passphrase-2026")
         page.get_by_role("button",name="Unlock saved financial records").click()
-        expect(page.get_by_role("heading",name="How can I help with your financial life?",exact=True)).to_be_visible(timeout=20000)
+        expect(page.locator(".pf-reference-home:not(.pf-reference-locked) [data-reference-hero-heading]")).to_be_visible(timeout=20000)
         expect(page.get_by_role("region",name="Personal AI money overview")).to_be_visible()
         overview=page.get_by_role("region",name="Personal AI money overview")
         overview.locator("button.pf-personal-category[aria-pressed]").filter(has_text="Review").click()
         expect(overview.get_by_role("heading",name="Review payments",exact=True)).to_be_visible()
         expect(overview.get_by_text("Net category amount",exact=False)).to_contain_text("150.25")
         overview.get_by_role("button",name="Close category history").click()
+        expect(page.locator(".pf-reference-home:not(.pf-reference-locked)")).to_be_visible()
+        if screenshots:
+            page.get_by_role("button",name="Personal AI appearance").click()
+            for theme in ["Dark","Light","Lavender Cloud","Peach Serenity","Midnight Orbit","Electric Prism","Emerald Graphite","Indigo Nebula","Midnight Gold","Coral Quartz","Sunset Ember","Jade Forest","Cyber Magenta","Blue Violet Aurora"]:
+                page.get_by_role("group",name="Theme").get_by_role("button",name=theme,exact=True).click()
+                page.get_by_role("button",name="Personal AI appearance").click()
+                page.get_by_role("dialog",name="Personal AI").screenshot(path=str(Path(screenshots)/(theme.lower().replace(" ","-")+"-unlocked.png")),animations="disabled")
+                page.get_by_role("button",name="Personal AI appearance").click()
+            page.get_by_role("button",name="Personal AI appearance").click()
         page.get_by_role("button",name="Review my finances",exact=True).click()
         expect(page.get_by_text("Planned monthly contribution",exact=True)).to_be_visible()
         expect(page.get_by_text("Holdings requiring attention",exact=True)).to_be_visible()

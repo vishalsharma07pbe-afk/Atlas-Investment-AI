@@ -16,6 +16,9 @@ export const financeSections=[
  {id:"pf-vault",label:"Privacy & settings",icon:"M6 10h12v11H6z M8 10V6a4 4 0 0 1 8 0v4"}
 ] as const satisfies readonly {id:Workspace;label:string;icon:string}[];
 export function FinanceIcon({path}:{path:string}){return <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}
-export default function FinanceSidebar({workspace,onOpen}:{workspace:Workspace;onOpen:(id:string)=>void}){
- return <nav className="pf-finance-sidebar" aria-label="Financial navigation">{financeSections.map(s=><button key={s.id} type="button" aria-current={workspace===s.id?"page":undefined} onClick={()=>onOpen(s.id)}><FinanceIcon path={s.icon}/><span>{s.label}</span></button>)}</nav>;
+const primary=[{id:"home",label:"Overview"},{id:"pf-money",label:"Activity"},{id:"pf-wealth",label:"Assets"},{id:"pf-journeys",label:"Planning"},{id:"pf-capture",label:"Connections"},{id:"pf-ask",label:"Assistant"}] as const;
+export default function FinanceSidebar({workspace,onOpen,locked=false}:{workspace:Workspace;onOpen:(id:string)=>void;locked?:boolean}){
+ const mainIds=new Set<string>(primary.map(s=>s.id));
+ const row=(id:Workspace,label:string)=>{const item=financeSections.find(s=>s.id===id)!;return <button key={id} type="button" aria-current={workspace===id?"page":undefined} onClick={()=>onOpen(id)}><FinanceIcon path={item.icon}/><span>{label}</span></button>;};
+ return <nav className="pf-finance-sidebar" aria-label="Financial navigation">{primary.map(s=>row(s.id,s.label))}<details open={!mainIds.has(workspace)||undefined}><summary>More financial tools</summary>{financeSections.filter(s=>!mainIds.has(s.id)).map(s=>row(s.id,s.label))}</details><div className="pf-sidebar-vault"><strong><FinanceIcon path={financeSections.find(s=>s.id==="pf-vault")!.icon}/>Encrypted vault</strong><small>{locked?"Locked · records protected":"Unlocked · test preview"}</small></div></nav>;
 }
