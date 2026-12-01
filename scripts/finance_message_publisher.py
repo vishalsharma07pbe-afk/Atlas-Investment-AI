@@ -30,8 +30,8 @@ except ImportError:
 LIMIT = 1000
 MAX_RESPONSE = 4_000_000
 SECURITY = re.compile(r"\b(?:otp|one[\s-]*time|passcode|password|pin|cvv|verification|verify|authentication|login|sign[\s-]*in|security code|aadhaar|aadhar|pan)\b", re.I)
-AMOUNT = r"(?P<amount>(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?)"
-DATE = r"(?P<date>20\d{2}-\d{2}-\d{2})"
+AMOUNT = r"(?P<amount>(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?)"
+DATE = r"(?P<date>20[0-9]{2}-[0-9]{2}-[0-9]{2})"
 
 # Production mail access remains deliberately disabled until independent
 # release acceptance. The optional provider preview requires explicit test consent.
