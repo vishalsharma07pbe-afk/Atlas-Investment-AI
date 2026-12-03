@@ -646,7 +646,7 @@ def read_overview():
             "status":"UNAVAILABLE","reviewed_providers":0,"notice":analyst_committee.NOTICE}
     from . import analyst_source_discovery
     try:
-        analyst_source_discovery.attach(snapshot["investment_analyst"],_connect,instant)
+        analyst_source_discovery.attach(snapshot["investment_analyst"],_connect,instant,snapshot)
     except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
         snapshot["investment_analyst"]["source_discovery"]={"status":"UNAVAILABLE","links":[],"notice":analyst_source_discovery.NOTICE}
     from . import decision_quality,decision_outcomes
@@ -715,12 +715,12 @@ def read_overview():
         from . import stock_shadow_policy
         report = snapshot["investment_analyst"]
         day = instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
-        for row in report.get("stocks", []):
-            row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
         try:
-            report["stock_shadow_study"] = stock_shadow_policy.summary(_connect, day)
+            report["stock_shadow_study"] = stock_shadow_policy.summary(_connect, day, instant=instant, report=report)
         except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
             report["stock_shadow_study"] = {"version": stock_shadow_policy.VERSION, "release": "UNAVAILABLE"}
+        for row in report.get("stocks", []):
+            row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
     return snapshot
 
 
@@ -804,9 +804,11 @@ def _execute_job(job):
         return "PASS_COMPLETED" if sector_benchmarks.refresh(_connect,now()) else "WAITING_EVIDENCE"
     if job=="NSE_FINANCIAL_FILINGS":
         if not nse_financial_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
-        from . import audited_capital
+        from . import audited_capital,filing_recovery
         snapshot=read_market_snapshot();instant=now()
         attempted,available=audited_capital.refresh(snapshot,_connect,instant)
+        if not attempted:
+            attempted,available=filing_recovery.refresh(snapshot,_connect,instant)
         if not attempted:
             available=nse_financial_filings.refresh(snapshot,_connect,instant)
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
@@ -941,15 +943,18 @@ def _execute_job(job):
         from . import stock_shadow_policy
         stock_shadow_policy.publish(report, _connect, instant)
         return "PASS_COMPLETED"
+    if job=="NSE_FINAL_CLOSE":
+        from . import company_venues
+        if not company_venues.final_close_permitted():return "DISABLED_OR_NOT_AUTHORIZED"
+        _,available=company_venues.refresh_final_close(read_market_snapshot(),_connect,now())
+        return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="INVESTMENT_ANALYST_SOURCES":
-        from . import investment_analyst,analyst_source_discovery,company_venues
+        from . import investment_analyst,analyst_source_discovery
         instant=now()
-        if company_venues.final_close_permitted():
-            attempted,available=company_venues.refresh_final_close(read_market_snapshot(),_connect,instant)
-            if attempted:return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
-        if not analyst_source_discovery.enabled():return "DISABLED_OR_NOT_AUTHORIZED"
-        report=investment_analyst.analyze(read_snapshot(),instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
-        return "PASS_COMPLETED" if analyst_source_discovery.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
+        if not analyst_source_discovery.work_available(_connect,instant):return "DISABLED_OR_NOT_AUTHORIZED"
+        snapshot=read_snapshot()
+        report=investment_analyst.analyze(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
+        return "PASS_COMPLETED" if analyst_source_discovery.refresh(report,_connect,instant,snapshot=snapshot) else "WAITING_EVIDENCE"
     if job=="INVESTMENT_ANALYST_AI":
         from . import investment_analyst,analyst_committee
         if not automatic_ai_review.providers():return "DISABLED_OR_NOT_AUTHORIZED"

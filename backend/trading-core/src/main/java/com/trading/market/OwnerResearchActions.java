@@ -3,7 +3,7 @@ package com.trading.market;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -50,19 +50,37 @@ public class OwnerResearchActions {
   List<Map<String,Object>> recent(UUID owner) {
     return db.queryForList("""
         SELECT a.plan_id,a.identity, item->>'label' AS label,a.acknowledged_at,
-          tx.id AS journal_transaction_id,tx.transaction_date,tx.cash_amount,
-          CASE WHEN tx.id IS NULL OR (item->>'amount') IS NULL OR ABS(tx.quantity*tx.unit_price-tx.cash_amount)>0.01 THEN NULL
-               WHEN tx.cash_amount < (item->>'amount')::numeric THEN 'PARTIAL_RECORDED_AMOUNT'
-               WHEN tx.cash_amount > (item->>'amount')::numeric THEN 'ABOVE_RESEARCH_AMOUNT'
+          CASE WHEN linked.fill_count=1 THEN linked.single_id END AS journal_transaction_id,
+          linked.transaction_date, linked.fill_count,
+          CASE WHEN linked.all_entries=linked.valid_entries THEN linked.cash_amount END AS cash_amount,
+          CASE WHEN linked.fill_count=0 OR linked.all_entries<>linked.valid_entries OR (item->>'amount') IS NULL THEN NULL
+               WHEN linked.cash_amount < (item->>'amount')::numeric THEN 'PARTIAL_RECORDED_AMOUNT'
+               WHEN linked.cash_amount > (item->>'amount')::numeric THEN 'ABOVE_RESEARCH_AMOUNT'
                ELSE 'MATCHED_RESEARCH_AMOUNT' END AS journal_amount_status,
-          CASE WHEN tx.id IS NOT NULL AND ABS(tx.quantity*tx.unit_price-tx.cash_amount)>0.01 THEN 'JOURNAL_AMOUNT_UNRECONCILED'
-               WHEN tx.id IS NOT NULL THEN 'OWNER_JOURNAL_LINKED'
-               WHEN a.journal_linked_at IS NOT NULL THEN 'JOURNAL_ENTRY_REMOVED'
+          CASE WHEN left(a.identity,2)<>'S:' OR linked.fill_count=0 THEN NULL
+               WHEN linked.all_entries<>linked.valid_entries OR linked.broker_entries=0 THEN 'GROSS_EXECUTIONS_UNVERIFIED'
+               WHEN linked.broker_entries=linked.fill_count THEN 'GROSS_EXECUTIONS_MATCH'
+               ELSE 'PARTIAL_GROSS_EXECUTION_MATCH' END AS broker_execution_status,
+          CASE WHEN linked.fill_count=0 AND (linked.all_entries>0 OR a.journal_linked_at IS NOT NULL) THEN 'JOURNAL_ENTRY_REMOVED'
+               WHEN linked.fill_count<linked.all_entries THEN 'JOURNAL_PARTIAL_REMOVAL'
+               WHEN linked.fill_count<>linked.valid_entries THEN 'JOURNAL_AMOUNT_UNRECONCILED'
+               WHEN linked.fill_count>0 THEN 'OWNER_JOURNAL_LINKED'
                ELSE 'REVIEWED' END AS status
         FROM portfolio_research_action_acknowledgements a
         JOIN portfolio_capital_plans p ON p.id=a.plan_id
         CROSS JOIN LATERAL jsonb_array_elements(p.plan->'research_actions') item
-        LEFT JOIN portfolio_transactions tx ON tx.id=a.journal_transaction_id AND tx.user_id=p.user_id
+        CROSS JOIN LATERAL (
+          SELECT count(*) AS all_entries, count(tx.id) AS fill_count,
+            count(tx.id) FILTER (WHERE
+            """ + ELIGIBLE_JOURNAL + """
+            ) AS valid_entries, count(tx.id) FILTER (WHERE
+            """ + MATCHED_BROKER_GROSS + """
+            ) AS broker_entries, min(tx.id::text)::uuid AS single_id,
+            max(tx.transaction_date) AS transaction_date, sum(tx.cash_amount) AS cash_amount
+          FROM portfolio_research_action_journal_fills f
+          LEFT JOIN portfolio_transactions tx ON tx.id=f.transaction_id AND tx.user_id=p.user_id
+          WHERE f.plan_id=a.plan_id AND f.identity=a.identity
+        ) linked
         WHERE p.user_id=? AND item->>'identity'=a.identity
         ORDER BY a.acknowledged_at DESC,a.plan_id DESC,a.identity LIMIT 20
         """, owner);
@@ -70,7 +88,7 @@ public class OwnerResearchActions {
 
   // A record of what the owner entered in the journal, independent of plan validity today.
   // The same transaction can only be associated with one research item.
-  private static final String ELIGIBLE_JOURNAL = """
+  static final String ELIGIBLE_JOURNAL = """
       tx.user_id=p.user_id AND tx.transaction_type='BUY'
       AND tx.asset_type=CASE WHEN LEFT(a.identity,2)='S:' THEN 'EQUITY' ELSE 'MUTUAL_FUND' END
       AND tx.symbol=SUBSTRING(a.identity FROM 3)
@@ -79,6 +97,24 @@ public class OwnerResearchActions {
       AND tx.created_at>=a.acknowledged_at
       AND tx.transaction_date>=(a.acknowledged_at AT TIME ZONE 'Asia/Kolkata')::date
       AND tx.transaction_date<=(clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date
+      """;
+
+  // Historical reports have no execution timestamp or journal ID. Match only
+  // unique, independently reported gross fingerprints; identical fills remain ambiguous.
+  private static final String MATCHED_BROKER_GROSS = """
+      tx.asset_type='EQUITY' AND EXISTS (
+        SELECT 1 FROM portfolio_broker_execution_days d
+        WHERE d.user_id=tx.user_id AND d.trade_date=tx.transaction_date AND d.conflict_digest IS NULL
+        AND 1=(SELECT count(*) FROM portfolio_broker_equity_executions b
+          WHERE b.user_id=d.user_id AND b.trade_date=d.trade_date AND b.isin=tx.symbol
+            AND b.trade_side=tx.transaction_type AND b.quantity=tx.quantity AND b.price=tx.unit_price AND b.gross=tx.cash_amount)
+      ) AND NOT EXISTS (
+        SELECT 1 FROM portfolio_transactions duplicate WHERE duplicate.user_id=tx.user_id
+          AND duplicate.transaction_date=tx.transaction_date AND duplicate.id<>tx.id
+          AND duplicate.asset_type=tx.asset_type AND duplicate.symbol=tx.symbol
+          AND duplicate.transaction_type=tx.transaction_type AND duplicate.quantity=tx.quantity
+          AND duplicate.unit_price=tx.unit_price AND duplicate.cash_amount=tx.cash_amount
+      )
       """;
 
   public List<Map<String,Object>> journalOptions(UUID owner, long planId, String identity) {
@@ -90,9 +126,9 @@ public class OwnerResearchActions {
         JOIN portfolio_capital_plans p ON p.id=a.plan_id
         JOIN portfolio_transactions tx ON
         """ + ELIGIBLE_JOURNAL + """
-        WHERE p.user_id=? AND a.plan_id=? AND a.identity=? AND a.journal_linked_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM portfolio_research_action_acknowledgements other
-            WHERE other.journal_transaction_id=tx.id)
+        WHERE p.user_id=? AND a.plan_id=? AND a.identity=?
+          AND NOT EXISTS (SELECT 1 FROM portfolio_research_action_journal_fills f
+            WHERE f.journal_entry_id=tx.id)
         ORDER BY tx.transaction_date DESC,tx.created_at DESC,tx.id LIMIT 10
         """, owner, planId, identity);
   }
@@ -103,15 +139,24 @@ public class OwnerResearchActions {
     requireAcknowledged(owner, planId, identity, HttpStatus.NOT_FOUND);
     try {
       int changed = db.update("""
-          UPDATE portfolio_research_action_acknowledgements a
-          SET journal_transaction_id=tx.id,journal_linked_at=coalesce(a.journal_linked_at,clock_timestamp())
-          FROM portfolio_capital_plans p, portfolio_transactions tx
-          WHERE p.id=a.plan_id AND p.user_id=? AND a.plan_id=? AND a.identity=? AND tx.id=?
-            AND (a.journal_linked_at IS NULL OR a.journal_transaction_id=tx.id) AND
-          """ + ELIGIBLE_JOURNAL, owner, planId, identity, journalId);
+          INSERT INTO portfolio_research_action_journal_fills(plan_id,identity,journal_entry_id,transaction_id)
+          SELECT a.plan_id,a.identity,tx.id,tx.id
+          FROM portfolio_research_action_acknowledgements a
+          JOIN portfolio_capital_plans p ON p.id=a.plan_id
+          JOIN portfolio_transactions tx ON
+          """ + ELIGIBLE_JOURNAL + """
+          WHERE p.user_id=? AND a.plan_id=? AND a.identity=? AND tx.id=?
+          ON CONFLICT (journal_entry_id) DO NOTHING
+          """, owner, planId, identity, journalId);
       if (changed == 1) return;
-    } catch (DuplicateKeyException conflict) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Journal entry is already linked.");
+      boolean alreadyLinked = Boolean.TRUE.equals(db.queryForObject("""
+          SELECT EXISTS (SELECT 1 FROM portfolio_research_action_journal_fills f
+            JOIN portfolio_capital_plans p ON p.id=f.plan_id
+            WHERE p.user_id=? AND f.plan_id=? AND f.identity=? AND f.transaction_id=?)
+          """, Boolean.class, owner, planId, identity, journalId));
+      if (alreadyLinked) return;
+    } catch (DataIntegrityViolationException conflict) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Journal entry changed while linking.");
     }
     throw new ResponseStatusException(HttpStatus.CONFLICT, "Journal entry does not match this research item.");
   }

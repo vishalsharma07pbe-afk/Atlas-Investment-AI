@@ -17,7 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
  @org.springframework.beans.factory.annotation.Value("${MARKET_DATA_ENTITLEMENT_CONFIRMED:false}") boolean marketEntitlement;
  boolean hasConfiguredMarketToken(){return marketRights&&marketEntitlement&&analyticsToken!=null&&!analyticsToken.isBlank();}
  // Market data access is distinct from account-specific holdings sync.
- private String marketToken(UUID user){return hasConfiguredMarketToken()?analyticsToken:token(user);}
+ private String marketToken(){
+  if(!hasConfiguredMarketToken())throw new IllegalStateException("Market-data credential unavailable");
+  return analyticsToken;
+ }
  public UpstoxFeedService(JdbcTemplate jdbc,FeedHttp http,VersionedVaultReader vault){this.jdbc=jdbc;this.http=http;this.vault=vault;}
  private static final String MASTER="https://assets.upstox.com/market-quote/instruments/exchange/";
  enum MasterFailure { INVALID_JSON, INVALID_ENVELOPE, DUPLICATE_KEY, NO_VALID_EQUITIES, REGISTRY_WRITE_FAILED, MAPPING_WRITE_FAILED, IDENTITY_CONFLICT }
@@ -150,18 +153,21 @@ import org.springframework.transaction.annotation.Transactional;
   return json.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
       DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
  }
+ JsonNode readAccountEvidence(String path,String credential,int limit)throws Exception{
+  String response=http.text("https://api.upstox.com"+path,credential,limit);
+  try{
+   JsonNode body=accountStatementReader().readTree(response);
+   if(body!=null&&"success".equals(body.path("status").asText())
+       &&(body.path("errors").isMissingNode()||body.path("errors").isNull()))return body;
+  }catch(com.fasterxml.jackson.core.JsonProcessingException invalid){
+   // A parser diagnostic may include private fields from the provider body.
+  }
+  throw new IllegalStateException("Broker account evidence unavailable");
+ }
+ String requiredAccountCredential(UUID owner){return token(owner);}
  public Map<String,Object> compareHistoricalFills(UUID owner,LocalDate day)throws Exception{
   validateCompletedTradeDate(day);
-  String credential=token(owner);
-  var reader=accountStatementReader();
-  var fills=new BrokerFillComparison(day);
-  String url="https://api.upstox.com/v2/charges/historical-trades?segment=EQ&start_date="+day+
-      "&end_date="+day+"&page_size="+BrokerFillComparison.PAGE_SIZE+"&page_number=";
-  for(int page=1;;page++){
-    JsonNode body=reader.readTree(http.text(url+page,credential,2_000_000));
-    if(body==null)throw new IllegalStateException("Missing broker history response");
-    if(!fills.accept(body))break;
-  }
+  var fills=historicalFills(day,token(owner));
   var journal=jdbc.queryForList("""
       SELECT symbol,transaction_type,quantity,unit_price,cash_amount,source_reference
       FROM portfolio_transactions WHERE user_id=? AND transaction_date=? AND asset_type='EQUITY'
@@ -169,17 +175,48 @@ import org.springframework.transaction.annotation.Transactional;
       """,owner,day);
   return fills.compare(journal);
  }
+ record ReportedExecutions(String account,List<BrokerFillComparison.Execution> fills){}
+ ReportedExecutions readEquityExecutions(UUID owner,LocalDate day)throws Exception{
+  validateCompletedTradeDate(day);
+  String credential=token(owner);
+  return new ReportedExecutions(accountIdentity(credential),historicalFills(day,credential).completeExecutions());
+ }
+ private String accountIdentity(String credential)throws Exception{
+  JsonNode profile=readAccountEvidence("/v2/user/profile",credential,65_536);
+  JsonNode identity=profile.path("data").path("user_id");
+  if(!"UPSTOX".equals(profile.path("data").path("broker").asText())
+      ||!identity.isTextual()||!identity.textValue().matches("[A-Za-z0-9_-]{1,64}"))
+    throw new IllegalStateException("Broker account identity unavailable");
+  return identity.textValue();
+ }
+
+ record RealizedEquity(String account,List<BrokerRealizedEquity.Line> lines){}
+ RealizedEquity readRealizedEquity(UUID owner,LocalDate day)throws Exception{
+  validateCompletedTradeDate(day);
+  String credential=token(owner),account=accountIdentity(credential);
+  String window=equityReportWindow(day);
+  String base="/v2/trade/profit-loss/";
+  var initial=BrokerRealizedEquity.metadata(readAccountEvidence(base+"metadata"+window,credential,65_536));
+  var report=new BrokerRealizedEquity(day,initial);
+  for(int page=1;page<=initial.pages();page++)
+   report.accept(readAccountEvidence(base+"data"+window+"&page_number="+page+"&page_size="+initial.pageSize(),credential,2_000_000),page);
+  var current=BrokerRealizedEquity.metadata(readAccountEvidence(base+"metadata"+window,credential,65_536));
+  return new RealizedEquity(account,report.complete(current));
+ }
+ private BrokerFillComparison historicalFills(LocalDate day,String credential)throws Exception{
+  var fills=new BrokerFillComparison(day);
+  String path="/v2/charges/historical-trades?segment=EQ&start_date="+day+
+      "&end_date="+day+"&page_size="+BrokerFillComparison.PAGE_SIZE+"&page_number=";
+  for(int page=1;;page++){
+    JsonNode body=readAccountEvidence(path+page,credential,2_000_000);
+    if(!fills.accept(body))break;
+  }
+  return fills;
+ }
  public Map<String,Object> reportEquityCharges(UUID owner,LocalDate day)throws Exception{
   validateCompletedTradeDate(day);
-  int year=fiscalYear(day);
-  String fy=String.format(Locale.ROOT,"%02d%02d",year%100,(year+1)%100);
-  String date=day.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-uuuu",Locale.ROOT));
-  String url="https://api.upstox.com/v2/trade/profit-loss/charges?segment=EQ&financial_year="+fy+
-      "&from_date="+date+"&to_date="+date;
-  JsonNode body=accountStatementReader().readTree(http.text(url,token(owner),65_536));
-  if(body==null||!"success".equals(body.path("status").asText())
-      ||!body.path("errors").isMissingNode()&&!body.path("errors").isNull())
-    throw new IllegalStateException("Broker charge report unavailable");
+  String path="/v2/trade/profit-loss/charges"+equityReportWindow(day);
+  JsonNode body=readAccountEvidence(path,token(owner),65_536);
   JsonNode breakdown=body.path("data").path("charges_breakdown");
   BigDecimal total=reportedCharge(breakdown.path("total"));
   BigDecimal parts=reportedCharge(breakdown.path("brokerage"));
@@ -194,6 +231,47 @@ import org.springframework.transaction.annotation.Transactional;
     throw new IllegalStateException("Broker charge components do not reconcile");
   return Map.of("status","BROKER_EQ_CHARGES_REPORTED","report_date",day,"currency","INR","total",total,
       "settlement_verified",false);
+ }
+ private static String equityReportWindow(LocalDate day){
+  int year=fiscalYear(day);
+  String fy=String.format(Locale.ROOT,"%02d%02d",year%100,(year+1)%100);
+  String date=BrokerRealizedEquity.DATE_FORMAT.format(day);
+  return "?segment=EQ&financial_year="+fy+"&from_date="+date+"&to_date="+date;
+ }
+ public Map<String,Object> reportBrokerCash(UUID owner)throws Exception{
+  String credential=token(owner);
+  JsonNode funds=readAccountEvidence("/v3/user/get-funds-and-margin",credential,65_536).path("data");
+  JsonNode cash=funds.path("available_to_trade").path("cash_available_to_trade");
+  BigDecimal cashAvailable=brokerCash(cash.path("total"));
+  BigDecimal stockSaleCredit=brokerCash(cash.path("cash").path("amount_from_stock_sale"));
+  if(stockSaleCredit.signum()<0)throw new IllegalStateException("Invalid stock sale credit");
+  JsonNode neft=readAccountEvidence("/v2/user/payments/payout/modes",credential,65_536).path("data").path("neft");
+  String mode=neft.path("status").asText();
+  if(!Set.of("ENABLED","DISABLED").contains(mode)||!"INR".equals(neft.path("currency").asText())
+      ||!neft.path("eligible").isBoolean())throw new IllegalStateException("Invalid broker cash eligibility");
+  var result=new LinkedHashMap<String,Object>();
+  result.put("status","BROKER_CASH_REPORTED");
+  result.put("currency","INR");
+  result.put("observed_at",Instant.now());
+  result.put("cash_available_to_trade",cashAvailable);
+  result.put("stock_sale_credit",stockSaleCredit);
+  result.put("withdrawable_amount",null);
+  if(neft.path("eligible").asBoolean()){
+    BigDecimal minimum=brokerCash(neft.path("min_amount")),maximum=brokerCash(neft.path("max_amount"));
+    BigDecimal available=brokerCash(neft.path("eligible_amount"));
+    if(!"ENABLED".equals(mode)||minimum.signum()<=0||maximum.compareTo(minimum)<0||available.compareTo(minimum)<0)
+      throw new IllegalStateException("Inconsistent broker cash eligibility");
+    result.put("withdrawable_amount",available.min(maximum));
+  }
+  result.put("settlement_verified",false);
+  return result;
+ }
+ private static BigDecimal brokerCash(JsonNode value){
+  if(!value.isNumber())throw new IllegalStateException("Missing broker cash amount");
+  BigDecimal amount=value.decimalValue();
+  if(amount.abs().compareTo(BigDecimal.TEN.pow(12))>=0||amount.stripTrailingZeros().scale()>8)
+    throw new IllegalStateException("Invalid broker cash amount");
+  return amount;
  }
  private static BigDecimal reportedCharge(JsonNode value){
   if(!value.isNumber())throw new IllegalStateException("Incomplete broker charge components");
@@ -211,7 +289,7 @@ import org.springframework.transaction.annotation.Transactional;
         AND i.instrument_type IN ('EQ','EQUITY','STOCK')
       """,Integer.class,key)))throw new IllegalArgumentException("Exact equity registry mapping required");
   String url="https://api.upstox.com/v3/market-quote/quotes?instrument_key="+URLEncoder.encode(key,StandardCharsets.UTF_8);
-  JsonNode body=json.readTree(http.text(url,marketToken(user),2_000_000));
+  JsonNode body=json.readTree(http.text(url,marketToken(),2_000_000));
   if(!"success".equals(body.path("status").asText()))throw new IllegalStateException("Provider rejected quote");
   JsonNode data=body.path("data");
   if(!data.isObject()||data.size()!=1)throw new IllegalStateException("Invalid quote response");
@@ -245,10 +323,10 @@ import org.springframework.transaction.annotation.Transactional;
  public int intradayCandles(UUID user,String key,String timeframe,LocalDate from,LocalDate to)throws Exception{
   if(!Set.of("1minute","15minute").contains(timeframe))throw new IllegalArgumentException("Unsupported timeframe");
   if(from.isAfter(to)||from.isBefore(LocalDate.now().minusDays(30)))throw new IllegalArgumentException("Invalid intraday range");
-  return ingestCandles(marketToken(user),key,from,to,timeframe);
+  return ingestCandles(marketToken(),key,from,to,timeframe);
  }
  public int dailyCandles(UUID user,String key,LocalDate from,LocalDate to)throws Exception{
-  return ingestCandles(marketToken(user),key,from,to,"1d");
+  return ingestCandles(marketToken(),key,from,to,"1d");
  }
  /** Operator-configured market-data credential only; never exposed through an HTTP endpoint. */
  int discoveryDailyCandles(String accessToken,String key,LocalDate from,LocalDate to)throws Exception{

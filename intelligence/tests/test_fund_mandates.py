@@ -14,6 +14,24 @@ from test_fund_local_evidence import fixture, TODAY
 
 
 class MandateHistoryTests(unittest.TestCase):
+    def test_reported_trustee_change_remains_unlinked_until_exact_scheme_history(self):
+        url="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
+        text=("Change in Benchmark: Trustee approved with effect from May 16, 2026: "
+              "Scheme Name Existing Benchmark Revised Benchmark DSP Large Cap Fund "
+              "(Ex. DSP Top 100 Equity Fund) BSE 100 TRI NIFTY 100 Index TRI "
+              "Date : May 6, 2026 Authorised Signatory")
+        reported=fund_mandates.reported_change(text,url,"a"*64)
+        self.assertEqual(reported["effective_on"],"2026-05-16")
+        self.assertFalse(reported["qualified"])
+        self.assertNotIn("scheme_code",reported)
+        self.assertIsNone(fund_mandates.reported_change(text.replace("BSE 100 TRI","BSE 100 Index"),url,"a"*64))
+        another=text.replace("May 16, 2026","June 10, 2026").replace("May 6, 2026","June 2, 2026").replace(
+            "DSP Large Cap Fund (Ex. DSP Top 100 Equity Fund)","DSP Mid Cap Fund").replace(
+            "BSE 100 TRI NIFTY 100 Index TRI","NIFTY 100 TRI NIFTY MIDCAP 150 Index TRI")
+        extracted=fund_mandates.reported_change(another,url,"b"*64)
+        self.assertEqual((extracted["scheme_name"],extracted["effective_on"],extracted["new_benchmark"]),
+                         ("DSP Mid Cap Fund","2026-06-10","NIFTY MIDCAP 150 TRI"))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -105,3 +123,19 @@ class MandateHistoryTests(unittest.TestCase):
         b = {"basis": proxy["status"], "benchmark_scope": proxy["benchmark_scope"],
              "rolling_outperformance_percent":99,"three_year_difference_pp":12}
         self.assertIn("MATCHED_TRI_HISTORY", decision_quality.fund({**self.short, "fund_evidence":{"benchmark_context":b}}, TODAY)["missing_checks"])
+
+    def test_dsp_notice_and_exact_bse_gross_export_use_the_normal_mandate_path(self):
+        previous=self.data["indices"][0]
+        previous.update(benchmark="BSE 100 TRI",source_url=local.BSE_TRI_SOURCE,publisher_ticker="BSE100T")
+        old,new=self.scheme["mandate_history"]
+        old["benchmark"]="BSE 100 TRI"
+        new["source_url"]="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
+        comparison=self.report()["benchmark_comparison"]
+        self.assertEqual(comparison["status"],fund_mandates.BASIS)
+        self.assertEqual([s["benchmark"] for s in comparison["mandate_segments"]],["BSE 100 TRI","NIFTY 100 TRI"])
+        previous["publisher_ticker"]="BSE100"
+        with self.assertRaisesRegex(ValueError,"INDEX_IDENTITY"):
+            local.parse(json.dumps(self.data).encode(),TODAY)
+        previous["publisher_ticker"]="BSE100T"
+        new["source_url"]=new["source_url"].replace("dspim.com","dspim.com.invalid")
+        self.assertNotEqual(self.report()["benchmark_comparison"]["status"],fund_mandates.BASIS)

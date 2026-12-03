@@ -3,10 +3,12 @@ The website JSON contract is independently documented, not a supported public AP
 or live verified entitlement. Fail closed on schema/access changes. Never join names.
 """
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import json, os, re, sqlite3, stat, time
@@ -20,6 +22,10 @@ IST=ZoneInfo("Asia/Kolkata")
 INTERVAL=900
 MAX_BYTES=8_000_000
 PAGE_SIZE=10000
+MAX_PAGES=120
+MAX_COLLECTION_ROWS=60000
+MAX_COLLECTION_BYTES=32_000_000
+COLLECTION_TTL=36*3600
 FIELDS=dict(base_expense_percent="D_BER",brokerage_percent="D_BrokerageCost",
     transaction_percent="D_TransactionCost",statutory_levies_percent="D_StatutoryLevies",ter_percent="D_TER")
 NOTICE="AMFI website response with operator-authorized identity crosswalk (manual or exact publisher scheme summary extraction); not independently authenticated identity or qualified ranking evidence."
@@ -57,20 +63,64 @@ def mapping_digest(digest,amc,code):
     return digest.get((amc,code)) if isinstance(digest,dict) else digest
 
 
-def parse(raw,amc,month,today,mapping):
-    if not 0<len(raw)<=MAX_BYTES:raise ValueError("RESPONSE_SIZE")
+class PaginationIncomplete(ValueError):
+    def __init__(self,rows,meta):
+        super().__init__("RESPONSE_INCOMPLETE")
+        meta=meta if isinstance(meta,dict) else {}
+        self.shape={key:meta[key] for key in ("page","pageSize","pageCount","total")
+                    if type(meta.get(key)) is int and 0<=meta[key]<=1_000_000}
+        if isinstance(rows,list):self.shape["returned_rows"]=len(rows)
+
+
+@dataclass(frozen=True)
+class ResponsePage:
+    number: int
+    count: int
+    size: int | None
+    total: int
+    rows: list
+    source_hash: str
+
+    @property
+    def scope(self):
+        return self.count,self.size,self.total
+
+    def diagnostics(self):
+        shape={"page":self.number,"pageCount":self.count,"total":self.total,"returned_rows":len(self.rows)}
+        if self.size is not None:shape["pageSize"]=self.size
+        return shape
+
+
+def _page(raw,requested):
+    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES:raise ValueError("RESPONSE_SIZE")
     obj=json.loads(raw,object_pairs_hook=local.unique,parse_constant=lambda x: (_ for _ in ()).throw(ValueError("NONFINITE")))
     if not isinstance(obj,dict) or not {"data","meta"}<=obj.keys():raise ValueError("RESPONSE_ENVELOPE")
     rows=obj["data"];meta=obj["meta"]
-    if (not isinstance(rows,list) or not isinstance(meta,dict) or type(meta.get("total")) is not int
-        or meta["total"]!=len(rows) or not 0<=len(rows)<=PAGE_SIZE or meta.get("page")!=1
-        or type(meta.get("pageCount")) is not int or meta["pageCount"] not in ((1,) if rows else (0,1))):
-        raise ValueError("RESPONSE_INCOMPLETE")
-    out={};seen=set();digest=sha256(raw).hexdigest()
-    for row in rows:
+    if (not isinstance(rows,list) or not isinstance(meta,dict)
+        or any(type(meta.get(k)) is not int for k in ("total","page","pageCount")) or meta["page"]!=requested):
+        raise PaginationIncomplete(rows,meta)
+    total,count,size=meta["total"],meta["pageCount"],meta.get("pageSize")
+    if size is not None and (type(size) is not int or not 1<=size<=PAGE_SIZE):raise PaginationIncomplete(rows,meta)
+    if count in (0,1):
+        if (requested!=1 or total!=len(rows) or total>PAGE_SIZE or size is not None and total>size
+                or count==0 and rows):raise PaginationIncomplete(rows,meta)
+    elif (size is None or not 2<=count<=MAX_PAGES or not 1<=requested<=count or not size<total<=MAX_COLLECTION_ROWS
+            or count!=(total+size-1)//size or len(rows)!=min(size,total-(requested-1)*size)):
+        raise PaginationIncomplete(rows,meta)
+    return ResponsePage(requested,count,size,total,rows,sha256(raw).hexdigest())
+
+
+def _items(pages,amc,month,today,mapping):
+    out={};seen=set();row_hashes=set()
+    receipt=pages[0].source_hash if len(pages)==1 else sha256("|".join(p.source_hash for p in pages).encode()).hexdigest()
+    for row in chain.from_iterable(page.rows for page in pages):
         if not isinstance(row,dict) or row.get("MF_ID") not in (amc,str(amc)) or row.get("Month")!=month:raise ValueError("RESPONSE_SCOPE")
         nsdl=row.get("NSDLSchemeCode")
         if not isinstance(nsdl,str):raise ValueError("RESPONSE_IDENTITY")
+        if len(pages)>1:
+            marker=sha256(json.dumps(row,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).digest()
+            if marker in row_hashes:raise ValueError("RESPONSE_OVERLAPPING_PAGES")
+            row_hashes.add(marker)
         key=(amc,nsdl)
         if key not in mapping:continue
         if row.get("SchemeType_Desc")!="Open Ended":raise ValueError("RESPONSE_SCHEME_TYPE")
@@ -91,8 +141,16 @@ def parse(raw,amc,month,today,mapping):
         code=str(mapping[key]["scheme_code"])
         if (today-day).days<=7 and (code not in out or out[code]["ter_date"]<day.isoformat()):
             out[code]={**mapping[key],"ter_date":day.isoformat(),**{k:float(v) for k,v in vals.items()},
-                "source":"AMFI_WEBSITE_OPERATOR_CROSSWALK","source_sha256":digest}
+                "source":"AMFI_WEBSITE_OPERATOR_CROSSWALK","source_sha256":receipt}
+            if len(pages)>1:out[code]["source_page_count"]=len(pages)
     return out
+
+
+def parse(raw,amc,month,today,mapping):
+    page=_page(raw,1)
+    if page.count>1:raise PaginationIncomplete(page.rows,page.diagnostics())
+    return _items([page],amc,month,today,mapping)
+
 
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_cache(
@@ -104,6 +162,11 @@ def _table(db):
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),until REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_diagnostics(
       amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,reason TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_request_scope(
+      amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,month TEXT NOT NULL,pagination_shape TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_pages(
+      amc_id INTEGER NOT NULL,month TEXT NOT NULL,page INTEGER NOT NULL,captured_at REAL NOT NULL,raw BLOB NOT NULL,
+      PRIMARY KEY(amc_id,month,page))""")
 
 
 TER_CONTRACT_FAILURES = {
@@ -112,6 +175,7 @@ TER_CONTRACT_FAILURES = {
     "RESPONSE_IDENTITY":"RESPONSE_SCHEME_IDENTITY_INVALID","RESPONSE_SCHEME_TYPE":"RESPONSE_SCHEME_TYPE_MISMATCH",
     "RESPONSE_DATE":"RESPONSE_DATE_INVALID","DUPLICATE_RESPONSE_DATE":"RESPONSE_DATE_DUPLICATE",
     "RESPONSE_COST":"RESPONSE_COST_INVALID","RESPONSE_COST_MISMATCH":"RESPONSE_COST_COMPONENT_MISMATCH",
+    "RESPONSE_OVERLAPPING_PAGES":"RESPONSE_PAGINATION_OVERLAP",
 }
 TER_FAILURES = frozenset(("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED",
                           "TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","RESPONSE_SCHEMA_OR_SCOPE_INVALID",
@@ -135,16 +199,33 @@ def failure_reason(error):
     return "RESPONSE_SCHEMA_OR_SCOPE_INVALID"
 
 
-def _download(amc,month):
+def _download(amc,month,page=1):
     deadline=time.monotonic()+30;raw=bytearray()
     with httpx.Client(timeout=12,follow_redirects=False,trust_env=False,headers={"Accept":"application/json","User-Agent":"ATLAS-Research/1.0"}) as client:
-        with client.stream("GET",URL,params={"MF_ID":amc,"Month":month,"strCat":"-1","strType":1,"page":1,"pageSize":PAGE_SIZE}) as response:
+        with client.stream("GET",URL,params={"MF_ID":amc,"Month":month,"strCat":"-1","strType":1,"page":page,"pageSize":PAGE_SIZE}) as response:
             response.raise_for_status()
             for part in response.iter_bytes():
                 if time.monotonic()>deadline:raise httpx.ReadTimeout("AMFI TER response exceeded time limit")
                 if len(raw)+len(part)>MAX_BYTES:raise ValueError("RESPONSE_SIZE")
                 raw.extend(part)
     return bytes(raw)
+
+
+def _staged_pages(db,amc,month,stamp):
+    db.execute("""DELETE FROM official_amfi_ter_pages WHERE (amc_id,month) IN
+        (SELECT amc_id,month FROM official_amfi_ter_pages WHERE captured_at<? OR captured_at>?)""",
+        (stamp-COLLECTION_TTL,stamp))
+    rows=db.execute("""SELECT page,length(raw) AS size FROM official_amfi_ter_pages
+        WHERE amc_id=? AND month=? ORDER BY page""",(amc,month)).fetchall()
+    if not rows:return []
+    if ([r["page"] for r in rows]!=list(range(1,len(rows)+1)) or len(rows)>=MAX_PAGES
+            or any(not 0<r["size"]<=MAX_BYTES for r in rows)
+            or sum(r["size"] for r in rows)>MAX_COLLECTION_BYTES):
+        db.execute("DELETE FROM official_amfi_ter_pages WHERE amc_id=? AND month=?",(amc,month))
+        return []
+    saved=db.execute("SELECT raw FROM official_amfi_ter_pages WHERE amc_id=? AND month=? ORDER BY page",(amc,month))
+    return [row["raw"] for row in saved]
+
 
 def refresh(instant=None,loader=_download,path=PATH):
     if not permitted():return 0
@@ -181,19 +262,44 @@ def refresh(instant=None,loader=_download,path=PATH):
         # complete response without current matches. Use the actual previous
         # outcome, not calendar-day parity (a delayed scheduler can miss it).
         # Never increase the existing AMC/day or global request budget.
-        if today.day<=7 and amc in attempts and attempts[amc]["status"]=="NO_CURRENT_MATCHES":
-            month=(today.replace(day=1)-timedelta(days=1)).strftime("%m-%Y")
+        if today.day<=7 and amc in attempts:
+            last=attempts[amc]
+            prior=(today.replace(day=1)-timedelta(days=1)).strftime("%m-%Y")
+            scope=db.execute("SELECT month FROM official_amfi_ter_request_scope WHERE amc_id=? AND attempted_at=?",
+                             (amc,last["attempted_at"])).fetchone()
+            if last["status"]=="NO_CURRENT_MATCHES" and (scope is None or scope[0]==month):month=prior
+            elif last["status"] in ("COLLECTING","RUNNING","UNAVAILABLE") and scope and scope[0]==prior:month=prior
+        saved=_staged_pages(db,amc,month,ts)
+        requested=len(saved)+1
         db.execute("""INSERT INTO official_amfi_ter_attempt VALUES(?,?,?,'RUNNING')
           ON CONFLICT(amc_id) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING'""",(amc,ts,ts+1800))
+        db.execute("INSERT OR REPLACE INTO official_amfi_ter_request_scope VALUES(?,?,?,NULL)",(amc,ts,month))
         db.execute("""INSERT INTO official_amfi_ter_cooldown VALUES(1,?)
           ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)""",(ts+INTERVAL,))
     reason = None
+    pagination_shape = None
+    retain_pages=True
     try:
-        items=parse(loader(amc,month),amc,month,today,mapping)
-        status="AVAILABLE" if items else ("NO_CURRENT_MATCHES" if month==today.strftime("%m-%Y") else "NO_PRIOR_MATCHES");delay=86400;block=0
+        pages=[_page(raw,num) for num,raw in enumerate(saved,1)]
+        raw=loader(amc,month) if requested==1 else loader(amc,month,requested)
+        page=_page(raw,requested)
+        if (pages and any(prior.scope!=page.scope for prior in pages)
+                or len(raw)+sum(map(len,saved))>MAX_COLLECTION_BYTES):
+            raise PaginationIncomplete(page.rows,page.diagnostics())
+        pages.append(page)
+        items=_items(pages,amc,month,today,mapping)
+        if page.count>1:pagination_shape=page.diagnostics()
+        if requested<page.count:
+            status="COLLECTING";items={};delay=INTERVAL
+        else:
+            status="AVAILABLE" if items else ("NO_CURRENT_MATCHES" if month==today.strftime("%m-%Y") else "NO_PRIOR_MATCHES")
+            delay=86400
+        block=0
     except (OSError,httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError) as error:
         items={};status="UNAVAILABLE";delay=21600;block=ts+delay
         reason = failure_reason(error)
+        retain_pages=isinstance(error,(OSError,httpx.HTTPError))
+        if isinstance(error,PaginationIncomplete):pagination_shape=error.shape
         if isinstance(error,httpx.HTTPStatusError):
             hint=error.response.headers.get("Retry-After","")
             try:
@@ -207,9 +313,16 @@ def refresh(instant=None,loader=_download,path=PATH):
         if updated:
             db.execute("INSERT OR REPLACE INTO official_amfi_ter_diagnostics VALUES(?,?,?)",
                        (amc, ts, reason or status))
+            if pagination_shape is not None:
+                db.execute("UPDATE official_amfi_ter_request_scope SET pagination_shape=? WHERE amc_id=? AND attempted_at=?",
+                           (json.dumps(pagination_shape,allow_nan=False),amc,ts))
+            if status=="COLLECTING":
+                db.execute("INSERT INTO official_amfi_ter_pages VALUES(?,?,?,?,?)",(amc,month,requested,ts,raw))
+            elif status!="UNAVAILABLE" or not retain_pages:
+                db.execute("DELETE FROM official_amfi_ter_pages WHERE amc_id=? AND month=?",(amc,month))
             # New successful snapshot replaces this AMC; a failed attempt
             # does not redate or destroy the last successful evidence.
-            if status!="UNAVAILABLE":
+            if status in ("AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES"):
                 # A successful response supersedes its own monthly scope,
                 # not still-current observations from an adjacent month.
                 # A prior-month fallback must never overwrite a newer date.
@@ -234,7 +347,8 @@ def refresh(instant=None,loader=_download,path=PATH):
 
 def read(today,path=PATH):
     out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE,
-         "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{},"failure_counts":{},"publisher_cooldown_active":False}
+         "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{},"failure_counts":{},
+         "pagination_diagnostics":[],"publisher_cooldown_active":False}
     if not permitted():return out
     out["status"]="AWAITING_CURRENT_MAPPED_RESPONSE"
     try:
@@ -273,12 +387,21 @@ def read(today,path=PATH):
             out["publisher_cooldown_active"] = bool(cooldown and cooldown[0]>datetime.now(timezone.utc).timestamp())
             for row in db.execute("""SELECT a.amc_id,a.status,d.reason FROM official_amfi_ter_attempt a
                 LEFT JOIN official_amfi_ter_diagnostics d ON a.amc_id=d.amc_id AND a.attempted_at=d.attempted_at"""):
-                if row["amc_id"] in amcs and row["status"] in ("RUNNING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"):
+                if row["amc_id"] in amcs and row["status"] in ("RUNNING","COLLECTING","AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES","UNAVAILABLE"):
                     status=row["status"]
                     out["attempt_counts"][status]=out["attempt_counts"].get(status,0)+1
                     reason = row["reason"]
                     if status=="UNAVAILABLE" and reason in TER_FAILURES:
                         out["failure_counts"][reason] = out["failure_counts"].get(reason,0)+1
+            for r in db.execute("""SELECT amc_id,month,pagination_shape FROM official_amfi_ter_request_scope
+                    WHERE pagination_shape IS NOT NULL ORDER BY attempted_at DESC LIMIT 10"""):
+                if r["amc_id"] not in amcs or not re.fullmatch(r"[0-9]{2}-[0-9]{4}",r["month"]):continue
+                try:shape=json.loads(r["pagination_shape"])
+                except (ValueError,TypeError):continue
+                if isinstance(shape,dict):
+                    safe={key:shape[key] for key in ("page","pageSize","pageCount","total","returned_rows")
+                          if type(shape.get(key)) is int and 0<=shape[key]<=1_000_000}
+                    out["pagination_diagnostics"].append({"amc_id":r["amc_id"],"month":r["month"],**safe})
             for row in db.execute("SELECT * FROM official_amfi_ter_cache"):
                 code=row["scheme_code"];amc=row["amc_id"];expected=identities.get((amc,code))
                 if row["mapping_hash"]!=mapping_digest(digest,amc,code):continue

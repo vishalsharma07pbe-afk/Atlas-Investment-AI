@@ -26,6 +26,7 @@ TOKEN=ISSUER+"/api/accounts/oauth/token"
 AUTHORIZE=ISSUER+"/api/accounts/authorize"
 JWKS=ISSUER+"/.well-known/jwks.json"
 RESEARCH_DOMAINS=("nseindia.com","nseindia.in","bseindia.com","amfiindia.com","sebi.gov.in","rbi.org.in")
+AMC_RESEARCH_DOMAINS=("dspim.com",)
 REDIRECT="http://127.0.0.1:1455/auth/callback"
 SCOPE="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 REQUIRED={"resource.invoke","chatgpt.tokens.use.direct"}
@@ -183,7 +184,7 @@ def parse_stream(lines,*,source_links=None):
     if not completed or not "".join(result).strip():raise PlanError("PLAN_INCOMPLETE")
     return "".join(result).strip()
 
-def generate(prompt,schema,schema_name,*,source_links=None):
+def generate(prompt,schema,schema_name,*,source_links=None,allowed_domains=RESEARCH_DOMAINS):
     if configuration_status()!="READY_TO_CALL":raise PlanError("PLAN_NOT_READY")
     with locked() as p:
         s=session(p)
@@ -194,7 +195,9 @@ def generate(prompt,schema,schema_name,*,source_links=None):
             if source_links is None:
                 payload["text"]={"format":{"type":"json_schema","name":schema_name,"strict":True,"schema":schema}}
             else:
-                payload["tools"]=[{"type":"web_search","filters":{"allowed_domains":list(RESEARCH_DOMAINS)}}]
+                if not set(allowed_domains) <= set(RESEARCH_DOMAINS + AMC_RESEARCH_DOMAINS):
+                    raise PlanError("UNAUTHORIZED_RESEARCH_DOMAIN")
+                payload["tools"]=[{"type":"web_search","filters":{"allowed_domains":list(allowed_domains)}}]
             with client() as c,c.stream("POST",RESOURCE+"/responses",json=payload,
                     headers={"Authorization":"Bearer "+s["access_token"],"Accept":"text/event-stream"}) as r:
                 if r.status_code!=200:

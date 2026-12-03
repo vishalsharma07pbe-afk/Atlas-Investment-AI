@@ -117,9 +117,10 @@ public class DiscoveryHistoryScheduler {
     if(OperatorFeedCooldown.blocked(jdbc))return;
     if(stocks.adjustedDiscoveryEnabled(exchange)){refreshAdjustedExchange(exchange,end);return;}
     // Keep only active cash equities with explicit mappings. Skip adjusted
-    // series rather than create a mixed adjustment history.
+    // series rather than create a mixed adjustment history. Reuse each
+    // instrument's validated dates for the interior-gap comparison.
     var rows=jdbc.queryForList("""
-      WITH expected AS (
+      WITH expected AS MATERIALIZED (
         SELECT s.exchange_id,s.session_date
         FROM market_sessions s JOIN exchanges ex ON ex.id=s.exchange_id
         WHERE ex.code=? AND s.session_date BETWEEN ? AND ?
@@ -131,15 +132,21 @@ public class DiscoveryHistoryScheduler {
           AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=ex.code AND h.holiday_date=s.session_date)
           AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=s.exchange_id
             AND x.session_date=s.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
+      ), mapped AS MATERIALIZED (
+        SELECT instrument_id,exchange,isin,instrument_key FROM discovery_quote_universe
+      ), security AS MATERIALIZED (
+        SELECT instrument_id,instrument_key,isin,security_state FROM discovery_security_context
+      ), priorities AS MATERIALIZED (
+        SELECT instrument_id,instrument_key,isin,priority FROM discovery_candidate_queue
       ), candidates AS (
       SELECT i.id,m.instrument_key,h.candle_count,h.latest_date,g.first_missing_date,a.attempted_at,
         coalesce(candidate.priority,0) AS quote_priority,
         CASE WHEN h.candle_count>=25 AND h.latest_date<? THEN 0 ELSE 1 END AS workload
       FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
-      JOIN discovery_quote_universe m ON m.instrument_id=i.id AND m.exchange=e.code AND m.isin=i.isin
+      JOIN mapped m ON m.instrument_id=i.id AND m.exchange=e.code AND m.isin=i.isin
       LEFT JOIN discovery_history_attempts a ON a.instrument_id=i.id
-      LEFT JOIN discovery_security_context quality ON quality.instrument_id=i.id AND quality.instrument_key=m.instrument_key AND quality.isin=i.isin
-      LEFT JOIN discovery_candidate_queue candidate ON candidate.instrument_id=i.id AND candidate.instrument_key=m.instrument_key AND candidate.isin=i.isin
+      LEFT JOIN security quality ON quality.instrument_id=i.id AND quality.instrument_key=m.instrument_key AND quality.isin=i.isin
+      LEFT JOIN priorities candidate ON candidate.instrument_id=i.id AND candidate.instrument_key=m.instrument_key AND candidate.isin=i.isin
       CROSS JOIN LATERAL (
         SELECT count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
                  FILTER (WHERE c.candle_time >= ?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
@@ -147,6 +154,7 @@ public class DiscoveryHistoryScheduler {
                max((c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
                  FILTER (WHERE c.candle_time < (?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata') latest_date,
                min((c.candle_time AT TIME ZONE 'Asia/Kolkata')::date) first_date,
+               array_agg(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date) observed_dates,
                bool_or(c.adjustment_status='ADJUSTED') has_adjusted
         FROM market_candles c WHERE c.instrument_id=i.id AND c.timeframe='1d'
           AND c.is_complete AND c.quality_status IN ('VALIDATED_MANUAL','PROVIDER_VALIDATED')
@@ -156,11 +164,7 @@ public class DiscoveryHistoryScheduler {
         FROM expected s WHERE s.exchange_id=i.exchange_id AND s.session_date>=h.first_date
           AND (i.listed_on IS NULL OR s.session_date>=i.listed_on)
           AND (i.delisted_on IS NULL OR s.session_date<i.delisted_on)
-          AND NOT EXISTS(
-            SELECT 1 FROM market_candles c WHERE c.instrument_id=i.id AND c.timeframe='1d'
-              AND c.is_complete AND c.quality_status IN ('VALIDATED_MANUAL','PROVIDER_VALIDATED')
-              AND c.candle_time>=s.session_date::timestamp AT TIME ZONE 'Asia/Kolkata'
-              AND c.candle_time<(s.session_date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+          AND NOT (s.session_date=ANY(h.observed_dates))
       ) g ON true
       WHERE e.code=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
         AND i.instrument_type IN ('EQ','EQUITY','STOCK')
@@ -281,7 +285,7 @@ public class DiscoveryHistoryScheduler {
   void refreshAdjustedExchange(String exchange,LocalDate end){
     LocalDate floor=end.minusMonths(30);
     var rows=jdbc.queryForList("""
-      WITH expected AS (
+      WITH expected AS MATERIALIZED (
         SELECT s.exchange_id,s.session_date
         FROM market_sessions s JOIN exchanges ex ON ex.id=s.exchange_id
         WHERE ex.code=? AND s.session_date BETWEEN ? AND ?
@@ -293,19 +297,28 @@ public class DiscoveryHistoryScheduler {
           AND NOT EXISTS(SELECT 1 FROM exchange_holidays z WHERE z.exchange_code=ex.code AND z.holiday_date=s.session_date)
           AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=s.exchange_id
             AND x.session_date=s.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
+      ), mapped AS MATERIALIZED (
+        SELECT instrument_id,exchange,isin,instrument_key FROM discovery_quote_universe
+      ), security_context AS MATERIALIZED (
+        SELECT instrument_id,instrument_key,isin,security_state FROM discovery_security_context
+      ), priorities AS MATERIALIZED (
+        SELECT instrument_id,instrument_key,isin,priority FROM discovery_candidate_queue
       ), candidates AS (
         SELECT u.instrument_id AS id,u.instrument_key,a.attempted_at,
           coalesce(q.priority,0) priority,h.managed_dates,h.raw_dates,
           CASE WHEN h.managed_dates>0 THEN 0 WHEN h.raw_dates>=253 THEN 1 ELSE 2 END workload
-        FROM discovery_quote_universe u JOIN instruments i ON i.id=u.instrument_id AND i.isin=u.isin
+        FROM mapped u JOIN instruments i ON i.id=u.instrument_id AND i.isin=u.isin
         LEFT JOIN discovery_history_attempts a ON a.instrument_id=i.id
-        LEFT JOIN discovery_candidate_queue q ON q.instrument_id=i.id AND q.isin=u.isin AND q.instrument_key=u.instrument_key
-        LEFT JOIN discovery_security_context security ON security.instrument_id=i.id AND security.isin=u.isin AND security.instrument_key=u.instrument_key
+        LEFT JOIN priorities q ON q.instrument_id=i.id AND q.isin=u.isin AND q.instrument_key=u.instrument_key
+        LEFT JOIN security_context security ON security.instrument_id=i.id AND security.isin=u.isin AND security.instrument_key=u.instrument_key
         CROSS JOIN LATERAL (
           SELECT count(*) FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates,
             count(*) FILTER (WHERE c.adjustment_status='RAW_UNADJUSTED') raw_dates,
             min((c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
               FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') first_managed_date,
+            array_agg(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
+              FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
+                AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') observed_managed_dates,
             bool_or(c.source_id IS DISTINCT FROM (SELECT id FROM data_sources WHERE source_code='UPSTOX')
               OR c.quality_status<>'PROVIDER_VALIDATED'
               OR (c.adjustment_status='ADJUSTED' AND c.source_revision IS DISTINCT FROM 'UPSTOX_V3_PRICE_ADJUSTED_V1')) protected,
@@ -321,11 +334,7 @@ public class DiscoveryHistoryScheduler {
             AND s.session_date>=h.first_managed_date
             AND (i.listed_on IS NULL OR s.session_date>=i.listed_on)
             AND (i.delisted_on IS NULL OR s.session_date<i.delisted_on)
-            AND NOT EXISTS(SELECT 1 FROM market_candles c WHERE c.instrument_id=i.id AND c.timeframe='1d'
-              AND c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
-              AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
-              AND c.candle_time>=s.session_date::timestamp AT TIME ZONE 'Asia/Kolkata'
-              AND c.candle_time<(s.session_date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+            AND NOT (s.session_date=ANY(coalesce(h.observed_managed_dates,'{}'::date[])))
         ) g ON true
         WHERE u.exchange=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
           AND coalesce(security.security_state,'UNKNOWN')<>'SUSPENDED_REPORTED'

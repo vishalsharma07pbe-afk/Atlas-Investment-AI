@@ -8,7 +8,12 @@ import org.springframework.http.ResponseEntity;
 @RestController @RequestMapping("/api/v1")
 public class LiveFeedController {
  private final UpstoxFeedService stocks;private final AmfiFeedService funds;
- public LiveFeedController(UpstoxFeedService stocks,AmfiFeedService funds){this.stocks=stocks;this.funds=funds;}
+ private final PortfolioBrokerExecutions executions;
+ private final PortfolioBrokerFundFolios folios;
+ public LiveFeedController(UpstoxFeedService stocks,AmfiFeedService funds,PortfolioBrokerExecutions executions,
+                           PortfolioBrokerFundFolios folios){
+  this.stocks=stocks;this.funds=funds;this.executions=executions;this.folios=folios;
+ }
  @ExceptionHandler(FeedHttp.ProviderHttpException.class)
  public ResponseEntity<Map<String,String>> providerFailure(FeedHttp.ProviderHttpException ex){
   // Broker authorization is not the ATLAS login session. Do not return 401
@@ -26,10 +31,22 @@ public class LiveFeedController {
  public Map<String,Object> equityFills(@RequestParam LocalDate day)throws Exception{
   return stocks.compareHistoricalFills(AuthSecurity.currentUser(),day);
  }
+ @PostMapping("/portfolio/reconcile/upstox/equity-executions")
+ public Map<String,Object> equityExecutions(@RequestParam LocalDate day)throws Exception{
+  return executions.importDay(AuthSecurity.currentUser(),day);
+ }
  @PostMapping("/portfolio/reconcile/upstox/equity-charges")
  public Map<String,Object> equityCharges(@RequestParam LocalDate day)throws Exception{
   return stocks.reportEquityCharges(AuthSecurity.currentUser(),day);
  }
+ @PostMapping("/portfolio/reconcile/upstox/equity-realised")
+ public Map<String,Object> realisedEquity(@RequestParam LocalDate day)throws Exception{
+  return executions.compareRealisedDay(AuthSecurity.currentUser(),day);
+ }
+ @PostMapping("/portfolio/reconcile/upstox/broker-cash")
+ public Map<String,Object> cashEvidence()throws Exception{return stocks.reportBrokerCash(AuthSecurity.currentUser());}
+ @PostMapping("/portfolio/reconcile/upstox/fund-folios")
+ public Map<String,Object> fundFolios()throws Exception{return folios.reconcile(AuthSecurity.currentUser());}
  @GetMapping("/mutual-funds/search") public List<Map<String,Object>> fundSearch(@RequestParam String q){AuthSecurity.currentUser();return funds.search(q);}
  @GetMapping("/mutual-funds/{schemeCode}/performance") public Map<String,Object> performance(@PathVariable long schemeCode){AuthSecurity.currentUser();return funds.performance(schemeCode);}
  @PostMapping("/mutual-funds/{schemeCode}/history/sync") public Map<String,Object> history(@PathVariable long schemeCode)throws Exception{AuthSecurity.currentUser();return Map.of("written",funds.history(schemeCode));}

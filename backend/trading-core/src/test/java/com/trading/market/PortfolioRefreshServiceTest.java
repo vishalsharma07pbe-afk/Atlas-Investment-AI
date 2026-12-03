@@ -20,9 +20,27 @@ class PortfolioRefreshServiceTest {
       .thenReturn(List.of(Map.of("id",7L,"user_id",owner,"symbol","123","asset_type","MUTUAL_FUND")));
     when(jdbc.queryForList(contains("FROM mutual_fund_nav"),eq(123L)))
       .thenReturn(List.of(Map.of("nav",nav,"nav_date",date)));
-    when(jdbc.update(contains("WHERE id=? AND user_id=? AND symbol=?"),eq(nav),isNull(),eq(date),eq(7L),eq(owner),eq("123"),eq(date))).thenReturn(1);
+    when(jdbc.update(contains("WHERE id=? AND user_id=? AND symbol=?"),eq(nav),isNull(),eq(date),eq(7L),eq(owner),eq("123"),eq(date),eq(date))).thenReturn(1);
     var result=new PortfolioRefreshService(jdbc,provider).refreshUser(owner,false);
     assertEquals(1,result.get("updated"));
+    verifyNoInteractions(provider);
+    var navQuery=org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(jdbc).queryForList(navQuery.capture(),eq(123L));
+    assertTrue(navQuery.getValue().contains("n.source_code='AMFI'"));
+    assertTrue(navQuery.getValue().contains("JOIN mutual_fund_schemes"));
+  }
+
+  @Test void absentOfficialAnchorDoesNotPromoteUnverifiedFundPrice(){
+    JdbcTemplate jdbc=mock(JdbcTemplate.class);
+    UpstoxFeedService provider=mock(UpstoxFeedService.class);
+    UUID owner=UUID.randomUUID();
+    when(jdbc.queryForList(contains("SELECT id,user_id,symbol,asset_type"),eq(owner)))
+      .thenReturn(List.of(Map.of("id",7L,"user_id",owner,"symbol","123","asset_type","MUTUAL_FUND")));
+    when(jdbc.queryForList(contains("FROM mutual_fund_nav"),eq(123L))).thenReturn(List.of());
+    var result=new PortfolioRefreshService(jdbc,provider).refreshUser(owner,false);
+    assertEquals(0,result.get("updated"));
+    assertTrue(result.get("skipped").toString().contains("OFFICIAL_AMFI_NAV_UNAVAILABLE"));
+    verify(jdbc,never()).update(anyString(),any(),any(),any(),any(),any(),any(),any(),any());
     verifyNoInteractions(provider);
   }
 
@@ -66,6 +84,9 @@ class PortfolioRefreshServiceTest {
     var result=new PortfolioRefreshService(jdbc,provider).refreshDue(100);
     assertEquals(0,result.get("total"));
     verify(jdbc).queryForList(contains("RETURNING h.id,h.user_id"),eq(false),eq(10));
+    var query=org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(jdbc).queryForList(query.capture(),eq(false),eq(10));
+    assertFalse(query.getValue().contains("broker_credentials"));
     verify(provider).hasConfiguredMarketToken();
     verifyNoMoreInteractions(provider);
   }

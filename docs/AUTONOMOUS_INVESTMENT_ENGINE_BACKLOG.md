@@ -57,6 +57,8 @@ Use the official [AMFI NAV history](https://www.amfiindia.com/net-asset-value/na
 
 ## Portfolio, personal decisions and delivery
 
+Owner scope correction, 3 December 2026: manual holdings are a permanent supported mode. Implement and test all broker-independent portfolio decisions with real authorized public market/research evidence and synthetic private transactions. Keep original broker reconciliation acceptance conditions for a future optional, owner-authorized integration; classify its live verification as `DEFERRED_OWNER_AUTHORIZATION`, separate from engineering acceptance. Do not request a live brokerage account or token during development.
+
 | Work item | What remains | How to close it |
 |---|---|---|
 | One-time investment mandate | Persist owner-approved goals, horizons, investable cash, liquidity reserve, risk tolerance, drawdown and concentration limits, exclusions, contribution schedule and allowed asset types. Define handling for contradictory goals and stale preferences. | Two owners with the same holding and different liquidity needs can receive different, explainable decisions. Amendments and revocation take effect on the next calculation. |

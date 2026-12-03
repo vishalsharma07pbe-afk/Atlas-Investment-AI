@@ -62,6 +62,45 @@ class ProfessionalStrategiesTest(unittest.TestCase):
         self.assertIsNone(p.pead(nonmatch[row["isin"]],now))
         self.assertEqual(p.catalog({},expectations_available=True)["PEAD"]["status"],"NO_MATCH_OR_INSUFFICIENT_EVIDENCE")
 
+    def test_reviewed_consensus_joins_exact_official_diluted_eps_and_revision(self):
+        import json
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from app import earnings_expectations as e, nse_financial_filings as filings
+        now=datetime(2026,11,28,tzinfo=timezone.utc)
+        isin="INE467B01029"
+        artifact=b"reviewed consensus source fixture"
+        row={"isin":isin,"quarter_end":"2026-09-30","consensus_eps":10,"eps_basis":e.BASIS,
+             "consensus_as_of":"2026-11-20T00:00:00+00:00","released_at":"2026-11-24T00:00:00+00:00",
+             "consensus_verified":True,"release_verified":True,"same_share_basis":True,"analyst_count":3,
+             "operator_reviewed":True,"consensus_source":"https://consensus.example/report.pdf",
+             "consensus_document":"consensus.pdf","consensus_document_sha256":sha256(artifact).hexdigest(),
+             "release_document_sha256":"b"*64}
+        receipt={"isin":isin,"period":"2026-09-30","retrieved_at":"2026-11-24T03:00:00+00:00",
+                 "board_approval_date":"2026-11-24","scope":"CONSOLIDATED","units":"INR_CRORE","source_sha256":"b"*64,
+                 "source_url":"https://nsearchives.nseindia.in/corporate/ixbrl/INTEGRATED_FILING_INDAS_123_24112026053000_iXBRL_WEB.html",
+                 "reported_share_inputs":{"diluted_eps_continuing_inr":{"quarter":12,"year_to_date":24}}}
+        payload={"methodology":e.JOINED,"authorization_attested":True,"events":[row]}
+        with TemporaryDirectory() as directory, patch.object(e,"permitted",return_value=True):
+            path=Path(directory)/"earnings-expectations.json"
+            path.write_text(json.dumps(payload))
+            source=path.with_name("consensus.pdf");source.write_bytes(artifact)
+            with patch.object(filings,"cached_current_quarters",return_value={isin:receipt}) as cache:
+                self.assertEqual(e.read(now,path),{})
+                connector=lambda: None
+                result=e.read(now,path,connect=connector,identities={isin})
+                cache.assert_called_once_with(connector,now,{isin})
+                self.assertEqual(p.pead(result[isin],now),20)
+                self.assertEqual(result[isin]["actual_evidence_basis"],"OFFICIAL_QUARTERLY_DILUTED_EPS")
+                self.assertNotIn("release_source",result[isin])
+            for revision in ({"source_sha256":"c"*64},{"board_approval_date":"2026-11-25"},
+                             {"retrieved_at":"2026-11-23T00:00:00+00:00"},{"reported_share_inputs":{}}):
+                self.assertEqual(e.joined_events(payload,{isin:{**receipt,**revision}},now,path),{})
+            source.write_bytes(artifact+b"changed")
+            self.assertEqual(e.joined_events(payload,{isin:receipt},now,path),{})
+
     def test_strategy_risk_geometry_requires_adjustment_and_calendar(self):
         start=date(2025,1,1)
         c=[Candle((start+timedelta(days=i)).isoformat(),100,101,99,100,1_000_000,"ADJUSTED") for i in range(252)]

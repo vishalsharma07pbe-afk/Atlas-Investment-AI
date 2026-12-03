@@ -26,6 +26,12 @@ public class BrokerVaultController {
     vault=new VaultCrypto(key);
   }
   public record TokenInput(String accessToken,OffsetDateTime expiresAt){}
+  @GetMapping("/vault-capability")
+  public Map<String,Object> capability(){
+    AuthSecurity.currentUser();
+    return Map.of("credential_storage",vault==null?"UNAVAILABLE_MASTER_KEY":"AVAILABLE",
+        "broker_account_integration","OPTIONAL","manual_holdings_supported",true);
+  }
   @PostMapping("/token")
   public Map<String,Object> store(@RequestBody TokenInput input){
     if(vault==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Vault not configured");

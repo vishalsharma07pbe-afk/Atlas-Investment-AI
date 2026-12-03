@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 PATH=iv.PATH.with_name("valuation-basis.json")
 VERSION="RECONCILED-VALUATION-1"
+BRIDGE_VERSION="RECONCILED-VALUATION-2"
+BALANCE_BASIS="REPORTED_BORROWINGS_PLUS_LEASES"
 CAPEX=("ppe_purchases_cr","investment_property_purchases_cr","intangible_purchases_cr","intangible_development_purchases_cr","biological_asset_purchases_cr","other_long_term_asset_purchases_cr")
 DEBT=("debt_security_proceeds_cr","borrowing_proceeds_cr","borrowing_repayments_cr","lease_payments_cr")
 TOTALS=("investing_cash_cr","financing_cash_cr","fx_cash_effect_cr","cash_open_cr","cash_close_cr","cash_movement_cr")
@@ -28,7 +30,7 @@ def reviews(path=PATH):
     if not iv.permitted():return {}
     try:
         root=json.loads(iv.bounded_read(path,iv.MAX_BYTES))
-        if root.get("schema")!=VERSION or root.get("authorization_attested") is not True:return {}
+        if root.get("schema") not in (VERSION,BRIDGE_VERSION) or root.get("authorization_attested") is not True:return {}
         rows=root["companies"]
         if not isinstance(rows,list) or len(rows)>200:return {}
         result={};duplicates=set();size=0
@@ -44,7 +46,18 @@ def reviews(path=PATH):
                 raw=iv.bounded_read(path.parent/name,min(iv.MAX_DOC,remaining));size+=len(raw)
                 if sha256(raw).hexdigest()!=h:continue
             except (ValueError,OSError):continue
-            result[isin]=e
+            loaded={**e,"_basis_version":root["schema"]}
+            if root["schema"]==BRIDGE_VERSION:
+                # Consume the actual hashed movement record. A manifest entry
+                # cannot substitute uncited reference cash or debt movements.
+                try:
+                    proof=json.loads(raw)
+                    bridge=proof["reference_balance_bridge"]
+                    if (proof["schema"]!=BRIDGE_VERSION or proof["isin"]!=isin
+                            or proof["annual_sha256"]!=e.get("annual_sha256") or not isinstance(bridge,dict)):continue
+                    loaded["reference_balance_bridge"]={**bridge,"movements_sha256":h}
+                except (ValueError,TypeError,KeyError,AttributeError):continue
+            result[isin]=loaded
         return {i:e for i,e in result.items() if i not in duplicates}
     except (ValueError,TypeError,OSError,KeyError,AttributeError):return {}
 
@@ -78,7 +91,8 @@ def share_basis(review,share,price,events):
         return adjusted.numerator
     except (ValueError,TypeError,KeyError,AttributeError,ZeroDivisionError,OverflowError):return None
 
-def cash_basis(review,annual):
+def reported_cash_inputs(annual,outflow_sign=None):
+    """Read exact reconciled annual cash leaves and keep financing separate."""
     cash=obj(annual.get("cash_flow_ytd"));values=obj(cash.get("reported_components_cr"))
     if cash.get("period_basis")!="FULL_FISCAL_YEAR" or cash.get("component_sign_basis")!="AS_REPORTED":return None
     if not all(amount(values.get(k)) for k in (*CAPEX,*DEBT,*TOTALS,"goodwill_purchases_cr","depreciation_amortisation_cr")) or not amount(cash.get("operating_cash_flow_cr")):return None
@@ -87,28 +101,106 @@ def cash_basis(review,annual):
     if min(values["cash_open_cr"],values["cash_close_cr"],values["depreciation_amortisation_cr"])<0:return None
     # Gross capital expenditures only. Acquisitions/goodwill and investing
     # cash-flow aggregate are not substituted for explicit capital purchases.
-    sign=review.get("outflow_sign")
-    if sign not in ("POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW") or values["goodwill_purchases_cr"]!=0:return None
-    s=1 if sign=="POSITIVE_MAGNITUDE" else -1
-    if any(s*values[k]<0 for k in (*CAPEX,"borrowing_repayments_cr","lease_payments_cr")) or min(values[k] for k in DEBT[:2])<0:return None
+    outflows=(*CAPEX,"borrowing_repayments_cr","lease_payments_cr")
+    if outflow_sign is None:
+        if all(values[key]>=0 for key in outflows):outflow_sign="POSITIVE_MAGNITUDE"
+        elif all(values[key]<=0 for key in outflows):outflow_sign="NEGATIVE_CASH_FLOW"
+    if outflow_sign not in ("POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW") or values["goodwill_purchases_cr"]!=0:return None
+    s=1 if outflow_sign=="POSITIVE_MAGNITUDE" else -1
+    if any(s*values[k]<0 for k in outflows) or min(values[k] for k in DEBT[:2])<0:return None
     capex=sum(s*values[k] for k in CAPEX)
     net=values[DEBT[0]]+values[DEBT[1]]-s*(values[DEBT[2]]+values[DEBT[3]])
+    return {"capex_cr":capex,"net_borrowing_cr":net,"operating_cash_cr":cfo,
+            "depreciation_cr":values["depreciation_amortisation_cr"],"closing_cash_cr":values["cash_close_cr"],
+            "cash_movement_cr":values["cash_movement_cr"],"cash_sign_basis":outflow_sign}
+
+
+def cash_basis(review,annual):
+    sign=review.get("outflow_sign")
+    if sign not in ("POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW"):return None
+    reported=reported_cash_inputs(annual,sign)
+    if reported is None:return None
     debt=dict(obj(review.get("debt_bridge")))
-    if debt.get("closing_debt_basis")=="REPORTED_BORROWINGS_PLUS_LEASES":
+    if debt.get("closing_debt_basis")==BALANCE_BASIS:
         sheet=obj(annual.get("annual_balance_sheet"))
-        reported=sheet.get("borrowings_plus_leases_cr")
+        reported_debt=sheet.get("borrowings_plus_leases_cr")
         if (sheet.get("period")!=annual.get("period") or sheet.get("units")!="INR_CRORE"
-                or sheet.get("basis")!=debt["closing_debt_basis"] or not amount(reported) or reported<0):return None
-        if "closing_debt_cr" in debt and (not amount(debt["closing_debt_cr"]) or not near(debt["closing_debt_cr"],reported)):return None
-        debt["closing_debt_cr"]=reported
+                or sheet.get("basis")!=debt["closing_debt_basis"] or not amount(reported_debt) or reported_debt<0):return None
+        if "closing_debt_cr" in debt and (not amount(debt["closing_debt_cr"]) or not near(debt["closing_debt_cr"],reported_debt)):return None
+        debt["closing_debt_cr"]=reported_debt
     required=("opening_debt_cr","closing_debt_cr","noncash_debt_change_cr","reference_debt_cr","reference_cash_cr","interest_outside_cfo_cr")
     if not all(amount(debt.get(k)) for k in required) or any(debt[k]<0 for k in required if k!="noncash_debt_change_cr"):return None
-    if review.get("debt_cashflow_scope_reviewed") is not True or not near(debt["opening_debt_cr"]+net+debt["noncash_debt_change_cr"],debt["closing_debt_cr"]):return None
+    if review.get("debt_cashflow_scope_reviewed") is not True or not near(debt["opening_debt_cr"]+reported["net_borrowing_cr"]+debt["noncash_debt_change_cr"],debt["closing_debt_cr"]):return None
     # Interest classified as financing is removed from operating cash for FCFE.
-    return {"capex_cr":capex,"net_borrowing_cr":net,"operating_cash_cr":cfo-debt["interest_outside_cfo_cr"],
-        "depreciation_cr":values["depreciation_amortisation_cr"],"net_debt_cr":debt["reference_debt_cr"]-debt["reference_cash_cr"]}
+    return {"capex_cr":reported["capex_cr"],"net_borrowing_cr":reported["net_borrowing_cr"],
+        "operating_cash_cr":reported["operating_cash_cr"]-debt["interest_outside_cfo_cr"],
+        "depreciation_cr":reported["depreciation_cr"],"net_debt_cr":debt["reference_debt_cr"]-debt["reference_cash_cr"]}
 
-def calculate(review,annual,share,price,events,today):
+
+def reported_balance_checkpoints(annual,interim,price,today):
+    """Compare exact period-end balances. Subsequent changes need separate evidence."""
+    try:
+        isin=price["isin"]
+        reference=date.fromisoformat(price["price_date"])
+        fiscal=date.fromisoformat(annual["period"])
+        quarter=date.fromisoformat(interim["period"])
+        if not (exact_isin(isin) and isin==interim["isin"]
+                and filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today)
+                and interim["status"]=="REPORTED_CONSOLIDATED_FILING" and filings.valid_url(interim["source_url"])
+                and interim["scope"]=="CONSOLIDATED" and interim["units"]=="INR_CRORE"
+                and interim["year_to_date_start"]==(fiscal+timedelta(days=1)).isoformat()
+                and filings.fresh_period(quarter,today) and fiscal<quarter<=reference<=today):return None
+        digests=[annual["source_sha256"],interim["source_sha256"]]
+        unacceptable={"QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"}
+        if len(set(digests))!=2 or annual.get("audit_opinion") in unacceptable or interim.get("audit_opinion") in unacceptable:return None
+        points=[]
+        for report,key,digest_,period in ((annual,"annual_balance_sheet",digests[0],fiscal),
+                                          (interim,"interim_balance_sheet",digests[1],quarter)):
+            block=report[key]
+            debt,cash=block["borrowings_plus_leases_cr"],block["cash_equivalents_cr"]
+            audit=report["year_to_date_audit_status"]
+            if not (digest(digest_) and audit in ("Audited","Unaudited") and amount(debt) and amount(cash)
+                    and min(debt,cash)>=0 and block["basis"]==BALANCE_BASIS and block["units"]=="INR_CRORE"
+                    and block["period"]==report["period"] and period<=date.fromisoformat(report["board_approval_date"])<=reference):return None
+            points.append({"period":report["period"],"source_sha256":digest_,"source_url":report["source_url"],
+                           "audit_status":audit,"debt_cr":debt,"cash_cr":cash,"net_debt_cr":round(debt-cash,8)})
+        close,recent=points
+        return {"status":"RECONCILED_REPORTED_PERIOD_CHECKPOINTS","balance_basis":BALANCE_BASIS,
+                "units":"INR_CRORE","fiscal_close":close,"latest_interim":recent,
+                "reported_net_debt_change_cr":round(recent["net_debt_cr"]-close["net_debt_cr"],8),
+                "reference_date":reference.isoformat(),"tail_days":(reference-quarter).days,"qualified":False}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+
+def reviewed_reference_balances(review,checkpoints):
+    """Apply only independently supplied, explicitly complete dated movements."""
+    if not checkpoints:return None
+    try:
+        bridge=review["reference_balance_bridge"]
+        interim=checkpoints["latest_interim"]
+        if (bridge["interim_sha256"]!=interim["source_sha256"] or bridge["complete_reviewed"] is not True
+                or bridge["through"]!=checkpoints["reference_date"] or bridge["balance_basis"]!=BALANCE_BASIS
+                or bridge["movements_sha256"]!=review["basis_document"]["sha256"]
+                or bridge["movements_sha256"] in (interim["source_sha256"],checkpoints["fiscal_close"]["source_sha256"])):return None
+        moves=bridge["movements"]
+        if not isinstance(moves,list) or len(moves)>180:return None
+        if bridge["no_movements_confirmed"] is not (not moves):return None
+        cash=interim["cash_cr"];debt=interim["debt_cr"];previous=date.fromisoformat(interim["period"])
+        end=date.fromisoformat(bridge["through"])
+        for move in moves:
+            day=date.fromisoformat(move["date"])
+            cash_change,debt_change=move["cash_change_cr"],move["debt_change_cr"]
+            if not previous<day<=end or not amount(cash_change) or not amount(debt_change) or cash_change==debt_change==0:return None
+            cash+=cash_change;debt+=debt_change;previous=day
+            if not amount(cash) or not amount(debt) or min(cash,debt)<0:return None
+        reviewed=obj(review.get("debt_bridge"))
+        for key,value in (("reference_cash_cr",cash),("reference_debt_cr",debt)):
+            if key in reviewed and (not amount(reviewed[key]) or not near(reviewed[key],value)):return None
+        return {"reference_cash_cr":round(cash,8),"reference_debt_cr":round(debt,8)}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+
+def calculate(review,annual,share,price,events,today,*,checkpoints=None):
     if not review:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
     if not price:return blocked("CURRENT_RAW_PRICE_REQUIRED")
     try:
@@ -130,6 +222,16 @@ def calculate(review,annual,share,price,events,today):
         shares=share_basis(review,share,price,events)
         if shares is None:return blocked("SHARE_ACTION_RECONCILIATION_REQUIRED")
         if review.get("reference_balance_date")!=ref.isoformat() or review.get("financial_basis_reviewed") is not True:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
+        version=review.get("_basis_version",VERSION)
+        if version==BRIDGE_VERSION:
+            # Recompute from the exact filing inputs at attach; an amended or missing
+            # interim filing invalidates the supplementary movement review.
+            balances=reviewed_reference_balances(review,checkpoints)
+            if balances is None:return blocked("PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED")
+            if checkpoints["latest_interim"]["source_sha256"] in hashes:return blocked("PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED")
+            review={**review,"debt_bridge":{**obj(review.get("debt_bridge")),**balances,
+                                            "closing_debt_basis":BALANCE_BASIS}}
+            hashes.append(checkpoints["latest_interim"]["source_sha256"])
         cash=cash_basis(review,annual)
         if cash is None:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
         date_review=date.fromisoformat(review["review_date"])
@@ -154,11 +256,11 @@ def calculate(review,annual,share,price,events,today):
                 result["price_source_sha256"]=price["source_sha256"]
             result["source_basis"]="RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
-        return {"methodology":VERSION,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
+        return {"methodology":version,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
             **({"price_source":"NSE_UDIFF_FINAL","price_source_sha256":price["source_sha256"]} if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" else {}),
-            "source_hashes":[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]],
+            "source_hashes":hashes,
             "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
 
@@ -189,6 +291,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             values=[r[key] for r in candidates if isinstance(r.get(key),dict)]
             return values[0] if values and all(v==values[0] for v in values) else {}
         annual=unique("independent_annual_financial_evidence");share=unique("independent_pledge_evidence")
+        interim=unique("independent_financial_evidence")
         # Report all missing dependencies together instead of requiring a
         # new diagnostic/deployment each time the first missing gate clears.
         gaps=[]
@@ -197,13 +300,25 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             method == filings.ANNUAL_ARCHIVE_METHOD or method == filings.ANNUAL_INDEX_METHOD
             and filings.index_permitted() and annual.get("index_source") == filings.INDEX
             and digest(annual.get("index_sha256")))
-        if not source_allowed or annual.get("status") != "REPORTED_ANNUAL_FILING":
+        annual_allowed=source_allowed and annual.get("status")=="REPORTED_ANNUAL_FILING"
+        if not annual_allowed:
             gaps.append("ANNUAL_FILING_REQUIRED")
         if not pledge.permitted() or not share or not obj(share.get("share_capital")):gaps.append("EXACT_SHARE_FILING_REQUIRED")
         if not price:gaps.append("CURRENT_RAW_PRICE_REQUIRED")
         if not review:gaps.append("REVIEWED_SOURCE_BASIS_REQUIRED")
+        checkpoints=None
+        if annual_allowed and interim and price:
+            try:
+                intermediate_stamp=datetime.fromisoformat(interim["retrieved_at"])
+                annual_stamp=datetime.fromisoformat(annual["retrieved_at"])
+                if (instant-timedelta(days=7)<=intermediate_stamp<=instant and
+                        instant-timedelta(days=30)<=annual_stamp<=instant):
+                    checkpoints=reported_balance_checkpoints(annual,interim,price,today)
+            except (ValueError,TypeError,KeyError):
+                pass
+        balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
         if gaps:
-            row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps}
+            row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}
             continue
         try:
             for source,age in ((annual,30),(share,7)):
@@ -213,8 +328,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             row["automated_valuation"]=blocked("SCENARIO_INPUTS_INCOMPLETE");continue
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
-        result=calculate(review,annual,share,price,events.get(isin,[]),today)
-        row["automated_valuation"]=result
+        result=calculate(review,annual,share,price,events.get(isin,[]),today,checkpoints=checkpoints)
+        row["automated_valuation"]={**result,**balance}
         primary=primary_scenario(result)
         if primary is not None:
             # Do not overwrite an independently supplied reviewed valuation.

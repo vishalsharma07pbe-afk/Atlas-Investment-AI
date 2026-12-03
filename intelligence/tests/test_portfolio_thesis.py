@@ -158,7 +158,8 @@ class PortfolioThesisTests(unittest.TestCase):
             for identity,stamp in ((isin,now),("INE009A01021",now-timedelta(days=8)),("INE000A01019",now)):
                 evidence={"isin":identity,"period":period,"source_url":purl,"pledged_shares":20,"total_encumbered_shares":30}
                 db.execute("INSERT INTO nse_pledge_filings VALUES(?,?,?,?,?)",(identity,stamp.isoformat(),stamp.isoformat(),"AVAILABLE",json.dumps(evidence)))
-            evidence={"isin":isin,"period":period,"source_url":furl,"quarter":{"revenue":100},"audit_opinion":"QUALIFIED_OPINION",
+            evidence={"isin":isin,"period":period,"source_url":furl,"scope":"CONSOLIDATED","units":"INR_CRORE",
+                      "source_sha256":"a"*64,"quarter":{"revenue":100},"audit_opinion":"QUALIFIED_OPINION",
                       "cash_flow_ytd":{"net_profit_cr":20,"operating_cash_flow_cr":-10}}
             db.execute("INSERT INTO nse_financial_filings VALUES(?,?,?,?,?,?,?)",(isin,period,furl,now.isoformat(),now.isoformat(),"AVAILABLE",json.dumps(evidence)))
             before=db.execute("SELECT * FROM nse_pledge_filings ORDER BY isin").fetchall()

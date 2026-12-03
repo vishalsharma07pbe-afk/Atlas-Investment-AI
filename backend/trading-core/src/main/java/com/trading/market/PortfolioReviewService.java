@@ -38,8 +38,8 @@ public class PortfolioReviewService {
     var cached=jdbc.queryForList("""
       SELECT result::text FROM portfolio_review_snapshots WHERE user_id=?
         AND holdings_revision=? AND generated_at>=now()-interval '5 minutes'
-        AND result->>'journal_revision'=?
-      """,String.class,owner,revision,journalRevision(owner));
+        AND result->>'journal_revision'=? AND result->>'sip_revision'=?
+      """,String.class,owner,revision,journalRevision(owner),PortfolioSipComparison.revision(jdbc,owner));
     if(!cached.isEmpty()){
       try{
         Map<String,Object> saved=json.readValue(cached.get(0),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
@@ -53,6 +53,7 @@ public class PortfolioReviewService {
   public Map<String,Object> refresh(UUID owner){
     String revision=revision(owner);
     String journalRevision=journalRevision(owner);
+    String sipRevision=PortfolioSipComparison.revision(jdbc,owner);
     Instant now=Instant.now();
     LocalDate today=now.atZone(MarketCalendarService.IST).toLocalDate();
     // Read only this owner's holdings; market history is shared public evidence.
@@ -180,6 +181,8 @@ public class PortfolioReviewService {
     report.put("sale_research",PortfolioSaleResearch.assess(rows,report,json,today));
     report.put("fund_exit_load_research",PortfolioFundExitLoad.assess(report,json,now));
     report.put("rebalancing_funding",PortfolioRebalancingFunding.assess(report));
+    report.put("sip_comparison",PortfolioSipComparison.collect(jdbc,owner,today,report,json));
+    report.put("sip_revision",sipRevision);
     report.put("thesis_monitor_version","ANNUAL_DIRECTION_V1");
     try{
       jdbc.update("""
@@ -198,7 +201,8 @@ public class PortfolioReviewService {
     // At most five owners per pass; no cross-user data is returned by the API.
     for(UUID owner:jdbc.queryForList("""
       SELECT u.id FROM atlas_users u LEFT JOIN portfolio_review_snapshots s ON s.user_id=u.id
-      WHERE EXISTS(SELECT 1 FROM personal_holdings h WHERE h.user_id=u.id)
+      WHERE (EXISTS(SELECT 1 FROM personal_holdings h WHERE h.user_id=u.id)
+        OR EXISTS(SELECT 1 FROM mutual_fund_sip_plans p WHERE p.user_id=u.id AND p.active))
         AND (s.generated_at IS NULL OR s.generated_at<now()-interval '5 minutes')
       ORDER BY s.generated_at ASC NULLS FIRST,u.id LIMIT 5
       """,UUID.class)){

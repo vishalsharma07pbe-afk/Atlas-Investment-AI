@@ -5,7 +5,7 @@ bounded data, explicit scheme identities, actual NAV/TRI anchor-date equality.
 """
 from datetime import date,timedelta
 from hashlib import sha256
-from math import isfinite,sqrt
+from math import expm1,isfinite,log1p,sqrt
 from pathlib import Path
 from statistics import mean,median,stdev
 import csv
@@ -20,9 +20,11 @@ from . import fund_mandates
 VERSION="MF-LOCAL-TRI-1"
 PATH=Path("/app/fund-evidence/evidence.json")
 MAX_BYTES=4_000_000
-INDEXES=("NIFTY 50 TRI","NIFTY 100 TRI","NIFTY MIDCAP 150 TRI","NIFTY SMALLCAP 250 TRI","NIFTY 500 TRI","NIFTY LARGEMIDCAP 250 TRI","NIFTY MULTICAP 50:25:25 TRI","NIFTY NEXT 50 TRI")
+NIFTY_INDEXES=("NIFTY 50 TRI","NIFTY 100 TRI","NIFTY MIDCAP 150 TRI","NIFTY SMALLCAP 250 TRI","NIFTY 500 TRI","NIFTY LARGEMIDCAP 250 TRI","NIFTY MULTICAP 50:25:25 TRI","NIFTY NEXT 50 TRI")
+INDEXES=(*NIFTY_INDEXES,"BSE 100 TRI")
 SEGMENTS={"LARGE_CAP":"NIFTY 100 TRI","MID_CAP":"NIFTY MIDCAP 150 TRI","SMALL_CAP":"NIFTY SMALLCAP 250 TRI"}
 TRI_SOURCE="https://www.niftyindices.com/reports/historical-data"
+BSE_TRI_SOURCE="https://www.bseindices.com/Downloads/BSE_Indices_Methodology.pdf"
 AMFI_SOURCE="https://www.amfiindia.com/ter-of-mf-schemes"
 AMFI_DISCLOSURE="https://www.amfiindia.com/research-information/amfi-data"
 RISKOMETERS=("LOW","LOW_TO_MODERATE","MODERATE","MODERATELY_HIGH","HIGH","VERY_HIGH")
@@ -56,7 +58,10 @@ def parse(raw,today):
     out={};disclosures={}
     for i in indexes:
         name=i["benchmark"]
-        if name not in INDEXES or name in out or i.get("source_url")!=TRI_SOURCE or i.get("series_type")!="GROSS_TOTAL_RETURN_INDEX":raise ValueError("INDEX_IDENTITY")
+        if name not in INDEXES or name in out or i.get("series_type")!="GROSS_TOTAL_RETURN_INDEX":raise ValueError("INDEX_IDENTITY")
+        if name=="BSE 100 TRI":
+            if i.get("source_url")!=BSE_TRI_SOURCE or i.get("publisher_ticker")!="BSE100T":raise ValueError("INDEX_IDENTITY")
+        elif i.get("source_url")!=TRI_SOURCE:raise ValueError("INDEX_IDENTITY")
         rows=i["observations"]
         if not isinstance(rows,list) or not 157<=len(rows)<=2000:raise ValueError("INDEX_LENGTH")
         values={};prior=None
@@ -139,6 +144,47 @@ def load_ter(today,path=TER_PATH):
 
 def annual(a,b,days):return 100*((b/a)**(365.2425/days)-1)
 
+
+def _drawdown(levels,dates):
+    peak=trough=worst_peak=0;depth=0.0
+    for i,level in enumerate(levels):
+        if level>=levels[peak]:peak=i
+        decline=level/levels[peak]-1
+        if decline<depth:
+            depth=decline;worst_peak=peak;trough=i
+    recovery=next((i for i in range(trough+1,len(levels)) if levels[i]>=levels[worst_peak]),None) if depth<0 else None
+    return {"maximum_drawdown_percent":round(100*depth,4),
+            "peak_date":dates[worst_peak].isoformat() if depth<0 else None,
+            "trough_date":dates[trough].isoformat() if depth<0 else None,
+            "recovery_date":dates[recovery].isoformat() if recovery is not None else None,
+            "peak_to_recovery_days":(dates[recovery]-dates[worst_peak]).days if recovery is not None else None}
+
+
+def _capture(returns,positive):
+    selected=[(fund,index) for fund,index in returns if (index>0 if positive else index<0)]
+    if not selected:return {"weeks":0,"capture_percent":None}
+    # Geometric weekly return in benchmark-up or benchmark-down observations.
+    # Both numerator and denominator use precisely the same timestamps.
+    fund,index=(expm1(mean(log1p(value) for value in group)) for group in zip(*selected))
+    ratio=100*fund/index if abs(index)>1e-12 else None
+    return {"weeks":len(selected),"capture_percent":round(ratio,4) if ratio is not None and isfinite(ratio) else None}
+
+
+def _matched_risk(nav,tri,dates):
+    weekly=[(nav[i]/nav[i-1]-1,tri[i]/tri[i-1]-1) for i in range(1,len(dates))]
+    fund,index=zip(*weekly)
+    fund_mean,index_mean=mean(fund),mean(index)
+    index_var=sum((b-index_mean)**2 for b in index)
+    beta=sum((a-fund_mean)*(b-index_mean) for a,b in weekly)/index_var if index_var>1e-16 else None
+    return {"methodology":"EXACT_PAIRED_WEEKLY_NAV_AND_GROSS_TRI",
+            "fund_annualized_volatility_percent":round(100*sqrt(52)*stdev(fund),4),
+            "benchmark_annualized_volatility_percent":round(100*sqrt(52)*stdev(index),4),
+            "beta":round(beta,4) if beta is not None and isfinite(beta) else None,
+            "upside_capture":_capture(weekly,True),"downside_capture":_capture(weekly,False),
+            "fund_drawdown":_drawdown(nav,dates),"benchmark_drawdown":_drawdown(tri,dates),
+            "risk_free_adjustment":"RISK_FREE_SERIES_UNAVAILABLE"}
+
+
 def compare(row,values):
     points=row.get("weekly_anchor_series");block=row.get("matched_weekly_comparison") or {}
     if not isinstance(points,list) or len(points)!=157 or block.get("methodology")!="MF-WEEKLY-MATCH-1":return None
@@ -150,6 +196,7 @@ def compare(row,values):
         # Require all 157 index dates, never forward-fill a missing index day.
         if any(d not in values for d in dates):return None
         tri=[values[d] for d in dates]
+        if any(not num(n,.000001,1e12) for n in tri):return None
         diff=[annual(nav[i-52],nav[i],(dates[i]-dates[i-52]).days)-annual(tri[i-52],tri[i],(dates[i]-dates[i-52]).days) for i in range(52,157)]
         excess=[nav[i]/nav[i-1]-tri[i]/tri[i-1] for i in range(1,157)]
         windows=[]
@@ -162,7 +209,8 @@ def compare(row,values):
         return {"status":"MATCHED_LOCAL_TRI_EXPORT","matched_anchors":157,"rolling_windows":105,
             "above_tri_windows":sum(d>0.00005 for d in diff),"above_tri_percent":round(100*sum(d>0.00005 for d in diff)/105,4),
             "median_rolling_difference_pp":round(median(diff),4),"worst_rolling_difference_pp":round(min(diff),4),
-            "annualized_weekly_active_volatility_percent":round(tracking,4),"windows":windows}
+            "annualized_weekly_active_volatility_percent":round(tracking,4),"windows":windows,
+            "matched_weekly_risk":_matched_risk(nav,tri,dates)}
     except (ValueError,TypeError,KeyError,OverflowError,ZeroDivisionError):return None
 
 def reports(candidates,source_rows,loaded,today,ter=None):

@@ -8,13 +8,18 @@ it("presents supported research, price scenario and navigation without a new sca
  const open=vi.fn();
  const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-11-28",
  stocks:[{id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE",as_of:"2026-11-27",close:100,tier:"ADJUSTED_JOINT",horizon:"ELITE",score:80,reasons:["Reported earnings growth"],limitations:["Unverified valuation"],qualified:false,action:"RESEARCH_FOR_ENTRY",price_plan:{reference:100,stop_scenario:96,target_scenario:108,reward_risk:2,notice:"Scenario only"}}],
- funds:[{category:"LARGE_CAP",items:[{identifier:"123456",name:"Test Fund",nav_date:"2026-11-27",score:80,tier:"HISTORICAL_ONLY",action:"WATCH_FOR_CONFIRMATION",reasons:["Historical observation"],limitations:["Future growth not verified"],qualified:false}]}],
+ funds:[{category:"LARGE_CAP",items:[{identifier:"123456",name:"Test Fund",nav_date:"2026-11-27",score:80,tier:"HISTORICAL_ONLY",action:"WATCH_FOR_CONFIRMATION",reasons:["Historical observation"],limitations:["Future growth not verified"],qualified:false,
+   fund_evidence:{benchmark_context:{benchmark:"NIFTY 100 TRI",three_year_difference_pp:1,rolling_outperformance_percent:55,active_volatility_percent:4,
+     notice:"Matched weekly observations",matched_weekly_risk:{fund_annualized_volatility_percent:12,benchmark_annualized_volatility_percent:14,beta:.9,
+       fund_maximum_drawdown_percent:-24,benchmark_maximum_drawdown_percent:-20,upside_capture:{weeks:60,capture_percent:80}}}}}]}],
  next_steps:["Review current price"],notice:"Research only"};
  render(<InvestmentAnalystPanel report={report} onOpenStock={open} onFunds={()=>{}} onPortfolio={()=>{}}/>);
  expect(screen.getByText("RELIANCE")).toBeTruthy();
  expect(screen.getByText("Illustrative swing risk plan")).toBeTruthy();
  expect(screen.getByText(/Test Fund/)).toBeTruthy();
  expect(screen.getByText(/Historical peer evidence only/)).toBeTruthy();
+ expect(screen.getByText(/Annualized weekly volatility 12.0% fund, 14.0% benchmark/)).toBeTruthy();
+ expect(screen.getByText(/Upside capture 80.0% over 60 matched weeks/)).toBeTruthy();
  fireEvent.click(screen.getByRole("button",{name:"Open company research"}));
  expect(open).toHaveBeenCalledWith({id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE"});
 });
@@ -32,4 +37,51 @@ it("shows a strategy-specific channel exit without calling it a certified target
  expect(screen.getByText("Illustrative strategy risk plan")).toBeTruthy();
  expect(screen.getByText("Observed channel exit")).toBeTruthy();
  expect(screen.getByText("No fixed profit target")).toBeTruthy();
+});
+
+it("shows reported balance dates and official NSE archive leads with valuation still pending",()=>{
+ const archive="https://nsearchives.nseindia.in/corporate/filing.pdf";
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-11-28",
+ stocks:[{id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE",as_of:"2026-11-27",close:100,tier:"MULTI_STRATEGY_RESEARCH",horizon:"RESEARCH",score:null,reasons:[],limitations:[],qualified:false,action:"WATCH_FOR_CONFIRMATION",
+   automated_valuation:{status:"AWAITING_EVIDENCE",reason:"PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED",
+      reported_cash_debt_checkpoints:{fiscal_close:{period:"2026-03-31",audit_status:"Audited",cash_cr:115,debt_cr:35,net_debt_cr:-80},
+       latest_interim:{period:"2026-09-30",audit_status:"Unaudited",cash_cr:12,debt_cr:33,net_debt_cr:21},reference_date:"2026-11-27",tail_days:58}}}],
+ funds:[],next_steps:[],notice:"Research only",source_discovery:{status:"LEADS_AVAILABLE",links:[archive,"https://nseindia.in.example.org/filing.pdf"],notice:"Official document leads"}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("Reported cash and debt checkpoints")).toBeTruthy();
+ expect(screen.getByText("2026-09-30 · unaudited")).toBeTruthy();
+ expect(screen.getByText(/latest reported balance by 58 days/)).toBeTruthy();
+ expect(screen.getByText(/Valuation awaiting reviewed changes through the reference price date/)).toBeTruthy();
+ expect(screen.getByText(archive).getAttribute("href")).toBe(archive);
+ expect(screen.queryByText(/example.org/)).toBeNull();
+});
+
+it("shows aggregate annual cash scenarios without a stock recommendation",()=>{
+ const archive="https://nsearchives.nseindia.in/corporate/ixbrl/filing.html";
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"NO_SUPPORTED_CANDIDATES",research_date:"2026-11-28",
+   stocks:[],funds:[],next_steps:[],notice:"Research only",reported_cash_flow_research:{authorized_annual_filings:3,
+     status_counts:{ILLUSTRATIVE_POST_CAPEX_CASH_STREAM:1,NONPOSITIVE_REPORTED_POST_CAPEX_CASH:1},
+     notice:"Equity value requires independently reviewed inputs.",items:[{isin:"INE002A01018",period:"2026-03-31",source_url:archive,
+       status:"ILLUSTRATIVE_POST_CAPEX_CASH_STREAM",reported_operating_cash_cr:100,reported_gross_capex_cr:20,reported_post_capex_cash_cr:80,
+       scenarios:[{case:"BASE",growth_percent:5,discount_percent:12,terminal_growth_percent:3,hypothetical_cash_stream_pv_cr:1000}]}]}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("2 of 3 authorized annual filings reconciled")).toBeTruthy();
+ expect(screen.getByText("Cash stream PV (₹ crore)")).toBeTruthy();
+ expect(screen.getByText("Reported post-capex cash ₹80 crore")).toBeTruthy();
+ expect(screen.getByRole("link",{name:"View official NSE filing"}).getAttribute("href")).toBe(archive);
+});
+
+it("shows recovered source observations and preserves conflicts",()=>{
+ const archive="https://nsearchives.nseindia.in/corporate/ixbrl/reported.html";
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-02",
+   stocks:[],funds:[],next_steps:[],notice:"Research only",source_discovery:{status:"UNVERIFIED_SOURCE_LEADS",notice:"Source lead validation",links:[archive],
+     search_objectives:[{identity:"INE002A01018",objective:"ANNUAL_AUDITED",status:"LEADS_FOUND",last_attempt_at:null}],
+     recovered_filings:[{identity:"INE002A01018",period:"2026-03-31",qualified:false,status:"REPORTED_ARCHIVE_STATEMENT",
+       objective:"ANNUAL_AUDITED",scope:"CONSOLIDATED",units:"INR_CRORE",revenue_crore:1234.5,url:archive},
+       {identity:"INE009A01021",period:"2026-09-30",qualified:false,status:"CONFLICT_REVIEW"}]}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText(/annual audited · leads found/)).toBeTruthy();
+ expect(screen.getByText(/Consolidated annual revenue ₹1,234.5 crore/)).toBeTruthy();
+ expect(screen.getByText(/Conflicting filing evidence/)).toBeTruthy();
+ expect(screen.getByRole("link",{name:"View source statement"}).getAttribute("href")).toBe(archive);
 });

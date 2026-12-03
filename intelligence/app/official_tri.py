@@ -53,16 +53,16 @@ def manifest(path=PATH):
     obj=json.loads(raw,object_pairs_hook=local.unique)
     if not isinstance(obj,dict) or obj.get("schema")!=VERSION or obj.get("authorization_attested") is not True:raise ValueError("MANIFEST_SCHEMA")
     rows=obj.get("sources")
-    if not isinstance(rows,list) or len(rows)>len(local.INDEXES):raise ValueError("MANIFEST_LIMIT")
+    if not isinstance(rows,list) or len(rows)>len(local.NIFTY_INDEXES):raise ValueError("MANIFEST_LIMIT")
     out={}
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={"benchmark","url"} or row["benchmark"] not in local.INDEXES or row["benchmark"] in out or not valid_url(row["url"]):raise ValueError("MANIFEST_SOURCE")
+        if not isinstance(row,dict) or set(row)!={"benchmark","url"} or row["benchmark"] not in local.NIFTY_INDEXES or row["benchmark"] in out or not valid_url(row["url"]):raise ValueError("MANIFEST_SOURCE")
         out[row["benchmark"]]=row["url"]
     if len(set(out.values()))!=len(out):raise ValueError("DUPLICATE_URL")
     return out
 
 def parse(raw,benchmark,today):
-    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or benchmark not in local.INDEXES:raise ValueError("CSV_SIZE")
+    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or benchmark not in local.NIFTY_INDEXES:raise ValueError("CSV_SIZE")
     reader=csv.DictReader(io.StringIO(raw.decode("utf-8-sig"),newline=""),strict=True)
     headers=reader.fieldnames
     if headers not in (["IndexName","Date","Total Returns Index"],["IndexName","Date","Total Returns Index","Net Total Return Index"]):
@@ -154,7 +154,8 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
     except FileNotFoundError:
         return refresh_website(instant,connect=connect) if website_permitted() else False
     except (OSError,ValueError,TypeError,KeyError):return False
-    if not links:return False
+    if not links:
+        return refresh_website(instant,connect=connect) if website_permitted() else False
     with nav_catalog._LOCK, closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         _table(db)
@@ -168,7 +169,12 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
             token = _claim_publisher(db, instant)
             if token is None:
                 return False
-    if not due:return bool(read(instant,path=path,connect=connect)["indices"])
+    if not due:
+        if website_permitted():
+            # A partial direct manifest may coexist with a separately granted
+            # website lane for other indices. Both still share a publisher hold.
+            refresh_website(instant,connect=connect,exclude=links)
+        return bool(read(instant,path=path,connect=connect)["indices"])
     # One publisher request per scheduler pass, round-robin by last attempt.
     name=min(due,key=lambda k:(old[k]["attempted_at"] if k in old else "",k))
     url=links[name];observations=None;digest=None;blocked_until=None;reason=None
@@ -210,7 +216,7 @@ def read(instant,*,path=PATH,connect=None):
         except FileNotFoundError:
             return read_website(instant,connect=connect) if website_permitted() else out
         out["configured_count"]=len(links)
-        if not links:return out
+        if not links:return read_website(instant,connect=connect) if website_permitted() else out
         out["status"]="AWAITING_CURRENT_TRI"
         with nav_catalog._LOCK,closing(connect()) as db,db:
             _table(db);rows=db.execute("SELECT * FROM official_tri_downloads WHERE status='AVAILABLE'").fetchall()
@@ -241,6 +247,17 @@ def read(instant,*,path=PATH,connect=None):
             if today-max(values)>timedelta(days=7):continue
             out["indices"][name]=values
             out["provenance"][name]={"source_url":row["url"],"source_sha256":row["source_hash"],"retrieved_at":row["attempted_at"],"status":"AUTHORIZED_DIRECT_CSV"}
+        if website_permitted():
+            website=read_website(instant,connect=connect)
+            out["configured_count"]=len(set(links) | set(WEBSITE_NAMES))
+            out["website_diagnostics"]={key:website[key] for key in ("status","expected_chunk_count",
+                "available_chunk_count","archived_chunk_count","failed_chunk_count","failure_counts")}
+            combined=combine({"indices":website["indices"]}, out)
+            out["indices"]=combined["indices"]
+            direct=combined["downloaded_tri_provenance"]
+            out["provenance"]={name:direct[name] if name in direct else website["provenance"][name]
+                               for name in out["indices"]}
+            out["transport_conflicts"]=combined["tri_conflicts"]
         if out["indices"]:out["status"]="CURRENT_TRI_AVAILABLE"
     except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):
         out.update(status="UNAVAILABLE",indices={},provenance={})
@@ -253,7 +270,7 @@ def local_csv_exports(today,folder=PATH.parent):
     result={"indices":{},"provenance":{},"invalid_count":0,"status":"DISABLED_OR_NOT_AUTHORIZED"}
     if not local.permitted():return result
     result["status"]="AWAITING_LOCAL_CSV"
-    for name in local.INDEXES:
+    for name in local.NIFTY_INDEXES:
         filename="tri-"+name.lower().replace(" ","-").replace(":","-")+".csv"
         try:
             fd=os.open(folder/filename,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -275,7 +292,9 @@ def local_csv_exports(today,folder=PATH.parent):
 
 def combine(loaded,downloaded,operator_csv=None):
     """Do not silently merge conflicting series or infer fund benchmark identity."""
-    indices=dict(loaded.get("indices",{}));provenance={};local_provenance={};conflicts=set()
+    conflicts=set(downloaded.get("transport_conflicts",()))
+    indices={name:series for name,series in loaded.get("indices",{}).items() if name not in conflicts}
+    provenance={};local_provenance={}
     # Never splice vintages or let a third source silently restore a conflict.
     for source,source_provenance in ((operator_csv or {},local_provenance),(downloaded,provenance)):
         for name,series in source.get("indices",{}).items():
@@ -393,7 +412,7 @@ def website_table(db):
         AND source_hash IS NOT NULL AND observations IS NOT NULL""")
 
 
-def refresh_website(instant,*,connect=None,loader=fetch_website):
+def refresh_website(instant,*,connect=None,loader=fetch_website,exclude=()):
     if not website_permitted():return False
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
     windows=website_windows(today)
@@ -404,6 +423,7 @@ def refresh_website(instant,*,connect=None,loader=fetch_website):
         old={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
         due=[]
         for name in WEBSITE_NAMES:
+            if name in exclude:continue
             for start,end in windows:
                 previous=old.get((name,start.isoformat()))
                 current=end==windows[-1][1]

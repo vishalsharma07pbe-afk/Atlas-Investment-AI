@@ -111,6 +111,42 @@ class OfficialTRITest(unittest.TestCase):
                 file.write_bytes(csv_bytes().replace(b"Total Returns Index",b"Close"))
                 self.assertEqual(t.local_csv_exports(NOW.date(),folder)["invalid_count"],1)
 
+    def test_partial_direct_manifest_keeps_other_authorized_website_indices(self):
+        mid="NIFTY MIDCAP 150 TRI"
+        original_refresh=t.refresh_website
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"sources.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,
+                "sources":[{"benchmark":NAME,"url":URL}]}))
+            def connect():
+                db=sqlite3.connect(Path(d)/"cache.sqlite");db.row_factory=sqlite3.Row;return db
+            def load_website(name,start,end):
+                self.assertEqual(name,mid)
+                days=[start+timedelta(days=i) for i in range((end-start).days+1)]
+                return json.dumps({"d":json.dumps([{"Index Name":name.removesuffix(" TRI"),
+                    "Date":day.strftime("%d %b %Y"),"TotalReturnsIndex":str(100+day.toordinal()/100)}
+                    for day in days if day.weekday()<5])}).encode()
+            def refresh_website(now,**kwargs):
+                return original_refresh(now,loader=load_website,**kwargs)
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"website_permitted",return_value=True), \
+                    patch.object(t,"WEBSITE_NAMES",(NAME,mid)),patch.object(t,"refresh_website",side_effect=refresh_website):
+                self.assertTrue(t.refresh(NOW,path=path,loader=lambda u:csv_bytes(),connect=connect))
+                for i in range(1,6):
+                    later=NOW+timedelta(minutes=15*i)
+                    self.assertTrue(t.refresh(later,path=path,loader=lambda u:self.fail("direct is not due"),connect=connect))
+                saved=t.read(later,path=path,connect=connect)
+                self.assertEqual(set(saved["indices"]),{NAME,mid})
+                self.assertEqual(saved["provenance"][mid]["status"],"AUTHORIZED_WEBSITE_JSON")
+                self.assertEqual(saved["provenance"][NAME]["status"],"AUTHORIZED_DIRECT_CSV")
+                site=dict(saved["indices"][NAME]);site[max(site)]+=1
+                with patch.object(t,"read_website",return_value={**saved["website_diagnostics"],
+                        "indices":{NAME:site},"provenance":{NAME:saved["provenance"][mid]}}):
+                    conflicted=t.read(later,path=path,connect=connect)
+                    self.assertEqual(conflicted["transport_conflicts"],[NAME])
+                    self.assertEqual(t.combine({"indices":{NAME:site}},conflicted)["indices"],{})
+                with patch.object(t,"website_permitted",return_value=False):
+                    self.assertEqual(set(t.read(later,path=path,connect=connect)["indices"]),{NAME})
+
     def test_website_failed_refresh_retains_original_chunk_and_does_not_publish_it(self):
         import httpx
         with tempfile.TemporaryDirectory() as d:

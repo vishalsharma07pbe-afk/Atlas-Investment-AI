@@ -43,6 +43,25 @@ def cash_context(value):
     return {"status":v["status"],"scenarios":[{k:x[k] for k in ("case","hypothetical_cash_stream_pv_cr")} for x in cases],
         "notice":"Hypothetical discounted cash stream in crore; not enterprise value, equity fair value or share target."}
 
+def paired_fund_risk(value):
+    risk=obj(value)
+    method="EXACT_PAIRED_WEEKLY_NAV_AND_GROSS_TRI"
+    if risk.get("methodology")!=method:return None
+    keys=("fund_annualized_volatility_percent","benchmark_annualized_volatility_percent")
+    if any(not num(risk.get(k),0,1e6) for k in keys):return None
+    out={"methodology":method,**{k:risk[k] for k in keys}}
+    if num(risk.get("beta"),-1e6,1e6):out["beta"]=risk["beta"]
+    for direction in ("upside_capture","downside_capture"):
+        capture=obj(risk.get(direction))
+        weeks=capture.get("weeks")
+        if type(weeks) is int and 1<=weeks<=156 and num(capture.get("capture_percent"),-1e6,1e6):
+            out[direction]={k:capture[k] for k in ("weeks","capture_percent")}
+    for origin in ("fund","benchmark"):
+        draw=obj(risk.get(origin+"_drawdown")).get("maximum_drawdown_percent")
+        if num(draw,-100,0):out[origin+"_maximum_drawdown_percent"]=draw
+    return out
+
+
 def fund_context(shortlist,detail,today):
     result={}
     for k,lo,hi in (("weekly_drawdown_percent",-100,0),("worst_rolling_year_percent",-100,1e6),("annualized_volatility_percent",0,1e6),("rolling_peer_above_median_percent",0,100)):
@@ -67,6 +86,8 @@ def fund_context(shortlist,detail,today):
         matched=[w for w in windows if isinstance(w,dict) and w.get("weeks")==156 and w.get("last_date")==shortlist.get("nav_date") and all(num(w.get(k),-100,1e6) for k in ("fund_cagr_percent","tri_cagr_percent","difference_pp"))]
         if len(matched)==1 and num(comparison.get("above_tri_percent"),0,100) and num(comparison.get("annualized_weekly_active_volatility_percent"),0,1e6):
             result["benchmark_context"]={"basis":comparison["status"],"benchmark":comparison.get("benchmark") or obj(local.get("disclosure")).get("benchmark"),"benchmark_scope":comparison.get("benchmark_scope"),"three_year_difference_pp":matched[0]["difference_pp"],"rolling_outperformance_percent":comparison["above_tri_percent"],"active_volatility_percent":comparison["annualized_weekly_active_volatility_percent"],"notice":"Matched historical TRI dates; historical mandate and future outperformance are not established."}
+            paired=paired_fund_risk(comparison.get("matched_weekly_risk"))
+            if paired:result["benchmark_context"]["matched_weekly_risk"]=paired
     if comparison.get("status") == fund_mandates.BASIS and "benchmark_context" in result:
         identity = shortlist.get("isin_growth")
         if identity and fund_mandates.valid_context(comparison, shortlist["identifier"], shortlist["nav_date"], identity):

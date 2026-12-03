@@ -1,4 +1,4 @@
-"""Narrow publisher-specific public monthly factsheet adapter, no guessed links.
+"""Publisher-specific public monthly factsheets, no guessed links.
 
 PPFAS HTML factsheet layout observed November 2026. Exact scheme heading and
 AMFI NAV date/value reconciliation required before any fund attachment.
@@ -20,7 +20,8 @@ import sqlite3
 import stat
 import time
 import httpx
-from . import nav_catalog,fund_local_evidence as local
+from fastapi import HTTPException
+from . import iti_amc_factsheet,nav_catalog,official_amfi_nav_history as amfi_history,fund_local_evidence as local
 from .market_client import backend_json
 
 VERSION="PPFAS-FACTSHEET-1"
@@ -30,9 +31,8 @@ IST=ZoneInfo("Asia/Kolkata")
 MAX_BYTES=5_000_000
 NAMES={"Parag Parikh Flexi Cap Fund":"FLEXI_CAP","Parag Parikh Large Cap Fund":"LARGE_CAP"}
 BENCHMARKS={"NIFTY 500 (TRI)":"NIFTY 500 TRI","NIFTY 100 (TRI)":"NIFTY 100 TRI"}
-NOTICE=("Publisher monthly factsheet observations, reconciled to the exact AMFI Direct Growth NAV date and amount. "
-        "Base expense ratio is not total expense ratio. Named holdings/asset allocations are not independent exact-ISIN portfolio evidence. "
-        "Current benchmark is not a verified historical mandate. No forward forecast or qualification promotion.")
+NOTICE=("Publisher monthly factsheet observations reconciled to the exact AMFI Direct Growth NAV date and amount. "
+        "Total expenses, exact security exposures and historical benchmark mandates require separate evidence.")
 
 from .entitlement_registry import within_source_grant
 
@@ -229,7 +229,7 @@ def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS official_amc_factsheets(
       url TEXT PRIMARY KEY,attempted_at TEXT NOT NULL,status TEXT NOT NULL,payload TEXT)""")
 
-def refresh(instant,*,path=PATH,loader=fetch,connect=None):
+def _refresh_ppfas(instant,*,path,loader,connect):
     if not permitted():return False
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
     try:links,automatic=sources(today,path)
@@ -273,10 +273,29 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
         db.execute("DELETE FROM official_amc_factsheets WHERE attempted_at<?",((instant-timedelta(days=90)).isoformat(),))
     return bool(result)
 
-def matched(candidates,source_rows,instant,*,path=PATH,connect=None,loader=backend_json):
-    """No fuzzy names or external provider calls; use existing local AMFI read model."""
-    if not permitted():return {}
-    connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
+def _automatic_scope(instant,path):
+    try:
+        _,automatic=sources(instant.astimezone(IST).date(),path)
+        return automatic
+    except FileNotFoundError:return True
+    except (OSError,ValueError,TypeError,KeyError):return False
+
+def refresh(instant,*,path=PATH,loader=fetch,connect=None,iti_loader=iti_amc_factsheet.fetch,history_loader=amfi_history.fetch):
+    if not permitted():return False
+    connect=connect or nav_catalog._connect
+    iti=history=False
+    if _automatic_scope(instant,path):
+        try:iti=iti_amc_factsheet.refresh(instant,connect=connect,loader=iti_loader)
+        except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):pass
+    ppfas=_refresh_ppfas(instant,path=path,loader=loader,connect=connect)
+    try:
+        observed=_monthly_observations(instant,path,connect)
+        dates={local.day(e["nav_date"]) for e,_ in observed.values()}
+        history=amfi_history.refresh(instant,dates,connect=connect,loader=history_loader)
+    except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):pass
+    return ppfas or iti or history
+
+def _cached_ppfas(instant,today,path,connect):
     try:
         try:links,automatic=sources(today,path)
         except FileNotFoundError:links,automatic={},True
@@ -293,30 +312,62 @@ def matched(candidates,source_rows,instant,*,path=PATH,connect=None,loader=backe
             stamp=datetime.fromisoformat(saved["attempted_at"])
             if not timedelta(0)<=instant-stamp<=timedelta(hours=48):return {}
             observed=json.loads(saved["payload"])
-        result={}
-        for f in candidates[:40]:
-            if f.plan!="DIRECT" or f.option!="GROWTH":continue
-            matches=[r for r in source_rows if str(r.get("scheme_code"))==f.identifier]
+        period=month(url,today).isoformat()
+        return {name:(e,saved["attempted_at"]) for name,e in observed.items() if name in NAMES
+                and e.get("source_url")==url and e.get("methodology")==VERSION and e.get("portfolio_date")==period}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,sqlite3.Error):return {}
+
+def _amfi_nav_confirmed(loader,scheme,isin,e,today):
+    try:
+        payload=loader("/api/v1/mutual-funds/outcome-window?schemeCode="+scheme+"&from="+e["nav_date"]+"&through="+e["nav_date"])
+        identity=payload.get("identity") or {}
+        if payload.get("status")!="LOCAL_AMFI_OBSERVATIONS":return None
+        if (str(identity.get("scheme_code"))!=scheme
+                or identity.get("isin_growth")!=isin or identity.get("amfi_plan")!="DIRECT" or identity.get("amfi_option")!="GROWTH"
+                or not 0<=(today-local.day(identity["amfi_metadata_date"])).days<=7):return False
+        points=payload.get("rows")
+        if points==[] or isinstance(points,list) and len(points)==1 and points[0].get("source_code")!="AMFI":return None
+        return (isinstance(points,list) and len(points)==1 and points[0].get("nav_date")==e["nav_date"]
+                and Decimal(str(points[0]["nav"]))==Decimal(e["nav"]))
+    except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):return False
+    except (OSError,httpx.HTTPError,HTTPException):return None
+
+def _monthly_observations(instant,path,connect):
+    observed=_cached_ppfas(instant,instant.astimezone(IST).date(),path,connect)
+    if _automatic_scope(instant,path):
+        observed.update(iti_amc_factsheet.cached(instant,connect))
+    return observed
+
+def matched(candidates,source_rows,instant,*,path=PATH,connect=None,loader=backend_json):
+    """Source-specific documents share one exact scheme and local official NAV reconciliation."""
+    if not permitted():return {}
+    connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
+    observed=_monthly_observations(instant,path,connect)
+    exports=amfi_history.observations(instant,{e["nav_date"] for e,_ in observed.values()},connect)
+    by_name={name.casefold()+" "+plan+" "+option:e for name,e in observed.items()
+             for plan in ("direct plan","direct") for option in ("growth option","growth")}
+    result={}
+    for f in candidates[:40]:
+        try:
+            if f.plan!="DIRECT" or f.option!="GROWTH" or not re.fullmatch(r"[1-9][0-9]{0,8}",f.identifier):continue
+            matches=[r for r in source_rows if isinstance(r,dict) and str(r.get("scheme_code"))==f.identifier]
             if len(matches)!=1:continue
             row=matches[0];isin=row.get("isin_growth")
-            if not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin) or row.get("amfi_plan")!="DIRECT" or row.get("amfi_option")!="GROWTH":continue
-            if not isinstance(f.identifier,str) or not re.fullmatch(r"[1-9][0-9]{0,8}",f.identifier):continue
+            if not re.fullmatch(r"INF[A-Z0-9]{9}",isin or "") or row.get("amfi_plan")!="DIRECT" or row.get("amfi_option")!="GROWTH":continue
             name=" ".join(f.name.casefold().replace("-"," ").split())
-            keys=[k for k in NAMES if name in (k.casefold()+" direct plan growth",k.casefold()+" direct growth")]
-            if len(keys)!=1:continue
-            e=observed.get(keys[0])
-            if not e or e.get("category")!=f.category or e.get("source_url")!=url or e.get("methodology")!=VERSION:continue
-            if e.get("portfolio_date")!=month(url,today).isoformat() or not re.fullmatch(r"[a-f0-9]{64}",e.get("source_sha256","")):continue
-            nav_day=local.day(e["nav_date"])
-            if not 0<=(month(url,today)-nav_day).days<=7:continue
-            try:
-                payload=loader("/api/v1/mutual-funds/outcome-window?schemeCode="+f.identifier+"&from="+e["nav_date"]+"&through="+e["nav_date"])
-                identity=payload.get("identity") or {}
-                if payload.get("status")!="LOCAL_AMFI_OBSERVATIONS" or str(identity.get("scheme_code"))!=f.identifier or identity.get("isin_growth")!=isin or identity.get("amfi_plan")!="DIRECT" or identity.get("amfi_option")!="GROWTH" or not 0<=(today-local.day(identity["amfi_metadata_date"])).days<=7:continue
-                points=payload.get("rows")
-                if not isinstance(points,list) or len(points)!=1 or points[0].get("nav_date")!=e["nav_date"] or points[0].get("source_code")!="AMFI" or Decimal(str(points[0]["nav"]))!=Decimal(e["nav"]):continue
-            except Exception:continue # unavailable local evidence cannot establish a match
-            result[f.identifier]={**e,"scheme_code":f.identifier,"isin_growth":isin,"retrieved_at":saved["attempted_at"],
-                "status":"PUBLISHER_FACTSHEET_NAV_RECONCILED","qualified":False,"notice":NOTICE}
-        return result
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,sqlite3.Error):return {}
+            e,captured=by_name[name]
+            if e.get("category")!=f.category or not re.fullmatch(r"[a-f0-9]{64}",e.get("source_sha256","")):continue
+            if not 0<=(local.day(e["portfolio_date"])-local.day(e["nav_date"])).days<=7:continue
+            native=_amfi_nav_confirmed(loader,f.identifier,isin,e,today)
+            if native is False:continue
+            nav_source={"status":"LOCAL_OFFICIAL_AMFI_OBSERVATION"}
+            if native is None:
+                if not 0<=(today-local.day(row["amfi_metadata_date"])).days<=7:continue
+                digest,download=exports[e["nav_date"]]
+                old_isin,nav=download[f.identifier]
+                if old_isin!=isin or Decimal(nav)!=Decimal(e["nav"]):continue
+                nav_source={"status":"OFFICIAL_AMFI_DATED_EXPORT","source_url":amfi_history.URL,"source_sha256":digest}
+            result[f.identifier]={**e,"scheme_code":f.identifier,"isin_growth":isin,"retrieved_at":captured,
+                "status":"PUBLISHER_FACTSHEET_NAV_RECONCILED","nav_reconciliation":nav_source,"qualified":False,"notice":NOTICE}
+        except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):continue
+    return result

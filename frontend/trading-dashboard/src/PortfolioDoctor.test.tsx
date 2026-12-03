@@ -34,6 +34,20 @@ it("renders exact-scheme history and local-only company review without a manual 
  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it("shows the recorded SIP cash comparison when the owner has no holdings",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({generated_at:"2026-12-02T03:45:00Z",holding_count:0,
+  attention_count:0,data_gap_count:0,notice:"Research only",holdings:[],sip_comparison:{status:"RECORDED_SIP_ALTERNATIVES",items:[
+   {scheme_code:123456,scheme_name:"Example saved SIP",next_installment:"2026-12-08",monthly_installment:1000,
+    twelve_installments:12000,status:"MATCHED_OFFICIAL_NAV_REPLAY",redirect_scheme_name:"Comparison fund",
+    historical_replay:{firstPurchase:"2025-12-08",lastValuation:"2026-11-30",continuingValue:12400,
+     redirectingValue:12200,cashValue:12000,modeledPurchaseDuty:0.60}}
+  ]}})})));
+ render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
+ expect(await screen.findByText("Compare recorded SIP installments")).toBeTruthy();
+ expect(screen.getByText(/Redirect future installments to Comparison fund/)).toBeTruthy();
+ expect(screen.getByText(/switch or redemption requires separate lot, tax and exit-load evidence/)).toBeTruthy();
+});
+
 it("prioritizes thesis review prompts and explains evidence gaps automatically",async()=>{
  const base={status:"MONITOR",asset_type:"EQUITY",exchange:"NSE",weight_percent:10,recorded_return_percent:2,evidence_date:null,history_count:0,change_20_observations_percent:null,recent_peak_change_percent:null,findings:[],missing_evidence:[]};
  const summary={status:"REVIEW_EVIDENCE",risks:[],observations:[],review_prompts:[{statement:"P/E 25.00 vs sector 15.00.",source:"Upstox provider ratios"}],gaps:["Official filings unverified."],notice:"Partial research synthesis."};

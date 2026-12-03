@@ -5,16 +5,20 @@ mount can carry a separately reviewed, licensed normalized event feed.
 Operator attestations are not independent verification by ATLAS. No secrets,
 raw filings, URLs, or source text are forwarded into an AI prompt.
 """
-import json,os,re,stat
+import json,os,re,sqlite3,stat
 from pathlib import Path
 from datetime import date,datetime
 from calendar import monthrange
+from hashlib import sha256
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 from .replay_evidence import exact_isin
 from .professional_strategies import verified_earnings_surprise
+from .independent_valuation import bounded_read
 PATH=Path("/app/filing-reports/earnings-expectations.json")
 LIMIT=2_000_000
+JOINED="AUTHORIZED-EARNINGS-CONSENSUS-2"
+BASIS="CONSOLIDATED_DILUTED_CONTINUING_INR"
 
 def permitted():
     return os.getenv("ATLAS_EARNINGS_EXPECTATIONS_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
@@ -50,7 +54,54 @@ def normalize(payload,instant):
         result[isin]=public
     return {k:v for k,v in result.items() if k not in conflicts}
 
-def read(instant,path=PATH):
+def official_actual(consensus,receipt,instant):
+    """Join the dated consensus to an accepted exact official EPS fact."""
+    if not receipt:return None
+    try:
+        from . import nse_financial_filings as filings
+        release=datetime.fromisoformat(consensus["released_at"])
+        release_day=release.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        approval=date.fromisoformat(receipt["board_approval_date"])
+        observed=datetime.fromisoformat(receipt["retrieved_at"])
+        if not (release.tzinfo and observed.tzinfo and release<=observed<=instant and approval<=release_day
+                and consensus["eps_basis"]==BASIS and consensus["quarter_end"]==receipt["period"]
+                and consensus["isin"]==receipt["isin"] and consensus["release_document_sha256"]==receipt["source_sha256"]
+                and filings.valid_url(receipt["source_url"]) and receipt["scope"]=="CONSOLIDATED"
+                and receipt["units"]=="INR_CRORE" and receipt.get("audit_opinion") not in
+                ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION")):
+            return None
+        actual=receipt["reported_share_inputs"]["diluted_eps_continuing_inr"]["quarter"]
+        return {**consensus,"actual_eps":actual,"release_source":receipt["source_url"]}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+
+def joined_events(payload,receipts,instant,path):
+    """A licensed reviewed consensus file supplies estimates only; the official receipt supplies actuals."""
+    rows=payload.get("events")
+    if payload.get("authorization_attested") is not True or not isinstance(rows,list) or len(rows)>5000:return {}
+    normalized=[];verified_documents={};bytes_read=0
+    for event in rows:
+        if not isinstance(event,dict) or "actual_eps" in event or "release_source" in event or not exact_isin(event.get("isin")):continue
+        joined=official_actual(event,receipts.get(event["isin"]),instant)
+        if joined is None:continue
+        artifact=event.get("consensus_document")
+        expected=event.get("consensus_document_sha256")
+        if (not isinstance(artifact,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}",artifact)
+                or ".." in artifact or not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected)):continue
+        if artifact not in verified_documents:
+            try:
+                remaining=20_000_000-bytes_read
+                if remaining<=0:break
+                content=bounded_read(path.parent/artifact,min(LIMIT,remaining))
+                bytes_read+=len(content);verified_documents[artifact]=sha256(content).hexdigest()
+            except (OSError,ValueError):verified_documents[artifact]=None
+        if verified_documents[artifact]==expected:
+            normalized.append(joined)
+    observations=normalize({"methodology":"AUTHORIZED-EARNINGS-EVENTS-1","events":normalized},instant)
+    return {isin:{**event,"actual_evidence_basis":"OFFICIAL_QUARTERLY_DILUTED_EPS"} for isin,event in observations.items()}
+
+
+def read(instant,path=PATH,*,connect=None,identities=None):
     if not permitted():return {}
     try:
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -59,5 +110,11 @@ def read(instant,path=PATH):
             if not stat.S_ISREG(info.st_mode) or info.st_size>LIMIT:return {}
             raw=f.read(LIMIT+1)
         if len(raw)>LIMIT:return {}
-        return normalize(json.loads(raw),instant)
-    except (OSError,ValueError,TypeError,OverflowError):return {}
+        payload=json.loads(raw)
+        if isinstance(payload,dict) and payload.get("methodology")==JOINED:
+            if not connect or not identities:return {}
+            from . import nse_financial_filings as filings
+            receipts=filings.cached_current_quarters(connect,instant,identities)
+            return joined_events(payload,receipts,instant,path)
+        return normalize(payload,instant)
+    except (OSError,ValueError,TypeError,OverflowError,sqlite3.Error):return {}

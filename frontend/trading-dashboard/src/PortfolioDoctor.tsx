@@ -6,6 +6,7 @@ import {visiblePolling} from "./visiblePolling";
 import {useEffect,useState} from "react";
 import CompanyEvidenceCard,{type CompanyEvidence} from "./CompanyEvidenceCard";
 import AutomaticCompanyNews,{type NewsEvidence} from "./AutomaticCompanyNews";
+import OwnerAcceptanceCard from "./OwnerAcceptanceCard";
 
 type Thesis={status:string;company_evidence:CompanyEvidence|null;news_evidence:NewsEvidence|null;ai_status:string;ai_review:{provider:string;findings:{statement:string;evidence_ids:string[]}[];notice:string}|null};
 type FundHistory={scheme_name:string;nav:number;nav_date:string;cagr_3y_percent:number;drawdown_3y_percent:number;weekly_volatility_percent?:number;sources:string[];notice:string};
@@ -38,9 +39,32 @@ type EquityTaxReference={status:string;taxYear:string;shortPositiveGains:number|
 type SaleResearch={status:string;scenarios:{scope:string;kind:string;status:string;grossProceeds:number|null;provisionalOpenCost:number|null;grossGainOrLoss:number|null;taxReference?:EquityTaxReference;sales:{identity:string;symbol:string;assetType:string;hypotheticalQuantity:number;grossProceeds:number;provisionalOpenCost:number;grossGainOrLoss:number;youngestCalendarDays:number;oldestCalendarDays:number}[];withheld:string[]}[];notice:string};
 type FundExitLoad={status:string;scenarios:{scope:string;kind:string;status:string;hypotheticalFundExitLoad:number|null;funds:{schemeCode:string;status:string;disclosureDate:string|null;disclosureText:string|null;hypotheticalLoad:number|null;proceedsAfterLoad:number|null;reason:string|null}[]}[];notice:string};
 type RebalancingFunding={status:string;comparisons:{scope:string;kind:string;status:string;purchaseNotional:number;saleNotional:number;additionalCashBeforeCost:number;conditionalExitLoad:number|null;conditionalTaxIfThresholdUnused:number|null;conditionalTaxIfThresholdUsed:number|null;estimates:{basisPointsPerSide:number;transactionCost:number;additionalCashIncludingTransactionCost:number;additionalCashWithKnownExitLoad:number|null;conditionalCashIfThresholdUnused:number|null;conditionalCashIfThresholdUsed:number|null}[];evidenceGaps:string[]}[];notice:string};
-type Review={investment_analysis?:OwnerInvestmentAnalysis;portfolio_reassessment?:PortfolioSynthesis;rebalancing_funding?:RebalancingFunding;fund_exit_load_research?:FundExitLoad;sale_research?:SaleResearch;journal_lot_reconciliation?:JournalLots;portfolio_level_risk?:LevelRisk;ownership_changed_count?:number;ownership_attention_count?:number;ownership_monitor_notice?:string;fund_thesis_changed_count?:number;fund_thesis_attention_count?:number;fund_monitor_notice?:string;thesis_changed_count?:number;thesis_monitor_notice?:string;benchmark_risk_estimate?:BenchmarkRisk;opportunity_context?:OpportunityContext;diversification?:Diversification;equity_correlation?:Correlation;thesis_review_count?:number;generated_at:string;holding_count:number;attention_count:number;data_gap_count:number;holdings:HoldingReview[];notice:string};
+type SipComparison={status:string;items:{scheme_code:number;scheme_name:string;next_installment:string;
+ monthly_installment:number;twelve_installments:number;status:string;redirect_scheme_name?:string;
+ historical_replay?:{firstPurchase:string;lastValuation:string;continuingValue:number;
+ redirectingValue:number;cashValue:number;modeledPurchaseDuty:number}}[]};
+type Review={investment_analysis?:OwnerInvestmentAnalysis;portfolio_reassessment?:PortfolioSynthesis;rebalancing_funding?:RebalancingFunding;fund_exit_load_research?:FundExitLoad;sale_research?:SaleResearch;journal_lot_reconciliation?:JournalLots;portfolio_level_risk?:LevelRisk;ownership_changed_count?:number;ownership_attention_count?:number;ownership_monitor_notice?:string;fund_thesis_changed_count?:number;fund_thesis_attention_count?:number;fund_monitor_notice?:string;thesis_changed_count?:number;thesis_monitor_notice?:string;benchmark_risk_estimate?:BenchmarkRisk;opportunity_context?:OpportunityContext;diversification?:Diversification;equity_correlation?:Correlation;thesis_review_count?:number;sip_comparison?:SipComparison;generated_at:string;holding_count:number;attention_count:number;data_gap_count:number;holdings:HoldingReview[];notice:string};
 const pct=(value:number|null)=>value==null?"—":(value>0?"+":"")+value.toFixed(2)+"%";
 const statuses={REVIEW_REQUIRED:"Needs review",MONITOR:"Monitor",EVIDENCE_GAP:"Data needed"};
+
+function SipComparisons({report}:{report:SipComparison}){
+ const money=(value:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(value);
+ return <details className="doctor-item"><summary>Compare recorded SIP installments</summary>
+  {report.status==="SIP_LIMIT_EXCEEDED"&&<p>The recorded SIP list exceeds the comparison limit.</p>}
+  {report.items.map(item=><div key={item.scheme_code}>
+   <h4>{item.scheme_name}</h4>
+   <p>Recorded installment {money(item.monthly_installment)} · Scheduled {item.next_installment}</p>
+   {item.status==="SCHEDULE_CONFIRMATION_REQUIRED"?<p>Confirm the next installment date for this SIP.</p>:<>
+    <p>Continue with 12 installments totaling {money(item.twelve_installments)} or retain that amount in cash by pausing.</p>
+    {item.historical_replay?<p>Past NAV replay from {item.historical_replay.firstPurchase} to {item.historical_replay.lastValuation} ·
+      Continue {money(item.historical_replay.continuingValue)} · Redirect future installments to {item.redirect_scheme_name} {money(item.historical_replay.redirectingValue)} ·
+      Hold cash {money(item.historical_replay.cashValue)} · Modeled purchase stamp duty {money(item.historical_replay.modeledPurchaseDuty)}.</p>:
+      <p>No alternative has sufficient date-matched official NAV evidence.</p>}
+   </>}
+  </div>)}
+  <p className="muted tiny">NAVs reflect ongoing scheme costs. The replay assumes equal cash flows and zero cash interest. A switch or redemption requires separate lot, tax and exit-load evidence.</p>
+ </details>;
+}
 
 function ExposureList({title,rows}:{title:string;rows:Exposure[]}){
  return <div><h4>{title}</h4>{rows.length?<ul>{rows.map(r=><li key={r.label}>{r.label.replace(/_/g," ")}: <strong>{r.weight_percent.toFixed(2)}%</strong></li>)}</ul>:<p className="muted tiny">No recorded positive value in this group.</p>}</div>;
@@ -421,5 +445,8 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
     {review.opportunity_context&&<OpportunityDigest report={review.opportunity_context}/>}
     <p className="muted tiny">Reviewed {new Date(review.generated_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST. {review.notice}</p>
   </>}
+  {!error&&review?.sip_comparison&&review.sip_comparison.status!=="NO_ACTIVE_RECORDED_SIPS"&&
+    <SipComparisons report={review.sip_comparison}/>}
+  <OwnerAcceptanceCard/>
  </section>;
 }

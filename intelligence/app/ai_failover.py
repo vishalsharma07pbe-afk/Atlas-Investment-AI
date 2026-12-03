@@ -337,7 +337,16 @@ def _run_grounded(prompt, evidence_ids, providers, background, schema, schema_na
         raise ValueError("SENSITIVE_OR_OVERSIZED_RESEARCH_PROMPT")
     allowed = set(evidence_ids)
     attempts = []
-    order = _order() if providers is None else [p for p in _order() if p in providers]
+    configured = _order()
+    # Routine background interpretation uses the local allowance first. An
+    # explicit provider assignment (including an independent committee role)
+    # retains its requested provider and never fabricates a substitute vote.
+    if background and providers is None:
+        order = [p for p in ("OLLAMA", "GEMINI", "GROQ", "CHATGPT_PLAN") if p in configured]
+    elif providers is None:
+        order = configured
+    else:
+        order = [p for p in configured if p in providers]
     for provider in order:
         if not _enabled(provider):
             attempts.append({"provider": provider, "status": "DISABLED"})
@@ -380,6 +389,23 @@ def committee_research(prompt, evidence_ids, providers=None):
         properties[field]["enum"] = sorted(set(ids))
     return _run_grounded(prompt, ids, providers, False, schema,
                          "atlas_committee_decisions", _check_committee)
+
+
+def local_committee_selection(prompt, choices):
+    """Constrain the local model to the exact evidence/reason pairs it may cite."""
+    if not 1 <= len(choices) <= 300 or any(not re.fullmatch(r"[A-Z0-9_]{1,40}:[A-Z_]{1,40}", choice) for choice in choices):
+        raise ValueError("INVALID_COMMITTEE_CHOICES")
+    schema = {"type": "object", "properties": {"choices": {"type": "array", "minItems": 1, "maxItems": 4,
+        "items": {"type": "string", "enum": sorted(choices)}}}, "required": ["choices"], "additionalProperties": False}
+
+    def check(parsed, allowed):
+        if (not isinstance(parsed, dict) or set(parsed) != {"choices"}
+                or not isinstance(parsed["choices"], list) or not 1 <= len(parsed["choices"]) <= 4):
+            raise AIProviderError("INVALID_RESEARCH_RESPONSE")
+        if any(not isinstance(choice, str) or choice not in allowed for choice in parsed["choices"]):
+            raise AIProviderError("UNSUPPORTED_CITATION")
+
+    return _run_grounded(prompt, choices, ["OLLAMA"], False, schema, "atlas_local_committee_selection", check)
 
 
 def background_grounded_research(prompt,evidence_ids,providers=None):

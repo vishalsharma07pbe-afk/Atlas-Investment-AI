@@ -46,9 +46,7 @@ public class PortfolioRefreshService {
         SELECT h.id FROM personal_holdings h
         WHERE (h.last_auto_refresh_attempt_at IS NULL
           OR h.last_auto_refresh_attempt_at < now()-interval '15 minutes')
-          AND (h.asset_type='MUTUAL_FUND' OR ? OR EXISTS(
-            SELECT 1 FROM broker_credentials b WHERE b.user_id=h.user_id
-            AND b.broker_name='UPSTOX' AND b.token_expires_at>now()))
+          AND (h.asset_type='MUTUAL_FUND' OR ?)
         ORDER BY h.last_auto_refresh_attempt_at ASC NULLS FIRST,h.id
         LIMIT ? FOR UPDATE SKIP LOCKED
       )
@@ -123,11 +121,13 @@ public class PortfolioRefreshService {
           }
         }else if(symbol.matches("[0-9]{1,18}")){
           List<Map<String,Object>> nav=jdbc.queryForList("""
-            SELECT nav,nav_date FROM mutual_fund_nav WHERE scheme_code=?
-              AND nav>0 AND nav_date<=(now() AT TIME ZONE 'Asia/Kolkata')::date
-            ORDER BY nav_date DESC LIMIT 2
+            SELECT n.nav,n.nav_date FROM mutual_fund_nav n
+            JOIN mutual_fund_schemes s ON s.scheme_code=n.scheme_code
+            WHERE s.scheme_code=? AND n.source_code='AMFI' AND n.nav>0
+              AND n.nav_date<=(now() AT TIME ZONE 'Asia/Kolkata')::date
+            ORDER BY n.nav_date DESC LIMIT 2
             """,Long.parseLong(symbol));
-          if(nav.isEmpty()){skipped.add(issue(symbol,"NAV_NOT_AVAILABLE"));continue;}
+          if(nav.isEmpty()){skipped.add(issue(symbol,"OFFICIAL_AMFI_NAV_UNAVAILABLE"));continue;}
           Object latest=nav.get(0).get("nav");
           Object rawDate=nav.get(0).get("nav_date");
           LocalDate navDate=rawDate instanceof java.sql.Date d?d.toLocalDate():rawDate instanceof LocalDate d?d:null;
@@ -137,19 +137,21 @@ public class PortfolioRefreshService {
           updated+=jdbc.update("""
             UPDATE personal_holdings SET last_price=?,previous_close=?,price_as_of=?::date::timestamp AT TIME ZONE 'Asia/Kolkata',updated_at=now()
             WHERE id=? AND user_id=? AND symbol=? AND asset_type='MUTUAL_FUND'
+            AND (price_as_of IS NULL OR (price_as_of AT TIME ZONE 'Asia/Kolkata')::date<=?::date)
             AND NOT EXISTS(SELECT 1 FROM mutual_fund_nav n
-              WHERE n.scheme_code=CAST(personal_holdings.symbol AS bigint) AND n.nav>0
+              WHERE n.scheme_code=CAST(personal_holdings.symbol AS bigint)
+                AND n.source_code='AMFI' AND n.nav>0
                 AND n.nav_date<= (now() AT TIME ZONE 'Asia/Kolkata')::date
                 AND n.nav_date>?::date)
-            """,nav.get(0).get("nav"),previous,nav.get(0).get("nav_date"),id,user,symbol,nav.get(0).get("nav_date"));
+            """,nav.get(0).get("nav"),previous,nav.get(0).get("nav_date"),id,user,symbol,nav.get(0).get("nav_date"),nav.get(0).get("nav_date"));
         }else skipped.add(issue(symbol,"SCHEME_CODE_REQUIRED"));
       }catch(FeedHttp.ProviderHttpException ex){
         if(Set.of(401,403,429).contains(ex.status()))rejectedOwners.put(user,ex.reason());
         skipped.add(issue(symbol,ex.reason()));
       }catch(Exception ex){
         // Never expose arbitrary exception messages, URLs, or provider credentials.
-        String reason="Upstox credential unavailable".equals(ex.getMessage())?
-          "Upstox credential unavailable":"PROVIDER_REFRESH_FAILED";
+        String reason="Market-data credential unavailable".equals(ex.getMessage())?
+          "MARKET_DATA_CREDENTIAL_UNAVAILABLE":"PROVIDER_REFRESH_FAILED";
         skipped.add(issue(symbol,reason));
       }
     }

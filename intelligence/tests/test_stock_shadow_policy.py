@@ -87,3 +87,25 @@ class StockShadowTest(unittest.TestCase):
         self.assertEqual(study['mean_stress_excess_pp'], 2.5)
         self.assertEqual(study['status'], 'HISTORICAL_AND_TOTAL_RETURN_VALIDATION_REQUIRED')
         self.assertEqual(shadow.independent_review({d: [-1] for d in dates})['status'], 'ADVERSE_REVIEW')
+
+    def test_release_basket_requires_a_post_declaration_publication_and_observed_cutoff(self):
+        self.assertEqual(shadow.publish(self.report, self.connect, self.instant), 1)
+        mature = self.day + timedelta(days=60)
+        today = self.day + timedelta(days=74)
+        outcome = {"evidence_version": shadow.watch_outcomes.OUTCOME_EVIDENCE_VERSION,
+                   "calendar_status": "STORED_SESSIONS_MATCHED", "corporate_action_status": "NO_RECORDED_CROSSING_ACTION",
+                   "observations": 41, "history_fingerprint": "c"*64, "entry_date": (self.day+timedelta(days=2)).isoformat(),
+                   "exit_date": mature.isoformat(), "action_context_through": mature.isoformat(),
+                   "entry_close": 100, "exit_close": 111, "source_code": "UPSTOX"}
+        with self.connect() as db:
+            immature = shadow.prospective_baskets(db, mature, self.instant)
+            self.assertEqual(immature, [])
+            db.execute("UPDATE watch_outcomes SET status='OBSERVED',outcome=?,attempted_at=?",
+                       (json.dumps(outcome), (self.instant+timedelta(days=71)).isoformat()))
+            inbox = shadow.prospective_baskets(db, today, self.instant)
+            self.assertEqual(len(inbox), 1)
+            self.assertTrue(inbox[0]['all_outcomes_verified'])
+            self.assertEqual(shadow.prospective_baskets(db, today, self.instant+timedelta(seconds=1)), [])
+            before_receipt = shadow.prospective_baskets(db, self.day+timedelta(days=70), self.instant)
+            self.assertFalse(before_receipt[0]['all_outcomes_verified'])
+            self.assertNotEqual(before_receipt[0]['fingerprint'], inbox[0]['fingerprint'])

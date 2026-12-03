@@ -31,6 +31,20 @@ it("withdraws expired allocations before the next server poll", async () => {
   expect(read).toHaveBeenCalledTimes(1);
 });
 
+it("shows remaining cash and the stress reserve comparison after modeled costs",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({revision:1,active:true,
+    expiresAt:new Date(Date.now()+60_000).toISOString(),plan:{status:"CONDITIONAL_RESEARCH_BUDGET",reserved:80000,
+      remainingCashAfterCharges:79940,allocations:[{identity:"F:123456",label:"Example fund",amount:20000}],
+      afterCostComparisons:[{kind:"POLICY_BUDGET",purchaseAmount:20000,illustrativeCosts:60,cashAfterCosts:79940,
+        cashAtHigherCosts:79800,reserveHeadroom:59940,equityValue:0,fundValue:20000,largestDirectPositionPercent:100,
+        combinedShockLoss:2000,postShockValueIncludingCash:97940,allocations:[]}]}})}));
+  render(<OwnerCapitalPlan/>);
+  expect(await screen.findByText(/Cash after modeled charges ₹79,940/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Compare costs, reserves and downside"));
+  expect(screen.getByText(/Cash at higher cost ₹79,800.*Cash above reserve ₹59,940/)).toBeTruthy();
+  expect(screen.getByText(/Modeled market loss ₹2,000.*Post-shock value including cash ₹97,940/)).toBeTruthy();
+});
+
 it("acknowledges a current item and links an existing owner journal entry", async () => {
   const plan = {
     revision:1, active:true, planId:15, expiresAt:new Date(Date.now()+60000).toISOString(),

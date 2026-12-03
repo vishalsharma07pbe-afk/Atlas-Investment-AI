@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from app import action_effectiveness as audit, capital_eligibility, decision_quality, policy_replay as replay
 
@@ -96,6 +97,34 @@ class PolicyReplayTests(TestCase):
                         normal["full"]["replay"]["total_return_percent"])
         self.assertEqual(normal["full"]["hold_cash"]["total_return_percent"],0)
 
+    def test_public_dated_capital_mandate_limits_new_deployment_without_rewriting_rank(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+            publish(db,FIRST+timedelta(days=2))
+        data = corpus()
+        data["sessions"][2]["marks"]["S:"+STOCKS[1]] = mark(FIRST+timedelta(days=2))
+        first_mandate = {"scope":"PUBLIC_RESEARCH_SCENARIO","effective_on":FIRST.isoformat(),
+                         "known_on":(FIRST-timedelta(days=1)).isoformat(),"source_sha256":"f"*64,
+                         "max_positions":4,"reserve_bps":4500,"stock_position_bps":1000,
+                         "fund_position_bps":2000,"stock_total_bps":1000,"fund_total_bps":2000}
+        later = {**first_mandate,"effective_on":(FIRST+timedelta(days=2)).isoformat(),"stock_position_bps":0,
+                 "stock_total_bps":0,"source_sha256":"a"*64}
+        data["capital_mandates"] = [first_mandate,later]
+        result = replay.replay(data,self.connect,FIRST+timedelta(days=6))
+        limits = result["cost_sensitivity"][0]
+        self.assertEqual(result["capital_mandate"],"DATED_PUBLIC_SCENARIO")
+        self.assertEqual(limits["buys"],2)
+        self.assertEqual(limits["capital_limit_entries_withheld"],3)
+        baseline = replay.replay({**data,"capital_mandates":None},self.connect,FIRST+timedelta(days=6))
+        self.assertGreater(baseline["cost_sensitivity"][0]["buys"],limits["buys"])
+        self.assertNotEqual(baseline["comparison_scope_sha256"],result["comparison_scope_sha256"])
+        self.assertEqual(baseline["trace_sha256"],result["trace_sha256"])
+        for invalid in ([later],[first_mandate,{**later,"known_on":later["effective_on"]}],
+                        [{**first_mandate,"scope":"OWNER_PORTFOLIO"}]):
+            data["capital_mandates"] = invalid
+            with self.assertRaisesRegex(ValueError,"CAPITAL_MANDATE_"):
+                replay.replay(data,self.connect,FIRST+timedelta(days=6))
+
     def test_absent_changed_and_expired_packet_cannot_create_actions(self):
         with self.connect() as db:
             publish(db,FIRST,changed=True)
@@ -105,6 +134,73 @@ class PolicyReplayTests(TestCase):
         self.assertEqual(result["status"],"AWAITING_ELIGIBLE_AS_ISSUED_DECISIONS")
         self.assertEqual(result["explicit_no_signal_days"],1)
         self.assertNotIn("cost_sensitivity",result)
+
+    def test_corrected_execution_replay_holds_original_trace_and_preserves_first_result(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        file=self.path.with_suffix(".json")
+        now=datetime.combine(FIRST+timedelta(days=7),datetime.min.time(),tzinfo=timezone.utc)
+        def save():file.write_text(json.dumps(inputs))
+        with patch.object(replay.history,"permitted",return_value=True):
+            save()
+            self.assertTrue(replay.refresh(self.connect,now,file))
+            original=replay.read(self.connect,file)
+            self.assertEqual(original["status"],"DESCRIPTIVE_AS_ISSUED_REPLAY")
+            inputs["execution_correction"]={"supersedes_corpus_sha256":original["corpus_sha256"],
+                "source_sha256":"f"*64,"published_at":now.isoformat()}
+            inputs["sessions"][2]["marks"]["S:"+STOCKS[0]]["low"]=94
+            save()
+            self.assertTrue(replay.refresh(self.connect,now,file))
+            corrected=replay.read(self.connect,file)
+            self.assertEqual(corrected["status"],"DESCRIPTIVE_CORRECTED_EXECUTION_REPLAY")
+            self.assertFalse(corrected["qualified"])
+            self.assertEqual(corrected["trace_sha256"],original["trace_sha256"])
+            self.assertEqual(corrected["correction"]["supersedes_corpus_sha256"],original["corpus_sha256"])
+            self.assertEqual(len(corrected["correction"]["return_changes"]),3)
+            inputs["initial_cash"]=200000
+            save()
+            self.assertFalse(replay.refresh(self.connect,now,file))
+            self.assertEqual(replay.read(self.connect,file)["status"],"CORRECTION_EVIDENCE_REQUIRED")
+        with self.connect() as db:
+            recorded=[json.loads(r[0]) for r in db.execute("SELECT payload FROM policy_replay_revisions")]
+        self.assertEqual(recorded,[original,corrected])
+
+    def test_dated_cost_model_preserves_fees_and_requires_exact_fund_mandate(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        today=FIRST+timedelta(days=6)
+        original=replay.replay(inputs,self.connect,today)["cost_sensitivity"][0]
+        inputs["execution_contract"]="DATED_COSTS_AND_EXACT_FUND_MANDATE"
+        for session in inputs["sessions"]:
+            day=date.fromisoformat(session["date"])
+            for key, price in session["marks"].items():
+                if key.startswith("F:"):
+                    price["mandate_series_id"]="e"*64
+                else:
+                    price["execution_costs"]={"basis":"STOCK_SPREAD_AND_PARTICIPATION_SCENARIO",
+                        "known_on":(day-timedelta(days=1)).isoformat(),"source_sha256":"a"*64,
+                        "spread_bps":20,"impact_bps_at_one_percent_turnover":30}
+        dated=replay.replay(inputs,self.connect,today)
+        self.assertEqual(dated["stock_cost_evidence_marks"],10)
+        self.assertEqual(dated["fund_mandate_evidence_marks"],5)
+        modeled=dated["cost_sensitivity"][0]
+        self.assertEqual(modeled["buys"],original["buys"])
+        self.assertEqual(modeled["charges"],original["charges"])
+        self.assertGreater(modeled["execution_slippage"],0)
+        self.assertLess(modeled["ending_wealth"],original["ending_wealth"])
+        inputs["sessions"][1]["marks"]["F:"+FUND]["mandate_series_id"]="b"*64
+        switched=replay.replay(inputs,self.connect,today)["cost_sensitivity"][0]
+        self.assertEqual(switched["fund_mandate_entries_withheld"],1)
+        self.assertEqual(switched["buys"],original["buys"]-1)
+        stock=inputs["sessions"][0]["marks"]["S:"+STOCKS[0]]
+        stock["execution_costs"]["known_on"]=inputs["sessions"][0]["date"]
+        with self.assertRaisesRegex(ValueError,"EXECUTION_COST_PROVENANCE"):
+            replay.replay(inputs,self.connect,today)
+        del stock["execution_costs"]
+        with self.assertRaisesRegex(ValueError,"DATED_EXECUTION_EVIDENCE_REQUIRED"):
+            replay.replay(inputs,self.connect,today)
 
     def test_missing_causal_marks_and_broken_source_basis_fail_closed(self):
         with self.connect() as db:
@@ -160,6 +256,33 @@ class PolicyReplayTests(TestCase):
         row["share_action"]["known_on"]=target["date"]
         with self.assertRaisesRegex(ValueError,"UNRECONCILED_SHARE_ACTION"):
             replay.replay(inputs,self.connect,FIRST+timedelta(days=6))
+
+    def test_reverse_split_cash_uses_proportional_basis_and_dated_availability(self):
+        with self.connect() as db:
+            publish(db,FIRST)
+        inputs=corpus()
+        key="S:"+STOCKS[0]
+        for session in inputs["sessions"][2:]:
+            for field in ("open","high","low","close"):
+                session["marks"][key][field]*=3
+        effective=inputs["sessions"][2]
+        action={"kind":"SPLIT","effective_on":effective["date"],"known_on":FIRST.isoformat(),
+                "source_sha256":"c"*64,"pre_shares":3,"post_shares":1}
+        effective["marks"][key].update(discontinuity=True,share_action=action)
+        today=FIRST+timedelta(days=7)
+        with self.assertRaisesRegex(ValueError,"FRACTIONAL_ENTITLEMENT_REQUIRES_SETTLEMENT"):
+            replay.replay(inputs,self.connect,today)
+        terms={"kind":"FIXED_CASH_PER_POST_SPLIT_SHARE","known_on":FIRST.isoformat(),
+            "source_sha256":"d"*64,"cash_per_post_share":315,"cash_available_on":(FIRST+timedelta(days=5)).isoformat()}
+        action["fractional_cash"]=terms
+        unpaid=replay.replay(inputs,self.connect,today)["cost_sensitivity"][0]
+        self.assertEqual(unpaid["gross_fractional_cash"],105)
+        self.assertEqual(unpaid["scenario_fractional_cash_tax"],.98)
+        self.assertEqual(unpaid["fractional_cash_receivable"],104.02)
+        terms["cash_available_on"]=inputs["sessions"][-1]["date"]
+        paid=replay.replay(inputs,self.connect,today)["cost_sensitivity"][0]
+        self.assertEqual(paid["fractional_cash_receivable"],0)
+        self.assertEqual(paid["ending_wealth"],unpaid["ending_wealth"])
 
     def test_stock_dividend_accrues_for_prior_holder_and_survives_sale(self):
         with self.connect() as db:

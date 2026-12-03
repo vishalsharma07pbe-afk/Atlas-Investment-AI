@@ -56,6 +56,11 @@ with sync_playwright() as p:
             page.get_by_role("navigation",name="Financial navigation").get_by_role("button",name="Transactions",exact=True).click()
             for width,height in ((1100,650),(390,680)):
                 page.set_viewport_size({"width":width,"height":height})
+                page.wait_for_function("""([width,height]) => {
+                    const box=document.querySelector('#atlas-personal-ai').getBoundingClientRect();
+                    return innerWidth===width && innerHeight===height && box.top>=0 && box.left>=0 &&
+                        box.right<=width && box.bottom<=height;
+                }""",arg=[width,height])
                 surface=page.locator(".atlas-finance-scroll-surface")
                 expect(surface).to_be_visible()
                 surface.evaluate("el=>el.scrollTop=0")

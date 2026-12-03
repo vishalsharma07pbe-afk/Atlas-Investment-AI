@@ -1,14 +1,14 @@
 """Prospective shadow study of the public analyst's adjusted joint stock screen."""
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from math import sqrt
 from statistics import mean
 import json
 import re
 
-from . import decision_quality as quality, performance_protection, watch_outcomes
+from . import decision_quality as quality, performance_protection, policy_release, watch_outcomes
 from . import research_reliability
 from .replay_evidence import exact_isin
 
@@ -25,11 +25,14 @@ def proposal(row, report, today):
     filing = quality.obj(row.get("filing_context"))
     growth = quality.obj(row.get("growth_outlook"))
     observed = row.get("as_of")
+    release = quality.obj(quality.obj(report.get("stock_shadow_study")).get("policy_release"))
     try:
         expires = (date.fromisoformat(observed) + timedelta(days=4)).isoformat()
     except (TypeError, ValueError):
         expires = None
-    if not quality.fresh(observed, today, 1, 4) or report.get("research_date") != today.isoformat():
+    if release.get("methodology") == policy_release.VERSION and release.get("state") == "RETIRED":
+        state, reason = "HOLD", "POLICY_RETIRED"
+    elif not quality.fresh(observed, today, 1, 4) or report.get("research_date") != today.isoformat():
         state, reason = "EXPIRED", "STALE_OBSERVATION"
     elif decision.get("state") == "REVIEW_REQUIRED" or decision.get("adverse_findings"):
         state, reason = "CANCEL", "ADVERSE_EVIDENCE"
@@ -53,7 +56,7 @@ def proposal(row, report, today):
     else:
         state, reason = "HOLD", "EVIDENCE_INCOMPLETE"
     return {"version": VERSION, "state": state, "reason": reason, "valid_through": expires,
-            "horizon_days": DAYS, "qualified": False, "release": "SHADOW_ONLY"}
+            "horizon_days": DAYS, "qualified": False, "release": "RETIRED" if reason == "POLICY_RETIRED" else "SHADOW_ONLY"}
 
 
 def _table(db):
@@ -65,6 +68,8 @@ def _table(db):
     db.execute("""CREATE INDEX IF NOT EXISTS stock_shadow_day
         ON stock_shadow_publications(policy,day)""")
     db.execute("""CREATE TRIGGER IF NOT EXISTS stock_shadow_immutable BEFORE UPDATE ON stock_shadow_publications
+        BEGIN SELECT RAISE(ABORT,'immutable shadow publication'); END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS stock_shadow_no_delete BEFORE DELETE ON stock_shadow_publications
         BEGIN SELECT RAISE(ABORT,'immutable shadow publication'); END""")
 
 
@@ -79,6 +84,7 @@ def _freeze(row, decision):
 
 def publish(report, connect, instant):
     today = instant.astimezone(watch_outcomes.IST).date()
+    policy_release.refresh(VERSION, report, connect, instant, today, prospective_baskets)
     if report.get("research_date") != today.isoformat() or report.get("status") != "RESEARCH_AVAILABLE":
         return 0
     captured = 0
@@ -86,6 +92,9 @@ def publish(report, connect, instant):
         _table(db)
         watch_outcomes._table(db)
         db.execute("BEGIN IMMEDIATE")
+        release = policy_release._latest(db, VERSION)
+        if release and release["state"] == "RETIRED":
+            return 0
         for row in quality.rows(report.get("stocks")):
             if not isinstance(row, dict) or row.get("qualified") is not False or not exact_isin(row.get("isin")):
                 continue
@@ -141,13 +150,64 @@ def independent_review(entry_dates):
             "minimum_coverage": .8, "lower_interval_threshold": .5, "stress_bps_per_side": 60}
 
 
-def summary(connect, today):
+def prospective_baskets(db, observed_through, declared_at):
+    """Frozen first-publication dates and exact observed maturities, before any return calculation."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_shadow_publications'").fetchone():
+        return []
+    groups = defaultdict(list)
+    seen = set()
+    maturity_cutoff = observed_through-timedelta(days=DAYS+8)
+    rows = db.execute("""SELECT s.isin,s.instrument_id,s.day,s.captured_at,s.evidence AS publication,s.fingerprint,
+                       w.evidence,w.status,w.outcome,w.attempted_at
+        FROM stock_shadow_publications s LEFT JOIN watch_outcomes w ON w.instrument_id=s.instrument_id
+            AND w.observed_date=s.day AND w.horizon=?
+        WHERE s.policy=? AND s.day BETWEEN ? AND ? ORDER BY s.day,s.id LIMIT 20000""",
+        (HORIZON, VERSION, max(observed_through-timedelta(days=365),
+                              declared_at.astimezone(watch_outcomes.IST).date()).isoformat(), maturity_cutoff.isoformat())).fetchall()
+    if len(rows) >= 20000:
+        return []
+    for row in rows:
+        key = row["isin"], row["day"]
+        if key in seen:
+            continue
+        seen.add(key)
+        captured = datetime.fromisoformat(row["captured_at"])
+        if captured.tzinfo is None or captured < declared_at:
+            continue
+        publication = row["publication"]
+        if sha256(publication.encode()).hexdigest() != row["fingerprint"]:
+            return []
+        frozen = json.loads(publication)
+        if frozen.get("isin") != row["isin"] or frozen.get("id") != row["instrument_id"]:
+            return []
+        if frozen["policy"]["state"] != "SHADOW_ENTRY":
+            continue
+        day = date.fromisoformat(row["day"])
+        outcome = None
+        if row["attempted_at"] and research_reliability._stamp(row["attempted_at"]) <= observed_through:
+            anchor = json.loads(row["evidence"] or "{}")
+            if (anchor.get("isin") == row["isin"]
+                    and research_reliability._outcome(row, day, day+timedelta(days=DAYS), observed_through) is not None):
+                outcome = policy_release.fingerprint(json.loads(row["outcome"]))
+        groups[day].append((row["isin"], row["instrument_id"], row["fingerprint"], outcome))
+    baskets = []
+    next_day = None
+    for day, entries in sorted(groups.items()):
+        if next_day is None or day >= next_day:
+            baskets.append({"day": day.isoformat(), "fingerprint": policy_release.fingerprint(sorted(entries)),
+                            "all_outcomes_verified": all(entry[-1] for entry in entries)})
+            next_day = day + timedelta(days=DAYS+8)
+    return baskets
+
+
+def summary(connect, today, *, instant=None, report=None):
     """Count first observation per issuer/day; revisions stay available for as-issued audit."""
     counts = Counter()
     seen = set()
     excess = []
     entry_dates = defaultdict(list)
     with closing(connect()) as db:
+        release = policy_release.status(db, VERSION, today, prospective_baskets, instant=instant, report=report)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stock_shadow_publications'").fetchone():
             records = db.execute("""SELECT s.id,s.isin,s.day,json_extract(s.evidence,'$.policy.state') AS state,w.evidence,w.status,w.outcome
                 FROM stock_shadow_publications s LEFT JOIN watch_outcomes w ON w.instrument_id=s.instrument_id
@@ -183,11 +243,11 @@ def summary(connect, today):
                     counts["matched"] += 1
                     if state == "SHADOW_ENTRY":
                         excess.append(100*((1+ret)*.997**2-1-index_change))
-    return {"version": VERSION, "release": "SHADOW_ONLY", "qualified": False,
+    return {"version": VERSION, "release": "RETIRED" if release["state"] == "RETIRED" else "SHADOW_ONLY", "qualified": False,
             **{key: counts[key] for key in ("published", "revisions", "shadow_entries", "abstentions",
                 "immature", "mature", "unobservable", "observed", "matched")},
             "matched_entry_count": len(excess),
             "mean_entry_net_price_index_excess_pp": sum(excess)/len(excess) if excess else None,
             "uncertainty_status": "OVERLAPPING_ISSUER_DAY_OBSERVATIONS",
             "prospective_review": independent_review(entry_dates),
-            "promotion_status": "INDEPENDENT_FULL_POLICY_VALIDATION_REQUIRED"}
+            "promotion_status": release["reason"], "policy_release": release}

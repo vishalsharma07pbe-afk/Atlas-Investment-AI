@@ -19,8 +19,8 @@
 .atlas-legacy-layer{height:100%;min-height:0}.atlas-legacy-layer[hidden]{display:none!important}
 
 
-/* Modal overlay lives in the browser top layer: research never reflows. */
-.atlas-finance-overlay{width:min(1480px,calc(100vw - 64px));height:min(940px,calc(100dvh - 64px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);z-index:200;border-radius:22px;background:var(--finance-shell);color:var(--finance-text);border-color:var(--finance-border)}
+/* Fixed bounds follow the live viewport in WebKit when an open modal is resized. */
+.atlas-finance-overlay{width:min(1480px,calc(100% - 64px));height:min(940px,calc(100% - 64px));max-width:calc(100% - 32px);max-height:calc(100% - 32px);z-index:200;border-radius:22px;background:var(--finance-shell);color:var(--finance-text);border-color:var(--finance-border)}
 .dashboard[data-custom-palette=true] .atlas-finance-overlay{--finance-shell:var(--canvas-base);--finance-text:var(--ink);--finance-border:var(--glass-border)}
 .atlas-finance-overlay::backdrop{background:rgba(5,9,22,.52);backdrop-filter:blur(12px) saturate(.75);-webkit-backdrop-filter:blur(12px) saturate(.75)}
 .atlas-finance-overlay .atlas-finance-header{margin:0;padding:10px 18px;min-height:60px;flex-wrap:wrap;background:color-mix(in srgb,var(--finance-shell) 92%,var(--accent-2,#9a8cff))}
@@ -33,7 +33,7 @@
 .atlas-finance-link{background:color-mix(in srgb,var(--accent-2,#9a8cff) 15%,var(--finance-shell));border:1px solid var(--finance-border);border-radius:10px;color:inherit;padding:8px 12px;font-size:13px;font-weight:650}
 .atlas-finance-appearance{position:relative}.atlas-finance-palette{position:absolute;top:calc(100% + 8px);right:0;width:min(340px,80vw);max-height:65vh;overflow:auto;z-index:6;border:1px solid var(--finance-border);background:var(--finance-shell);border-radius:14px;padding:12px;box-shadow:0 16px 50px #0005}
 .atlas-finance-palette small{font-size:11px}.atlas-finance-minimize{font-size:20px;line-height:1}
-@media(max-width:700px){.atlas-finance-overlay{width:calc(100vw - 16px);height:calc(100dvh - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:16px}.atlas-finance-overlay .atlas-finance-header{padding:8px;gap:6px}.atlas-finance-overlay .atlas-finance-brand{gap:6px}.atlas-finance-overlay .atlas-finance-brand h2{font-size:15px}.atlas-finance-overlay .atlas-finance-brand .atlas-assistant-mark{width:30px;height:30px}.atlas-finance-overlay .atlas-finance-controls{gap:4px}.atlas-finance-overlay .atlas-finance-minimize{width:30px;height:30px}.atlas-finance-overlay .atlas-finance-connections summary{font-size:10px;padding:4px}.atlas-finance-overlay .atlas-finance-link{padding:6px;font-size:11px}}
+@media(max-width:700px){.atlas-finance-overlay{width:calc(100% - 16px);height:calc(100% - 16px);max-width:calc(100% - 16px);max-height:calc(100% - 16px);border-radius:16px}.atlas-finance-overlay .atlas-finance-header{padding:8px;gap:6px}.atlas-finance-overlay .atlas-finance-brand{gap:6px}.atlas-finance-overlay .atlas-finance-brand h2{font-size:15px}.atlas-finance-overlay .atlas-finance-brand .atlas-assistant-mark{width:30px;height:30px}.atlas-finance-overlay .atlas-finance-controls{gap:4px}.atlas-finance-overlay .atlas-finance-minimize{width:30px;height:30px}.atlas-finance-overlay .atlas-finance-connections summary{font-size:10px;padding:4px}.atlas-finance-overlay .atlas-finance-link{padding:6px;font-size:11px}}
 
 /* Modal scroll isolation: Safari's native dialog does not lock the document. */
 html.atlas-finance-scroll-lock,html.atlas-finance-scroll-lock body{overflow:hidden!important;overscroll-behavior:none!important}

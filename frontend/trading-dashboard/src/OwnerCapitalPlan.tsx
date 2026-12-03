@@ -11,13 +11,19 @@ type Saved = {
   revision: number; active: boolean; mandate?: Mandate; generatedAt?: string; expiresAt?: string; planId?: number;
   acknowledgedActions?: AcknowledgedAction[];
   plan: {status: string; reserved: number; allocations: {identity: string; label: string; amount: number}[];
+    remainingCashAfterCharges?:number; afterCostComparisons?:CapitalComparison[];
     research_actions?: {rank:number; identity:string; label:string; amount:number}[]};
 };
+type CapitalComparison = {kind:string;purchaseAmount:number;illustrativeCosts:number;cashAfterCosts:number;
+  cashAtHigherCosts:number;reserveHeadroom:number;equityValue:number;fundValue:number;
+  largestDirectPositionPercent:number|null;combinedShockLoss:number;postShockValueIncludingCash:number;newEquityStopRisk:number;
+  allocations:{identity:string;label:string;amount:number;wholeShares:number}[]};
 type AcknowledgedAction = {
   plan_id:number; identity:string; label:string;
-  status:"REVIEWED"|"OWNER_JOURNAL_LINKED"|"JOURNAL_ENTRY_REMOVED"|"JOURNAL_AMOUNT_UNRECONCILED";
-  transaction_date?:string; cash_amount?:number;
+  status:"REVIEWED"|"OWNER_JOURNAL_LINKED"|"JOURNAL_ENTRY_REMOVED"|"JOURNAL_PARTIAL_REMOVAL"|"JOURNAL_AMOUNT_UNRECONCILED";
+  transaction_date?:string; cash_amount?:number; fill_count?:number;
   journal_amount_status?:"PARTIAL_RECORDED_AMOUNT"|"ABOVE_RESEARCH_AMOUNT"|"MATCHED_RESEARCH_AMOUNT";
+  broker_execution_status?:"GROSS_EXECUTIONS_MATCH"|"PARTIAL_GROSS_EXECUTION_MATCH"|"GROSS_EXECUTIONS_UNVERIFIED";
 };
 type JournalOption = {id:string; transaction_date:string; cash_amount:number; quantity:number};
 const actionRoute = (planId:number, identity:string) => `${endpoint}/${planId}/actions/${encodeURIComponent(identity)}`;
@@ -25,6 +31,9 @@ const empty: Mandate = {goal:"", risk:"MODERATE", horizonMonths:60, cash:0, rese
   maxPositionPercent:25, maxStopRiskBps:75, assets:["MUTUAL_FUND"], exclusions:[],
   cashDate:"", validThrough:"", consent:false};
 const amount = (value: number) => "₹" + value.toLocaleString("en-IN");
+const comparisonTitles:Record<string,string>={KEEP_CASH_UNALLOCATED:"Maintain holdings and cash",POLICY_BUDGET:"Use the research budget",
+  STAGE_WITH_MORE_CASH:"Stage a smaller allocation",DIRECT_EQUITY_ONLY:"Direct equity only",FUNDS_ONLY:"Funds only",
+  LOWER_MODELED_DOWNSIDE:"Lower modeled purchase risk at the research budget"};
 const status: Record<string,string> = {
   MANDATE_REQUIRED:"Save a research mandate to start background planning.",
   MANDATE_REVOKED:"Background planning has been stopped.",
@@ -155,19 +164,34 @@ export default function OwnerCapitalPlan() {
             ? <> · Reviewed</> : <button type="button" disabled={busy}
               onClick={()=>void saveAction(saved.planId!,row.identity)}>Mark {row.label} reviewed</button>)}
       </li>)}</ol>
-      <p>Compare with leaving the cash unallocated.</p>
-      <small>Unallocated {amount(currentPlan.reserved)} · Refresh by {new Date(expiresAt!).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata"})} IST</small>
+      {!currentPlan.afterCostComparisons?.length&&<p>Compare with leaving the cash unallocated.</p>}
+      <small>{currentPlan.remainingCashAfterCharges===undefined?"Unallocated":"Cash after modeled charges"} {amount(currentPlan.remainingCashAfterCharges??currentPlan.reserved)} · Refresh by {new Date(expiresAt!).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata"})} IST</small>
     </>}
+    {current&&!!currentPlan?.afterCostComparisons?.length&&<details>
+      <summary>Compare costs, reserves and downside</summary>
+      <p>Purchase costs are modeled at 30 and 100 basis points. The downside assumes a 20% decline in direct equities and a 10% decline in mutual fund NAVs. Existing positions are retained in each scenario.</p>
+      <ul>{currentPlan.afterCostComparisons.map(row=><li key={row.kind}>
+        <strong>{comparisonTitles[row.kind]??"Research alternative"}</strong>
+        <p>Purchases {amount(row.purchaseAmount)} · Modeled cost {amount(row.illustrativeCosts)} · Cash after modeled cost {amount(row.cashAfterCosts)} · Cash at higher cost {amount(row.cashAtHigherCosts)} · Cash above reserve {amount(row.reserveHeadroom)}</p>
+        <p>Direct equities {amount(row.equityValue)} · Funds {amount(row.fundValue)}{row.largestDirectPositionPercent!=null&&<> · Largest holding {row.largestDirectPositionPercent}% of investment value</>} · Modeled market loss {amount(row.combinedShockLoss)} · Post-shock value including cash {amount(row.postShockValueIncludingCash)}</p>
+        {row.newEquityStopRisk>0&&<p>Modeled stop risk on new equities {amount(row.newEquityStopRisk)}.</p>}
+        {row.allocations.length>0&&<ul>{row.allocations.map(item=><li key={item.identity}>{item.label} · {amount(item.amount)}{item.wholeShares>0&&<> · {item.wholeShares} shares</>}</li>)}</ul>}
+      </li>)}</ul>
+    </details>}
     {!!reviewed.length && <details>
       <summary>Reviewed research items</summary>
       <ul>{reviewed.map(item=><li key={`${item.plan_id}:${item.identity}`}>
         {item.label} · {item.status==="OWNER_JOURNAL_LINKED" && item.transaction_date && typeof item.cash_amount==="number"
-          ? `Journal entry linked · ${item.transaction_date} · ${amount(item.cash_amount)}`
+          ? `${(item.fill_count??1)>1 ? `${item.fill_count} journal entries linked through ${item.transaction_date}`
+            : `Journal entry linked · ${item.transaction_date}`} · ${amount(item.cash_amount)}`
           : item.status==="JOURNAL_ENTRY_REMOVED" ? "Linked journal entry removed"
+          : item.status==="JOURNAL_PARTIAL_REMOVAL" ? "One or more linked entries were removed. Reconcile the journal."
           : item.status==="JOURNAL_AMOUNT_UNRECONCILED" ? "Linked journal amount needs reconciliation" : "Reviewed"}
         {item.journal_amount_status==="PARTIAL_RECORDED_AMOUNT" && <> · Below the research amount</>}
         {item.journal_amount_status==="ABOVE_RESEARCH_AMOUNT" && <> · Above the research amount</>}
-        {item.status==="REVIEWED" && <button type="button" disabled={busy}
+        {item.broker_execution_status==="GROSS_EXECUTIONS_MATCH" && <> · Gross executions match broker evidence</>}
+        {item.broker_execution_status==="PARTIAL_GROSS_EXECUTION_MATCH" && <> · Some gross executions match broker evidence</>}
+        {(item.status==="REVIEWED"||item.status==="OWNER_JOURNAL_LINKED") && <button type="button" disabled={busy}
           onClick={()=>void openJournal(item)}>Find journal entries for {item.label}</button>}
       </li>)}</ul>
       {journal && <div>

@@ -4,10 +4,12 @@ Operating cash flow is not FCFF/FCFE. A normalized hypothetical distributable
 cash amount and user-visible assumed growth/discount rates only illustrate the
 effect of assumptions. No fair value, market-price target, or buy/sell gate.
 """
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
+from collections import Counter
 from math import isfinite
 import re
 from .financial_strength import _block,_values,_recent_common
+from .replay_evidence import exact_isin
 
 VERSION="VALUATION-SENSITIVITY-1"
 NOTICE=("Historical consolidated provider-reported profit and operating cash, not audited free cash flow. "
@@ -19,6 +21,10 @@ BLOCKERS=("INDEPENDENT_DATED_FORWARD_EARNINGS_REQUIRED","VERIFIED_CAPEX_AND_FREE
           "VALIDATED_DISCOUNT_RATE_AND_TERMINAL_ASSUMPTIONS_REQUIRED")
 # Keep assumptions separate from historical observations; no fitted growth.
 ASSUMPTIONS=(("STRESS",0.30,-5,16,0),("ILLUSTRATIVE",0.50,5,12,3),("OPTIMISTIC",0.70,10,10,4))
+REPORTED_VERSION="OFFICIAL-ANNUAL-POST-CAPEX-CASH-1"
+REPORTED_NOTICE=("Audited issuer filings anchor aggregate operating cash less gross reported capital purchases. "
+                 "Growth and discount assumptions illustrate a five-year cash stream. "
+                 "Equity value requires independently reviewed capital, tax, financing and valuation inputs.")
 
 def pv(cash,growth,discount,terminal,years=5):
     if not all(type(x) in (float,int) and isfinite(x) for x in (cash,growth,discount,terminal)) or not 0<cash<=1e12 or not -0.5<=growth<=0.5 or not 0<discount<=0.5 or not 0<=terminal<discount or type(years) is not int or not 1<=years<=10:
@@ -29,6 +35,63 @@ def pv(cash,growth,discount,terminal,years=5):
     if not isfinite(total) or not 0<total<=1e15:raise ValueError("SCENARIO_RANGE")
     return {"explicit_cash_stream_pv_cr":round(sum(flows),4),"terminal_stream_pv_cr":round(terminal_pv,4),
             "hypothetical_cash_stream_pv_cr":round(total,4),"terminal_share_percent":round(100*terminal_pv/total,4)}
+
+
+def reported_annual(report,instant):
+    """Recompute an aggregate cash scenario from the accepted annual filing alone."""
+    from . import integrated_valuation as integrated, nse_financial_filings as filings
+    from zoneinfo import ZoneInfo
+    try:
+        today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        period=date.fromisoformat(report["period"])
+        approval=date.fromisoformat(report["board_approval_date"])
+        observed=datetime.fromisoformat(report["retrieved_at"])
+        if (report["status"]!="REPORTED_ANNUAL_FILING" or report.get("qualified") is not False
+                or not filings.annual_document_valid(report,report["isin"],period,report["source_url"],today)
+                or not exact_isin(report["isin"]) or not period<=approval<=today
+                or observed.tzinfo is None or not instant-timedelta(days=30)<=observed<=instant):return None
+        output={"isin":report["isin"],"period":report["period"],"source_url":report["source_url"],
+                "source_sha256":report["source_sha256"],"audit_opinion":report.get("audit_opinion"),
+                "retrieved_at":report["retrieved_at"],"status":"REPORTED_CASH_RECONCILIATION_REQUIRED",
+                "qualified":False,"scenarios":[]}
+        if report.get("audit_opinion")!="ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED":
+            return {**output,"status":"ANNUAL_AUDIT_EVIDENCE_REVIEW"}
+        cash=integrated.reported_cash_inputs(report)
+        if cash is None:return output
+        sheet=integrated.obj(report.get("annual_balance_sheet"))
+        if sheet and (not integrated.amount(sheet.get("cash_equivalents_cr"))
+                      or not integrated.near(cash["closing_cash_cr"],sheet["cash_equivalents_cr"])):
+            return {**output,"status":"REPORTED_CASH_BASIS_CONFLICT"}
+        anchor=round(cash["operating_cash_cr"]-cash["capex_cr"],8)
+        output.update(reported_operating_cash_cr=cash["operating_cash_cr"],reported_gross_capex_cr=round(cash["capex_cr"],8),
+                      reported_post_capex_cash_cr=anchor,reported_cash_movement_cr=cash["cash_movement_cr"],
+                      reported_closing_cash_cr=cash["closing_cash_cr"],cash_sign_basis=cash["cash_sign_basis"])
+        if anchor<=0:return {**output,"status":"NONPOSITIVE_REPORTED_POST_CAPEX_CASH"}
+        for name,(_,_,growth,discount,terminal) in zip(("BEAR","BASE","BULL"),ASSUMPTIONS):
+            flags=pv(anchor,growth/100,discount/100,terminal/100)
+            output["scenarios"].append({"case":name,"growth_percent":growth,"discount_percent":discount,
+                                        "terminal_growth_percent":terminal,"modeled_years":5,**flags})
+        return {**output,"status":"ILLUSTRATIVE_POST_CAPEX_CASH_STREAM"}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError,ZeroDivisionError):
+        return None
+
+
+def reported_coverage(reports,instant):
+    counts=Counter()
+    candidates=[]
+    for report in reports:
+        observed=reported_annual(report,instant)
+        if observed is None:
+            counts["INVALID_OR_STALE_ANNUAL_EVIDENCE"]+=1
+            continue
+        counts[observed["status"]]+=1
+        if "reported_post_capex_cash_cr" in observed:candidates.append(observed)
+    candidates.sort(key=lambda item:item["isin"])
+    candidates.sort(key=lambda item:item["retrieved_at"],reverse=True)
+    return {"methodology":REPORTED_VERSION,"status":"REPORTED_CASH_RESEARCH_AVAILABLE" if candidates else "AWAITING_RECONCILED_ANNUAL_CASH",
+            "authorized_annual_filings":sum(counts.values()),"status_counts":dict(counts),"items":candidates[:10],
+            "qualified":False,"notice":REPORTED_NOTICE}
+
 
 def summarize(report,instant):
     from zoneinfo import ZoneInfo

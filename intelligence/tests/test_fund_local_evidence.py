@@ -29,6 +29,24 @@ class LocalEvidenceTests(unittest.TestCase):
         row["matched_weekly_comparison"]["date_digest"]="b"*64
         self.assertIsNone(f.compare(row,loaded["indices"]["NIFTY 100 TRI"]))
 
+    def test_paired_risk_preserves_exact_drawdown_capture_and_cash_assumptions(self):
+        _,row,days=fixture()
+        levels=[100.0,90.0,100.0,105.0]+[105.0]*153
+        for point,value in zip(row["weekly_anchor_series"],levels):point["nav"]=value
+        report=f.compare(row,dict(zip(days,levels)))
+        risk=report["matched_weekly_risk"]
+        self.assertEqual(risk["beta"],1.0)
+        self.assertEqual(risk["upside_capture"],{"weeks":2,"capture_percent":100.0})
+        self.assertEqual(risk["downside_capture"],{"weeks":1,"capture_percent":100.0})
+        self.assertEqual(risk["fund_drawdown"],{"maximum_drawdown_percent":-10.0,"peak_date":days[0].isoformat(),
+            "trough_date":days[1].isoformat(),"recovery_date":days[2].isoformat(),"peak_to_recovery_days":14})
+        self.assertEqual(risk["fund_drawdown"],risk["benchmark_drawdown"])
+        self.assertEqual(report["annualized_weekly_active_volatility_percent"],0)
+        flat=f.compare(row,{day:100.0 for day in days})["matched_weekly_risk"]
+        self.assertIsNone(flat["beta"])
+        self.assertIsNone(flat["downside_capture"]["capture_percent"])
+        self.assertEqual(flat["risk_free_adjustment"],"RISK_FREE_SERIES_UNAVAILABLE")
+
     def test_cost_only_import_and_same_date_conflict(self):
         from types import SimpleNamespace
         data,row,_=fixture()

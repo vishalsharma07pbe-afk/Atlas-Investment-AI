@@ -183,7 +183,11 @@ class DiscoveryHistorySchedulerTest {
     scheduler.quoteScreenEnabled=true;
     LocalDate end=LocalDate.of(2026,11,26);
     scheduler.refreshExchange("NSE",end);
-    verify(db).queryForList(argThat(sql->sql.contains("JOIN discovery_quote_universe")&&sql.contains("CASE WHEN oldest_position=1 THEN 10")&&sql.contains("workload=1 AND position=1")&&sql.contains("workload=0 AND position<=6")&&sql.contains("workload=1 AND position<=4")&&sql.contains("LIMIT 10")),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end));
+    verify(db).queryForList(argThat(sql->sql.contains("FROM discovery_quote_universe")&&sql.contains("JOIN mapped m")
+      &&sql.contains("s.session_date=ANY(h.observed_dates)")&&sql.contains("CASE WHEN oldest_position=1 THEN 10")
+      &&sql.contains("workload=1 AND position=1")&&sql.contains("workload=0 AND position<=6")
+      &&sql.contains("workload=1 AND position<=4")&&sql.contains("LIMIT 10")),
+      eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end));
   }
 
   @Test void adjustedQueueRepairsKnownGapsAndRetainsFairBudget(){
@@ -196,6 +200,7 @@ class DiscoveryHistorySchedulerTest {
     verify(db).queryForList(argThat(sql->sql.contains("g.first_missing_date IS NOT NULL")
       &&sql.contains("h.managed_dates<253 AND i.listed_on IS NOT NULL")
       &&sql.contains("s.session_date>=h.first_managed_date")
+      &&sql.contains("FROM mapped u") && sql.contains("h.observed_managed_dates")
       &&sql.contains("CASE WHEN oldest_position=1 THEN 1 ELSE 0 END DESC,priority DESC")
       &&sql.contains("workload=0 AND position<=4")
       &&sql.contains("workload=1 AND position<=5")

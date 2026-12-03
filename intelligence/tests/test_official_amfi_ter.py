@@ -1,5 +1,6 @@
 import unittest,json,tempfile,sqlite3
 from datetime import datetime,timezone,timedelta
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 from app import official_amfi_ter as t
@@ -59,6 +60,104 @@ class OfficialTerTest(unittest.TestCase):
         bad={"meta":{"page":1,"pageCount":2,"total":0},"data":[]}
         with self.assertRaises(ValueError):
             t.parse(json.dumps(bad).encode(),9,"11-2026",NOW.date(),MAPPING)
+
+    def test_failed_prior_month_is_retried_after_cooldown_with_only_pagination_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            path=root/"map.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"schemes":[{
+                "amc_id":9,"nsdl_scheme_code":KEY[1],"verified_date":"2026-11-27",**MAPPING[KEY]}]}))
+            def connect():
+                db=sqlite3.connect(root/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            first=datetime(2026,12,1,5,tzinfo=timezone.utc)
+            def loader(amc,month):
+                calls.append(month)
+                if month=="12-2026":return b'{"data":[],"meta":{"total":0,"page":1,"pageCount":0}}'
+                bad=response();bad["meta"].update(total=105,pageCount=2,pageSize=100,discard="raw publisher field")
+                return json.dumps(bad).encode()
+            with patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                second=first+timedelta(days=1)
+                self.assertEqual(t.refresh(first,loader,path),0)
+                self.assertEqual(t.refresh(second,loader,path),0)
+                self.assertEqual(t.refresh(second+timedelta(hours=1),loader,path),0)
+                self.assertEqual(calls,["12-2026","11-2026"])
+                report=t.read(second.date(),path)
+                self.assertEqual(report["items"],{})
+                self.assertEqual(report["pagination_diagnostics"],[{"amc_id":9,"month":"11-2026","page":1,"pageSize":100,
+                    "pageCount":2,"total":105,"returned_rows":1}])
+                self.assertEqual(t.refresh(second+timedelta(hours=6),loader,path),0)
+                self.assertEqual(calls,["12-2026","11-2026","11-2026"])
+
+    def test_complete_pagination_resumes_and_withholds_every_partial_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            path=root/"map.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"schemes":[{
+                "amc_id":9,"nsdl_scheme_code":KEY[1],"verified_date":"2026-11-27",**MAPPING[KEY]}]}))
+            def connect():
+                db=sqlite3.connect(root/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            first=datetime(2026,12,1,5,tzinfo=timezone.utc)
+            second=first+timedelta(days=1)
+            pages=[]
+            for number,day in ((1,26),(2,27)):
+                packet=response();packet["meta"].update(page=number,pageCount=2,pageSize=1,total=2)
+                packet["data"][0]["TER_Date"]=f"2026-11-{day}T00:00:00.000Z"
+                pages.append(json.dumps(packet).encode())
+            calls=[]
+            def loader(amc,month,page=1):
+                calls.append((month,page))
+                if month=="12-2026":return b'{"data":[],"meta":{"total":0,"page":1,"pageCount":0}}'
+                return pages[page-1]
+            with patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(first,loader,path),0)
+                self.assertEqual(t.refresh(second,loader,path),0)
+                self.assertEqual(t.read(second.date(),path)["attempt_counts"],{"COLLECTING":1})
+                self.assertEqual(t.read(second.date(),path)["items"],{})
+                self.assertEqual(t.refresh(second+timedelta(minutes=14),loader,path),0)
+                self.assertEqual(calls,[("12-2026",1),("11-2026",1)])
+            # Resume from the database through a newly patched connection factory.
+            with patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(second+timedelta(minutes=15),loader,path),1)
+                self.assertEqual(calls[-1],("11-2026",2))
+                event=t.read(second.date(),path)["items"]["123456"]
+                self.assertEqual(event["ter_date"],"2026-11-27")
+                self.assertEqual(event["source_page_count"],2)
+                hashes="|".join(sha256(page).hexdigest() for page in pages)
+                self.assertEqual(event["source_sha256"],sha256(hashes.encode()).hexdigest())
+
+    def test_paginated_drift_and_repeated_provider_rows_fail_closed(self):
+        import httpx
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            path=root/"map.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"schemes":[{
+                "amc_id":9,"nsdl_scheme_code":KEY[1],"verified_date":"2026-11-27",**MAPPING[KEY]}]}))
+            def connect():
+                db=sqlite3.connect(root/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            def first_page(amc,month):
+                packet=response();packet["meta"].update(pageCount=2,pageSize=1,total=2)
+                return json.dumps(packet).encode()
+            def temporarily_denied(amc,month,page):
+                self.assertEqual(page,2)
+                httpx.Response(429,headers={"Retry-After":"43200"},request=httpx.Request("GET",t.URL)).raise_for_status()
+            def repeated(amc,month,page):
+                packet=json.loads(first_page(amc,month));packet["meta"].update(page=page)
+                return json.dumps(packet).encode()
+            def drift(amc,month,page):
+                packet=json.loads(first_page(amc,month));packet["meta"].update(page=page,pageCount=3,total=3)
+                return json.dumps(packet).encode()
+            with patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(NOW,first_page,path),0)
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=15),temporarily_denied,path),0)
+                self.assertEqual(t.refresh(NOW+timedelta(hours=7),lambda *a:self.fail("Retry-After"),path),0)
+                self.assertEqual(t.refresh(NOW+timedelta(hours=13),drift,path),0)
+                self.assertEqual(t.read(NOW.date(),path)["failure_counts"],{"RESPONSE_PAGINATION_INCOMPLETE":1})
+                self.assertEqual(t.refresh(NOW+timedelta(hours=20),first_page,path),0)
+                self.assertEqual(t.refresh(NOW+timedelta(hours=21),repeated,path),0)
+                report=t.read(NOW.date()+timedelta(days=1),path)
+                self.assertEqual(report["items"],{})
+                self.assertEqual(report["failure_counts"],{"RESPONSE_PAGINATION_OVERLAP":1})
 
     def test_delayed_rollover_uses_last_outcome_not_day_parity(self):
         with tempfile.TemporaryDirectory() as d:

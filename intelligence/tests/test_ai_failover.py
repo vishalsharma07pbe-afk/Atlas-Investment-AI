@@ -105,6 +105,28 @@ class AIFailoverTests(unittest.TestCase):
         with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value={"choices":[{"message":{"content":json.dumps(answer)}}]}),patch.object(ai.ai_budgets,"reserve",return_value=True):
             self.assertEqual(ai.grounded_research("Review supplied evidence",["S1"],providers=["GROQ"])["attempts"][0]["reason"],"UNSUPPORTED_CITATION")
 
+    def test_background_research_uses_local_first_and_fails_over_without_new_budget(self):
+        import json
+        valid={"answer":"Review","findings":[{"statement":"Evidence","evidence_ids":["S1"]}],
+               "uncertainties":[],"follow_up_questions":[]}
+        def generate(provider,*_):
+            if provider=="OLLAMA":raise ai.AIProviderError("PROVIDER_UNAVAILABLE")
+            return json.dumps(valid)
+        with patch.object(ai,"_order",return_value=["CHATGPT_PLAN","OPENAI","GEMINI","OLLAMA","XAI","GROQ"]), \
+                patch.object(ai,"_enabled",return_value=True),patch.object(ai,"_record_success"), \
+                patch.object(ai.ai_budgets,"reserve",return_value=True) as reserve, \
+                patch.object(ai,"_generate",side_effect=generate):
+            result=ai.background_grounded_research("Review public evidence",["S1"])
+        self.assertEqual(result["provider"],"GEMINI")
+        self.assertEqual(result["attempts"],[{"provider":"OLLAMA","status":"FAILED","reason":"PROVIDER_UNAVAILABLE"}])
+        self.assertEqual([call.args[0] for call in reserve.call_args_list],["OLLAMA","GEMINI"])
+        with patch.object(ai,"_order",return_value=["OPENAI","XAI","CHATGPT_PLAN","GROQ","GEMINI","OLLAMA"]), \
+                patch.object(ai,"_enabled",return_value=True),patch.object(ai.ai_budgets,"reserve",return_value=False) as reserve:
+            unavailable=ai.background_grounded_research("Review public evidence",["S1"])
+        self.assertEqual(unavailable["status"],"MODEL_UNAVAILABLE")
+        self.assertEqual([call.args[0] for call in reserve.call_args_list],
+                         ["OLLAMA","GEMINI","GROQ","CHATGPT_PLAN"])
+
     def test_health_distinguishes_configuration_from_verified_connection(self):
         env={"ATLAS_GEMINI_ENABLED":"true","ATLAS_EXTERNAL_AI_ALLOWED":"true",
              "GEMINI_API_KEY":"test","ATLAS_GEMINI_RPM":"2","ATLAS_GEMINI_RPD":"30"}

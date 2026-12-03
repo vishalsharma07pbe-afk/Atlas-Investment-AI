@@ -10,12 +10,13 @@ final class BrokerFillComparison {
   static final int PAGE_SIZE=500, MAX_ROWS=5000;
   private static final BigDecimal PAISE=new BigDecimal("0.01");
   private record Side(String isin,String side){}
+  record Execution(String venue,String id,String isin,String side,BigDecimal quantity,BigDecimal price,BigDecimal gross){}
   private record Gross(BigDecimal units,BigDecimal cash){
     Gross add(Gross other){return new Gross(units.add(other.units),cash.add(other.cash));}
   }
   private final LocalDate day;
   private final Map<Side,Gross> gross=new HashMap<>();
-  private final Set<String> executions=new HashSet<>();
+  private final Map<String,Execution> executions=new TreeMap<>();
   private int total=-1, nextPage=1;
 
   BrokerFillComparison(LocalDate day){this.day=day;}
@@ -45,15 +46,20 @@ final class BrokerFillComparison {
       String id=r.path("trade_id").textValue(),key=r.path("instrument_token").asText("");
       if(!"EQ".equals(r.path("segment").asText())||!day.toString().equals(r.path("trade_date").asText())
           ||!isin.matches("INE[A-Z0-9]{8}[0-9]")||!UpstoxFeedService.validEquityIdentity(venue,key,isin)
-          ||!Set.of("BUY","SELL").contains(side)||id==null||!id.matches("[A-Za-z0-9._-]{1,80}")
-          ||!executions.add(venue+"|"+id))throw incomplete();
+          ||!Set.of("BUY","SELL").contains(side)||id==null||!id.matches("[A-Za-z0-9._-]{1,80}"))throw incomplete();
       if(!r.path("quantity").isNumber()||!r.path("price").isNumber()||!r.path("amount").isNumber())throw incomplete();
       var q=r.get("quantity").decimalValue();var p=r.get("price").decimalValue();var c=r.get("amount").decimalValue();
       if(!amountsAgree(q,p,c))throw incomplete();
+      if(executions.putIfAbsent(venue+"|"+id,new Execution(venue,id,isin,side,q,p,c))!=null)throw incomplete();
       gross.merge(new Side(isin,side),new Gross(q,c),Gross::add);
     }
     nextPage++;
     return executions.size()<count;
+  }
+
+  List<Execution> completeExecutions(){
+    if(executions.size()!=total)throw incomplete();
+    return List.copyOf(executions.values());
   }
 
   Map<String,Object> compare(List<Map<String,Object>> journal){

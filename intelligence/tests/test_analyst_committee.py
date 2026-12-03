@@ -3,6 +3,32 @@ from app import analyst_committee as c
 from app import investment_analyst as a
 from datetime import date
 class CommitteeTest(unittest.TestCase):
+    def test_scheduled_local_reviewer_uses_exact_reason_choices_on_same_packet(self):
+        from datetime import datetime,timezone
+        import json,sqlite3,tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app import ai_failover
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28","funds":[],
+                "stocks":[{"isin":"INE002A01018","tier":"TECHNICAL_LEAD","qualified":False,"as_of":"2026-11-27"}]}
+        now=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=["OLLAMA"]),\
+             patch.object(ai_failover,"_order",return_value=["OLLAMA"]),patch.object(ai_failover,"_enabled",return_value=True),\
+             patch.object(ai_failover.ai_budgets,"reserve",return_value=True) as reserve:
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            def generate(provider,prompt,schema,name):
+                self.assertEqual((provider,name),("OLLAMA","atlas_local_committee_selection"))
+                self.assertIn('"identity":"INE002A01018"',prompt)
+                self.assertEqual(schema["properties"]["choices"]["items"]["enum"],["S1:LIMITED_EVIDENCE"])
+                return json.dumps({"choices":["S1:LIMITED_EVIDENCE"]})
+            with patch.object(ai_failover,"_generate",side_effect=generate):
+                self.assertTrue(c.refresh(report,connect,now))
+                self.assertEqual(c.attach(report,connect,now)["committee"]["reviewed_provider_ids"],["OLLAMA"])
+            reserve.assert_called_once_with("OLLAMA")
+            with patch.object(ai_failover,"_generate",return_value='{"choices":["S1:JOINT_SCREEN"]}'):
+                result=ai_failover.local_committee_selection("Review evidence",{"S1:LIMITED_EVIDENCE":{}})
+            self.assertEqual(result["attempts"][0]["reason"],"UNSUPPORTED_CITATION")
+
     def test_model_cannot_invent_evidence_or_promote_adverse_fund(self):
         e={"S1":{"tier":"ADJUSTED_JOINT","allowed_reasons":["JOINT_SCREEN","LIMITED_EVIDENCE"]},
            "F1":{"tier":"DRIVER_REVIEW","allowed_reasons":["HISTORICAL_PEERS","DRIVER_RISK"]}}

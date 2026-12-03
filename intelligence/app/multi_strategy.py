@@ -238,10 +238,12 @@ def summarize(snapshot,connect,instant):
     qmj=pro.quality_ranks(prepared,classifications,today)
     momentum_ranks=sample_momentum_ranks(candidates)
     from . import earnings_expectations
-    surprises=earnings_expectations.read(instant)
+    surprises=earnings_expectations.read(instant,connect=connect,identities=set(chosen))
     if surprises:
         result["unavailable_strategies"].pop("PEAD",None)
-    result["expectations_evidence_basis"]="AUTHORIZED_OPERATOR_REVIEWED_IMPORT" if surprises else "NO_AUTHORIZED_EVENT_INPUT"
+    result["expectations_evidence_basis"]=("REVIEWED_CONSENSUS_AND_OFFICIAL_DILUTED_EPS"
+        if any(e.get("actual_evidence_basis")=="OFFICIAL_QUARTERLY_DILUTED_EPS" for e in surprises.values())
+        else "AUTHORIZED_OPERATOR_REVIEWED_IMPORT" if surprises else "NO_AUTHORIZED_EVENT_INPUT")
     from . import emerging_opportunities
     emerging=[]
     counts=Counter();items=[];excluded_price_risk=0

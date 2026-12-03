@@ -46,31 +46,45 @@ class LiveFeedsMockHttpTest {
     ex->{assertThat(FeedRefreshScheduler.failureCode(ex)).isEqualTo("UPSTOX_BSE_MASTER_REGISTRY_WRITE_FAILED");
          assertThat(ex.getMessage()).doesNotContain("private database detail");});
  }
- @Test void quoteUsesVaultTokenWithoutPersistingIt()throws Exception{
+ @Test void quoteUsesOnlyAuthorizedAnalyticsTokenWithoutBrokerVault()throws Exception{
   JdbcTemplate db=mock(JdbcTemplate.class);FeedHttp http=mock(FeedHttp.class);VersionedVaultReader vault=mock(VersionedVaultReader.class);
-  UUID user=UUID.randomUUID();when(vault.decrypt(user,"UPSTOX")).thenReturn("test-only-token");
+  UUID user=UUID.randomUUID();
   when(db.queryForObject(contains("upstox_instrument_map"),eq(Integer.class),any())).thenReturn(1);
-  when(http.text(contains("market-quote/quotes"),eq("test-only-token"),anyInt())).thenReturn("{\"status\":\"success\",\"data\":{\"NSE_EQ:RELIANCE\":{\"last_price\":2500.50,\"instrument_token\":\"NSE_EQ|INE002A01018\",\"last_trade_time\":\"1760000000000\",\"timestamp\":\"2025-10-09T12:00:00Z\",\"prev_close_price\":2475.00}}}");
-  JsonNode result=new UpstoxFeedService(db,http,vault).quote(user,"NSE_EQ|INE002A01018");
+  when(http.text(contains("market-quote/quotes"),eq("synthetic-market-token"),anyInt())).thenReturn("{\"status\":\"success\",\"data\":{\"NSE_EQ:RELIANCE\":{\"last_price\":2500.50,\"instrument_token\":\"NSE_EQ|INE002A01018\",\"last_trade_time\":\"1760000000000\",\"timestamp\":\"2025-10-09T12:00:00Z\",\"prev_close_price\":2475.00}}}");
+  var service=new UpstoxFeedService(db,http,vault);
+  service.analyticsToken="synthetic-market-token";service.marketRights=true;service.marketEntitlement=true;
+  JsonNode result=service.quote(user,"NSE_EQ|INE002A01018");
   assertThat(result.path("ltp").decimalValue()).isEqualByComparingTo(new BigDecimal("2500.50"));
   assertThat(result.path("previous_close").decimalValue()).isEqualByComparingTo(new BigDecimal("2475.00"));
   assertThat(result.path("as_of").asText()).isEqualTo(Instant.ofEpochMilli(1760000000000L).toString());
   assertThat(result.path("timestamp_basis").asText()).isEqualTo("LAST_TRADE_TIME");
   verify(db).update(contains("market_quotes"),any(),any(),any());
+  verifyNoInteractions(vault);
  }
  @Test void quoteRejectsWrongIdentityOrMissingTradeTime()throws Exception{
   JdbcTemplate db=mock(JdbcTemplate.class);FeedHttp http=mock(FeedHttp.class);VersionedVaultReader vault=mock(VersionedVaultReader.class);
-  UUID user=UUID.randomUUID();when(vault.decrypt(user,"UPSTOX")).thenReturn("test-only");
+  UUID user=UUID.randomUUID();
   when(db.queryForObject(contains("upstox_instrument_map"),eq(Integer.class),any())).thenReturn(1);
   var service=new UpstoxFeedService(db,http,vault);
+  service.analyticsToken="synthetic-market-token";service.marketRights=true;service.marketEntitlement=true;
   for(String item:List.of(
      "{\"instrument_token\":\"NSE_EQ|INE000A01001\",\"last_price\":100}",
      "{\"instrument_token\":\"NSE_EQ|INE002A01018\",\"last_price\":100}")){
-   when(http.text(contains("/v3/market-quote/quotes"),eq("test-only"),anyInt()))
+   when(http.text(contains("/v3/market-quote/quotes"),eq("synthetic-market-token"),anyInt()))
      .thenReturn("{\"status\":\"success\",\"data\":{\"quote\":"+item+"}}");
    assertThatThrownBy(()->service.quote(user,"NSE_EQ|INE002A01018")).isInstanceOf(IllegalStateException.class);
   }
   verify(db,never()).update(contains("market_quotes"),any(),any(),any());
+  verifyNoInteractions(vault);
+ }
+ @Test void missingAnalyticsPermissionNeverFallsBackToBrokerCredential()throws Exception{
+  JdbcTemplate db=mock(JdbcTemplate.class);FeedHttp http=mock(FeedHttp.class);VersionedVaultReader vault=mock(VersionedVaultReader.class);
+  var service=new UpstoxFeedService(db,http,vault);
+  service.analyticsToken="synthetic-market-token";
+  when(db.queryForObject(contains("upstox_instrument_map"),eq(Integer.class),any())).thenReturn(1);
+  assertThatThrownBy(()->service.quote(UUID.randomUUID(),"NSE_EQ|INE002A01018"))
+    .isInstanceOf(IllegalStateException.class).hasMessage("Market-data credential unavailable");
+  verifyNoInteractions(http,vault);
  }
  @Test void amfiParserAndHistoricalNavHttp()throws Exception{
   JdbcTemplate db=mock(JdbcTemplate.class);FeedHttp http=mock(FeedHttp.class);AmfiFeedService svc=new AmfiFeedService(db,http);

@@ -162,7 +162,7 @@ def _failure(result,provider):
             if isinstance(code,str) and code in FAILURE_CODES:return code
     return "NO_VALID_GROUNDED_RESPONSE"
 
-def refresh(report,connect,instant,runner=ai_failover.committee_research,*,parallel=False):
+def refresh(report,connect,instant,runner=None,*,parallel=False):
     providers=providers_for_analyst();evidence=pack(report)
     if not providers or not evidence:return False
     digest=key(evidence,providers,report["research_date"])
@@ -174,6 +174,8 @@ def refresh(report,connect,instant,runner=ai_failover.committee_research,*,paral
     prompt_evidence = {candidate: {**{k:v for k,v in row.items() if k!="allowed_reasons"},
                                    "reason_to_decision":allowed_decisions(row)}
                        for candidate,row in evidence.items()}
+    local_choices = {candidate+":"+reason: {"candidate":candidate,"evidence_id":candidate,"reason":reason,"decision":decision}
+                     for candidate,row in prompt_evidence.items() for reason,decision in row["reason_to_decision"].items()}
     # Freeze one exact evidence pack for all configured reviewers. Running a single
     # reviewer per 15-minute snapshot caused the digest to drift before completion.
     # At most one call per missing provider in this claim; the shared router still
@@ -184,18 +186,24 @@ def refresh(report,connect,instant,runner=ai_failover.committee_research,*,paral
                   "GEMINI":"Independent financial reviewer: challenge business and valuation assumptions.",
                   "OLLAMA":"Independent adversarial reviewer: identify downside and missing evidence.",
                   "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
-            prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
-                "Select the strongest research priority or caution; do not give buy/sell, allocations or forecasts. "
+            local=p=="OLLAMA" and runner is None
+            response_format=("Return 1 to 4 choices that each combine one candidate ID, a colon, and a reason from that candidate. " if local else
                 "Return one to four decisions. For each, set candidate and evidence_id to the same supplied candidate ID. "
-                "Choose a reason exactly as written in that candidate's reason_to_decision mapping and copy its corresponding decision. "
+                "Choose a reason exactly as written in that candidate's reason_to_decision mapping and copy its corresponding decision. ")
+            prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
+                "Select the strongest research priority or caution. Keep the result to public evidence review. "+response_format+
                 "Prefer distinct groups and omit unsupported candidates. "
                 "A score is not return probability. Earnings scenarios and valuation assumptions are conditional; historical TRI lag is not predictive. Evidence: "+
                 json.dumps(prompt_evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
             if len(prompt)>12000:
                 return p,None,"PROMPT_LIMIT_EXCEEDED"
-            result=runner(prompt,list(evidence),providers=[p])
+            result=(ai_failover.local_committee_selection(prompt,local_choices) if local else
+                    (runner or ai_failover.committee_research)(prompt,list(evidence),providers=[p]))
             if result.get("status")=="MODEL_GROUNDED" and result.get("provider")==p:
-                valid=validate(result.get("response"),evidence)
+                response=result.get("response")
+                if local:
+                    response={"decisions":[local_choices[value] for value in response["choices"]]}
+                valid=validate(response,evidence)
                 if valid:return p,valid,"REVIEW_VALIDATED"
                 return p,None,"NO_VALID_DECISIONS"
             return p,None,_failure(result,p)

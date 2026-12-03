@@ -22,7 +22,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-@SpringBootTest(properties={"ATLAS_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","atlas.market.freshness.enabled=false","atlas.alerts.scheduler.enabled=false","atlas.broker.holdings.enabled=false"})
+@SpringBootTest(properties={"ATLAS_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","atlas.market.freshness.enabled=false","atlas.alerts.scheduler.enabled=false","atlas.broker.holdings.enabled=false","atlas.broker.executions.initial-ms=36000000"})
 @AutoConfigureMockMvc(addFilters=false)
 class LiveFeedsDatabaseIntegrationTest {
  static final String EXTERNAL=System.getenv("TEST_DATABASE_URL");
@@ -36,7 +36,9 @@ class LiveFeedsDatabaseIntegrationTest {
  }
  @Autowired JdbcTemplate db;
  @Autowired UpstoxFeedService stocks;
+ @Autowired PortfolioRefreshService portfolioRefresh;
  @Autowired BrokerHoldingsSyncService autoSync;
+ @Autowired BrokerExecutionSyncService executionSync;
  @Autowired AmfiFeedService funds;
  @Autowired FundHistoryResearchService fundResearch;
  @Autowired DiscoveryHistoryScheduler discovery;
@@ -47,9 +49,50 @@ class LiveFeedsDatabaseIntegrationTest {
  @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
  @MockitoBean FeedHttp http;
  @MockitoBean VersionedVaultReader vault;
- @AfterEach void clear(){SecurityContextHolder.clearContext();reset(http,vault);}
+ @AfterEach void clear(){
+  SecurityContextHolder.clearContext();reset(http,vault);
+  var market=org.springframework.test.util.AopTestUtils.getUltimateTargetObject(stocks);
+  org.springframework.test.util.ReflectionTestUtils.setField(market,"analyticsToken","");
+  org.springframework.test.util.ReflectionTestUtils.setField(market,"marketRights",false);
+  org.springframework.test.util.ReflectionTestUtils.setField(market,"marketEntitlement",false);
+ }
+ private void authorizeSyntheticMarketData(){
+  var market=org.springframework.test.util.AopTestUtils.getUltimateTargetObject(stocks);
+  org.springframework.test.util.ReflectionTestUtils.setField(market,"analyticsToken","synthetic-analytics-token");
+  org.springframework.test.util.ReflectionTestUtils.setField(market,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(market,"marketEntitlement",true);
+ }
  private void user(UUID id){
   SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(id,null,List.of()));
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void ownerAcceptanceRunsInTheSignedInScopeAndReturnsOnlyRedactedChecks() throws Exception {
+  UUID owner=UUID.randomUUID(),other=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test'),(?,?,'test')",
+      owner,owner+"@example.test",other,other+"@example.test");
+  db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost) VALUES (?,'PRIVATE_ACCEPTANCE_SYMBOL','EQUITY',1,987654)",owner);
+  user(owner);
+  mvc.perform(post("/api/v1/portfolio/holdings").contentType("application/json")
+      .content("{\"symbol\":\"TESTEQ\",\"assetType\":\"EQUITY\",\"quantity\":2,\"averageCost\":100,\"lastPrice\":120}"))
+      .andExpect(status().isOk());
+  mvc.perform(get("/api/v1/portfolio/analysis"))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.holdingCount").value(2))
+      .andExpect(jsonPath("$.pricedUnrealizedPnl").value(40))
+      .andExpect(jsonPath("$.unpricedHoldings").value(1))
+      .andExpect(jsonPath("$.valuationComplete").value(false));
+  var mine=mvc.perform(post("/api/v1/portfolio/acceptance")).andExpect(status().isOk())
+      .andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
+      .andReturn().getResponse().getContentAsString();
+  assertThat(mine).contains("OWNER_LOCAL_ACCEPTANCE_V2","\"operating_mode\":\"MANUAL_HOLDINGS\"",
+      "DEFERRED_OWNER_AUTHORIZATION","\"status\":\"BLOCKED\"")
+      .doesNotContain("PRIVATE_ACCEPTANCE_SYMBOL","987654",owner.toString());
+  user(other);
+  var theirs=mvc.perform(post("/api/v1/portfolio/acceptance")).andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+  assertThat(theirs).contains("\"recorded_holdings\":\"NO_ACTION\"")
+      .doesNotContain("PRIVATE_ACCEPTANCE_SYMBOL","987654",owner.toString());
  }
  @Test
  @org.springframework.transaction.annotation.Transactional
@@ -129,6 +172,8 @@ class LiveFeedsDatabaseIntegrationTest {
     }
     verify(reviews,times(1)).current(owner);
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(20000);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/remainingCashAfterCharges").asInt()).isEqualTo(79940);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/afterCostComparisons/1/cashAtHigherCosts").asInt()).isEqualTo(79800);
     service.refreshDue();
     assertThat(db.queryForObject("SELECT count(*) FROM portfolio_capital_plans WHERE user_id=?",Integer.class,owner)).isEqualTo(1);
     long expiredPlan=((Number)service.current(owner).get("planId")).longValue();
@@ -173,9 +218,27 @@ class LiveFeedsDatabaseIntegrationTest {
     user(owner);
     mvc.perform(put(journalRoute).contentType("application/json").content("{\"transactionId\":\""+exact+"\"}"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedActions[0].status").value("OWNER_JOURNAL_LINKED"))
+        .andExpect(jsonPath("$.acknowledgedActions[0].journal_transaction_id").value(exact.toString()))
+        .andExpect(jsonPath("$.acknowledgedActions[0].fill_count").value(1))
         .andExpect(jsonPath("$.acknowledgedActions[0].journal_amount_status").value("PARTIAL_RECORDED_AMOUNT"));
     actions.linkJournal(owner,reviewedPlan,"F:123456",exact);
+    UUID remaining=db.queryForObject("""
+        INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount)
+        VALUES(?,'123456','MUTUAL_FUND','BUY',?,398,50,19900) RETURNING id
+        """,UUID.class,owner,day);
+    assertThat(actions.journalOptions(owner,reviewedPlan,"F:123456")).singleElement()
+        .satisfies(row->assertThat(row.get("id")).isEqualTo(remaining));
+    mvc.perform(put(journalRoute).contentType("application/json").content("{\"transactionId\":\""+remaining+"\"}"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedActions[0].fill_count").value(2))
+        .andExpect(jsonPath("$.acknowledgedActions[0].journal_amount_status").value("MATCHED_RESEARCH_AMOUNT"));
+    assertThat(actions.journalOptions(owner,reviewedPlan,"F:123456")).isEmpty();
+    db.update("UPDATE portfolio_transactions SET cash_amount=cash_amount+1 WHERE id=?",remaining);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/acknowledgedActions/0/status").asText()).isEqualTo("JOURNAL_AMOUNT_UNRECONCILED");
+    db.update("UPDATE portfolio_transactions SET cash_amount=cash_amount-1 WHERE id=?",remaining);
     db.update("DELETE FROM portfolio_transactions WHERE id=?",exact);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/acknowledgedActions/0/status").asText()).isEqualTo("JOURNAL_PARTIAL_REMOVAL");
+    assertThat(mapper.valueToTree(service.current(owner)).at("/acknowledgedActions/0/cash_amount").isNull()).isTrue();
+    db.update("DELETE FROM portfolio_transactions WHERE id=?",remaining);
     assertThat(mapper.valueToTree(service.current(owner)).at("/acknowledgedActions/0/status").asText()).isEqualTo("JOURNAL_ENTRY_REMOVED");
   } finally {
     server.stop(0);
@@ -292,13 +355,13 @@ class LiveFeedsDatabaseIntegrationTest {
 
  @Test void dailyAndIntradayUpsertsDeduplicateTimestamps()throws Exception{
   long instrument=seedStock();UUID owner=UUID.randomUUID();
-  when(vault.decrypt(owner,"UPSTOX")).thenReturn("only-in-memory");
-  when(http.text(contains("historical-candle"),eq("only-in-memory"),anyInt()))
+  authorizeSyntheticMarketData();
+  when(http.text(contains("historical-candle"),eq("synthetic-analytics-token"),anyInt()))
    .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\"2026-11-13T09:15:00+05:30\",100,105,99,102,200]]}}");
   LocalDate day=LocalDate.of(2026,11,13);
   for(int i=0;i<2;i++)stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day);
   LocalDate recent=LocalDate.now(MarketCalendarService.IST).minusDays(1);
-  when(http.text(contains("historical-candle"),eq("only-in-memory"),anyInt()))
+  when(http.text(contains("historical-candle"),eq("synthetic-analytics-token"),anyInt()))
    .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+recent+"T09:15:00+05:30\",100,105,99,102,200]]}}");
   for(String tf:List.of("1minute","15minute"))for(int i=0;i<2;i++)
    stocks.intradayCandles(owner,"NSE_EQ|INE000A01001",tf,recent,recent);
@@ -310,27 +373,27 @@ class LiveFeedsDatabaseIntegrationTest {
  @org.springframework.transaction.annotation.Transactional
  void unchangedHistoryPreservesCutoffAndChangedHistoryAdvancesRevision()throws Exception{
   long instrument=seedStock();UUID owner=UUID.randomUUID();
+  authorizeSyntheticMarketData();
   LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(4);
   var stamp=java.sql.Timestamp.from(day.atStartOfDay(MarketCalendarService.IST).toInstant());
   db.update("DELETE FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",instrument,stamp);
-  when(vault.decrypt(owner,"UPSTOX")).thenReturn("cutoff-test-token");
   String original="{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T00:00:00+05:30\",100,105,99,102,200]]}}";
-  when(http.text(contains("historical-candle"),eq("cutoff-test-token"),anyInt())).thenReturn(original);
+  when(http.text(contains("historical-candle"),eq("synthetic-analytics-token"),anyInt())).thenReturn(original);
   assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
   var old=java.sql.Timestamp.from(Instant.parse("2020-01-01T00:00:00Z"));
   db.update("UPDATE market_candles SET received_at=? WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",old,instrument,stamp);
   int revision=db.queryForObject("SELECT revision FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Integer.class,instrument,stamp);
   assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
   assertThat(db.queryForObject("SELECT received_at=? AND revision=? FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Boolean.class,old,revision,instrument,stamp)).isTrue();
-  when(http.text(contains("historical-candle"),eq("cutoff-test-token"),anyInt())).thenReturn(original.replace(",102,200",",103,200"));
+  when(http.text(contains("historical-candle"),eq("synthetic-analytics-token"),anyInt())).thenReturn(original.replace(",102,200",",103,200"));
   assertThat(stocks.dailyCandles(owner,"NSE_EQ|INE000A01001",day,day)).isEqualTo(1);
   assertThat(db.queryForObject("SELECT received_at>? AND revision=? FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?",Boolean.class,old,revision+1,instrument,stamp)).isTrue();
  }
 
  @Test void invalidProviderCandlesAreRejectedAndAudited()throws Exception{
   long instrument=seedStock();UUID owner=UUID.randomUUID();
-  when(vault.decrypt(owner,"UPSTOX")).thenReturn("only-in-memory");
-  when(http.text(contains("historical-candle"),eq("only-in-memory"),anyInt()))
+  authorizeSyntheticMarketData();
+  when(http.text(contains("historical-candle"),eq("synthetic-analytics-token"),anyInt()))
    .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\"2026-11-13T09:15:00+05:30\",100,90,99,102,-1]]}}");
   LocalDate day=LocalDate.of(2026,11,13);
   long before=db.queryForObject("SELECT count(*) FROM market_candles WHERE instrument_id=?",Long.class,instrument);
@@ -403,6 +466,266 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThatThrownBy(()->stocks.reportEquityCharges(UUID.randomUUID(),day))
      .isInstanceOf(IllegalStateException.class).hasMessage("Upstox credential unavailable");
  }
+ @Test void reportedBrokerCashTreatsTradableSaleCreditAndWithdrawalSeparately()throws Exception{
+  UUID owner=UUID.randomUUID(),other=UUID.randomUUID();
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("synthetic-owner-cash");
+  when(http.text(eq("https://api.upstox.com/v3/user/get-funds-and-margin"),eq("synthetic-owner-cash"),eq(65_536)))
+      .thenReturn("""
+        {"status":"success","data":{"available_to_trade":{"total":3100,"cash_available_to_trade":
+          {"total":1500,"cash":{"amount_from_stock_sale":400}}}}}
+        """);
+  when(http.text(eq("https://api.upstox.com/v2/user/payments/payout/modes"),eq("synthetic-owner-cash"),eq(65_536)))
+      .thenReturn("""
+        {"status":"success","data":{"neft":{"status":"ENABLED","eligible":true,"currency":"INR",
+          "min_amount":100,"max_amount":2000,"eligible_amount":1100}}}
+        """);
+  user(owner);
+  mvc.perform(post("/api/v1/portfolio/reconcile/upstox/broker-cash")).andExpect(status().isOk())
+      .andExpect(jsonPath("$.cash_available_to_trade").value(1500))
+      .andExpect(jsonPath("$.stock_sale_credit").value(400))
+      .andExpect(jsonPath("$.withdrawable_amount").value(1100))
+      .andExpect(jsonPath("$.settlement_verified").value(false));
+  assertThatThrownBy(()->stocks.reportBrokerCash(other)).hasMessage("Upstox credential unavailable");
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void portfolioDoctorRefreshesRecordedSipChoicesForTheOwnerWithoutHoldings()throws Exception{
+  UUID owner=UUID.randomUUID(),other=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test'),(?,?,'test')",
+      owner,owner+"@example.test",other,other+"@example.test");
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  db.update("""
+      INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date,active)
+      VALUES (?,970002,'Owner-only plan',2200,?,?,true)
+      """,owner,today.minusMonths(1),today.plusDays(3));
+  String url="/api/v1/portfolio/review";
+  user(owner);
+  mvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.sip_comparison.items[0].twelve_installments").value(26400))
+      .andExpect(jsonPath("$.sip_comparison.items[0].status").value("NO_MATCHED_OFFICIAL_REDIRECT_REPLAY"));
+  user(other);
+  mvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.sip_comparison.status").value("NO_ACTIVE_RECORDED_SIPS"));
+  db.update("UPDATE mutual_fund_sip_plans SET active=false WHERE user_id=?",owner);
+  user(owner);
+  mvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.sip_comparison.status").value("NO_ACTIVE_RECORDED_SIPS"));
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void fundFolioReviewChecksExactIdentityAndSeparatesDatedCostAvailability()throws Exception{
+  UUID owner=UUID.randomUUID();
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  String isin="INF200K01T51";
+  db.update("""
+      INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,isin_growth,amfi_plan,amfi_option,amfi_metadata_date)
+      VALUES (970001,'Example Growth',?,'DIRECT','GROWTH',?)
+      """,isin,today.minusDays(1));
+  String folio="synthetic/1234";
+  String holdings=mapper.writeValueAsString(Map.of("status","success","data",List.of(Map.of("instrument_key",isin,
+      "folio",folio,"quantity",6,"average_price",new BigDecimal("106.67")))));
+  var orders=new ArrayList<Map<String,Object>>();
+  for(int i=0;i<3;i++){
+    String date=today.minusDays(10-i).toString();
+    orders.add(new HashMap<>(Map.of("instrument_key",isin,"folio",folio,"status","COMPLETED","order_id","order-"+i,
+        "transaction_type",i==2?"SELL":"BUY","purchase_type",i==0?"FRESH":"ADDITIONAL",
+        "quantity",i==0?3:i==1?4:1,"average_price",100+i*10,
+        "order_timestamp",date+" 13:00:00","exchange_timestamp",date+" 14:00:00")));
+  }
+  var meta=Map.of("page",Map.of("total_pages",1,"total_records",3,"page_number",1,"records",30));
+  String ordered=mapper.writeValueAsString(Map.of("status","success","data",orders,"meta_data",meta));
+  orders.getLast().put("exchange_timestamp",null);
+  String missingTimestamp=mapper.writeValueAsString(Map.of("status","success","data",orders,"meta_data",meta));
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("synthetic-owner-folios");
+  when(http.text(eq("https://api.upstox.com/v2/mf/holdings"),eq("synthetic-owner-folios"),anyInt())).thenReturn(holdings);
+  when(http.text(eq("https://api.upstox.com/v2/mf/orders?status=COMPLETED&records=30&page_number=1"),
+      eq("synthetic-owner-folios"),anyInt())).thenReturn(ordered,missingTimestamp);
+  user(owner);
+  String url="/api/v1/portfolio/reconcile/upstox/fund-folios";
+  mvc.perform(post(url)).andExpect(status().isOk())
+      .andExpect(jsonPath("$.status").value("BROKER_FOLIO_GROSS_COSTS_MATCH"))
+      .andExpect(jsonPath("$.quantity_matches").value(1)).andExpect(jsonPath("$.gross_cost_matches").value(1))
+      .andExpect(jsonPath("$.tax_lots_verified").value(false))
+      .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(folio))));
+  mvc.perform(post(url)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BROKER_FOLIO_UNITS_MATCH"))
+      .andExpect(jsonPath("$.gross_cost_matches").value(0));
+  db.update("UPDATE mutual_fund_schemes SET amfi_plan=NULL WHERE scheme_code=970001");
+  mvc.perform(post(url)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("BROKER_FOLIOS_UNRECONCILED"));
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void brokerExecutionImportBindsAccountAndRevalidatesMultipleActionLinks()throws Exception{
+  UUID owner=UUID.randomUUID(),other=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test'),(?,?,'test')",
+      owner,owner+"@example.test",other,other+"@example.test");
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(3);
+  String isin="INE002A01018",action="S:"+isin;
+  db.update("INSERT INTO portfolio_research_mandates(user_id,active,mandate) VALUES (?,false,'{}')",owner);
+  long plan=db.queryForObject("""
+      INSERT INTO portfolio_capital_plans(user_id,mandate_revision,holdings_revision,input_hash,
+        generated_at,expires_at,inputs,plan)
+      VALUES (?,1,'test','fills',now()-interval '5 days',now()-interval '1 day','{}',CAST(? AS jsonb)) RETURNING id
+      """,Long.class,owner,mapper.writeValueAsString(Map.of("research_actions",List.of(Map.of(
+          "identity",action,"label","Example equity","amount",33)))));
+  db.update("""
+      INSERT INTO portfolio_research_action_acknowledgements(plan_id,identity,acknowledged_at)
+      VALUES(?,?,now()-interval '5 days')
+      """,plan,action);
+  String journalRoute="/api/v1/portfolio/capital-plan/"+plan+"/actions/"+action+"/journal";
+  user(owner);
+  for(int[] row:List.of(new int[]{1,9},new int[]{2,12})){
+   UUID entry=db.queryForObject("""
+       INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount)
+       VALUES (?,?,'EQUITY','BUY',?,?,?,?) RETURNING id
+       """,UUID.class,owner,isin,day,row[0],row[1],row[0]*row[1]);
+   mvc.perform(put(journalRoute).contentType("application/json").content("{\"transactionId\":\""+entry+"\"}"))
+       .andExpect(status().isOk()).andExpect(jsonPath("$.acknowledgedActions[0].broker_execution_status").value("GROSS_EXECUTIONS_UNVERIFIED"));
+  }
+  var first=Map.of("exchange","NSE","segment","EQ","transaction_type","BUY","isin",isin,
+      "instrument_token","NSE_EQ|"+isin,"trade_date",day.toString(),"quantity",1,"price",9,"amount",9,"trade_id","one");
+  var second=new HashMap<String,Object>(first);
+  second.putAll(Map.of("quantity",2,"price",12,"amount",24,"trade_id","two"));
+  var changed=new HashMap<String,Object>(second);
+  changed.putAll(Map.of("price",13,"amount",26));
+  var meta=Map.of("page",Map.of("page_number",1,"total_pages",1,"page_size",500,"total_records",2));
+  String report=mapper.writeValueAsString(Map.of("status","success","data",List.of(first,second),"meta_data",meta));
+  String reordered=mapper.writeValueAsString(Map.of("status","success","data",List.of(second,first),"meta_data",meta));
+  String amended=mapper.writeValueAsString(Map.of("status","success","data",List.of(first,changed),"meta_data",meta));
+  String profile="{\"status\":\"success\",\"data\":{\"broker\":\"UPSTOX\",\"user_id\":\"synthetic-account\"}}";
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("synthetic-private-fills");
+  when(http.text(endsWith("/v2/user/profile"),eq("synthetic-private-fills"),eq(65_536)))
+      .thenReturn(profile,profile,profile.replace("synthetic-account","other-account"),profile,profile);
+  when(http.text(contains("/charges/historical-trades?segment=EQ&start_date="+day),eq("synthetic-private-fills"),anyInt()))
+      .thenReturn(report,reordered,report,amended,report);
+  String route="/api/v1/portfolio/reconcile/upstox/equity-executions";
+  mvc.perform(post(route).param("day",day.toString())).andExpect(status().isOk())
+      .andExpect(jsonPath("$.status").value("BROKER_EXECUTIONS_IMPORTED"))
+      .andExpect(jsonPath("$.execution_count").value(2)).andExpect(jsonPath("$.settlement_verified").value(false));
+  mvc.perform(get("/api/v1/portfolio/capital-plan")).andExpect(status().isOk())
+      .andExpect(jsonPath("$.acknowledgedActions[0].broker_execution_status").value("GROSS_EXECUTIONS_MATCH"));
+  mvc.perform(post(route).param("day",day.toString())).andExpect(status().isOk())
+      .andExpect(jsonPath("$.status").value("BROKER_EXECUTIONS_CURRENT"));
+  mvc.perform(post(route).param("day",day.toString())).andExpect(status().isOk())
+      .andExpect(jsonPath("$.status").value("BROKER_ACCOUNT_MISMATCH"));
+  mvc.perform(post(route).param("day",day.toString())).andExpect(status().isOk())
+      .andExpect(jsonPath("$.status").value("BROKER_STATEMENT_CONFLICT"));
+  mvc.perform(post(route).param("day",day.toString())).andExpect(status().isOk())
+      .andExpect(jsonPath("$.status").value("BROKER_STATEMENT_CONFLICT"));
+  mvc.perform(get("/api/v1/portfolio/capital-plan")).andExpect(status().isOk())
+      .andExpect(jsonPath("$.acknowledgedActions[0].broker_execution_status").value("GROSS_EXECUTIONS_UNVERIFIED"));
+  assertThat(db.queryForObject("SELECT count(*) FROM portfolio_broker_equity_executions WHERE user_id=?",Integer.class,owner)).isEqualTo(2);
+  assertThat(db.queryForObject("SELECT count(*) FROM portfolio_broker_equity_executions WHERE user_id=?",Integer.class,other)).isZero();
+  assertThat(db.queryForObject("SELECT count(*) FROM portfolio_transactions WHERE user_id=?",Integer.class,owner)).isEqualTo(2);
+  user(other);
+  mvc.perform(get(journalRoute)).andExpect(status().isNotFound());
+  mvc.perform(get("/api/v1/portfolio/capital-plan")).andExpect(status().isOk())
+      .andExpect(jsonPath("$.acknowledgedActions").doesNotExist());
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void automaticExecutionVerificationIsOptInFencedAndUsesOnlyLinkedDates()throws Exception{
+  UUID owner=UUID.randomUUID(),other=UUID.randomUUID();
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(2);
+  String isin="INE002A01018",action="S:"+isin;
+  for(UUID id:List.of(owner,other)){
+   db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",id,id+"@example.test");
+   db.update("""
+       INSERT INTO broker_credentials(user_id,broker_name,encrypted_access_token,iv_nonce,token_expires_at,key_version)
+       VALUES (?,'UPSTOX',decode('01','hex'),decode(repeat('00',12),'hex'),now()+interval '1 hour',1)
+       """,id);
+  }
+  String route="/api/v1/broker/upstox/equity-execution-sync";
+  user(owner);
+  mvc.perform(get(route)).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+  assertThat(executionSync.runOne()).isFalse();
+  mvc.perform(put(route).contentType("application/json").content("{\"enabled\":true}"))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NO_PENDING_LINKED_DATES"));
+  assertThat(executionSync.runOne()).isFalse();
+  verifyNoInteractions(http);
+  db.update("INSERT INTO portfolio_research_mandates(user_id,active,mandate) VALUES (?,false,'{}')",owner);
+  long plan=db.queryForObject("""
+      INSERT INTO portfolio_capital_plans(user_id,mandate_revision,holdings_revision,input_hash,
+        generated_at,expires_at,inputs,plan)
+      VALUES (?,1,'test','auto-fills',now()-interval '5 days',now()-interval '1 day','{}',?::jsonb) RETURNING id
+      """,Long.class,owner,mapper.writeValueAsString(Map.of("research_actions",List.of(Map.of(
+          "identity",action,"label","Example equity","amount",9)))));
+  db.update("""
+      INSERT INTO portfolio_research_action_acknowledgements(plan_id,identity,acknowledged_at)
+      VALUES(?,?,now()-interval '5 days')
+      """,plan,action);
+  UUID entry=db.queryForObject("""
+      INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount)
+      VALUES (?,?,'EQUITY','BUY',?,1,9,9) RETURNING id
+      """,UUID.class,owner,isin,day);
+  mvc.perform(put("/api/v1/portfolio/capital-plan/"+plan+"/actions/"+action+"/journal")
+      .contentType("application/json").content("{\"transactionId\":\""+entry+"\"}")).andExpect(status().isOk());
+  String profile="{\"status\":\"success\",\"data\":{\"broker\":\"UPSTOX\",\"user_id\":\"synthetic-auto-account\"}}";
+  String report=mapper.writeValueAsString(Map.of("status","success","data",List.of(Map.of(
+      "exchange","NSE","segment","EQ","transaction_type","BUY","isin",isin,"instrument_token","NSE_EQ|"+isin,
+      "trade_date",day.toString(),"quantity",1,"price",9,"amount",9,"trade_id","only")),
+      "meta_data",Map.of("page",Map.of("page_number",1,"total_pages",1,"page_size",500,"total_records",1))));
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn("synthetic-executions-token");
+  when(http.text(endsWith("/v2/user/profile"),eq("synthetic-executions-token"),anyInt()))
+      .thenThrow(new FeedHttp.ProviderHttpException(429,1200)).thenReturn(profile);
+  when(http.text(contains("/charges/historical-trades?segment=EQ&start_date="+day),eq("synthetic-executions-token"),anyInt()))
+      .thenAnswer(call->{executionSync.preference(owner,false);return report;}).thenReturn(report);
+  assertThat(executionSync.runOne()).isTrue();
+  assertThat(executionSync.status(owner)).containsEntry("status","PUBLISHER_COOLDOWN");
+  executionSync.preference(owner,false);
+  executionSync.preference(owner,true);
+  assertThat(executionSync.runOne()).isFalse();
+  db.update("UPDATE portfolio_broker_execution_sync SET publisher_retry_at=now()-interval '1 second' WHERE user_id=?",owner);
+  assertThat(executionSync.runOne()).isTrue();
+  assertThat(executionSync.status(owner)).containsEntry("status","DISABLED");
+  assertThat(db.queryForObject("SELECT count(*) FROM portfolio_broker_execution_days WHERE user_id=?",Integer.class,owner)).isZero();
+  executionSync.preference(owner,true);
+  SecurityContextHolder.clearContext();
+  assertThat(executionSync.runOne()).isTrue();
+  assertThat(executionSync.runOne()).isFalse();
+  user(owner);
+  mvc.perform(get("/api/v1/portfolio/capital-plan")).andExpect(status().isOk())
+      .andExpect(jsonPath("$.acknowledgedActions[0].broker_execution_status").value("GROSS_EXECUTIONS_MATCH"));
+  user(other);
+  mvc.perform(get(route)).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+  verify(vault,never()).decrypt(other,"UPSTOX");
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void brokerRealisedEquityReconcilesCompletePagesWithExactSavedGrossSales()throws Exception{
+  UUID owner=UUID.randomUUID();
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(2);
+  var dates=java.time.format.DateTimeFormatter.ofPattern("dd-MM-uuuu",Locale.ROOT);
+  String isin="INE002A01018",sold=day.format(dates),credential="synthetic-realised-token";
+  when(vault.decrypt(owner,"UPSTOX")).thenReturn(credential);
+  when(http.text(endsWith("/v2/user/profile"),eq(credential),anyInt()))
+      .thenReturn("{\"status\":\"success\",\"data\":{\"broker\":\"UPSTOX\",\"user_id\":\"synthetic-realised\"}}");
+  var executed=Map.of("exchange","NSE","segment","EQ","transaction_type","SELL","isin",isin,
+      "instrument_token","NSE_EQ|"+isin,"trade_date",day.toString(),"quantity",3,"price",120,"amount",360,"trade_id","sale");
+  when(http.text(contains("/charges/historical-trades?segment=EQ&start_date="+day),eq(credential),anyInt()))
+      .thenReturn(mapper.writeValueAsString(Map.of("status","success","data",List.of(executed),"meta_data",Map.of("page",
+          Map.of("page_number",1,"total_pages",1,"page_size",500,"total_records",1)))));
+  String metadata="{\"status\":\"success\",\"data\":{\"trades_count\":2,\"page_size_limit\":1}}";
+  when(http.text(contains("/trade/profit-loss/metadata?segment=EQ&"),eq(credential),anyInt())).thenReturn(metadata);
+  for(int page=1;page<=2;page++){
+   var pnl=Map.of("isin",isin,"trade_type","EQ","quantity",page,"sell_date",sold,
+       "buy_date",day.minusDays(page+40L).format(dates),"buy_average",100,"sell_average",120,
+       "buy_amount",page*100,"sell_amount",page*120);
+   when(http.text(endsWith("&page_number="+page+"&page_size=1"),eq(credential),anyInt()))
+       .thenReturn(mapper.writeValueAsString(Map.of("status","success","data",List.of(pnl),"metadata",
+           Map.of("page",Map.of("page_number",page,"page_size",1)))));
+  }
+  user(owner);
+  String root="/api/v1/portfolio/reconcile/upstox/equity-";
+  mvc.perform(post(root+"executions").param("day",day.toString())).andExpect(status().isOk());
+  mvc.perform(post(root+"realised").param("day",day.toString())).andExpect(status().isOk())
+      .andExpect(jsonPath("$.reported_gross_gain").value(60)).andExpect(jsonPath("$.reported_rows").value(2))
+      .andExpect(jsonPath("$.execution_comparison").value("GROSS_EXECUTION_SALES_MATCH"))
+      .andExpect(jsonPath("$.matched_sale_groups").value(1))
+      .andExpect(jsonPath("$.settlement_verified").value(false)).andExpect(jsonPath("$.tax_basis_verified").value(false));
+  assertThat(db.queryForObject("SELECT count(*) FROM portfolio_transactions WHERE user_id=?",Integer.class,owner)).isZero();
+  when(http.text(contains("/trade/profit-loss/metadata?segment=EQ&"),eq(credential),anyInt()))
+      .thenReturn(metadata,metadata.replace("\"trades_count\":2","\"trades_count\":1"));
+  assertThatThrownBy(()->mvc.perform(post(root+"realised").param("day",day.toString())))
+      .hasRootCauseInstanceOf(IllegalStateException.class);
+ }
  @Test void postHoldingsSyncIsScopedToAuthenticatedOwner()throws Exception{
   UUID a=UUID.randomUUID(),b=UUID.randomUUID();
   db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,'feed-owner-a@example.test','test'),(?,'feed-owner-b@example.test','test') ON CONFLICT DO NOTHING",a,b);
@@ -452,9 +775,10 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThat(db.queryForList("SELECT symbol FROM personal_holdings WHERE user_id=?",String.class,owner)).containsExactly("SAFEMANUAL");
  }
  @Test void exactHistoryMappingRejectsWrongIsinBeforeProviderRequest()throws Exception{
+  authorizeSyntheticMarketData();
   seedIdentity("WRONGIDENTITY","INE000A01009");
   db.update("UPDATE upstox_instrument_map SET isin='INE000A01010' WHERE instrument_key='NSE_EQ|INE000A01009'");
-  UUID owner=UUID.randomUUID();when(vault.decrypt(owner,"UPSTOX")).thenReturn("identity-test-token");
+  UUID owner=UUID.randomUUID();
   LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(1);
   assertThatThrownBy(()->stocks.dailyCandles(owner,"NSE_EQ|INE000A01009",day,day)).isInstanceOf(IllegalArgumentException.class);
   verifyNoInteractions(http);
@@ -991,6 +1315,7 @@ class LiveFeedsDatabaseIntegrationTest {
  }
 
  @Test void providerHistoryDoesNotOverwriteAdjustedManualCandle()throws Exception{
+  authorizeSyntheticMarketData();
   db.update("INSERT INTO instruments(exchange_id,symbol,series,source,isin,instrument_type) VALUES ((SELECT id FROM exchanges WHERE code='NSE'),'ADJUSTEDTEST','EQ','MANUAL_CSV','INE000A01003','EQ')");
   db.update("INSERT INTO upstox_instrument_map(instrument_key,exchange_code,trading_symbol,instrument_type,isin) VALUES ('NSE_EQ|INE000A01003','NSE','ADJUSTEDTEST','EQ','INE000A01003')");
   long instrument=db.queryForObject("SELECT id FROM instruments WHERE symbol='ADJUSTEDTEST'",Long.class);
@@ -998,8 +1323,7 @@ class LiveFeedsDatabaseIntegrationTest {
   var stamp=java.sql.Timestamp.from(day.atTime(9,15).atZone(MarketCalendarService.IST).toInstant());
   db.update("INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status) VALUES (?,'1d',?,(SELECT id FROM data_sources WHERE source_code='MANUAL_CSV'),100,110,95,105,200,true,'VALIDATED_MANUAL','ADJUSTED')",instrument,stamp);
   UUID owner=UUID.randomUUID();
-  when(vault.decrypt(owner,"UPSTOX")).thenReturn("owner-test-token");
-  when(http.text(contains("NSE_EQ%7CINE000A01003"),eq("owner-test-token"),anyInt()))
+  when(http.text(contains("NSE_EQ%7CINE000A01003"),eq("synthetic-analytics-token"),anyInt()))
     .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T09:15:00+05:30\",200,210,190,205,300]]}}");
   assertThatThrownBy(()->stocks.dailyCandles(owner,"NSE_EQ|INE000A01003",day,day)).isInstanceOf(IllegalStateException.class);
   assertThat(db.queryForMap("SELECT close,adjustment_status FROM market_candles WHERE instrument_id=?",instrument))
@@ -1180,6 +1504,7 @@ class LiveFeedsDatabaseIntegrationTest {
   db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name) VALUES (?,'Holding Test Direct Growth')",code);
   db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,100,'AMFI'),(?,?,120,'AMFI'),(?,?,999,'AMFI')",
     code,navDay.minusDays(1),code,navDay,code,today.plusDays(1));
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,777,'MFAPI')",code,today);
   user(owner);
   String input="{\"symbol\":\""+code+"\",\"assetType\":\"MUTUAL_FUND\",\"quantity\":12.5,\"averageCost\":90,\"lastPrice\":999,\"notes\":\"wrong name\"}";
   mvc.perform(post("/api/v1/portfolio/holdings").contentType("application/json").content(input))
@@ -1191,9 +1516,20 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThat((BigDecimal)row.get("last_price")).isEqualByComparingTo("120");
   assertThat((BigDecimal)row.get("previous_close")).isEqualByComparingTo("100");
   assertThat(row).containsEntry("nav_day",navDay.toString()).containsEntry("notes","Holding Test Direct Growth");
+  assertThat(portfolioRefresh.refreshFunds(owner)).containsEntry("updated",1);
+  assertThat(db.queryForObject("SELECT last_price FROM personal_holdings WHERE user_id=? AND symbol=?",BigDecimal.class,owner,Long.toString(code)))
+    .isEqualByComparingTo("120");
   mvc.perform(get("/api/v1/portfolio/holdings")).andExpect(status().isOk()).andExpect(jsonPath("$[0].valuation_status").value("STALE"));
   mvc.perform(post("/api/v1/portfolio/holdings").contentType("application/json").content(input.replace("12.5","15.5"))).andExpect(status().isOk());
   assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=? AND symbol=?",BigDecimal.class,owner,Long.toString(code))).isEqualByComparingTo("15.5");
+  long unanchored=987654320L;
+  db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name) VALUES (?,'Unanchored Direct Growth')",unanchored);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,777,'MFAPI')",unanchored,today);
+  mvc.perform(post("/api/v1/portfolio/holdings").contentType("application/json")
+      .content(input.replace(Long.toString(code),Long.toString(unanchored))))
+      .andExpect(status().isOk());
+  assertThat(db.queryForMap("SELECT last_price,price_as_of FROM personal_holdings WHERE user_id=? AND symbol=?",
+      owner,Long.toString(unanchored))).containsEntry("last_price",null).containsEntry("price_as_of",null);
   user(other);
   mvc.perform(get("/api/v1/portfolio/holdings")).andExpect(status().isOk()).andExpect(content().json("[]"));
  }

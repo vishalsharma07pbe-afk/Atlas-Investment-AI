@@ -1,8 +1,75 @@
 import unittest
 from unittest.mock import patch
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+
+import httpx
 from app import analyst_source_discovery as d,chatgpt_plan as p,ai_failover as ai
+from app import research_documents
 
 class SourceDiscoveryTests(unittest.TestCase):
+    def test_public_planner_covers_all_current_eligible_stocks_and_fund_items(self):
+        stocks=[{"isin":f"INE{i:09d}","qualified":False} for i in range(8)]
+        funds=[{"items":[{"identifier":f"{120000+i:06d}","qualified":False}
+                         for i in range(3)]}]
+        report={"status":"RESEARCH_AVAILABLE","stocks":stocks,"funds":funds}
+        planned=d.targets(report)
+        self.assertEqual(len(planned),14)
+        self.assertIn((stocks[-1]["isin"],"QUARTERLY_FILING"),planned)
+        self.assertIn((funds[0]["items"][-1]["identifier"],"SCHEME_MANDATE"),planned)
+        self.assertIn((funds[0]["items"][-1]["identifier"],"SCHEME_TER"),planned)
+        self.assertEqual(d.targets({**report,"status":"NO_SUPPORTED_CANDIDATES"}),{})
+
+    def test_publisher_change_links_only_one_exact_direct_growth_scheme(self):
+        url="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
+        instant=datetime(2026,12,2,tzinfo=timezone.utc)
+        with TemporaryDirectory() as tmp,patch("app.official_amc_factsheet.permitted",return_value=True):
+            def connect():return sqlite3.connect(Path(tmp)/"research.sqlite")
+            research_documents.remember(connect,["119250"],[url],instant)
+            change={"scheme_name":"DSP Large Cap Fund","source_url":url,"source_sha256":"a"*64,
+                    "effective_on":"2026-05-16","old_benchmark":"BSE 100 TRI","new_benchmark":"NIFTY 100 TRI","qualified":False}
+            receipt={"status":"PUBLISHER_REPORTED_MANDATE_CHANGE_UNLINKED","url":url,"sha256":"a"*64,"mandate_change":change}
+            row={"identifier":"119250","name":"DSP Large Cap Fund - Direct Plan - Growth","isin_growth":"INF740K01PR3","qualified":False}
+            report={"funds":[{"items":[row]}]}
+            linked=d.linked_mandates([receipt],report,connect,instant)
+            self.assertEqual((linked[0]["scheme_code"],linked[0]["isin_growth"],linked[0]["qualified"]),
+                             ("119250","INF740K01PR3",False))
+            self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[{**row,"name":"DSP Value Fund - Direct Plan - Growth"}]}]},connect,instant),[])
+            self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[{**row,"identifier":"119251"}]}]},connect,instant),[])
+            self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[row,row]}]},connect,instant),[])
+
+    def test_saved_public_document_resumes_without_chatgpt_allowance(self):
+        now=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        identity="INE002A01018"
+        url="https://www.nseindia.com/filing.html"
+        with TemporaryDirectory() as tmp,patch.object(d,"enabled",return_value=False),patch.object(d,"document_permitted",return_value=True):
+            path=Path(tmp)/"research.sqlite"
+            def connect():return sqlite3.connect(path)
+            research_documents.remember(connect,[identity],[url],now)
+            self.assertTrue(d.work_available(connect,now))
+            report={"status":"NO_SUPPORTED_CANDIDATES","research_date":now.date().isoformat(),"stocks":[],"funds":[]}
+            self.assertTrue(d.refresh(report,connect,now,runner=lambda *a,**k: self.fail("AI called"),
+                                      loader=lambda _: ("text/html",f"<p>{identity}</p>".encode())))
+            saved=research_documents.current(connect,[identity],now)
+            self.assertEqual(saved[0][2],"RETRIEVED")
+            self.assertEqual(saved[0][5] is not None,True)
+            d.attach(report,connect,now)
+            self.assertEqual(report["source_discovery"]["document_receipts"][0]["status"],"HTML_IDENTITY_MENTION_ONLY")
+
+    def test_amc_notice_search_requires_official_source_grant(self):
+        official="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
+        with patch("app.official_amc_factsheet.permitted",return_value=False):
+            self.assertNotIn("dspim.com",d.source_domains("SCHEME_MANDATE"))
+            self.assertFalse(d.document_url(official))
+        with patch("app.official_amc_factsheet.permitted",return_value=True):
+            self.assertIn("dspim.com",d.source_domains("SCHEME_MANDATE"))
+            self.assertNotIn("dspim.com",d.source_domains("ANNUAL_AUDITED"))
+            self.assertTrue(d.document_url(official))
+            self.assertFalse(d.document_url("https://www.dspim.com/other.pdf"))
+
     def test_allowlisted_links_only(self):
         self.assertEqual(d.links(["https://www.nseindia.com/filing.pdf","https://nseindia.com.evil.test/a",
             "https://amfiindia.com@evil.test/a","http://sebi.gov.in/a","https://sebi.gov.in/a?token=secret",
@@ -48,7 +115,7 @@ class SourceDiscoveryTests(unittest.TestCase):
         first="https://www.nseindia.com/filing.pdf"
         second="https://portal.amfiindia.com/spages/123.pdf"
         calls=[]
-        def runner(*args,source_links):
+        def runner(*args,source_links,allowed_domains):
             source_links.extend([first,second]);calls.append("SEARCH")
         def loader(url):
             calls.append(url)
@@ -58,9 +125,140 @@ class SourceDiscoveryTests(unittest.TestCase):
             self.assertTrue(d.refresh(report,connect,now,runner,loader))
             d.attach(report,connect,now)
             self.assertEqual(report["source_discovery"]["document_status"],"AWAITING_DOCUMENT_RECEIPT")
-            self.assertFalse(d.refresh(report,connect,now+timedelta(minutes=15),runner,loader))
-            self.assertTrue(d.refresh(report,connect,now+timedelta(hours=6),runner,loader))
+            self.assertTrue(d.refresh(report,connect,now+timedelta(minutes=15),runner,loader))
             self.assertEqual(calls,["SEARCH",first,second])
-            d.attach(report,connect,now+timedelta(hours=6))
+            d.attach(report,connect,now+timedelta(minutes=15))
             self.assertEqual(report["source_discovery"]["document_receipts"][0]["url"],second)
             self.assertFalse(report["source_discovery"]["document_receipts"][0]["financial_facts_verified"])
+
+    def test_publisher_cooldown_crosses_date_and_falls_back_to_other_publisher(self):
+        start=datetime(2026,11,28,23,tzinfo=timezone.utc)
+        first="https://www.nseindia.com/first.pdf"
+        duplicate="https://www.nseindia.in/second.pdf"
+        fallback="https://sebi.gov.in/fallback.pdf"
+        recognized="https://nsearchives.nseindia.in/corporate/ixbrl/INTEGRATED_FILING_INDAS_1_01012026101010_iXBRL_WEB.html"
+        identity="INE002A01018"
+        calls=[]
+        def runner(*args,source_links,allowed_domains):
+            source_links.extend([first,duplicate,recognized,fallback]);calls.append("SEARCH")
+        def loader(url):
+            calls.append(url)
+            if url==first:
+                request=httpx.Request("GET",url)
+                response=httpx.Response(429,request=request,headers={"Retry-After":"86400"})
+                response.raise_for_status()
+            return "text/html",f"<p>{identity}</p>".encode()
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+                "stocks":[{"isin":identity,"qualified":False}],"funds":[]}
+        with TemporaryDirectory() as tmp,patch.object(d,"enabled",return_value=True),patch.object(d,"document_permitted",return_value=True),patch.object(d.ai_budgets,"reserve",side_effect=[True,False]):
+            db_path=Path(tmp)/"queue.sqlite"
+            def connect():return sqlite3.connect(db_path)
+            self.assertTrue(d.refresh(report,connect,start,runner,loader))
+            report["research_date"]="2026-11-29"
+            later=start+timedelta(hours=6)
+            self.assertTrue(d.refresh(report,connect,later,runner,loader))
+            self.assertEqual(calls,["SEARCH",first,fallback])
+            d.attach(report,connect,later)
+            output=report["source_discovery"]
+            self.assertEqual(output["workflow"]["publisher_blocked"],4)
+            self.assertEqual(output["workflow"]["delegated"],1)
+            self.assertEqual(output["document_receipts"][0]["mentioned_identities"],[identity])
+            with patch.object(d,"document_permitted",return_value=False):
+                d.attach(report,connect,later)
+                self.assertEqual(report["source_discovery"]["links"],[])
+
+    def test_queue_reclaims_interrupted_work_and_records_document_revision(self):
+        start=datetime(2026,11,28,23,tzinfo=timezone.utc)
+        url="https://sebi.gov.in/filing.pdf"
+        ids=["INE002A01018"]
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"queue.sqlite"
+            def connect():return sqlite3.connect(path)
+            research_documents.remember(connect,ids,[url],start)
+            lost=research_documents.claim(connect,ids,start,d.generic_permitted)
+            self.assertIsNone(research_documents.claim(connect,ids,start+timedelta(minutes=1),d.generic_permitted))
+            later=start+research_documents.LEASE
+            active=research_documents.claim(connect,ids,later,d.generic_permitted)
+            receipt=d.document_receipt(url,ids,later,lambda _: ("application/pdf",b"%PDF-first"))
+            self.assertFalse(research_documents.finish(connect,lost,later,receipt))
+            self.assertTrue(research_documents.finish(connect,active,later,receipt))
+            revision_day=later+timedelta(days=1)
+            revision=research_documents.claim(connect,ids,revision_day,d.generic_permitted)
+            new=d.document_receipt(url,ids,revision_day,lambda _: ("application/pdf",b"%PDF-changed"))
+            self.assertTrue(research_documents.finish(connect,revision,revision_day,new))
+            with closing(connect()) as db:
+                rows=db.execute("SELECT sha256 FROM public_research_document_versions").fetchall()
+            self.assertCountEqual(rows,[(receipt["sha256"],),(new["sha256"],)])
+
+    def test_document_pacing_is_per_publisher_with_short_global_spacing(self):
+        start=datetime(2026,11,28,23,tzinfo=timezone.utc)
+        first="https://sebi.gov.in/first.pdf"
+        same="https://sebi.gov.in/second.pdf"
+        other="https://amfiindia.com/third.pdf"
+        ids=["INE002A01018"]
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"queue.sqlite"
+            def connect():return sqlite3.connect(path)
+            research_documents.remember(connect,ids,[first,same,other],start)
+            work=research_documents.claim(connect,ids,start,d.generic_permitted)
+            self.assertEqual(work[0],first)
+            receipt=d.document_receipt(first,ids,start,lambda _: ("application/pdf",b"%PDF-first"))
+            self.assertTrue(research_documents.finish(connect,work,start,receipt))
+            self.assertIsNone(research_documents.claim(connect,ids,start+timedelta(seconds=30),d.generic_permitted))
+            next_work=research_documents.claim(connect,ids,start+timedelta(minutes=1),d.generic_permitted)
+            self.assertEqual(next_work[0],other)
+            self.assertTrue(research_documents.finish(connect,next_work,start+timedelta(minutes=1),
+                d.document_receipt(other,ids,start,lambda _: ("application/pdf",b"%PDF-other"))))
+            self.assertIsNone(research_documents.claim(connect,ids,start+timedelta(minutes=2),d.generic_permitted))
+            self.assertEqual(research_documents.claim(connect,ids,start+timedelta(hours=6),d.generic_permitted)[0],same)
+
+    def test_search_batch_keeps_citations_with_one_exact_identity(self):
+        now=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        first="119250"
+        second="122639"
+        url="https://amfiindia.com/disclosure.pdf"
+        targets={(first,"SCHEME_TER"):0,(first,"SCHEME_MANDATE"):1,
+                 (second,"SCHEME_TER"):2}
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"batch.sqlite"
+            def connect():return sqlite3.connect(path)
+            batch=research_documents.claim_search_batch(connect,targets,now)
+            self.assertEqual({w[0] for w in batch},{first})
+            self.assertEqual({w[1] for w in batch},{"SCHEME_TER","SCHEME_MANDATE"})
+            for work in batch:
+                self.assertTrue(research_documents.finish_search(connect,work,now,"LEADS_FOUND",[url],[url]))
+            self.assertEqual(research_documents.targets_for_url(connect,url,now),[first])
+            other=research_documents.claim_search_batch(connect,targets,now)
+            self.assertEqual(len(other),1)
+            self.assertEqual(other[0][0],second)
+
+    def test_stock_filing_objectives_remain_individually_attributed(self):
+        now=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        identity="INE002A01018"
+        targets={(identity,"ANNUAL_AUDITED"):0,(identity,"QUARTERLY_FILING"):1}
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"filings.sqlite"
+            def connect():return sqlite3.connect(path)
+            first=research_documents.claim_search_batch(connect,targets,now)
+            self.assertEqual(len(first),1)
+            self.assertEqual(first[0][1],"ANNUAL_AUDITED")
+            self.assertTrue(research_documents.finish_search(connect,first[0],now,"NO_OFFICIAL_CITATIONS",[]))
+            self.assertEqual(research_documents.claim_search_batch(connect,targets,now)[0][1],"QUARTERLY_FILING")
+
+    def test_official_cross_check_withholds_same_period_document_variants(self):
+        from app import company_reports,nse_financial_filings
+        instant=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        report={"stocks":[{"isin":isin}]}
+        url="https://nsearchives.nseindia.in/corporate/ixbrl/INTEGRATED_FILING_INDAS_1_01012026101010_iXBRL_WEB.html"
+        filing={"status":"REPORTED_CONSOLIDATED_FILING","isin":isin,"scope":"CONSOLIDATED","period":"2026-09-30",
+                "source_sha256":"b"*64,"source_url":url,"retrieved_at":instant.isoformat(),
+                "comparison":{"status":"WITHIN_ILLUSTRATIVE_TOLERANCE","profit_comparison":{"status":"ONE_REPORTED_BASIS_WITHIN_TOLERANCE"}}}
+        rows=[("LONG_TERM",{"isin":isin,"independent_financial_evidence":filing})]
+        with patch.object(nse_financial_filings,"permitted",return_value=True),patch.object(company_reports,"entries",return_value=rows):
+            checks=d.official_cross_checks(report,{},instant)
+            self.assertEqual(checks[0]["status"],"CORROBORATED_REPORTED_QUARTER")
+            self.assertFalse(checks[0]["qualified"])
+            rows.append(("SHORT_TERM",{"isin":isin,"independent_financial_evidence":dict(filing,source_sha256="c"*64)}))
+            checks=d.official_cross_checks(report,{},instant)
+            self.assertEqual(checks,[{"identity":isin,"period":"2026-09-30","status":"CONFLICT_REVIEW","qualified":False}])

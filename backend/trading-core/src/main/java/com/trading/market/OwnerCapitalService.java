@@ -68,7 +68,7 @@ public class OwnerCapitalService {
     var rows=db.queryForList("""
       SELECT m.revision,m.active,m.mandate::text,p.id AS plan_id,p.plan::text,p.generated_at,p.expires_at,p.holdings_revision,
         p.inputs->'review'->>'journal_revision' AS journal_revision,
-        p.inputs->>'cashRevision' AS cash_revision,
+        p.inputs->>'cashRevision' AS cash_revision,p.inputs->>'methodology' AS methodology,
         (SELECT md5(coalesce(string_agg(id::text,',' ORDER BY id),'')) FROM
            (SELECT id FROM portfolio_transactions WHERE user_id=m.user_id AND transaction_type IN ('BUY','SELL') ORDER BY id LIMIT 5001) j) AS current_journal
       FROM portfolio_research_mandates m LEFT JOIN LATERAL
@@ -82,7 +82,8 @@ public class OwnerCapitalService {
     reply.put("revision",r.get("revision"));reply.put("active",active);reply.put("mandate",mandate);
     reply.put("acknowledgedActions",actions.recent(owner));
     String status=!active?"MANDATE_REVOKED":!enabled?"SCHEDULER_DISABLED":"AWAITING_CURRENT_PLAN";
-    if(active && enabled && r.get("expires_at") instanceof java.sql.Timestamp expires && expires.toInstant().isAfter(Instant.now())
+    if(active && enabled && OwnerCapitalSizing.VERSION.equals(r.get("methodology"))
+        && r.get("expires_at") instanceof java.sql.Timestamp expires && expires.toInstant().isAfter(Instant.now())
         && currentCashRevision(owner, mandate, r.get("cash_revision"))
         && Objects.equals(r.get("holdings_revision"),holdingsRevision(owner)) && Objects.equals(r.get("current_journal"),r.get("journal_revision"))){
       reply.put("plan",decode((String)r.get("plan")));reply.put("expiresAt",expires.toInstant());reply.put("generatedAt",((java.sql.Timestamp)r.get("generated_at")).toInstant());

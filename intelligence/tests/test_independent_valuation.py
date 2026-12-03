@@ -26,6 +26,27 @@ class IndependentValuationTest(unittest.TestCase):
         self.assertIsNone(v.scenario({**row,"sector_type":"FINANCIAL"},TODAY))
         self.assertIsNone(v.scenario({**row,"price_date":"2026-11-15"},TODAY))
         self.assertIsNone(v.scenario({**row,"capex_cr":None},TODAY))
+        central=next(s for s in out["sensitivity"] if s["discount_percent"]==12 and s["terminal_growth_percent"]==2)
+        self.assertEqual(central["conditional_value_per_share"],out["scenarios"][1]["conditional_value_per_share"])
+        stronger_discount=next(s for s in out["sensitivity"] if s["discount_percent"]==14 and s["terminal_growth_percent"]==2)
+        self.assertLess(stronger_discount["conditional_value_per_share"],central["conditional_value_per_share"])
+
+    def test_financial_residual_income_sector_and_clean_surplus_gates(self):
+        row={**evidence(),"model":"RESIDUAL_INCOME","sector_type":"FINANCIAL","audited_common_equity_cr":1000,
+             "clean_surplus_scope_reviewed":True,"regulatory_capital_basis_reviewed":True,
+             "scenarios":[{"case":case,"roe_percent":roe,"retention_percent":30,"terminal_roe_percent":roe,
+                           "discount_percent":12,"terminal_growth_percent":2} for case,roe in (("BEAR",9),("BASE",12),("BULL",16))]}
+        result=v.scenario(row,TODAY)
+        bear,base,bull=result["scenarios"]
+        self.assertEqual(base["conditional_value_per_share"],100)
+        self.assertLess(bear["conditional_value_per_share"],100)
+        self.assertGreater(bull["conditional_value_per_share"],100)
+        self.assertFalse(result["qualified"])
+        self.assertGreater(len(result["sensitivity"]),1)
+        self.assertIsNone(v.scenario({**row,"sector_type":"NON_FINANCIAL"},TODAY))
+        self.assertIsNone(v.scenario({**row,"regulatory_capital_basis_reviewed":False},TODAY))
+        row["scenarios"][1].update(roe_percent=2,terminal_roe_percent=1)
+        self.assertIsNone(v.scenario(row,TODAY))
 
     def test_source_hash_and_permission(self):
         with tempfile.TemporaryDirectory() as folder:

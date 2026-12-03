@@ -57,7 +57,9 @@ def metrics(path,days):
     sd=pstdev(changes) if changes else 0
     downside=sqrt(mean([min(0,x)**2 for x in changes])) if changes else 0
     return {"total_return_percent":round(100*(path[-1]/path[0]-1),4),"cagr_percent":round(100*((path[-1]/path[0])**(1/years)-1),4),
-        "max_drawdown_percent":round(100*drawdown,4),"annualized_sharpe_rf_zero":round(mean(changes)/sd*sqrt(252),4) if sd else None,
+        "max_drawdown_percent":round(100*drawdown,4),"annualized_volatility_percent":round(100*sd*sqrt(252),4),
+        "annualized_downside_deviation_percent":round(100*downside*sqrt(252),4),
+        "annualized_sharpe_rf_zero":round(mean(changes)/sd*sqrt(252),4) if sd else None,
         "annualized_sortino_rf_zero":round(mean(changes)/downside*sqrt(252),4) if downside else None}
 
 def _replay(parsed,root,cost):

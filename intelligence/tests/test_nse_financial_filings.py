@@ -1,6 +1,7 @@
-import unittest,json,tempfile
-from datetime import date
-from app import nse_financial_filings as f,governance_review
+import unittest,json,tempfile,sqlite3
+from datetime import date,datetime,timedelta,timezone
+from unittest.mock import Mock,patch
+from app import analyst_source_discovery,filing_recovery,nse_financial_filings as f,governance_review,research_documents
 
 ISIN="INE002A01018"
 TODAY=date(2026,11,27)
@@ -19,6 +20,64 @@ def html(declaration="Statement on impact of audit qualification"):
     return ("<table>"+"".join(row([k,v]) for k,v in meta.items())+"</table><table>"+"".join(row(["",*r]) for r in income)+"</table><table>"+"".join(row(r) for r in cash)+"</table><table>"+row(["Auditor's opinion","Qualified opinion"])+"</table>").encode()
 
 class FinancialFilingTests(unittest.TestCase):
+    def test_failed_native_issuer_can_be_researched_with_empty_watchlist(self):
+        with tempfile.TemporaryDirectory() as root:
+            def connect():
+                return sqlite3.connect(root+"/public-source.db")
+
+            instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+            with connect() as db:
+                f._table(db)
+                db.execute("INSERT INTO nse_financial_filings VALUES (?,?,?,?,?,'UNAVAILABLE',NULL)",
+                           (ISIN,PERIOD.isoformat(),URL,instant.isoformat(),instant.isoformat()))
+            report={"status":"NO_SUPPORTED_CANDIDATES","research_date":TODAY.isoformat()}
+            snapshot={"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True}
+            runner=Mock()
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"_targets",return_value=({ISIN:"EXACT"},set())),patch.object(analyst_source_discovery,"enabled",return_value=True),patch("app.ai_budgets.reserve",return_value=True):
+                self.assertFalse(analyst_source_discovery.refresh(report,connect,instant,runner=runner,snapshot=snapshot))
+                runner.assert_called_once()
+                self.assertIn(ISIN,runner.call_args.args[0])
+                self.assertFalse(analyst_source_discovery.refresh(report,connect,instant+timedelta(days=1),runner=runner))
+
+    def test_search_lead_is_reparsed_with_exact_identity_and_shared_publisher_slot(self):
+        with tempfile.TemporaryDirectory() as root:
+            def connect():
+                return sqlite3.connect(root+"/public-source.db")
+
+            instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+            objective="QUARTERLY_FILING"
+            other="INE467B01029"
+            work=research_documents.claim_search(connect,{(ISIN,objective):0,(other,objective):1},instant)
+            self.assertEqual(work[:2],(ISIN,objective))
+            self.assertTrue(research_documents.finish_search(connect,work,instant,"LEADS_FOUND",[URL],[URL]))
+            self.assertFalse(research_documents.current(connect,[other],instant))
+            next_work=research_documents.claim_search(connect,{(ISIN,objective):0,(other,objective):1},instant)
+            self.assertEqual(next_work[:2],(other,objective))
+            with connect() as db:
+                f._table(db)
+                db.execute("INSERT INTO nse_financial_filing_cooldown VALUES (1,?)",((instant+timedelta(minutes=5)).isoformat(),))
+            snapshot={"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True}
+            loader=Mock(return_value=html())
+            venues={ISIN:[{"exchange":"NSE"}]}
+            with patch.object(f,"permitted",return_value=True),patch.object(analyst_source_discovery,"enabled",return_value=True),patch("app.company_venues.collect",return_value=venues):
+                self.assertEqual(filing_recovery.refresh(snapshot,connect,instant,loader),(False,False))
+                loader.assert_not_called()
+                retry=instant+timedelta(minutes=15)
+                self.assertEqual(filing_recovery.refresh(snapshot,connect,retry,loader),(True,True))
+                loader.assert_called_once_with(URL)
+                stored=json.loads(research_documents.current(connect,[ISIN],retry)[0][5])
+                typed=analyst_source_discovery.recovered_filings([stored],[],[ISIN])
+                self.assertEqual((typed[0]["period"],typed[0]["revenue_crore"],typed[0]["qualified"]),("2026-09-30",100,False))
+                conflicting={"identity":ISIN,"period":"2026-09-30","status":"PARTIAL_COMPARISON","sha256":"0"*64}
+                self.assertEqual(analyst_source_discovery.recovered_filings([stored],[conflicting],[ISIN]),[
+                    {"identity":ISIN,"period":"2026-09-30","status":"CONFLICT_REVIEW","qualified":False}])
+            with patch.object(f,"permitted",return_value=False):
+                self.assertEqual(analyst_source_discovery.recovered_filings([stored],[],[ISIN]),[])
+            with self.assertRaises(ValueError):
+                filing_recovery._extract(html(),other,objective,URL,TODAY)
+            with self.assertRaises(ValueError):
+                filing_recovery._extract(html(),ISIN,"ANNUAL_AUDITED",URL,TODAY)
+
     def test_annual_balance_sheet_reconciles_sections_and_preserves_absence(self):
         start=date(2025,4,1);end=date(2026,3,31)
         rows=[[f.PERIOD_START,"01-04-2025"],[f.PERIOD_END,"31-03-2026"],[f.SCOPE,"Consolidated"],
@@ -34,6 +93,21 @@ class FinancialFilingTests(unittest.TestCase):
             self.assertIsNone(f.annual_balance_sheet([invalid],start,end))
         self.assertIsNone(f.annual_balance_sheet([rows,rows],start,end))
         self.assertIsNone(f.annual_balance_sheet([rows],start,PERIOD))
+
+    def test_interim_balance_keeps_its_audit_basis(self):
+        rows=[[f.PERIOD_START,"01-04-2026"],[f.PERIOD_END,"30-09-2026"],[f.SCOPE,"Consolidated"],
+              [f.AUDITED,"Unaudited"],["Cash and cash equivalents","100"],["Total assets","1200"],
+              ["Total equity","500"],["Non-current liabilities",""],["Borrowings, non-current","200"],
+              ["Lease Liabilities","15"],["Total non-current liabilities","400"],["Current liabilities",""],
+              ["Borrowings, current","75"],["Lease Liabilities","10"],["Total current liabilities","300"],
+              ["Total liabilities","700"],["Total equity and liabilities","1200"]]
+        balance=("<table>"+"".join("<tr>"+"".join(f"<td>{cell}</td>" for cell in row)+"</tr>" for row in rows)+"</table>").encode()
+        interim=html("Not applicable").replace(b">Audited<",b">Unaudited<")+balance
+        out=f.parse(interim,ISIN,PERIOD,TODAY)
+        self.assertEqual(out["interim_balance_sheet"]["borrowings_plus_leases_cr"],3)
+        self.assertEqual(out["interim_balance_sheet"]["cash_equivalents_cr"],1)
+        self.assertEqual(out["year_to_date_audit_status"],"Unaudited")
+        self.assertIsNone(f.parse(interim.replace(balance,balance.replace(b"Unaudited",b"Audited")),ISIN,PERIOD,TODAY)["interim_balance_sheet"])
     def test_current_publisher_alias_and_unaudited_declaration(self):
         current=URL.replace(".com/",".in/")
         self.assertTrue(f.valid_url(current))
@@ -73,6 +147,15 @@ class FinancialFilingTests(unittest.TestCase):
         duplicate=payload.replace(extra,extra+extra)
         self.assertEqual(f.parse(duplicate,ISIN,PERIOD,TODAY)["cash_flow_ytd"]["reported_components_cr"],{})
         self.assertIsNone(f.parse(payload.replace(b"<td>01-04-2026</td></tr><tr><td>Date of end of reporting period</td>",b"<td>01-07-2026</td></tr><tr><td>Date of end of reporting period</td>"),ISIN,PERIOD,TODAY)["cash_flow_ytd"])
+
+    def test_explicit_cash_fx_ignores_only_unique_publisher_heading(self):
+        label=f.CASH_COMPONENT_LABELS["fx_cash_effect_cr"]
+        heading=[label,""]
+        value=["",label,"(46.00)"]
+        self.assertEqual(f.cash_components([heading,value]),{"fx_cash_effect_cr":-.46})
+        self.assertEqual(f.cash_components([heading,[label,"0.00"]]),{"fx_cash_effect_cr":0})
+        for rows in ([heading],[value,heading],[heading,value,value],[heading,heading,value]):
+            self.assertNotIn("fx_cash_effect_cr",f.cash_components(rows))
 
     def test_reported_capital_and_eps_do_not_infer_share_count(self):
         extra=b"<tr><td>Paid-up equity share capital</td><td>1000</td><td>1000</td></tr><tr><td>Face value of equity share capital</td><td>10</td><td>10</td></tr><tr><td>Diluted earnings (loss) per share from continuing operations</td><td>2</td><td>3</td></tr>"
@@ -133,6 +216,17 @@ class FinancialFilingTests(unittest.TestCase):
                     self.assertEqual(item["independent_financial_evidence"]["acquisition_method"],f.INDEX_METHOD)
                     f.attach(snapshot,connect,instant+timedelta(hours=25),path=manifest)
                     self.assertNotIn("independent_financial_evidence",item)
+                    with connect() as c:
+                        old={k:v for k,v in result.items() if k!="parser_revision"}
+                        c.execute("UPDATE nse_financial_filings SET payload=? WHERE isin=?",(json.dumps(old),ISIN))
+                    self.assertTrue(f.refresh(snapshot,connect,instant+timedelta(hours=5),path=manifest,index_loader=lambda *args:self.fail("Early parser repair")))
+                    renewed=[]
+                    def repair(*args):
+                        renewed.append(args)
+                        return result
+                    self.assertTrue(f.refresh(snapshot,connect,instant+timedelta(hours=6),path=manifest,index_loader=repair))
+                    self.assertEqual(len(renewed),1)
+                    self.assertEqual(f.cached_current_quarters(connect,instant+timedelta(hours=6),{ISIN},path=manifest)[ISIN]["parser_revision"],f.PARSER_REVISION)
                     snapshot["scope"]="PRIVATE"
                     self.assertFalse(f.refresh(snapshot,connect,instant+timedelta(days=2),path=manifest,index_loader=lambda *args:self.fail("Private selection cannot acquire")))
                 with patch.object(f,"index_permitted",return_value=False):

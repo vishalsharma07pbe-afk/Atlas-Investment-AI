@@ -32,6 +32,7 @@ ANNUAL_ARCHIVE_METHOD = "NSE-ANNUAL-ARCHIVE-MANIFEST-1"
 ANNUAL_LEAD_METHOD = "NSE-ANNUAL-INDEX-LEAD-1"
 INTERVAL=900
 MAX_BYTES=5_000_000
+PARSER_REVISION=2
 DECLARATION="Declaration of unmodified opinion or statement on impact of audit qualification"
 PERIOD_START="Date of start of reporting period"
 PERIOD_END="Date of end of reporting period"
@@ -106,12 +107,16 @@ def day(raw):
 def pairs(table):
     return [(r[0],r[1]) for r in table if len(r)==2]
 
-def field(table,label,width):
+def field(table,label,width,*,allow_blank_heading=False):
     # Rendered exchange tables can include an explicit blank/ordinal cell.
     found=[]
     for r in table:
         if len(r)==width+1 and r[0]==label:found.append(r[1:])
         elif len(r)==width+2 and r[1]==label and re.fullmatch(r"[A-Za-z0-9(). ]{0,12}",r[0]):found.append(r[2:])
+    if allow_blank_heading and len(found)==2 and found[0]==[""] and found[1]!=[""]:
+        # The publisher renders the FX section heading and explicit fact
+        # under the same label. Duplicate reported values stay ambiguous.
+        return found[1]
     if len(found)!=1:raise ValueError("FINANCIAL_FIELD_AMBIGUOUS")
     return found[0]
 
@@ -146,20 +151,20 @@ CASH_COMPONENT_LABELS={
 def cash_components(table):
     values={}
     for key,label in CASH_COMPONENT_LABELS.items():
-        try:values[key]=float(number(field(table,label,1)[0])/100)
+        try:values[key]=float(number(field(table,label,1,allow_blank_heading=key=="fx_cash_effect_cr")[0])/100)
         except ValueError:continue
     return values
 
 
-def annual_balance_sheet(tables,start,end):
-    """Fiscal close only. Borrowings and leases remain distinct from cash."""
+def reported_balance_sheet(tables,start,end,audit_status):
+    """Reconcile the reported closing balance without changing its audit basis."""
     candidates=[t for t in tables if any("Total assets" in r for r in t)]
     if len(candidates)!=1:return None
     table=candidates[0]
     try:
         if (field(table,PERIOD_START,1)!=[start.strftime("%d-%m-%Y")]
                 or field(table,PERIOD_END,1)!=[end.strftime("%d-%m-%Y")]
-                or field(table,SCOPE,1)!=["Consolidated"] or field(table,AUDITED,1)!=["Audited"]):return None
+                or field(table,SCOPE,1)!=["Consolidated"] or field(table,AUDITED,1)!=[audit_status]):return None
         def value(rows,label):return number(field(rows,label,1)[0])
         assets=value(table,"Total assets")
         liabilities=value(table,"Total liabilities")
@@ -187,6 +192,10 @@ def annual_balance_sheet(tables,start,end):
         return {"period":end.isoformat(),"basis":"REPORTED_BORROWINGS_PLUS_LEASES","units":"INR_CRORE",
                 **{k:float(v/100) for k,v in amounts.items()},"borrowings_plus_leases_cr":float(debt/100)}
     except (ValueError,StopIteration):return None
+
+
+def annual_balance_sheet(tables,start,end):
+    return reported_balance_sheet(tables,start,end,"Audited")
 
 
 def reported_share_inputs(table):
@@ -281,10 +290,12 @@ def parse(payload,isin,expected,today,*,annual=False):
                     "period_basis":"FULL_FISCAL_YEAR" if expected==end_fy else "PARTIAL_FISCAL_YEAR"}
         except ValueError:pass
     return {"isin":isin,"period":expected.isoformat(),"board_approval_date":board.isoformat(),"scope":"CONSOLIDATED","units":"INR_CRORE",
+        "parser_revision":PARSER_REVISION,
         "quarter_start":qstart.isoformat(),"year_to_date_start":fy.isoformat(),"quarter_audit_status":audit[0],"year_to_date_audit_status":audit[1],
         "quarter":amounts(0),"year_to_date":amounts(1),"audit_opinion":opinion,"cash_flow_ytd":cash,
         "reported_share_inputs":reported_share_inputs(table),
-        **({"annual_balance_sheet":annual_balance_sheet(parser.tables,fy,expected)} if annual else {})}
+        **({"annual_balance_sheet":annual_balance_sheet(parser.tables,fy,expected)} if annual else
+           {"interim_balance_sheet":reported_balance_sheet(parser.tables,fy,expected,audit[1])})}
 
 def load(isin,period,url,today,*,annual=False):
     if not valid_url(url):raise ValueError("FINANCIAL_URL")
@@ -456,6 +467,11 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         annual_candidates = targets | extra_targets
         priority = priority | annual_priority
     stamp=instant.isoformat()
+    def needs_parser_refresh(row,report):
+        # Upgrade already-acquired reports within the ordinary source queue.
+        # A rolling deploy preserves reported facts during the first source slot.
+        return (row["status"]=="AVAILABLE" and row["attempted_at"]<=(instant-timedelta(hours=6)).isoformat()
+                and report.get("parser_revision")!=PARSER_REVISION)
     with closing(connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
         old={r["isin"]:r for r in db.execute("SELECT * FROM nse_financial_filings")}
@@ -470,10 +486,13 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         def changed(i):
             if i not in old:return True
             row=old[i]
-            if i in links:return (row["period"],row["source_url"])!=(links[i][0].isoformat(),links[i][1])
-            # Switch from a manual link to automatic discovery when enabled.
-            try:return json.loads(row["payload"] or "{}").get("acquisition_method")!=INDEX_METHOD and row["status"]=="AVAILABLE"
-            except (ValueError,TypeError):return True
+            try:
+                cached=json.loads(row["payload"] or "{}")
+                if needs_parser_refresh(row,cached):return True
+                if i in links:return (row["period"],row["source_url"])!=(links[i][0].isoformat(),links[i][1])
+                # Switch from a manual link to automatic discovery when enabled.
+                return cached.get("acquisition_method")!=INDEX_METHOD and row["status"]=="AVAILABLE"
+            except (ValueError,TypeError,AttributeError):return True
         due=sorted((i for i in targets if i not in old or old[i]["next_due"]<=stamp or changed(i)),
                    key=lambda i:(old[i]["attempted_at"] if i in old else "",i))
         # Share the publisher cooldown and alternate due annual and quarterly requests.
@@ -499,7 +518,8 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 elif previous["status"] == "AVAILABLE":
                     try:
                         cached = json.loads(previous["payload"])
-                        if (not (instant-timedelta(days=30)).isoformat() <= previous["attempted_at"] <= stamp
+                        if (needs_parser_refresh(previous,cached)
+                                or not (instant-timedelta(days=30)).isoformat() <= previous["attempted_at"] <= stamp
                                 or not annual_provenance_matches(cached, lead[2])
                                 or not annual_document_valid(cached, isin, lead[0], lead[1], today)):
                             annual_targets[isin] = lead
@@ -618,6 +638,51 @@ def compare(report,company):
         "notice":"Total consolidated and owners' profit are different reported concepts. Arithmetic proximity does not independently establish identical definitions."}
     return result
 
+def current_quarter(row,links,instant,today,allow_index):
+    """Same provenance gate for the filing display and its strategy consumer."""
+    try:
+        e=json.loads(row["payload"])
+        isin=row["isin"]
+        if isin in links:
+            period,url=links[isin]
+        elif allow_index:
+            period=date.fromisoformat(row["period"]);url=row["source_url"]
+            stamp=datetime.fromisoformat(row["attempted_at"])
+            if not (timedelta(0)<=instant-stamp<=timedelta(hours=24) and e.get("acquisition_method")==INDEX_METHOD
+                    and e.get("index_source")==INDEX and re.fullmatch(r"[a-f0-9]{64}",e.get("index_sha256",""))):return None
+        else:return None
+        if not (e["isin"]==isin and e["period"]==period.isoformat() and e["source_url"]==url
+                and fresh_period(period,today) and valid_url(url) and e["scope"]=="CONSOLIDATED"
+                and e["units"]=="INR_CRORE" and re.fullmatch(r"[a-f0-9]{64}",e.get("source_sha256",""))):return None
+        return e
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+
+
+def cached_current_quarters(connect,instant,identities,path=PATH):
+    if not identities or not permitted():return {}
+    today=instant.astimezone(IST).date()
+    links=read_manifest(today,path)
+    allow_index=index_permitted()
+    with closing(connect()) as db:
+        _table(db)
+        rows=db.execute("SELECT * FROM nse_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+                        ((instant-timedelta(days=7)).isoformat(),instant.isoformat()))
+        return {r["isin"]:{**e,"retrieved_at":r["attempted_at"]} for r in rows
+                if r["isin"] in identities and (e:=current_quarter(r,links,instant,today,allow_index)) is not None}
+
+
+def current_annual(row,lead,today):
+    if lead is None:return None
+    period,url,index_hash=lead
+    try:
+        evidence=json.loads(row["payload"])
+        if (annual_provenance_matches(evidence,index_hash)
+                and annual_document_valid(evidence,row["isin"],period,url,today)):
+            return {**evidence,"retrieved_at":row["attempted_at"],"status":"REPORTED_ANNUAL_FILING","qualified":False}
+    except (ValueError,TypeError,KeyError,AttributeError):pass
+    return None
+
+
 def attach(snapshot,connect,instant,path=PATH):
     summary={"status":"DISABLED_OR_NOT_AUTHORIZED","matched_companies":0,"notice":NOTICE}
     snapshot["independent_financial_filings"]=summary
@@ -638,48 +703,41 @@ def attach(snapshot,connect,instant,path=PATH):
         annual_saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_annual_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
             ((instant-timedelta(days=30)).isoformat(),instant.isoformat()))}
         audited=audited_capital.cached(db,instant) if allow_index and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" else {}
+    approved_annual={}
+    if allow_index or annual_manifest_links is not None:
+        for isin,row in annual_saved.items():
+            lead=annual_source(isin,annual_links,None if isin in links else saved.get(isin,lead_only.get(isin)),
+                               today,instant,allow_index)
+            evidence=current_annual(row,lead,today)
+            if evidence is not None:approved_annual[isin]=evidence
+    if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
+        from . import independent_valuation,valuation_scenarios
+        if independent_valuation.permitted():
+            summary["reported_cash_flow_research"]=valuation_scenarios.reported_coverage(approved_annual.values(),instant)
     matched=set();annual_matched=set();audited_matched=set()
     for item,isin in identify_priority(snapshot):
         item.pop("independent_financial_evidence",None)
         item.pop("independent_annual_financial_evidence",None)
-        if (allow_index or annual_manifest_links is not None) and isin in annual_saved:
-            lead = annual_source(isin, annual_links, None if isin in links else saved.get(isin, lead_only.get(isin)),
-                                 today, instant, allow_index)
+        if isin in approved_annual:
+            annual_e=approved_annual[isin]
+            item["independent_annual_financial_evidence"]=dict(annual_e)
+            annual_matched.add(isin)
             try:
-                annual_row = annual_saved[isin]
-                annual_e = json.loads(annual_row["payload"])
-                if lead:
-                    period, url, index_hash = lead
-                    if (annual_provenance_matches(annual_e, index_hash)
-                            and annual_document_valid(annual_e, isin, period, url, today)):
-                        item["independent_annual_financial_evidence"] = {
-                            **annual_e, "retrieved_at": annual_row["attempted_at"],
-                            "status": "REPORTED_ANNUAL_FILING", "qualified": False}
-                        annual_matched.add(isin)
-                        row=audited.get(isin)
-                        if row and row["annual_hash"]==annual_e["source_sha256"]:
-                            note=json.loads(row["payload"])
-                            if (note["annual_source_sha256"]==row["annual_hash"] and audited_capital.agrees_with_annual(note,annual_e)
-                                    and audited_capital.archive_url(note["source_url"],note["nse_symbol"],period)
-                                    and all(re.fullmatch(r"[a-f0-9]{64}",note[k]) for k in ("source_sha256","index_sha256"))):
-                                item["independent_annual_financial_evidence"]["audited_share_observation"]={
-                                    **note,"retrieved_at":row["attempted_at"]}
-                                audited_matched.add(isin)
+                row=audited.get(isin)
+                period=date.fromisoformat(annual_e["period"])
+                if row and row["annual_hash"]==annual_e["source_sha256"]:
+                    note=json.loads(row["payload"])
+                    if (note["annual_source_sha256"]==row["annual_hash"] and audited_capital.agrees_with_annual(note,annual_e)
+                            and audited_capital.archive_url(note["source_url"],note["nse_symbol"],period)
+                            and all(re.fullmatch(r"[a-f0-9]{64}",note[k]) for k in ("source_sha256","index_sha256"))):
+                        item["independent_annual_financial_evidence"]["audited_share_observation"]={
+                            **note,"retrieved_at":row["attempted_at"]}
+                        audited_matched.add(isin)
             except (ValueError, TypeError, KeyError, AttributeError):
                 pass
         if isin not in saved:continue
-        try:
-            row=saved[isin];e=json.loads(row["payload"])
-            if isin in links:
-                period,url=links[isin]
-            elif index_permitted():
-                period=date.fromisoformat(row["period"]);url=row["source_url"]
-                stamp=datetime.fromisoformat(row["attempted_at"])
-                if not timedelta(0)<=instant-stamp<=timedelta(hours=24) or not fresh_period(period,today) or not valid_url(url) or e.get("scope")!="CONSOLIDATED" or not re.fullmatch(r"[a-f0-9]{64}",e.get("source_sha256","")) or e.get("acquisition_method")!=INDEX_METHOD or e.get("index_source")!=INDEX or not re.fullmatch(r"[a-f0-9]{64}",e.get("index_sha256","")):
-                    continue
-            else:continue
-            if e["isin"]!=isin or e["period"]!=period.isoformat() or e["source_url"]!=url:continue
-        except (ValueError,TypeError,KeyError,AttributeError):continue
+        row=saved[isin];e=current_quarter(row,links,instant,today,allow_index)
+        if e is None:continue
         # Recompute from the normalized provider statement, not an arbitrary
         # cached summary; its original section timestamp must still be current.
         company=item.get("company_evidence") or {}

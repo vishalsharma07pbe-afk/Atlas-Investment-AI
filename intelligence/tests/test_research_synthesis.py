@@ -45,9 +45,17 @@ class ResearchSynthesisTest(unittest.TestCase):
            "local_export_evidence":{"disclosure":{"benchmark":"NIFTY 100 TRI"},
            "benchmark_comparison":{"status":"MATCHED_LOCAL_TRI_EXPORT","matched_anchors":157,"rolling_windows":105,
            "above_tri_percent":60,"annualized_weekly_active_volatility_percent":5,
+           "matched_weekly_risk":{"methodology":"EXACT_PAIRED_WEEKLY_NAV_AND_GROSS_TRI",
+               "fund_annualized_volatility_percent":12,"benchmark_annualized_volatility_percent":14,"beta":0.9,
+               "upside_capture":{"weeks":60,"capture_percent":80},"downside_capture":{"weeks":0,"capture_percent":25},
+               "fund_drawdown":{"maximum_drawdown_percent":-24},"benchmark_drawdown":{"maximum_drawdown_percent":-20}},
            "windows":[{"weeks":156,"last_date":"2026-11-27","fund_cagr_percent":12,"tri_cagr_percent":10,"difference_pp":2}]}}}
         out=s.fund_context(r,d,today)
         self.assertEqual(out["benchmark_context"]["three_year_difference_pp"],2)
+        risk=out["benchmark_context"]["matched_weekly_risk"]
+        self.assertEqual((risk["beta"],risk["fund_maximum_drawdown_percent"],risk["benchmark_maximum_drawdown_percent"]),(0.9,-24,-20))
+        self.assertEqual(risk["upside_capture"],{"weeks":60,"capture_percent":80})
+        self.assertNotIn("downside_capture",risk)
         self.assertEqual(out["reported_metadata"]["basis"],"SECONDARY_REPORTED")
         self.assertNotIn("reported_metadata",s.fund_context(r,d,today+timedelta(days=100)))
         self.assertNotIn("benchmark_context",s.fund_context({**r,"nav_date":"2026-11-26"},d,today))

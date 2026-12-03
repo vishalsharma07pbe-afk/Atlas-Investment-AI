@@ -19,7 +19,95 @@ def inputs():
         "review_date":"2026-11-28","outflow_sign":"POSITIVE_MAGNITUDE","debt_cashflow_scope_reviewed":True,"debt_bridge":{"opening_debt_cr":30,"closing_debt_cr":35,"noncash_debt_change_cr":0,"reference_debt_cr":35,"reference_cash_cr":10,"interest_outside_cfo_cr":0},
         "fcff_inputs":{"ebit_cr":100,"working_capital_increase_cr":5,"tax_rate_percent":25},"scenarios":{"FCFF":cases,"FCFE":cases}}
     return review,annual,share,price
+
+
+def balance_inputs():
+    review,annual,share,price=inputs()
+    fiscal=annual["period"]
+    quarter="2026-09-30"
+    def balance(period,debt,cash):
+        return {"basis":v.BALANCE_BASIS,"units":"INR_CRORE","period":period,
+                "borrowings_plus_leases_cr":debt,"cash_equivalents_cr":cash}
+    annual.update(board_approval_date="2026-05-02",annual_balance_sheet=balance(fiscal,35,115))
+    interim={"isin":ISIN,"period":quarter,"status":"REPORTED_CONSOLIDATED_FILING","source_sha256":"d"*64,
+             "source_url":annual["source_url"].replace("_123_","_456_"),"scope":"CONSOLIDATED","units":"INR_CRORE",
+             "year_to_date_start":"2026-04-01","board_approval_date":"2026-11-04","year_to_date_audit_status":"Unaudited",
+             "interim_balance_sheet":balance(quarter,33,12)}
+    review.update(_basis_version=v.BRIDGE_VERSION,reference_balance_bridge={"interim_sha256":"d"*64,
+                  "complete_reviewed":True,"through":price["price_date"],"balance_basis":v.BALANCE_BASIS,
+                  "movements_sha256":"c"*64,"no_movements_confirmed":False,
+                  "movements":[{"date":"2026-11-20","cash_change_cr":-2,"debt_change_cr":2}]})
+    return review,annual,interim,share,price
+
+
 class IntegratedValuationTests(unittest.TestCase):
+    def test_v2_manifest_reads_movements_only_from_the_bound_basis_document(self):
+        import json
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        review,*_=balance_inputs()
+        proof={"schema":v.BRIDGE_VERSION,"isin":ISIN,"annual_sha256":review["annual_sha256"],
+               "reference_balance_bridge":review["reference_balance_bridge"]}
+        raw=json.dumps(proof).encode()
+        review["basis_document"]={"file":"basis.json","sha256":sha256(raw).hexdigest()}
+        review["reference_balance_bridge"]={"movements":[]}
+        with TemporaryDirectory() as folder, patch.object(v.iv,"permitted",return_value=True):
+            manifest=Path(folder)/"valuation-basis.json"
+            basis=manifest.with_name("basis.json")
+            basis.write_bytes(raw)
+            manifest.write_text(json.dumps({"schema":v.BRIDGE_VERSION,"authorization_attested":True,"companies":[review]}))
+            loaded=v.reviews(manifest)[ISIN]
+            self.assertEqual(loaded["reference_balance_bridge"]["movements"],proof["reference_balance_bridge"]["movements"])
+            self.assertEqual(loaded["reference_balance_bridge"]["movements_sha256"],review["basis_document"]["sha256"])
+            basis.write_bytes(raw+b"\n")
+            self.assertEqual(v.reviews(manifest),{})
+
+    def test_reviewed_price_date_bridge_binds_current_interim_and_movement_lineage(self):
+        review,annual,interim,share,price=balance_inputs()
+        points=v.reported_balance_checkpoints(annual,interim,price,DAY)
+        self.assertEqual(points["reported_net_debt_change_cr"],101)
+        self.assertEqual(points["latest_interim"]["net_debt_cr"],21)
+        self.assertFalse(points["qualified"])
+        result=v.calculate(review,annual,share,price,[],DAY,checkpoints=points)
+        self.assertEqual(result["methodology"],v.BRIDGE_VERSION)
+        self.assertEqual(result["cash_reconciliation"]["net_debt_cr"],25)
+        self.assertEqual(result["models"]["FCFF"]["source_hashes"],["a"*64,"b"*64,"c"*64,"d"*64])
+        for mutation in ({"interim_sha256":"e"*64},{"movements":[]},
+                         {"movements":[{"date":"2026-11-28","cash_change_cr":-2,"debt_change_cr":2}]},
+                         {"complete_reviewed":False},{"movements_sha256":"d"*64}):
+            changed={**review,"reference_balance_bridge":{**review["reference_balance_bridge"],**mutation}}
+            self.assertEqual(v.calculate(changed,annual,share,price,[],DAY,checkpoints=points)["reason"],
+                             "PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED")
+        for mutation in ({"isin":"INE467B01029"},{"year_to_date_start":"2025-04-01"},
+                         {"board_approval_date":"2026-11-28"},{"audit_opinion":"ADVERSE_OPINION"}):
+            self.assertIsNone(v.reported_balance_checkpoints(annual,{**interim,**mutation},price,DAY))
+
+    def test_reported_bridge_publishes_without_manually_reviewed_company_file(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        _,annual,interim,_,price=balance_inputs()
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        annual.update(status="REPORTED_ANNUAL_FILING",retrieved_at=instant.isoformat(),
+                      acquisition_method=v.filings.ANNUAL_ARCHIVE_METHOD)
+        interim["retrieved_at"]=instant.isoformat()
+        row={"isin":ISIN,"as_of":"2026-11-27"}
+        evidence=[(None,{**row,"independent_annual_financial_evidence":annual,"independent_financial_evidence":interim})]
+        with (patch.object(v.iv,"permitted",return_value=True),
+              patch.object(v.filings,"permitted",return_value=True),
+              patch.object(v.pledge,"permitted",return_value=False),
+              patch.object(v,"reviews",return_value={}),
+              patch.object(v.company_venues,"valuation_price",return_value=price)):
+            v.attach([row],evidence,{},instant)
+            result=row["automated_valuation"]
+            self.assertEqual(result["status"],"AWAITING_EVIDENCE")
+            self.assertEqual(result["reported_cash_debt_checkpoints"]["latest_interim"]["net_debt_cr"],21)
+            self.assertNotIn("valuation_scenario",row)
+            interim["retrieved_at"]="2026-11-01T05:00:00+00:00"
+            v.attach([row],evidence,{},instant)
+            self.assertNotIn("reported_cash_debt_checkpoints",row["automated_valuation"])
+
     def test_explicit_debt_scope_uses_only_bound_fiscal_balance(self):
         review,annual,share,price=inputs()
         debt=review["debt_bridge"]

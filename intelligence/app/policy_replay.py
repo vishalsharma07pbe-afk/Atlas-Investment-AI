@@ -19,7 +19,7 @@ from . import action_effectiveness as audit, capital_eligibility, decision_quali
 from .independent_valuation import bounded_read
 
 VERSION = "AS-ISSUED-SHARED-CAPITAL-1"
-CALCULATION_VERSION = 4
+CALCULATION_VERSION = 7
 PATH = history.PATH.with_name("policy-replay-execution.json")
 IST = ZoneInfo("Asia/Kolkata")
 MAX_SESSIONS = 3000
@@ -27,10 +27,12 @@ D = Decimal
 BPS = D(10000)
 STOCK = re.compile(r"S:INE[A-Z0-9]{9}")
 FUND = re.compile(r"F:[1-9][0-9]{5,8}")
-NOTICE = ("Frozen public ranking within each scope under an illustrative fixed mandate. Next-session stock open or fund NAV, "
+NOTICE = ("Frozen public ranking within each scope under an illustrative mandate. Next-session stock open or fund NAV, "
           "shared settled cash, recorded liquidity, supplied cost/tax scenarios and a gross authorized TRI. "
           "Documented splits and bonuses preserve cost basis. Stock dividends accrue on the ex-date and settle on the supplied session. "
           "Source-dated sale proceeds become available at session close. Dated public-scenario cash flows are booked at session close. "
+          "Dated stock spread and participation impact scenarios are charged separately from fees. "
+          "A fixed-price split cash entitlement is tracked separately until its dated availability. "
           "Returns exclude external flows. Other discontinuities require separate reconciliation. Descriptive research only.")
 
 
@@ -52,6 +54,24 @@ class Dividend:
     gross_per_share: Decimal
     tax_rate: Decimal
 
+@dataclass(frozen=True)
+class FractionalSplitCash:
+    settlement_day: date
+    gross_per_share: Decimal
+
+
+@dataclass(frozen=True)
+class ExecutionCosts:
+    half_spread_bps: Decimal
+    impact_bps_at_cap: Decimal
+
+    def maximum_rate(self):
+        return (self.half_spread_bps + self.impact_bps_at_cap) / BPS
+
+    def slippage(self, principal, capacity):
+        participation = min(principal / capacity, D(1))
+        return principal * (self.half_spread_bps + self.impact_bps_at_cap * participation) / BPS
+
 
 @dataclass(frozen=True)
 class Mark:
@@ -70,8 +90,54 @@ class Mark:
     long_tax_bps: int
     short_tax_days: int
     share_ratio: tuple[int, int]
+    fractional_split_cash: FractionalSplitCash | None
     dividend: Dividend | None
     sale_cash_date: date | None
+    execution_costs: ExecutionCosts | None
+    mandate_series_id: str | None
+
+
+@dataclass(frozen=True)
+class CapitalLimits:
+    positions: int
+    reserve_bps: int
+    stock_position_bps: int
+    fund_position_bps: int
+    stock_total_bps: int
+    fund_total_bps: int
+    source_sha256: str | None = None
+
+
+BASELINE_LIMITS = CapitalLimits(5, 2000, 1000, 2000, 10000, 10000)
+
+
+def _capital_calendar(schedule, dates):
+    if schedule is None:
+        return [BASELINE_LIMITS] * len(dates)
+    if not isinstance(schedule, list) or not 1 <= len(schedule) <= len(dates):
+        raise ValueError("CAPITAL_MANDATE_COVERAGE")
+    previous = dates[0] - timedelta(days=1)
+    changes = {}
+    sessions = set(dates)
+    for row in schedule:
+        day = date.fromisoformat(row["effective_on"])
+        if (row["scope"] != "PUBLIC_RESEARCH_SCENARIO" or day not in sessions or day <= previous
+                or date.fromisoformat(row["known_on"]) >= day or not re.fullmatch(r"[a-f0-9]{64}", row["source_sha256"])):
+            raise ValueError("CAPITAL_MANDATE_PROVENANCE")
+        stock = _integer(row["stock_total_bps"], 0, 10000)
+        fund = _integer(row["fund_total_bps"], 0, 10000)
+        changes[day] = CapitalLimits(_integer(row["max_positions"], 0, 250), _integer(row["reserve_bps"], 0, 10000),
+                                     _integer(row["stock_position_bps"], 0, stock), _integer(row["fund_position_bps"], 0, fund),
+                                     stock, fund, row["source_sha256"])
+        previous = day
+    if dates[0] not in changes:
+        raise ValueError("CAPITAL_MANDATE_COVERAGE")
+    calendar = []
+    for day in dates:
+        if day in changes:
+            mandate = changes[day]
+        calendar.append(mandate)
+    return calendar
 
 
 def _mark(key, row, day):
@@ -82,6 +148,7 @@ def _mark(key, row, day):
         raise ValueError("UNSUPPORTED_EXECUTION_BASIS_OR_ACTION")
     action = row.get("share_action")
     ratio = (1, 1)
+    fractional_cash = None
     if action is not None:
         if (not stock or row["discontinuity"] is not True or action["kind"] not in ("SPLIT", "BONUS")
                 or action["effective_on"] != day.isoformat() or date.fromisoformat(action["known_on"]) >= day
@@ -92,6 +159,16 @@ def _mark(key, row, day):
         if after == before or action["kind"] == "BONUS" and after < before:
             raise ValueError("SHARE_ACTION_RATIO")
         ratio = (after, before)
+        terms = action.get("fractional_cash")
+        if terms is not None:
+            if (action["kind"] != "SPLIT" or terms["kind"] != "FIXED_CASH_PER_POST_SPLIT_SHARE"
+                    or date.fromisoformat(terms["known_on"]) >= day
+                    or not re.fullmatch(r"[a-f0-9]{64}", terms["source_sha256"])):
+                raise ValueError("FRACTIONAL_SETTLEMENT_PROVENANCE")
+            settlement = date.fromisoformat(terms["cash_available_on"])
+            if not 0 < (settlement-day).days <= 365:
+                raise ValueError("FRACTIONAL_SETTLEMENT_DATE")
+            fractional_cash = FractionalSplitCash(settlement, _decimal(terms["cash_per_post_share"], .000001))
     elif row["discontinuity"] is not False:
         raise ValueError("UNSUPPORTED_EXECUTION_BASIS_OR_ACTION")
     distribution = row.get("cash_distribution")
@@ -126,11 +203,23 @@ def _mark(key, row, day):
         raise ValueError("STOCK_EXIT_LOAD")
     if stock and row["venue"] not in ("NSE", "BSE"):
         raise ValueError("EXECUTION_VENUE")
+    model = row.get("execution_costs")
+    execution_costs = None
+    if model is not None:
+        if (not stock or model["basis"]!="STOCK_SPREAD_AND_PARTICIPATION_SCENARIO"
+                or not day-timedelta(days=7)<=date.fromisoformat(model["known_on"])<day
+                or not re.fullmatch(r"[a-f0-9]{64}", model["source_sha256"])):
+            raise ValueError("EXECUTION_COST_PROVENANCE")
+        execution_costs = ExecutionCosts(_decimal(model["spread_bps"], 0, 1000)/2,
+                                         _decimal(model["impact_bps_at_one_percent_turnover"], 0, 1000))
+    mandate_id = row.get("mandate_series_id")
+    if mandate_id is not None and (stock or not re.fullmatch(r"[a-f0-9]{64}", mandate_id)):
+        raise ValueError("EXECUTION_FUND_MANDATE")
     return Mark(row["venue"] if stock else None, opening, high, low, close, _decimal(row["prior_turnover"]),
                 _integer(row["settlement_sessions"], 1, 7), *rates,
                 _integer(row["exit_load_days"], 0, 3650),
                 _integer(row["short_tax_bps"], 0, 5000), _integer(row["long_tax_bps"], 0, 5000),
-                _integer(row["short_tax_days"], 0, 3650), ratio, dividend, sale_cash_date)
+                _integer(row["short_tax_days"], 0, 3650), ratio, fractional_cash, dividend, sale_cash_date, execution_costs, mandate_id)
 
 
 def _parse(corpus, today):
@@ -145,6 +234,9 @@ def _parse(corpus, today):
     initial = _decimal(corpus["initial_cash"], 100, 100_000_000)
     if not 4 <= len(corpus["sessions"]) <= MAX_SESSIONS:
         raise ValueError("EXECUTION_SESSION_COUNT")
+    strict = corpus.get("execution_contract")
+    if strict not in (None, "DATED_COSTS_AND_EXACT_FUND_MANDATE"):
+        raise ValueError("UNSUPPORTED_EXECUTION_CONTRACT")
     dates, marks, tri, flows = [], [], [], []
     for session in corpus["sessions"]:
         day = date.fromisoformat(session["date"])
@@ -153,7 +245,11 @@ def _parse(corpus, today):
         if len(session["marks"]) > 250:
             raise ValueError("EXECUTION_UNIVERSE_SIZE")
         dates.append(day)
-        marks.append({key: _mark(key, row, day) for key, row in session["marks"].items()})
+        session_marks = {key: _mark(key, row, day) for key, row in session["marks"].items()}
+        if strict and any(not (mark.execution_costs if mark.venue else mark.mandate_series_id)
+                          for mark in session_marks.values()):
+            raise ValueError("DATED_EXECUTION_EVIDENCE_REQUIRED")
+        marks.append(session_marks)
         tri.append(_decimal(session["benchmark_tri"], .000001))
         flow = session.get("closing_cash_flow")
         if flow is not None:
@@ -173,7 +269,12 @@ def _parse(corpus, today):
     if any(mark.sale_cash_date and mark.sale_cash_date<=dates[-1] and mark.sale_cash_date not in sessions
            for day_marks in marks for mark in day_marks.values()):
         raise ValueError("SALE_SETTLEMENT_SESSION_REQUIRED")
-    return initial, dates, marks, tri, dates.index(split), flows, benchmark["name"]
+    if any(mark.fractional_split_cash and mark.fractional_split_cash.settlement_day <= dates[-1]
+           and mark.fractional_split_cash.settlement_day not in sessions
+           for day_marks in marks for mark in day_marks.values()):
+        raise ValueError("FRACTIONAL_SETTLEMENT_SESSION_REQUIRED")
+    limits = _capital_calendar(corpus.get("capital_mandates"), dates)
+    return initial, dates, marks, tri, dates.index(split), flows, strict, benchmark["name"], limits
 
 
 def _signals(row):
@@ -224,11 +325,13 @@ def _signals(row):
                 ref, stop, target = (_decimal(context[k], .000001) for k in ("reference", "stop_scenario", "target_scenario"))
                 if not stop < ref < target or candidate["venue"] not in ("NSE", "BSE"):
                     raise ValueError("TRACE_STOCK_RISK")
+                mandate = None
             else:
                 ref = stop = target = None
-                if not re.fullmatch(r"[a-f0-9]{64}", context["mandate_series_id"]):
+                mandate = context["mandate_series_id"]
+                if not re.fullmatch(r"[a-f0-9]{64}", mandate):
                     raise ValueError("TRACE_FUND_MANDATE")
-            selections.append((key, candidate["venue"] if stock else None, reference_day, ref, stop, target))
+            selections.append((key, candidate["venue"] if stock else None, reference_day, ref, stop, target, mandate))
     if not eligible <= seen:
         raise ValueError("TRACE_OMITTED_ELIGIBILITY")
     return selections
@@ -259,19 +362,20 @@ def _exit(position, mark, day):
 
 
 def _comparison(parsed, signals, stress):
-    initial, dates, marks, tri, split, flows, _ = parsed
+    initial, dates, marks, tri, split, flows, strict, _, limits = parsed
     marks_by_day = dict(zip(dates, marks))
     remaining_signals = iter(sorted(signals))
     next_signal = next(remaining_signals, None)
-    cash, pending, dated_sales, receivables, held = initial, {}, {}, {}, {}
+    cash, pending, dated_sales, receivables, fractional_receivables, held = initial, {}, {}, {}, {}, {}
     path, exposures = [], []
-    turnover = fees = taxes = D(0)
+    turnover = fees = taxes = execution_friction = D(0)
     fund_units, unit_value = initial, D(1)
     cash_control, tri_units = initial, initial / tri[0]
     action_count = 0
     gross_dividends = dividend_tax = D(0)
+    gross_fractional_cash = fractional_cash_tax = D(0)
     dated_settlement_sales = 0
-    buys = sales = capacity_skips = overlapping = absent_marks = 0
+    buys = sales = capacity_skips = overlapping = absent_marks = mandate_skips = capital_limit_skips = 0
     for index, (day, prices) in enumerate(zip(dates, marks)):
         cash += pending.pop(index, D(0)) + receivables.pop(day, D(0))
         # A calendar-day gap is not extended into a fresh instruction. Use
@@ -287,8 +391,9 @@ def _comparison(parsed, signals, stress):
         if any(key not in prices or prices[key].venue != p.venue for key,p in held.items()):
             raise ValueError("MISSING_POSITION_MARK")
         prior_marks = marks_by_day.get(previous, {})
-        equity = cash + sum(pending.values()) + sum(dated_sales.values()) + sum(receivables.values()) + sum(p.units * prior_marks[k].close for k,p in held.items())
-        for key, position in held.items():
+        equity = (cash + sum(pending.values()) + sum(dated_sales.values()) + sum(receivables.values())
+                  + sum(fractional_receivables.values()) + sum(p.units * prior_marks[k].close for k,p in held.items()))
+        for key, position in list(held.items()):
             mark = prices[key]
             dividend = mark.dividend
             if dividend:
@@ -301,13 +406,35 @@ def _comparison(parsed, signals, stress):
             after, before = mark.share_ratio
             if after != before:
                 units, fractional = divmod(position.units * after, before)
+                cost = position.cost
                 if fractional:
-                    raise ValueError("FRACTIONAL_ENTITLEMENT_REQUIRES_SETTLEMENT")
-                held[key] = replace(position, units=units, stop=position.stop*before/after,
-                                    target=position.target*before/after)
+                    terms = mark.fractional_split_cash
+                    if terms is None:
+                        raise ValueError("FRACTIONAL_ENTITLEMENT_REQUIRES_SETTLEMENT")
+                    gross = fractional / before * terms.gross_per_share
+                    partial_basis = position.cost * (fractional / (position.units * after))
+                    rate = mark.short_tax_bps if (day-position.day).days < mark.short_tax_days else mark.long_tax_bps
+                    tax = max(D(0), gross-partial_basis) * D(rate) / BPS
+                    due = terms.settlement_day
+                    fractional_receivables[due] = fractional_receivables.get(due, D(0)) + gross-tax
+                    gross_fractional_cash += gross
+                    fractional_cash_tax += tax
+                    cost -= partial_basis
+                if units:
+                    held[key] = replace(position, units=units, cost=cost, stop=position.stop*before/after,
+                                        target=position.target*before/after)
+                else:
+                    del held[key]
                 action_count += 1
         held_at_open = set(held)
-        for key, venue, observed, reference, stop, target in selections:
+        mandate_limits = limits[index]
+        held_exposure = {True: D(0), False: D(0)}
+        for key, position in held.items():
+            # Use the previous mark, adjusted only for an effective split/bonus.
+            # The next fund NAV cannot determine opening buying power.
+            after, before = prices[key].share_ratio
+            held_exposure[position.venue is not None] += position.units * prior_marks[key].close * before / after
+        for key, venue, observed, reference, stop, target, mandate in selections:
             if key in held_at_open:
                 overlapping += 1
                 continue
@@ -316,8 +443,8 @@ def _comparison(parsed, signals, stress):
                 absent_marks += 1
                 continue
             stock = stop is not None
+            origin = marks_by_day.get(observed, {}).get(key)
             if stock:
-                origin = marks_by_day.get(observed, {}).get(key)
                 if (origin is None or origin.venue != venue or mark.venue != venue
                         or abs(origin.close - reference) > D(".01")):
                     absent_marks += 1
@@ -327,24 +454,39 @@ def _comparison(parsed, signals, stress):
                        for row in marks[bisect_right(dates, observed):index+1]):
                     capacity_skips += 1
                     continue
+            elif (strict or mark.mandate_series_id is not None or origin and origin.mandate_series_id is not None) and (
+                    origin is None or origin.mandate_series_id != mandate or mark.mandate_series_id != mandate):
+                mandate_skips += 1
+                continue
             price = mark.opening
             if stock and not stop < price < target:
                 capacity_skips += 1
                 continue
             friction = D(mark.buy_bps + stress) / BPS
-            reserve = equity * D(".20")
+            model = mark.execution_costs
+            reserve = equity * mandate_limits.reserve_bps / BPS
             liquidity = mark.prior_turnover * D(".01")
-            size = min(max(D(0), cash-reserve)/(1+friction), liquidity, equity * (D(".10") if stock else D(".20")))
+            rate_bound = friction + (model.maximum_rate() if model else D(0))
+            position_cap = mandate_limits.stock_position_bps if stock else mandate_limits.fund_position_bps
+            exposure_cap = mandate_limits.stock_total_bps if stock else mandate_limits.fund_total_bps
+            room = max(D(0), equity * exposure_cap / BPS - held_exposure[stock])
+            size = min(max(D(0), cash-reserve)/(1+rate_bound), liquidity, equity * position_cap / BPS, room)
             units = (size / price).quantize(D("1") if stock else D(".000001"), rounding=ROUND_DOWN)
-            if units <= 0 or len(held) >= 5:
+            if units <= 0 or len(held) >= mandate_limits.positions:
+                if mandate_limits.source_sha256:
+                    capital_limit_skips += int(len(held) >= mandate_limits.positions or room < price * (1 if stock else D(".000001")))
                 capacity_skips += 1
                 continue
             principal = units * price
-            cost = principal * (1+friction)
+            slippage = model.slippage(principal, liquidity) if model else D(0)
+            charge = principal * friction
+            cost = principal + charge + slippage
             cash -= cost
-            fees += cost-principal
+            fees += charge
+            execution_friction += slippage
             turnover += principal
             held[key] = Position(units, cost, day, venue, stop, target)
+            held_exposure[stock] += principal
             buys += 1
         for key, position in list(held.items()):
             mark = prices[key]
@@ -354,15 +496,17 @@ def _comparison(parsed, signals, stress):
             gross = position.units * price
             # Delayed exit is observable. Do not imply an executable fill
             # when the previously known liquidity cap cannot absorb it.
-            if gross > mark.prior_turnover * D(".01"):
+            liquidity = mark.prior_turnover * D(".01")
+            if gross > liquidity:
                 capacity_skips += 1
                 continue
             age = (day - position.day).days
             load = mark.exit_load_bps if age < mark.exit_load_days else 0
             charge = gross * D(mark.sell_bps + stress + load) / BPS
+            slippage = mark.execution_costs.slippage(gross, liquidity) if mark.execution_costs else D(0)
             rate = mark.short_tax_bps if age < mark.short_tax_days else mark.long_tax_bps
-            tax = max(D(0), gross-charge-position.cost) * D(rate) / BPS
-            net = gross-charge-tax
+            tax = max(D(0), gross-charge-slippage-position.cost) * D(rate) / BPS
+            net = gross-charge-slippage-tax
             if mark.sale_cash_date:
                 due = mark.sale_cash_date
                 dated_sales[due] = dated_sales.get(due,D(0)) + net
@@ -371,13 +515,15 @@ def _comparison(parsed, signals, stress):
                 due_index = index + mark.settlement
                 pending[due_index] = pending.get(due_index,D(0)) + net
             fees += charge
+            execution_friction += slippage
             taxes += tax
             turnover += gross
             del held[key]
             sales += 1
-        cash += dated_sales.pop(day,D(0))
+        cash += dated_sales.pop(day,D(0)) + fractional_receivables.pop(day,D(0))
         invested = sum(p.units * prices[k].close for k,p in held.items())
-        wealth = cash + sum(pending.values()) + sum(dated_sales.values()) + sum(receivables.values()) + invested
+        wealth = (cash + sum(pending.values()) + sum(dated_sales.values()) + sum(receivables.values())
+                  + sum(fractional_receivables.values()) + invested)
         unit_value = wealth / fund_units
         flow = flows[index]
         cash += flow
@@ -401,32 +547,57 @@ def _comparison(parsed, signals, stress):
             "buys":buys,"sales":sales,"open_positions":len(held),"cash_unsettled":round(float(sum(pending.values())+sum(dated_sales.values())),2),
             "dated_settlement_sales":dated_settlement_sales,
             "turnover":round(float(turnover),2),"charges":round(float(fees),2),"scenario_tax":round(float(taxes),2),
+            "execution_slippage":round(float(execution_friction),2),"fund_mandate_entries_withheld":mandate_skips,
+            "capital_limit_entries_withheld":capital_limit_skips,
             "gross_dividends":round(float(gross_dividends),2),"scenario_dividend_tax":round(float(dividend_tax),2),
             "dividend_receivable":round(float(sum(receivables.values())),2),
+            "gross_fractional_cash":round(float(gross_fractional_cash),2),"scenario_fractional_cash_tax":round(float(fractional_cash_tax),2),
+            "fractional_cash_receivable":round(float(sum(fractional_receivables.values())),2),
             "mean_exposure_percent":round(mean(exposures)*100,4),"capacity_skips_or_delays":capacity_skips,
             "overlapping_signals_skipped":overlapping,"missing_entry_marks":absent_marks}
 
 
 def _observations(db, dates):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_action_day'").fetchone():
-        return {}
+        return {}, {}
     rows = db.execute("""SELECT observed_day,captured_at,evidence FROM final_action_day
         WHERE policy IN (?,?) AND observed_day BETWEEN ? AND ?
         ORDER BY observed_day,CASE WHEN policy=? THEN 1 ELSE 0 END""",
         (audit.VERSION,audit.COMPLETE_TRACE_POLICY,dates[0].isoformat(),dates[-1].isoformat(),audit.COMPLETE_TRACE_POLICY))
-    return {date.fromisoformat(row["observed_day"]):_signals(row) for row in rows}
+    signals, fingerprints = {}, {}
+    for row in rows:
+        observed = date.fromisoformat(row["observed_day"])
+        values = _signals(row)
+        signals[observed] = values
+        if values is None:
+            fingerprints.pop(observed, None)
+        else:
+            fingerprints[observed] = json.loads(row["evidence"])["trace_sha256"]
+    return signals, fingerprints
+
+
+def _digest(payload):
+    return sha256(json.dumps(payload, separators=(",", ":"), sort_keys=True, default=str).encode()).hexdigest()
 
 
 def replay(corpus, connect, today):
     parsed = _parse(corpus, today)
     dates = parsed[1]
     with closing(connect()) as db:
-        observations = _observations(db, dates)
+        observations, fingerprints = _observations(db, dates)
     usable = [values for values in observations.values() if values is not None]
     result = {"methodology":VERSION,"qualified":False,"notice":NOTICE,
               "eligible_trace_days":len(usable),"explicit_no_signal_days":sum(not x for x in usable),
               "missing_session_trace_days":sum(observations.get(day) is None for day in dates),
-              "sessions":len(dates),"benchmark":parsed[-1],"evaluation_start":dates[parsed[4]].isoformat()}
+              "sessions":len(dates),"benchmark":parsed[7],"evaluation_start":dates[parsed[4]].isoformat(),
+              "execution_contract":parsed[6] or "BASELINE_SCENARIO",
+              "capital_mandate": "DATED_PUBLIC_SCENARIO" if parsed[8][0].source_sha256 else "BASELINE_SCENARIO",
+              "trace_sha256":_digest([(day, fingerprints[day]) for day in sorted(fingerprints)]),
+              "comparison_scope_sha256":_digest([parsed[0], dates, parsed[4], parsed[5:8],
+                                                   [vars(limits) for limits in parsed[8]],
+                                                   sorted({key for marks in parsed[2] for key in marks})]),
+              "stock_cost_evidence_marks":sum(mark.execution_costs is not None for session in parsed[2] for mark in session.values()),
+              "fund_mandate_evidence_marks":sum(mark.mandate_series_id is not None for session in parsed[2] for mark in session.values())}
     # Preserve no-action and missingness denominators. A simulation without
     # an observed eligible decision cannot establish a trade comparison.
     if not any(usable):
@@ -456,6 +627,41 @@ def read(connect, path=PATH):
     return {**result,"status":"AWAITING_REPLAY"}
 
 
+COMPLETED_REPLAYS = {"DESCRIPTIVE_AS_ISSUED_REPLAY", "DESCRIPTIVE_CORRECTED_EXECUTION_REPLAY"}
+
+
+def _archive_result(db, result, revision, instant):
+    db.execute("""CREATE TABLE IF NOT EXISTS policy_replay_revisions(
+        calculation_version INTEGER NOT NULL, corpus_sha256 TEXT NOT NULL, trace_sha256 TEXT NOT NULL,
+        comparison_scope_sha256 TEXT NOT NULL, recorded_at TEXT NOT NULL, payload TEXT NOT NULL,
+        PRIMARY KEY(calculation_version,corpus_sha256,trace_sha256))""")
+    trace = result["trace_sha256"]
+    digest = result["corpus_sha256"]
+    scope = result["comparison_scope_sha256"]
+    if revision is not None:
+        if (not isinstance(revision, dict) or set(revision) != {"supersedes_corpus_sha256", "source_sha256", "published_at"}
+                or any(not re.fullmatch(r"[a-f0-9]{64}", revision[k]) for k in ("supersedes_corpus_sha256", "source_sha256"))):
+            raise ValueError("CORRECTION_PROVENANCE")
+        prior_digest = revision["supersedes_corpus_sha256"]
+        published = datetime.fromisoformat(revision["published_at"])
+        if published.tzinfo is None or published > instant or prior_digest == digest:
+            raise ValueError("CORRECTION_PROVENANCE")
+        prior = db.execute("""SELECT payload FROM policy_replay_revisions WHERE calculation_version=?
+            AND corpus_sha256=? AND trace_sha256=? AND comparison_scope_sha256=?""",
+            (CALCULATION_VERSION, prior_digest, trace, scope)).fetchone()
+        if not prior:
+            raise ValueError("NO_MATCHED_ORIGINAL_REPLAY")
+        base = json.loads(prior[0])["cost_sensitivity"]
+        result["status"] = "DESCRIPTIVE_CORRECTED_EXECUTION_REPLAY"
+        result["correction"] = {**revision, "return_changes":[
+            {"extra_cost_bps_per_side":new["extra_cost_bps_per_side"],
+             "held_out_return_change_pp":round(new["held_out"]["replay"]["total_return_percent"] -
+                                                old["held_out"]["replay"]["total_return_percent"],4)}
+            for old,new in zip(base,result["cost_sensitivity"]) ]}
+    db.execute("INSERT OR IGNORE INTO policy_replay_revisions VALUES (?,?,?,?,?,?)",
+               (CALCULATION_VERSION,digest,trace,scope,instant.isoformat(),json.dumps(result,allow_nan=False)))
+
+
 def refresh(connect, instant, path=PATH):
     if not history.permitted():
         return False
@@ -464,14 +670,17 @@ def refresh(connect, instant, path=PATH):
         today = instant.astimezone(IST).date()
         cached = read(connect,path)
         if cached.get("evaluated_on")==today.isoformat():
-            return cached.get("status")=="DESCRIPTIVE_AS_ISSUED_REPLAY"
+            return cached.get("status") in COMPLETED_REPLAYS
         raw = bounded_read(path,history.MAX_BYTES)
         if history._file_key(path) != key:
             return False
     except (OSError,ValueError):
         return False
+    revision = None
     try:
-        result = replay(json.loads(raw,object_pairs_hook=_unique),connect,today)
+        corpus = json.loads(raw,object_pairs_hook=_unique)
+        result = replay(corpus,connect,today)
+        revision = corpus.get("execution_correction")
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
         result = {"methodology":VERSION,"qualified":False,"notice":NOTICE,"status":"INVALID_OR_INCOMPLETE_REPLAY_EVIDENCE"}
     result["corpus_sha256"] = sha256(raw).hexdigest()
@@ -479,8 +688,14 @@ def refresh(connect, instant, path=PATH):
     result["evaluated_on"] = today.isoformat()
     with closing(connect()) as db,db:
         db.execute("CREATE TABLE IF NOT EXISTS policy_replay_result(id INTEGER PRIMARY KEY CHECK(id=1),file_key TEXT,payload TEXT)")
+        if result["status"] == "DESCRIPTIVE_AS_ISSUED_REPLAY":
+            try:
+                _archive_result(db,result,revision,instant)
+            except (ValueError,TypeError,KeyError,AttributeError):
+                result.update(status="CORRECTION_EVIDENCE_REQUIRED")
+                result.pop("cost_sensitivity",None)
         db.execute("INSERT OR REPLACE INTO policy_replay_result VALUES(1,?,?)",(key,json.dumps(result,allow_nan=False)))
-    return result["status"]=="DESCRIPTIVE_AS_ISSUED_REPLAY"
+    return result["status"] in COMPLETED_REPLAYS
 
 
 def _unique(pairs):

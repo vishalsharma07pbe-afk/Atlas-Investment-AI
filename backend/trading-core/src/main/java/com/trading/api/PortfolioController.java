@@ -69,7 +69,7 @@ public class PortfolioController {
         FROM mutual_fund_schemes s
         LEFT JOIN LATERAL (
           SELECT nav,nav_date,lead(nav) OVER (ORDER BY nav_date DESC) previous_nav
-          FROM mutual_fund_nav WHERE scheme_code=s.scheme_code AND nav>0
+          FROM mutual_fund_nav WHERE scheme_code=s.scheme_code AND source_code='AMFI' AND nav>0
             AND nav_date<=(now() AT TIME ZONE 'Asia/Kolkata')::date
           ORDER BY nav_date DESC LIMIT 1
         ) n ON true WHERE s.scheme_code=?

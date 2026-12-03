@@ -295,6 +295,9 @@ def analyze(snapshot,today,instant=None):
     out["common_forecast_review"]=obj(obj(snapshot.get("forward_earnings_validation")).get("common_model_review"))
     out["long_history_validation"]=obj(snapshot.get("long_history_validation"))
     out["as_issued_policy_replay"]=obj(snapshot.get("as_issued_policy_replay"))
+    official_cash=obj(obj(snapshot.get("independent_financial_filings")).get("reported_cash_flow_research"))
+    if official_cash:
+        out["reported_cash_flow_research"]=official_cash
     regime=obj(snapshot.get("market_regime"))
     if regime.get("status")=="OBSERVED_BENCHMARK_REGIME" and regime.get("calendar_checked_on")==today.isoformat() and fresh(regime.get("as_of"),today,4):
         out["market_context"]={k:regime.get(k) for k in ("trend","as_of","volatility_regime","status")}

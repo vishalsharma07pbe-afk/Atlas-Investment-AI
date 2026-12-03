@@ -7,7 +7,12 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import org.springframework.stereotype.Service;
 @Service public class FeedHttp {
- private final HttpClient client=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
+ private final HttpClient publicClient=client(HttpClient.Redirect.NORMAL);
+ private final HttpClient authorizedClient=client(HttpClient.Redirect.NEVER);
+ private static HttpClient client(HttpClient.Redirect redirects){
+  return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10))
+      .followRedirects(redirects).build();
+ }
  public static final class ProviderHttpException extends IOException {
   private final int status;
   private final long retryAfterSeconds;
@@ -35,11 +40,14 @@ import org.springframework.stereotype.Service;
   HttpRequest.Builder b=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(25))
     .header("Accept",upstox&&!url.endsWith(".gz")?"application/json":"application/json,text/plain,*/*").GET();
   if(upstox)b.header("User-Agent","ATLAS/2.0");
+  if("api.upstox.com".equalsIgnoreCase(uri.getHost())&&"/v3/user/get-funds-and-margin".equals(uri.getPath()))
+   b.header("Api-Version","3.0");
   if(token!=null)b.header("Authorization","Bearer "+token);
   return b.build();
  }
  public byte[] get(String url,String token,int maxBytes) throws Exception{
-  HttpResponse<InputStream> response=client.send(request(url,token),HttpResponse.BodyHandlers.ofInputStream());
+  HttpResponse<InputStream> response=(token==null?publicClient:authorizedClient)
+      .send(request(url,token),HttpResponse.BodyHandlers.ofInputStream());
   try(InputStream raw=response.body()){
    if(response.statusCode()!=200)throw new ProviderHttpException(response.statusCode(),numericRetryAfter(response.headers().firstValue("Retry-After").orElse(null)));
    InputStream stream=url.endsWith(".gz")?new GZIPInputStream(raw):raw;
