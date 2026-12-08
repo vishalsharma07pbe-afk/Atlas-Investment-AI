@@ -37,6 +37,37 @@ class MandateHistoryTests(unittest.TestCase):
             self.assertEqual({v["status"] for v in conflicts},{"MANDATE_CHANGE_CONFLICT_REVIEW"})
             self.assertEqual(fund_mandates.retained_observations(connect,{"120002"},later),[])
 
+    def test_notice_timeline_requires_continuity_and_never_infers_complete_mandate(self):
+        instant=datetime(2026,12,2,tzinfo=timezone.utc)
+        row={"scheme_code":"120001","isin_growth":"INF123456789",
+             "scheme_name":"Parag Parikh Large Cap Fund","published_on":"2026-05-06",
+             "effective_on":"2026-05-16","old_benchmark":"NIFTY 50 TRI",
+             "new_benchmark":"NIFTY 100 TRI",
+             "source_url":"https://amc.ppfas.com/downloads/notice/benchmark-change.pdf",
+             "source_sha256":"a"*64,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+        next_notice={**row,"published_on":"2026-10-01","effective_on":"2026-10-10",
+                     "old_benchmark":"NIFTY 100 TRI","new_benchmark":"NIFTY 500 TRI","source_sha256":"b"*64}
+        upcoming={**next_notice,"published_on":"2026-12-01","effective_on":"2026-12-20",
+                  "old_benchmark":"NIFTY 500 TRI","new_benchmark":"NIFTY 50 TRI","source_sha256":"c"*64}
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"timeline.sqlite")
+            for notice in (row,next_notice,upcoming):
+                self.assertTrue(fund_mandates.record_observation(connect,notice,instant))
+            self.assertEqual(fund_mandates.retained_observations(connect,{"120001"},instant-timedelta(seconds=1)),[])
+            observations=fund_mandates.retained_observations(connect,{"120001"},instant)
+            timeline=fund_mandates.reported_timeline(observations,instant.date())
+            self.assertEqual(timeline["status"],"REPORTED_TRANSITIONS_ONLY")
+            self.assertFalse(timeline["qualified"])
+            self.assertEqual(len(timeline["transitions"]),2)
+            self.assertEqual(len(timeline["upcoming"]),1)
+            self.assertIn("ORIGINAL_MANDATE_AND_COMPLETE_NOTICE_HISTORY_REQUIRED",timeline["missing_evidence"])
+            missing=fund_mandates.reported_timeline([row,{**next_notice,"old_benchmark":"BSE 100 TRI"}],instant.date())
+            self.assertEqual(missing["status"],"INTERVENING_NOTICE_OR_REVIEW_REQUIRED")
+            self.assertEqual(len(missing["continuity_gaps"]),1)
+            conflict=fund_mandates.reported_timeline([row,{**row,"new_benchmark":"NIFTY 500 TRI"}],instant.date())
+            self.assertEqual(conflict["status"],"CONFLICT_REVIEW_REQUIRED")
+            self.assertFalse(conflict["qualified"])
+
     def test_upcoming_publisher_change_is_visible_without_becoming_effective_history(self):
         instant=datetime(2026,12,2,tzinfo=timezone.utc)
         row={"scheme_code":"120001","isin_growth":"INF123456789",
