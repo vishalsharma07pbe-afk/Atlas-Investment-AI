@@ -175,7 +175,7 @@ def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_completed_pages(
       amc_id INTEGER NOT NULL,month TEXT NOT NULL,page INTEGER NOT NULL,
       first_at REAL NOT NULL,completed_at REAL NOT NULL,mapping_fingerprint TEXT NOT NULL,
-      raw BLOB NOT NULL,PRIMARY KEY(amc_id,month,page))""")
+      source_hash TEXT NOT NULL,raw BLOB NOT NULL,PRIMARY KEY(amc_id,month,page))""")
 
 
 TER_CONTRACT_FAILURES = {
@@ -265,8 +265,8 @@ def _save_complete(db,amc,month,stamp,raw_pages,mapping,digest):
     db.execute("DELETE FROM official_amfi_ter_completed_pages WHERE amc_id=? AND month=?",(amc,month))
     if not stamp-COLLECTION_TTL<=first<=stamp:return
     fingerprint=_mapping_fingerprint(mapping,digest,amc)
-    db.executemany("INSERT INTO official_amfi_ter_completed_pages VALUES(?,?,?,?,?,?,?)",
-        ((amc,month,i,first,stamp,fingerprint,raw) for i,raw in enumerate(raw_pages,1)))
+    db.executemany("INSERT INTO official_amfi_ter_completed_pages VALUES(?,?,?,?,?,?,?,?)",
+        ((amc,month,i,first,stamp,fingerprint,sha256(raw).hexdigest(),raw) for i,raw in enumerate(raw_pages,1)))
     _prune_complete(db,stamp,{a for a,_ in mapping})
 
 
@@ -291,10 +291,11 @@ def _reuse_complete(db,instant,mapping,digest):
         try:
             if not 1<=group["count"]<=MAX_PAGES or not 0<group["bytes"]<=MAX_COLLECTION_BYTES:
                 raise ValueError("RESPONSE_SIZE")
-            rows=db.execute("""SELECT page,first_at,completed_at,raw FROM official_amfi_ter_completed_pages
+            rows=db.execute("""SELECT page,first_at,completed_at,source_hash,raw FROM official_amfi_ter_completed_pages
                 WHERE amc_id=? AND month=? ORDER BY page""",(amc,month)).fetchall()
             if (any(r["page"]!=i or r["first_at"]!=group["first_at"]
-                    or r["completed_at"]!=group["completed_at"] for i,r in enumerate(rows,1))):
+                    or r["completed_at"]!=group["completed_at"]
+                    or r["source_hash"]!=sha256(r["raw"]).hexdigest() for i,r in enumerate(rows,1))):
                 raise ValueError("RESPONSE_INCOMPLETE")
             pages=[_page(r["raw"],i) for i,r in enumerate(rows,1)]
             if len(pages)!=max(1,pages[0].count) or any(p.scope!=pages[0].scope for p in pages):
