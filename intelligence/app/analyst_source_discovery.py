@@ -306,7 +306,7 @@ def linked_mandates(receipts,report,connect,instant):
     from . import official_amc_factsheet,fund_mandates
     if not official_amc_factsheet.permitted():return []
     fund_rows=[row for group in rows(report.get("funds")) for row in rows(group.get("items"))]
-    linked=[]
+    failed=set()
     for receipt in receipts:
         change=receipt.get("mandate_change")
         if receipt.get("status")!="PUBLISHER_REPORTED_MANDATE_CHANGE_UNLINKED" or not isinstance(change,dict):continue
@@ -319,8 +319,11 @@ def linked_mandates(receipts,report,connect,instant):
         row=matches[0]
         observation={**change,"scheme_code":row["identifier"],"isin_growth":row["isin_growth"],
                      "status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
-        if fund_mandates.record_observation(connect,observation,instant):linked.append(observation)
-    return fund_mandates.attach_reported_changes(report,connect,instant)
+        if not fund_mandates.record_observation(connect,observation,instant):
+            failed.add((row["identifier"],row["isin_growth"]))
+    linked=fund_mandates.attach_reported_changes(report,connect,instant)
+    if failed:fund_mandates.mark_unavailable(report,failed)
+    return linked
 
 
 def attach(report,connect,instant,snapshot=None):

@@ -225,15 +225,18 @@ public class DiscoveryHistoryScheduler {
         int written=stocks.discoveryDailyCandles(accessToken,(String)row.get("instrument_key"),from,end);
         boolean complete=written>0 && targetPresent(id,end);
         // Positive row count alone does not establish completion of the target session.
-        finishAttempt(id,claim,complete,written,complete?720:360);
-        if(complete)OperatorFeedCooldown.recovered(jdbc);
+        if(complete){
+          finishAttempt(id,claim,true,written,720);
+          OperatorFeedCooldown.recovered(jdbc);
+        }else finishAdjustedAttempt(id,claim,false,written,360,
+            written>0?"RAW_MISSING_TARGET_SESSION":"RAW_NO_VALID_ROWS");
       }catch(InterruptedException ex){
         Thread.currentThread().interrupt();
         finishAttempt(id,claim,false,0,15);
         return;
       }catch(Exception ex){
         // Never store provider response bodies, URLs or credentials.
-        finishAttempt(id,claim,false,0,360);
+        finishAdjustedAttempt(id,claim,false,0,360,rawFailureCode(ex));
         if(OperatorFeedCooldown.record(jdbc,ex))return;
       }
     }
@@ -261,6 +264,19 @@ public class DiscoveryHistoryScheduler {
     "INVALID_PRICE_OHLCV","DUPLICATE_PRICE_DATE","MISSING_TARGET_SESSION",
     "ADJUSTED_WINDOW_NOT_AUTHORIZED","ADJUSTED_WINDOW_CLAIM_LOST",
     "ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE","ADJUSTED_WINDOW_WRITE_CONFLICT");
+  // The legacy diagnostic column is shared by raw and adjusted claims.
+  // Prefix raw reasons so the public health projection never conflates them.
+  static String rawFailureCode(Exception error){
+    var provider=OperatorFeedCooldown.classify(error);
+    if(provider!=null)return "RAW_"+provider.code();
+    if(error instanceof FeedHttp.ProviderHttpException)return "RAW_PROVIDER_HTTP_FAILED";
+    if(error instanceof org.springframework.dao.DataAccessException)return "RAW_DATABASE_FAILURE";
+    if("Provider returned no valid candles".equals(error.getMessage()))return "RAW_NO_VALID_ROWS";
+    if("Exact equity registry mapping required".equals(error.getMessage()))return "RAW_IDENTITY_UNAVAILABLE";
+    if("Invalid candle response".equals(error.getMessage()))return "RAW_INVALID_RESPONSE";
+    return "RAW_ACQUISITION_FAILED";
+  }
+
   static String adjustedFailureCode(Exception error){
     var provider=OperatorFeedCooldown.classify(error);
     if(provider!=null)return provider.code();

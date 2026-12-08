@@ -229,6 +229,21 @@ class IntegratedValuationTests(unittest.TestCase):
         self.assertFalse(result["reported_share_checkpoints"]["qualified"])
         self.assertNotIn("valuation_scenario",row)
 
+    def test_conflicting_exact_issuer_packets_withdraw_an_existing_valuation(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        row={"isin":ISIN,"as_of":"2026-11-27","valuation_scenario":{"status":"old"}}
+        a={"retrieved_at":instant.isoformat(),"status":"REPORTED_ANNUAL_FILING","source_sha256":"a"*64}
+        b={**a,"source_sha256":"b"*64}
+        evidence=[(None,{**row,"independent_annual_financial_evidence":p}) for p in (a,b)]
+        with (patch.object(v.iv,"permitted",return_value=True),patch.object(v,"reviews",return_value={}),
+              patch.object(v.company_venues,"valuation_price",return_value=None)):
+            v.attach([row],evidence,{},instant)
+        self.assertNotIn("valuation_scenario",row)
+        self.assertEqual(row["automated_valuation"]["reason"],"CONFLICTING_EXACT_ISSUER_EVIDENCE")
+        self.assertFalse(row["automated_valuation"]["qualified"])
+
     def test_explicit_debt_scope_uses_only_bound_fiscal_balance(self):
         review,annual,share,price=inputs()
         debt=review["debt_bridge"]

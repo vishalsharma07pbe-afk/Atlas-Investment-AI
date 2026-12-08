@@ -50,6 +50,14 @@ class FinalDecisionQualityTest(unittest.TestCase):
         self.assertIn("CONFLICTING_REPORTED_CAPITAL",row["decision_quality"]["adverse_findings"])
         self.assertEqual(row["action"],"WATCH_FOR_CONFIRMATION")
 
+    def test_conflicting_issuer_packet_cannot_reuse_cached_positive_value(self):
+        row=stock()
+        row["automated_valuation"]={"reason":"CONFLICTING_EXACT_ISSUER_EVIDENCE"}
+        q.attach({"status":"RESEARCH_AVAILABLE","stocks":[row],"funds":[]},TODAY)
+        self.assertEqual(row["action"],"WATCH_FOR_CONFIRMATION")
+        self.assertIn("INDEPENDENT_FILING_CONFLICT",row["decision_quality"]["adverse_findings"])
+        self.assertIn("SOURCE_BOUND_VALUE_SCENARIO",row["decision_quality"]["missing_checks"])
+
     def test_final_action_and_observed_performance_hold(self):
         a=stock();b=stock();b["isin"]="INE467B01029";b["risk"]="HIGH"
         report={"status":"RESEARCH_AVAILABLE","stocks":[b,a],"funds":[],"next_steps":["Review"],

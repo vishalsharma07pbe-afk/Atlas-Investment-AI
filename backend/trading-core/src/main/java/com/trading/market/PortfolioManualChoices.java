@@ -9,7 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /** One owner-local view of existing hold, rebalancing and SIP comparisons. */
 final class PortfolioManualChoices {
   private PortfolioManualChoices(){}
-  static final String VERSION="MANUAL-PORTFOLIO-CHOICES-1";
+  static final String VERSION="MANUAL-PORTFOLIO-CHOICES-2";
 
   /** Check provisional alternatives against recorded spendable cash only.
    * Never assume hypothetical or unsettled sale proceeds are available. */
@@ -20,7 +20,9 @@ final class PortfolioManualChoices {
         !raw.path("choices").isArray())return raw;
     ObjectNode result=original.deepCopy();
     boolean usable=cash.usable()&&mandate.valid(today);
-    BigDecimal budget=usable?BigDecimal.valueOf(Math.max(0,cash.availableCash()-mandate.reserve())):null;
+    // Retain a negative reserve headroom so zero-purchase or zero-SIP
+    // scenarios cannot falsely claim affordability with an unfunded reserve.
+    BigDecimal budget=usable?BigDecimal.valueOf(cash.availableCash()).subtract(BigDecimal.valueOf(mandate.reserve())):null;
     // Compare each independent rebalance with the same next-installment
     // obligations; never add mutually exclusive rebalances together.
     ObjectNode sip=result.putObject("nextInstallmentBudget");
@@ -41,14 +43,17 @@ final class PortfolioManualChoices {
         else installmentTotal=installmentTotal.add(payment);
       }catch(java.time.DateTimeException ex){complete=false;}
     }
-    if(count!=result.path("sipExpectedCount").asInt(-1)||count>15)complete=false;
+    if(count!=result.path("sipExpectedCount").asInt(-1)||count>15||
+        "NO_ACTIVE_RECORDED_SIPS".equals(result.path("sipCoverageStatus").asText())&&count!=0||
+        "RECORDED_SIP_ALTERNATIVES".equals(result.path("sipCoverageStatus").asText())&&count==0)complete=false;
     sip.put("scope","ONE_NEXT_RECORDED_INSTALLMENT_PER_ACTIVE_PLAN");
     sip.put("planCount",count);
     sip.put("status",!complete?"SIP_SCHEDULE_EVIDENCE_REQUIRED":!usable?"CASH_EVIDENCE_REQUIRED":
         installmentTotal.compareTo(budget)<=0?"RECORDED_CASH_COVERS_NEXT_INSTALLMENTS":"RECORDED_CASH_SHORTFALL");
     if(complete)sip.put("installmentTotal",installmentTotal);
     if(complete&&usable){
-      sip.put("recordedCashAfterReserve",budget);
+      sip.put("recordedCashAfterReserve",budget.max(BigDecimal.ZERO));
+      sip.put("reserveShortfall",budget.negate().max(BigDecimal.ZERO));
       sip.put("cashAfterInstallments",budget.subtract(installmentTotal));
     }
     for(JsonNode choice:result.path("choices"))if(choice instanceof ObjectNode row){
@@ -57,7 +62,7 @@ final class PortfolioManualChoices {
       if(!"REBALANCE_HYPOTHETICAL".equals(row.path("kind").asText()))continue;
       String state="CASH_EVIDENCE_REQUIRED";
       if(usable){
-        row.put("recordedCashBudget",budget);
+        row.put("recordedCashBudget",budget.max(BigDecimal.ZERO));
         BigDecimal sale=money(row.path("saleNotional")),purchase=money(row.path("purchaseNotional"));
         if(sale==null||purchase==null)state="CONDITIONAL_COST_EVIDENCE_REQUIRED";
         else if(sale.signum()>0){
@@ -149,7 +154,8 @@ final class PortfolioManualChoices {
         var row=new LinkedHashMap<String,Object>();
         row.put("kind","SIP_CONTINUE_OR_PAUSE");row.put("scope","RECORDED_SIP");
         row.put("schemeCode",code.longValue());row.put("monthlyInstallment",payment);
-        row.put("nextInstallment",plan.get("next_installment"));
+        Object next=plan.get("next_installment");
+        row.put("nextInstallment",next instanceof LocalDate date?date.toString():next);
         row.put("status",state);row.put("qualification","RESEARCH_ONLY_PROVISIONAL");
         row.put("historicalReplay",plan.get("historical_replay"));
         if("MATCHED_OFFICIAL_NAV_REPLAY".equals(state)&&

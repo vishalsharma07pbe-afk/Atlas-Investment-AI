@@ -52,6 +52,9 @@ def stock(row,today):
     filing=obj(row.get("filing_context"))
     if filing.get("status")=="CONFLICT_REVIEW":adverse.append("INDEPENDENT_FILING_CONFLICT")
     automated=obj(row.get("automated_valuation"))
+    if automated.get("reason") in ("CONFLICTING_EXACT_ISSUER_EVIDENCE","CONFLICTING_ARCHIVE_FILING_EVIDENCE"):
+        adverse.append("INDEPENDENT_FILING_CONFLICT")
+        checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
     capital=obj(automated.get("reported_share_checkpoints"))
     if (capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL"
             or automated.get("reason")=="CONFLICTING_DILUTED_SHARE_EVIDENCE"):

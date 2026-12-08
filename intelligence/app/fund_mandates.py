@@ -136,11 +136,15 @@ def record_observation(connect, value, instant):
     try:
         with closing(connect()) as db,db:
             _observation_table(db)
+            encoded=json.dumps(payload,sort_keys=True,allow_nan=False)
+            identity=(payload["scheme_code"],payload["isin_growth"],payload["effective_on"],payload["source_sha256"])
             db.execute("""INSERT OR IGNORE INTO fund_mandate_change_observations
-                VALUES(?,?,?,?,?,?,?)""",(payload["scheme_code"],payload["isin_growth"],
-                payload["effective_on"],payload["source_sha256"],payload["source_url"],
-                json.dumps(payload,sort_keys=True,allow_nan=False),instant.isoformat()))
-        return True
+                VALUES(?,?,?,?,?,?,?)""",(*identity,payload["source_url"],encoded,instant.isoformat()))
+            existing=db.execute("""SELECT source_url,payload FROM fund_mandate_change_observations
+                WHERE scheme_code=? AND isin_growth=? AND effective_on=? AND source_sha256=?""",identity).fetchone()
+            # A duplicate key with contradictory contents is not a successful
+            # immutable receipt, even when INSERT OR IGNORE did not throw.
+            return existing is not None and tuple(existing)==(payload["source_url"],encoded)
     except (sqlite3.Error,OSError,ValueError,TypeError):return False
 
 
@@ -158,19 +162,21 @@ def retained_observations(connect, codes, instant, *, strict=False):
             for start in range(0,len(selected),400):
                 chunk=selected[start:start+400]
                 marks=",".join("?" for _ in chunk)
-                batch=db.execute(f"""SELECT payload,observed_at FROM fund_mandate_change_observations
+                batch=db.execute(f"""SELECT payload,observed_at,scheme_code,isin_growth,effective_on,source_sha256,source_url FROM fund_mandate_change_observations
                     WHERE scheme_code IN ({marks})
                     ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1001""",chunk).fetchall()
                 # Never silently truncate a notice history.
                 if len(batch)>1000 or len(rows)+len(batch)>2000:return unavailable
                 rows.extend(batch)
         found=[];by_event={}
-        for raw,observed_at in rows:
+        for raw,observed_at,code,isin,effective,source_hash,source_url in rows:
             value=json.loads(raw)
             observed=datetime.fromisoformat(observed_at)
             if observed.tzinfo is None:return unavailable
             if observed>instant:continue
             if not isinstance(value,dict) or value.get("scheme_code") not in codes or not _valid_observation(value,instant.astimezone(IST).date()):
+                return unavailable
+            if (value["scheme_code"],value["isin_growth"],value["effective_on"],value["source_sha256"],value["source_url"])!=(code,isin,effective,source_hash,source_url):
                 return unavailable
             key=(value["scheme_code"],value["isin_growth"],value["effective_on"])
             by_event.setdefault(key,set()).add((value["old_benchmark"],value["new_benchmark"]))
@@ -215,6 +221,17 @@ def reported_timeline(observations, today):
             "missing_evidence":["ORIGINAL_MANDATE_AND_COMPLETE_NOTICE_HISTORY_REQUIRED",
                                 "EXACT_TRANSITION_CLOSE_AND_GROSS_TRI_REQUIRED"],
             "notice":"Observed notices only. Never a complete mandate history or benchmark qualification."}
+
+
+def mark_unavailable(report, identities=None):
+    """Withhold a positive TRI path when linked notice ingestion is incomplete."""
+    for group in report.get("funds",[]):
+        for row in group.get("items",[]):
+            if identities is not None and (row.get("identifier"),row.get("isin_growth")) not in identities:continue
+            context=row.get("fund_evidence")
+            if not isinstance(context,dict):
+                context={};row["fund_evidence"]=context
+            context["mandate_notice_read_status"]="UNAVAILABLE"
 
 
 def attach_reported_changes(report,connect,instant):

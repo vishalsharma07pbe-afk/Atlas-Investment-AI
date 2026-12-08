@@ -34,7 +34,8 @@ public class HistoryRecoveryController {
       LocalDate target=scheduler.verifiedPriorSession(exchange,today);
       LocalDate floor=target==null?null:target.minusMonths(DiscoveryHistoryScheduler.BACKFILL_MONTHS);
       var row=new LinkedHashMap<String,Object>(jdbc.queryForMap("""
-        WITH params AS (SELECT CAST(? AS date) target,CAST(? AS date) floor,CAST(? AS integer) depth),
+        WITH params AS (SELECT CAST(? AS date) target,CAST(? AS date) floor,CAST(? AS integer) depth,
+          CAST(? AS boolean) adjusted_lane),
         listings AS (
           SELECT u.instrument_id,u.isin,p.target,p.depth,a.status,a.target_session,a.attempted_at,a.next_attempt_at,
             coalesce(q.security_state,'UNKNOWN')='SUSPENDED_REPORTED' suspended,
@@ -43,7 +44,7 @@ public class HistoryRecoveryController {
             coalesce(h.managed_adjusted,false) managed_adjusted,
             coalesce(h.independent_adjusted,false) independent_adjusted,
             coalesce(h.managed_current,false) managed_current,
-            coalesce(h.raw_current,false) raw_current
+            coalesce(h.raw_current,false) raw_current,p.adjusted_lane
           FROM discovery_quote_universe u CROSS JOIN params p
           LEFT JOIN discovery_history_attempts a ON a.instrument_id=u.instrument_id
           LEFT JOIN discovery_security_context q ON q.instrument_id=u.instrument_id AND q.instrument_key=u.instrument_key AND q.isin=u.isin
@@ -76,7 +77,9 @@ public class HistoryRecoveryController {
               AND c.is_complete AND c.quality_status IN ('VALIDATED_MANUAL','PROVIDER_VALIDATED')
           ) h WHERE u.exchange=?
         ), classified AS (
-          SELECT *, NOT suspended AND NOT protected_adjusted AND NOT current_candle AS recoverable,
+          SELECT *, NOT suspended AND
+            (CASE WHEN adjusted_lane THEN NOT independent_adjusted AND NOT managed_current
+                  ELSE NOT protected_adjusted AND NOT current_candle END) AS recoverable,
             (target_session IS NULL OR target_session<=target)
               AND (next_attempt_at IS NULL OR next_attempt_at<=now()
                 OR (status='SUCCESS' AND (target_session IS NULL OR target_session<target))) AS claimable
@@ -103,13 +106,20 @@ public class HistoryRecoveryController {
           CASE WHEN (SELECT target FROM params) IS NOT NULL THEN
             min(next_attempt_at) FILTER (WHERE recoverable AND NOT claimable AND next_attempt_at>now()) END AS next_deferred_missing_attempt_at
         FROM classified
-        """,target,floor,DiscoveryHistoryScheduler.REQUIRED_DAILY_CANDLES,exchange));
+        """,target,floor,DiscoveryHistoryScheduler.REQUIRED_DAILY_CANDLES,scheduler.adjustedEnabled(exchange),exchange));
       row.put("exchange",exchange);
       row.put("adjusted_acquisition_enabled",configured&&scheduler.adjustedEnabled(exchange));
       row.put("adjusted_failure_counts",jdbc.queryForList("""
         SELECT a.adjusted_failure_code AS reason,count(*) AS listings
         FROM discovery_history_attempts a JOIN discovery_quote_universe u ON u.instrument_id=a.instrument_id
         WHERE u.exchange=? AND a.status='FAILED' AND a.adjusted_failure_code IS NOT NULL
+          AND left(a.adjusted_failure_code,4)<>'RAW_'
+        GROUP BY a.adjusted_failure_code ORDER BY a.adjusted_failure_code
+        """,exchange));
+      row.put("raw_failure_counts",jdbc.queryForList("""
+        SELECT a.adjusted_failure_code AS reason,count(*) AS listings
+        FROM discovery_history_attempts a JOIN discovery_quote_universe u ON u.instrument_id=a.instrument_id
+        WHERE u.exchange=? AND a.status='FAILED' AND left(a.adjusted_failure_code,4)='RAW_'
         GROUP BY a.adjusted_failure_code ORDER BY a.adjusted_failure_code
         """,exchange));
       row.put("target_session",target==null?null:target.toString());
