@@ -85,3 +85,22 @@ it("shows recovered source observations and preserves conflicts",()=>{
  expect(screen.getByText(/Conflicting filing evidence/)).toBeTruthy();
  expect(screen.getByRole("link",{name:"View source statement"}).getAttribute("href")).toBe(archive);
 });
+
+it("displays research-only financial valuation models and their dated fiscal anchors",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-11-28",
+ stocks:[{id:1,isin:"INE002A01018",symbol:"TEST",exchange:"NSE",as_of:"2026-11-27",close:100,tier:"MULTI_STRATEGY_RESEARCH",horizon:"RESEARCH",score:null,reasons:[],limitations:[],qualified:false,action:"WATCH_FOR_CONFIRMATION",
+   automated_valuation:{status:"RECONCILED_FINANCIAL_CONDITIONAL_SCENARIOS",qualified:false,models:{
+     RESIDUAL_INCOME:{model:"RESIDUAL_INCOME",qualified:false,price_inr:100,price_date:"2026-11-27",book_reference_date:"2026-03-31",
+       scenarios:[{case:"BASE",conditional_value_per_share:90,upside_downside_percent:-10}],notice:"Conditional"},
+     DIVIDEND_DISCOUNT:{model:"DIVIDEND_DISCOUNT",qualified:false,price_inr:100,price_date:"2026-11-27",dividend_reference_period:"2026-03-31",annual_common_dividends_cr:18,
+       scenarios:[{case:"BASE",conditional_value_per_share:80,upside_downside_percent:-20}],notice:"Conditional"}},notice:"Signed scenario research only"}}],
+ funds:[],next_steps:[],notice:"Research only"};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("Financial-sector valuation scenarios · research only")).toBeTruthy();
+ expect(screen.getByText("Residual income")).toBeTruthy();
+ expect(screen.getByText("Dividend discount")).toBeTruthy();
+ expect(screen.getByText(/Fiscal common-equity anchor · 2026-03-31/)).toBeTruthy();
+ expect(screen.getByText(/Fiscal common-dividend anchor · 2026-03-31/)).toBeTruthy();
+ expect(screen.getByText(/not current regulatory capital, a qualified recommendation/)).toBeTruthy();
+ expect(screen.queryByText("Reconciled FCFF & FCFE scenarios")).toBeNull();
+});

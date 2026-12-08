@@ -1,5 +1,11 @@
 # ATLAS implementation checkpoint
 
+## Financial-sector dividend model and presentation — 8 December 2026 IST
+
+Continues existing PR #326. Prior head `26fabb07` passed Python, Java, React, eight of ten application jobs, all six security jobs and Android at inspection; production image/full HTTP integration and iOS/macOS remained pending. New-head CI is required.
+
+S03/U04: optional dividend-discount model now extends the same signed financial issuer proof and financial-sector policy. It requires an explicit parent-only annual cash dividend leaf (aggregate dividends are not accepted), signed outflow direction, exact reconciliation of noncommon distributions and positive common dividends, and reviewed sustainability, regulatory distribution capacity and current share scope. Missing evidence leaves the residual-income scenario available and reports the dividend model dependency without fabricating zero or guessing dividends. The existing research panel displays both conditional financial models and their dated fiscal anchors, plus a separate label for recovered archive cash/debt checkpoints. No primary valuation or qualification gate is changed. Added parser, signed policy, dividend reconciliation and frontend synthetic regression coverage. Exact publisher dividend labels, actual signed issuer evidence and local operation remain unverified; no live valuation, dividend forecast, production signing key, new grants, migrations, paid inference or private brokerage access claimed.
+
 ## Financial-sector valuation continuation — 8 December 2026 IST
 
 Baseline merged PR #325, main `76b899e9`: all ten hosted application and six security checks passed on head `320abe9a`; Android and iOS passed, macOS queued. Exact new revision checks pending.
