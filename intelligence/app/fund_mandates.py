@@ -156,11 +156,12 @@ def retained_observations(connect, codes, instant):
             for start in range(0,len(selected),400):
                 chunk=selected[start:start+400]
                 marks=",".join("?" for _ in chunk)
-                rows.extend(db.execute(f"""SELECT payload,observed_at FROM fund_mandate_change_observations
+                batch=db.execute(f"""SELECT payload,observed_at FROM fund_mandate_change_observations
                     WHERE scheme_code IN ({marks})
-                    ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1001""",chunk).fetchall())
-                if len(rows)>2000:return []
-            if len(rows)>2000:return []
+                    ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1001""",chunk).fetchall()
+                # Never silently truncate a notice history.
+                if len(batch)>1000 or len(rows)+len(batch)>2000:return []
+                rows.extend(batch)
         found=[];by_event={}
         for raw,observed_at in rows:
             value=json.loads(raw)
