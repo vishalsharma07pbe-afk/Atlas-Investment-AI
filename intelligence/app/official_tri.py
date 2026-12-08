@@ -109,6 +109,8 @@ def _table(db):
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_tri_publisher_lease(
       singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT NOT NULL, lease_until TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_tri_priority_rotation(
+      lane TEXT PRIMARY KEY,priority_streak INTEGER NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_tri_direct_diagnostics(
       benchmark TEXT PRIMARY KEY, attempted_at TEXT NOT NULL, reason TEXT NOT NULL)""")
     db.execute("""INSERT OR IGNORE INTO official_tri_last_good
@@ -146,16 +148,28 @@ def _retry_until(error,instant):
     except (ValueError,TypeError,OverflowError):pass
     return deadline.astimezone(timezone.utc).isoformat()
 
-def refresh(instant,*,path=PATH,loader=fetch,connect=None):
+def _priority_claim(db, lane, due, preferred):
+    """Only reorder already due, already authorized tasks; no new source."""
+    watch=[row for row in due if row[1] in preferred]
+    broad=[row for row in due if row[1] not in preferred]
+    saved=db.execute("SELECT priority_streak FROM official_tri_priority_rotation WHERE lane=?",(lane,)).fetchone()
+    streak=saved[0] if saved else 0
+    selected=min(watch if watch and (not broad or streak<2) else broad)
+    db.execute("INSERT OR REPLACE INTO official_tri_priority_rotation VALUES(?,?)",
+               (lane,min(2,streak+1) if selected[1] in preferred else 0))
+    return selected
+
+
+def refresh(instant,*,path=PATH,loader=fetch,connect=None,preferred_names=()):
     if not permitted():return False
     connect=connect or nav_catalog._connect
     today=instant.astimezone(IST).date()
     try:links=manifest(path)
     except FileNotFoundError:
-        return refresh_website(instant,connect=connect) if website_permitted() else False
+        return refresh_website(instant,connect=connect,preferred_names=preferred_names) if website_permitted() else False
     except (OSError,ValueError,TypeError,KeyError):return False
     if not links:
-        return refresh_website(instant,connect=connect) if website_permitted() else False
+        return refresh_website(instant,connect=connect,preferred_names=preferred_names) if website_permitted() else False
     with nav_catalog._LOCK, closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         _table(db)
@@ -169,14 +183,15 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None):
             token = _claim_publisher(db, instant)
             if token is None:
                 return False
+            _,name=_priority_claim(db,"DIRECT",[(old[k]["attempted_at"] if k in old else "",k)
+                for k in due],set(preferred_names))
     if not due:
         if website_permitted():
             # A partial direct manifest may coexist with a separately granted
             # website lane for other indices. Both still share a publisher hold.
-            refresh_website(instant,connect=connect,exclude=links)
+            refresh_website(instant,connect=connect,exclude=links,preferred_names=preferred_names)
         return bool(read(instant,path=path,connect=connect)["indices"])
-    # One publisher request per scheduler pass, round-robin by last attempt.
-    name=min(due,key=lambda k:(old[k]["attempted_at"] if k in old else "",k))
+    # One publisher request per scheduler pass, selected under the lease.
     url=links[name];observations=None;digest=None;blocked_until=None;reason=None
     try:
         raw=loader(url);observations=parse(raw,name,today);digest=sha256(raw).hexdigest()
@@ -412,7 +427,7 @@ def website_table(db):
         AND source_hash IS NOT NULL AND observations IS NOT NULL""")
 
 
-def refresh_website(instant,*,connect=None,loader=fetch_website,exclude=()):
+def refresh_website(instant,*,connect=None,loader=fetch_website,exclude=(),preferred_names=()):
     if not website_permitted():return False
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
     windows=website_windows(today)
@@ -434,7 +449,7 @@ def refresh_website(instant,*,connect=None,loader=fetch_website,exclude=()):
             token = _claim_publisher(db, instant)
             if token is None:
                 return False
-            _,name,start,end=min(due)
+            _,name,start,end=_priority_claim(db,"WEBSITE",due,set(preferred_names))
             stamp=instant.isoformat()
             db.execute("""INSERT INTO official_tri_website_chunks VALUES(?,?,?,?,'RUNNING',NULL,NULL)
                 ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,attempted_at=excluded.attempted_at,status='RUNNING'

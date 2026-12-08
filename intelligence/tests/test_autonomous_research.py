@@ -29,6 +29,37 @@ class AutonomousResearchTests(unittest.TestCase):
             section["status"]="STALE"
             self.assertEqual(research._fund_fee_targets(instant),())
 
+    def test_exact_mandate_targets_exclude_proxy_future_and_wrong_identity(self):
+        from app import fund_local_evidence as local,fund_mandates
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        watches=(("LARGE_CAP","119250","INF123456789"),("MID_CAP","119251","INF123456780"))
+        observation={"scheme_code":"119250","isin_growth":"INF123456789","effective_on":"2026-10-01",
+                     "old_benchmark":"NIFTY 50 TRI","new_benchmark":"NIFTY 100 TRI",
+                     "status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY"}
+        with patch.object(research,"_fund_watch_rows",return_value=watches), \
+             patch.object(local,"load",return_value={"schemes":{}}), \
+             patch.object(research.official_amc_factsheet,"permitted",return_value=True), \
+             patch.object(fund_mandates,"retained_observations",return_value=[
+                 observation,{**observation,"effective_on":"2026-12-20","new_benchmark":"NIFTY 500 TRI"},
+                 {**observation,"isin_growth":"INF000000001","new_benchmark":"NIFTY NEXT 50 TRI"}]):
+            self.assertEqual(research._fund_tri_targets(instant),("NIFTY 100 TRI","NIFTY 50 TRI"))
+
+    def test_fee_acquisition_rescans_only_changed_exact_current_watch_categories(self):
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        watches=(("LARGE_CAP","119250","INF123456789"),("MID_CAP","119251","INF123456780"))
+        before={"items":{"119250":{"isin_growth":"INF123456789","ter_date":"2026-12-06","ter_percent":.9}}}
+        after={"items":{"119250":{"isin_growth":"INF123456789","ter_date":"2026-12-07","ter_percent":.9},
+                       "119251":{"isin_growth":"INF000000001","ter_date":"2026-12-07","ter_percent":.8}}}
+        with patch.object(research,"now",return_value=instant),patch.object(research,"_fund_watch_rows",return_value=watches), \
+             patch.object(research.official_amfi_ter,"permitted",return_value=True), \
+             patch.object(research.official_amfi_ter,"refresh",return_value=2), \
+             patch.object(research.official_amfi_ter,"read",side_effect=[before,after,after,after]), \
+             patch.object(research.research_jobs,"request_fund_rescan") as rescan:
+            self.assertEqual(research._execute_job("OFFICIAL_AMFI_TER"),"PASS_COMPLETED")
+            rescan.assert_called_once_with(research._connect,{"LARGE_CAP"},research.CATEGORIES,instant.timestamp())
+            self.assertEqual(research._execute_job("OFFICIAL_AMFI_TER"),"PASS_COMPLETED")
+            self.assertEqual(rescan.call_count,1)
+
     def test_pending_then_persisted_sections(self):
         self.assertTrue(all(row["status"] == "PENDING" for row in research.read_snapshot()["sections"]))
         research.refresh_once(lambda exchange: {"eligible_count": 1, "exchange": exchange},
