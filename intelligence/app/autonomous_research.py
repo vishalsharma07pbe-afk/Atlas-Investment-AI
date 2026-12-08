@@ -477,6 +477,26 @@ def read_market_snapshot():
     return _read_sections(("NSE","BSE"),enabled,interval,now())
 
 
+def _filing_priority_snapshot(instant):
+    """Reuse current public strategy research to order official-source work.
+
+    Strategy selection reads the local cache only. A failed or stale ranking
+    leaves the existing filing queue unchanged; no source permission, provider
+    cadence, financial qualification or analyst publication is altered.
+    """
+    snapshot=read_market_snapshot()
+    if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":
+        return snapshot
+    try:
+        from . import multi_strategy
+        ranked=multi_strategy.summarize(snapshot,_connect,instant)
+        if ranked.get("status")=="RESEARCH_AVAILABLE" and ranked.get("qualified") is False:
+            snapshot["multi_strategy"]=ranked
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):
+        pass
+    return snapshot
+
+
 def read_snapshot(include_ai=True):
     enabled,interval=config()
     current=now()
@@ -907,7 +927,7 @@ def _execute_job(job):
     if job=="NSE_FINANCIAL_FILINGS":
         if not nse_financial_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         from . import audited_capital,filing_recovery
-        snapshot=read_market_snapshot();instant=now()
+        instant=now();snapshot=_filing_priority_snapshot(instant)
         attempted,available=audited_capital.refresh(snapshot,_connect,instant)
         if not attempted:
             attempted,available=filing_recovery.refresh(snapshot,_connect,instant)
@@ -916,7 +936,8 @@ def _execute_job(job):
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="NSE_PLEDGE_FILINGS":
         if not nse_pledge_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
-        return "PASS_COMPLETED" if nse_pledge_filings.refresh(read_market_snapshot(),_connect,now()) else "WAITING_EVIDENCE"
+        instant=now()
+        return "PASS_COMPLETED" if nse_pledge_filings.refresh(_filing_priority_snapshot(instant),_connect,instant) else "WAITING_EVIDENCE"
     if job=="NSE_SURVEILLANCE":
         if not nse_surveillance.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if nse_surveillance.refresh(_connect,now()) else "WAITING_EVIDENCE"
