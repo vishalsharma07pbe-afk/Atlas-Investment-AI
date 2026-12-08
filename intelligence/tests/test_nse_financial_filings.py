@@ -84,6 +84,12 @@ class FinancialFilingTests(unittest.TestCase):
                 self.assertEqual(filing_recovery.refresh(snapshot,connect,retry,loader),(True,True))
                 loader.assert_called_once_with(URL)
                 stored=json.loads(research_documents.current(connect,[ISIN],retry)[0][5])
+                statements,conflicts=filing_recovery.current_statements(connect,{ISIN},retry)
+                self.assertEqual(conflicts,set())
+                self.assertEqual(statements[ISIN,False]["quarter"]["revenue"],100)
+                self.assertEqual(statements[ISIN,False]["acquisition_method"],filing_recovery.STATEMENT_VERSION)
+                self.assertFalse(statements[ISIN,False]["qualified"])
+                self.assertEqual(filing_recovery.current_statements(connect,{ISIN},retry+timedelta(days=2)),({},set()))
                 typed=analyst_source_discovery.recovered_filings([stored],[],[ISIN])
                 self.assertEqual((typed[0]["period"],typed[0]["revenue_crore"],typed[0]["qualified"]),("2026-09-30",100,False))
                 conflicting={"identity":ISIN,"period":"2026-09-30","status":"PARTIAL_COMPARISON","sha256":"0"*64}
