@@ -182,6 +182,7 @@ public class PortfolioReviewService {
     report.put("fund_exit_load_research",PortfolioFundExitLoad.assess(report,json,now));
     report.put("rebalancing_funding",PortfolioRebalancingFunding.assess(report));
     report.put("sip_comparison",PortfolioSipComparison.collect(jdbc,owner,today,report,json));
+    report.put("manual_choices",PortfolioManualChoices.assess(report));
     report.put("sip_revision",sipRevision);
     report.put("thesis_monitor_version","ANNUAL_DIRECTION_V1");
     try{

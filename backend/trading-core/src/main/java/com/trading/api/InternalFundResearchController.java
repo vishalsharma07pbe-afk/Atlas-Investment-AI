@@ -26,4 +26,9 @@ public class InternalFundResearchController {
   authorization.requireServiceToken(request.getHeader("X-Atlas-Service-Token"));
   try{return research.watch(category);}catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported category");}
  }
+ @GetMapping("/fund-scheme-discovery")
+ public Map<String,Object> schemeDiscovery(HttpServletRequest request,@RequestParam(defaultValue="LARGE_CAP") String category){
+  authorization.requireServiceToken(request.getHeader("X-Atlas-Service-Token"));
+  try{return research.schemeDiscovery(category);}catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported category");}
+ }
 }

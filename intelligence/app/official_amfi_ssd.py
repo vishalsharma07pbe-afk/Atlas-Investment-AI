@@ -5,7 +5,7 @@ TER collector owns permissions and its shared publisher request budget. PDF
 extraction runs in a bounded subprocess; unsupported layouts fail closed.
 """
 from contextlib import closing
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -228,10 +228,17 @@ def refresh_identities(instant,loader=None):
     ts=instant.timestamp();today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         _identity_table(db)
-        old={r["category"]:r for r in db.execute("SELECT category,attempted_at,status FROM official_amfi_ssd_identities")}
+        old={r["category"]:r for r in db.execute("SELECT category,attempted_at,status,payload FROM official_amfi_ssd_identities")}
     def due(category):
         previous=old.get(category)
-        return not previous or previous["attempted_at"]<=ts-(18000 if previous["status"]=="AVAILABLE" else 900)
+        if not previous:return True
+        if previous["status"]=="AVAILABLE":
+            try:
+                saved=json.loads(previous["payload"])
+                if not isinstance(saved,list) or any(r.get("feed_source") not in
+                        ("OFFICIAL_AMFI_EXACT_NAV","LEGACY_HISTORY_SAMPLE") for r in saved):return True
+            except (ValueError,TypeError,AttributeError):return True
+        return previous["attempted_at"]<=ts-(18000 if previous["status"]=="AVAILABLE" else 900)
     # Preserve core coverage and stage at most two additional local requests.
     extended=sorted((key for key in LABELS if key not in CORE_CATEGORIES and due(key)),
                     key=lambda key:(old[key]["attempted_at"] if key in old else 0,key))
@@ -239,15 +246,36 @@ def refresh_identities(instant,loader=None):
     for category in categories:
         values=[]
         try:
-            data=loader("/api/v1/mutual-funds/historical-watch?category="+category)
+            data=loader("/api/v1/mutual-funds/scheme-discovery?category="+category)
             if isinstance(data,dict) and data.get("category")==category:
-                eligible=_official_history_candidates(data,category,today)
-                ids={f.identifier for f in eligible}
-                for row in data.get("research_candidates",data.get("items",[])):
-                    code=str(row.get("scheme_code"))
-                    if code not in ids or not re.fullmatch(r"INF[A-Z0-9]{9}",row.get("isin_growth") or ""):continue
-                    values.append({"scheme_code":int(code),"isin_growth":row["isin_growth"],
-                        "nav_date":row["nav_date"],"category":LABELS[category]})
+                if data.get("source")=="OFFICIAL_AMFI_EXACT_NAV" and data.get("status")=="EXACT_CURRENT_IDENTITIES":
+                    items=data.get("items")
+                    if not isinstance(items,list) or len(items)>500:raise ValueError("DISCOVERY_LIMIT")
+                    seen=set()
+                    for row in items:
+                        code=row.get("scheme_code")
+                        if (type(code) is not int or not 100000<=code<=999999999 or code in seen
+                                or not re.fullmatch(r"INF[A-Z0-9]{9}",str(row.get("isin_growth")))
+                                or row.get("amfi_plan")!="DIRECT" or row.get("amfi_option")!="GROWTH"
+                                or row.get("nav_date")!=row.get("amfi_metadata_date")):
+                            raise ValueError("DISCOVERY_IDENTITY")
+                        nav=date.fromisoformat(row["nav_date"])
+                        if not 0<=(today-nav).days<=7:raise ValueError("DISCOVERY_DATE")
+                        seen.add(code)
+                        values.append({"scheme_code":code,"isin_growth":row["isin_growth"],
+                            "feed_source":"OFFICIAL_AMFI_EXACT_NAV",
+                            "nav_date":row["nav_date"],"category":LABELS[category]})
+                elif "source" not in data:
+                    # Older local research fixtures remain scoped to the same
+                    # exact AMFI identity and dated history checks.
+                    eligible=_official_history_candidates(data,category,today)
+                    ids={f.identifier for f in eligible}
+                    for row in data.get("research_candidates",data.get("items",[])):
+                        code=str(row.get("scheme_code"))
+                        if code not in ids or not re.fullmatch(r"INF[A-Z0-9]{9}",row.get("isin_growth") or ""):continue
+                        values.append({"scheme_code":int(code),"isin_growth":row["isin_growth"],
+                            "feed_source":"LEGACY_HISTORY_SAMPLE",
+                            "nav_date":row["nav_date"],"category":LABELS[category]})
         except Exception:
             values=[]
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
@@ -268,7 +296,7 @@ def identity_rows(db,instant):
     for row in db.execute("SELECT * FROM official_amfi_ssd_identities WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",(ts-21600,ts)):
         if row["category"] not in LABELS:continue
         items=json.loads(row["payload"])
-        if not isinstance(items,list) or len(items)>40:continue
+        if not isinstance(items,list) or len(items)>500:continue
         for item in items:
             try:
                 code=item["scheme_code"];isin=item["isin_growth"]
@@ -347,7 +375,9 @@ def automatic_sources(instant):
                     grouped[category].setdefault((url,a),set()).add((code,isin))
                 except (ValueError,TypeError,KeyError,AttributeError):continue
         # Interleave categories; do not exhaust one category before starting another.
-        queues=[sorted(g.items())[:60] for g in grouped.values()]
+        # Every exact current NAV/disclosure match must remain eligible for
+        # bounded one-document-at-a-time acquisition, including later schemes.
+        queues=[sorted(g.items()) for g in grouped.values()]
         sources={};expected={};ambiguous=set()
         for i in range(max(map(len,queues),default=0)):
             for q in queues:
@@ -357,6 +387,56 @@ def automatic_sources(instant):
                 sources[url]=a;expected[url]=identities
         return ({u:a for u,a in sources.items() if u not in ambiguous},{u:v for u,v in expected.items() if u not in ambiguous})
     except (ValueError,TypeError,KeyError,AttributeError,sqlite3.Error,OSError):return {},{}
+
+
+def reusable_sources(instant):
+    """Keep a parsed official SSD usable after its discovery lead expires.
+
+    Recheck the current official NAV pair and the dated directory's AMC ID.
+    A fresh but conflicting secondary disclosure must still fail closed.
+    """
+    sources,expected=automatic_sources(instant)
+    if not automatic_permitted():return sources,expected
+    from . import fund_disclosures
+    from zoneinfo import ZoneInfo
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    ts=instant.timestamp()
+    try:
+        with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
+            _table(db);_directory_table(db)
+            directory_row=db.execute("""SELECT * FROM official_amfi_ssd_directory
+                WHERE singleton=1 AND status='AVAILABLE' AND attempted_at BETWEEN ? AND ?""",
+                (ts-14*86400,ts)).fetchone()
+            if not directory_row or not re.fullmatch(r"[a-f0-9]{64}",directory_row["source_hash"] or ""):
+                return sources,expected
+            directory=json.loads(directory_row["payload"])
+            if not isinstance(directory,dict) or len(directory)>30000:return sources,expected
+            identities=identity_rows(db,instant)
+            for row in db.execute("""SELECT url,amc_id,source_hash,payload FROM official_amfi_ssd
+                    WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?""",
+                    (ts-30*86400,ts)):
+                url=row["url"]
+                if not valid_url(url) or not re.fullmatch(r"[a-f0-9]{64}",row["source_hash"] or ""):continue
+                fund=re.fullmatch(r"/spages/SSD_([0-9]{1,10})\.pdf",urlsplit(url).path)
+                if not fund or directory.get(fund[1])!=row["amc_id"]:continue
+                p=json.loads(row["payload"])
+                code=p.get("scheme_code");isin=p.get("isin_growth")
+                if type(code) is not int or code not in identities or identities[code][0]!=isin:
+                    continue
+                disclosure=db.execute("SELECT collected_at FROM fund_disclosure_snapshot WHERE scheme_code=?",(str(code),)).fetchone()
+                if disclosure and fund_disclosures._day(disclosure["collected_at"],today,2) is not None:
+                    # The current discovery path must resolve a fresh disclosure.
+                    continue
+                pair={(code,isin)}
+                if url in sources:
+                    if sources[url]!=row["amc_id"] or expected.get(url)!=pair:
+                        sources.pop(url,None);expected.pop(url,None)
+                    continue
+                sources[url]=row["amc_id"]
+                expected[url]=pair
+    except (ValueError,TypeError,KeyError,AttributeError,sqlite3.Error,OSError):
+        return sources,expected
+    return sources,expected
 
 
 def mapping(sources,instant,*,expected=None):
@@ -395,7 +475,7 @@ def _match_documents(rows, sources, expected):
         digest[key[0],str(code)]=sha256(evidence).hexdigest()
     return result,digest
 
-def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None):
+def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None,preferred_codes=()):
     if not permitted():return False
     ts=instant.timestamp()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
@@ -417,7 +497,10 @@ def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None):
         due=[u for u,a in sources.items() if u not in rows or rows[u]["amc_id"]!=a or rows[u]["attempted_at"]<=ts-(7*86400 if rows[u]["status"]=="AVAILABLE" else 86400)]
         if not due:return False
         rank={u:i for i,u in enumerate(sources)}
-        url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,rank[u] if expected is not None else u));amc=sources[url]
+        preferred={str(code) for code in preferred_codes if re.fullmatch(r"[1-9][0-9]{5,8}",str(code))}
+        url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,
+            0 if expected is not None and any(str(code) in preferred for code,_ in expected.get(u,())) else 1,
+            rank[u] if expected is not None else u));amc=sources[url]
         db.execute("INSERT OR REPLACE INTO official_amfi_ssd VALUES(?,?,?,'RUNNING',NULL,NULL)",(url,amc,ts))
         db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
     result=None;digest=None;cooldown=0;reason=None

@@ -12,6 +12,22 @@ TEXT="""SCHEME SUMMARY DOCUMENT
 31 Minimum Application Amount 1000
 """
 class SSDTests(unittest.TestCase):
+    def test_current_watch_priority_changes_only_due_document_order(self):
+        other="https://portal.amfiindia.com/spages/SSD_14008.pdf"
+        calls=[]
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                self.assertTrue(s.refresh_one({other:9,URL:9},NOW,
+                    loader=lambda url:(calls.append(url) or b"%PDF-test"),
+                    extractor=lambda _:s.parse_text(TEXT),
+                    expected={other:{(146550,"INF174V01739")},URL:{(146549,"INF174V01721")}},
+                    preferred_codes=("146549",)))
+                self.assertEqual(calls,[URL])
+                mapped,_=s.mapping({other:9,URL:9},NOW,
+                    expected={other:{(146550,"INF174V01739")},URL:{(146549,"INF174V01721")}})
+                self.assertEqual(mapped[(9,"MAHM/O/E/LCF/18/09/0009")]["scheme_code"],146549)
     def test_fee_identity_digest_follows_its_document_across_coverage_changes(self):
         identity=s.parse_text(TEXT)
         first={"amc_id":9,"url":URL,"source_hash":"a"*64,"payload":json.dumps(identity)}
@@ -180,6 +196,109 @@ class SSDTests(unittest.TestCase):
                 self.assertEqual(s.automatic_sources(NOW+timedelta(hours=7)),({},{}))
                 with connect() as db:
                     self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='nav_schemes'").fetchone())
+
+    def test_parsed_official_document_survives_expired_secondary_discovery(self):
+        from app import fund_disclosures as fd
+        later=NOW+timedelta(days=3)
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(s,"automatic_permitted",return_value=True),patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                with connect() as db:
+                    fd._table(db);s._table(db);s._directory_table(db);s._identity_table(db)
+                    db.execute("INSERT INTO official_amfi_ssd_directory VALUES(1,?,'AVAILABLE',?,?)",
+                               (NOW.timestamp(),"a"*64,json.dumps({"11826":9})))
+                    db.execute("INSERT INTO fund_disclosure_snapshot VALUES(?,?,?)",
+                               ("146549",json.dumps({"scheme_code":"146549","isin":"INF174V01721",
+                                "plan":"DIRECT","category":"Large Cap Fund","fund_id":"11826","source":fd.SOURCE}),NOW.isoformat()))
+                    db.execute("INSERT INTO official_amfi_ssd VALUES(?,?,?,'AVAILABLE',?,?)",
+                               (URL,9,NOW.timestamp(),"b"*64,json.dumps(s.parse_text(TEXT))))
+                    db.execute("INSERT INTO official_amfi_ssd_identities VALUES(?,?,?,?)",
+                               ("LARGE_CAP",later.timestamp(),"AVAILABLE",json.dumps([{"scheme_code":146549,
+                                "isin_growth":"INF174V01721","nav_date":later.date().isoformat(),
+                                "category":"large cap fund"}])))
+                self.assertEqual(s.automatic_sources(later),({},{}))
+                with connect() as db:
+                    self.assertEqual(s.identity_rows(db,later),{146549:("INF174V01721","large cap fund")})
+                sources,expected=s.reusable_sources(later)
+                self.assertEqual((sources,expected),({URL:9},{URL:{(146549,"INF174V01721")}}))
+                self.assertIn((9,"MAHM/O/E/LCF/18/09/0009"),s.mapping(sources,later,expected=expected)[0])
+                with connect() as db:
+                    db.execute("UPDATE official_amfi_ssd_identities SET payload=?",
+                               (json.dumps([{"scheme_code":146549,"isin_growth":"INF174V01697",
+                                "nav_date":later.date().isoformat(),"category":"large cap fund"}]),))
+                self.assertEqual(s.reusable_sources(later),({},{}))
+                with connect() as db:
+                    db.execute("UPDATE official_amfi_ssd_identities SET payload=?",
+                               (json.dumps([{"scheme_code":146549,"isin_growth":"INF174V01721",
+                                "nav_date":later.date().isoformat(),"category":"large cap fund"}]),))
+                    db.execute("UPDATE official_amfi_ssd_directory SET payload=?",(json.dumps({"11826":10}),))
+                self.assertEqual(s.reusable_sources(later),({},{}))
+
+    def test_legacy_identity_sample_refreshes_when_exact_feed_is_available(self):
+        later=NOW+timedelta(hours=1)
+        calls=[]
+        def loader(path):
+            category=path.split("=")[-1];calls.append(category)
+            return {"category":category,"source":"OFFICIAL_AMFI_EXACT_NAV",
+                    "status":"EXACT_CURRENT_IDENTITIES","items":[
+                        {"scheme_code":code,"isin_growth":isin,"amfi_plan":"DIRECT","amfi_option":"GROWTH",
+                         "nav_date":later.date().isoformat(),"amfi_metadata_date":later.date().isoformat()}
+                        for code,isin in ((146549,"INF174V01721"),(148353,"INF000000001"))] if category=="LARGE_CAP" else []}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(s,"automatic_permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                with connect() as db:
+                    s._identity_table(db)
+                    db.execute("INSERT INTO official_amfi_ssd_identities VALUES(?,?,?,?)",
+                               ("LARGE_CAP",NOW.timestamp(),"AVAILABLE",json.dumps([{"scheme_code":146549,
+                                "isin_growth":"INF174V01721","nav_date":NOW.date().isoformat(),
+                                "category":"large cap fund"}])))
+                s.refresh_identities(later,loader)
+                with connect() as db:
+                    row=db.execute("SELECT payload FROM official_amfi_ssd_identities WHERE category='LARGE_CAP'").fetchone()
+                    values=json.loads(row[0])
+                    self.assertEqual({v["scheme_code"] for v in values},{146549,148353})
+                    self.assertEqual({v["feed_source"] for v in values},{"OFFICIAL_AMFI_EXACT_NAV"})
+                calls.clear();s.refresh_identities(later+timedelta(minutes=1),loader)
+                self.assertNotIn("LARGE_CAP",calls)
+
+    def test_automatic_sources_preserves_later_exact_schemes_in_one_category(self):
+        from app import fund_disclosures as fd
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            nav=[];directory={}
+            for i in range(61):
+                code=146549+i;isin=f"INF{i:09d}";fund=str(11826+i)
+                directory[fund]=9
+                nav.append({"scheme_code":code,"isin_growth":isin,"scheme_name":f"Public {i} Direct Growth",
+                    "nav_date":"2026-11-27","amfi_metadata_date":"2026-11-27","amfi_plan":"DIRECT","amfi_option":"GROWTH",
+                    "category":"Open Ended Schemes(Equity Scheme - Large Cap Fund)","observations":700,
+                    "sources":["AMFI"],"nav":100})
+            def loader(path):
+                category=path.split("=")[-1]
+                return {"category":category,"source":"OFFICIAL_AMFI_EXACT_NAV","status":"EXACT_CURRENT_IDENTITIES",
+                    "items":[{"scheme_code":r["scheme_code"],"isin_growth":r["isin_growth"],
+                        "nav_date":r["nav_date"],"amfi_metadata_date":r["amfi_metadata_date"],
+                        "amfi_plan":"DIRECT","amfi_option":"GROWTH"} for r in nav] if category=="LARGE_CAP" else []}
+            with patch.object(s,"automatic_permitted",return_value=True),patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                with connect() as db:
+                    fd._table(db);s._directory_table(db)
+                    db.execute("INSERT INTO official_amfi_ssd_directory VALUES(1,?,'AVAILABLE',?,?)",
+                               (NOW.timestamp(),"a"*64,json.dumps(directory)))
+                    for i,row in enumerate(nav):
+                        fund=str(11826+i)
+                        payload={"scheme_code":str(row["scheme_code"]),"isin":row["isin_growth"],
+                                 "plan":"DIRECT","category":"Large Cap Fund","fund_id":fund,"source":fd.SOURCE}
+                        db.execute("INSERT INTO fund_disclosure_snapshot VALUES(?,?,?)",
+                                   (str(row["scheme_code"]),json.dumps(payload),NOW.isoformat()))
+                s.refresh_identities(NOW,loader)
+                sources,expected=s.automatic_sources(NOW)
+                self.assertEqual(len(sources),61)
+                last="https://portal.amfiindia.com/spages/SSD_11886.pdf"
+                self.assertEqual(expected[last],{(146609,"INF000000060")})
 
     def test_extended_identity_collection_rotates_without_dropping_exact_scope(self):
         from app import fund_disclosures as fd

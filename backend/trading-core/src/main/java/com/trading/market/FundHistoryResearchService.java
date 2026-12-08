@@ -118,6 +118,36 @@ public class FundHistoryResearchService {
   }
 
   /** Bounded local read model. No external request or user data. */
+  public Map<String,Object> schemeDiscovery(String category){
+    String pattern=categoryPattern(category);
+    LocalDate today=LocalDate.now(MarketCalendarService.IST);
+    var rows=jdbc.queryForList("""
+      SELECT s.scheme_code,s.isin_growth,s.amfi_metadata_date,n.nav_date
+      FROM mutual_fund_schemes s
+      JOIN LATERAL (
+        SELECT max(x.nav_date) nav_date FROM mutual_fund_nav x
+        WHERE x.scheme_code=s.scheme_code AND x.source_code='AMFI' AND x.nav>0
+          AND x.nav_date BETWEEN ?::date-7 AND ?::date
+      ) n ON n.nav_date IS NOT NULL
+      WHERE lower(trim(s.category)) LIKE ? AND s.amfi_plan='DIRECT' AND s.amfi_option='GROWTH'
+        AND s.isin_growth ~ '^INF[A-Z0-9]{9}$' AND s.amfi_metadata_date=n.nav_date
+      ORDER BY s.scheme_code LIMIT 501
+      """,today,today,pattern);
+    if(rows.size()>500)return Map.of("category",category,"source","OFFICIAL_AMFI_EXACT_NAV",
+        "status","IDENTITY_LIMIT_REQUIRES_PAGINATION","items",List.of());
+    var items=new ArrayList<Map<String,Object>>();
+    for(var row:rows){
+      LocalDate nav=date(row.get("nav_date")),metadata=date(row.get("amfi_metadata_date"));
+      if(nav==null||!nav.equals(metadata))continue;
+      items.add(Map.of("scheme_code",((Number)row.get("scheme_code")).longValue(),
+          "isin_growth",row.get("isin_growth"),"nav_date",nav.toString(),
+          "amfi_metadata_date",metadata.toString(),"amfi_plan","DIRECT","amfi_option","GROWTH"));
+    }
+    return Map.of("category",category,"source","OFFICIAL_AMFI_EXACT_NAV",
+        "status","EXACT_CURRENT_IDENTITIES","items",items);
+  }
+
+  /** Bounded local read model. No external request or user data. */
   public Map<String,Object> watch(String category){
     String pattern=categoryPattern(category);
     LocalDate today=LocalDate.now(MarketCalendarService.IST);

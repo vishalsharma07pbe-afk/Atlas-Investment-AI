@@ -51,6 +51,11 @@ def stock(row,today):
     adverse=[]
     filing=obj(row.get("filing_context"))
     if filing.get("status")=="CONFLICT_REVIEW":adverse.append("INDEPENDENT_FILING_CONFLICT")
+    automated=obj(row.get("automated_valuation"))
+    capital=obj(automated.get("reported_share_checkpoints"))
+    if (capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL"
+            or automated.get("reason")=="CONFLICTING_DILUTED_SHARE_EVIDENCE"):
+        adverse.append("CONFLICTING_REPORTED_CAPITAL")
     if filing.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"):adverse.append("ISSUER_REPORTED_AUDIT_CAUTION")
     if row.get("regime_priority")=="CAUTION":adverse.append("ADVERSE_MATCHED_REGIME_STRATEGY_SAMPLE")
     if row.get("risk")=="HIGH":adverse.append("HIGH_HISTORICAL_PRICE_RISK")

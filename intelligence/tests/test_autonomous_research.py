@@ -16,6 +16,19 @@ class AutonomousResearchTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.env.stop)
 
+    def test_current_exact_fund_watch_codes_only_prioritize_fee_collection(self):
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        rows=[{"identifier":"119250","nav_date":"2026-12-07","qualified":False},
+              {"identifier":"119251","nav_date":"2026-11-20","qualified":False},
+              {"identifier":"119252","nav_date":"2026-12-07","qualified":True}]
+        section={"section":"LARGE_CAP","status":"READY","result":{"category":"LARGE_CAP",
+            "historical_research_shortlist":{"methodology":"MF-MATCHED-PEER-1","category":"LARGE_CAP",
+                "last_date":"2026-12-07","items":rows}}}
+        with patch.object(research,"_read_sections",return_value={"sections":[section]}):
+            self.assertEqual(research._fund_fee_targets(instant),("119250",))
+            section["status"]="STALE"
+            self.assertEqual(research._fund_fee_targets(instant),())
+
     def test_pending_then_persisted_sections(self):
         self.assertTrue(all(row["status"] == "PENDING" for row in research.read_snapshot()["sections"]))
         research.refresh_once(lambda exchange: {"eligible_count": 1, "exchange": exchange},
@@ -165,7 +178,9 @@ class AutonomousResearchTests(unittest.TestCase):
              patch.object(research.watch_outcomes,"refresh") as outcomes:
             for job in ("COMPANY_EVIDENCE","COMPANY_NEWS","STRATEGY_REPLAY","WATCH_OUTCOMES"):
                 self.assertEqual(research._execute_job(job),"PASS_COMPLETED")
-            self.assertEqual(market.call_count,4)
+            # A successful company report gets a second read to schedule any
+            # newly invalidated local scan immediately.
+            self.assertEqual(market.call_count,5)
             for consumer in (company,news,outcomes):
                 consumer.assert_called_once_with(snapshot,research._connect)
             replay.assert_called_once_with(snapshot,research._connect,local_passes=3)
@@ -188,6 +203,32 @@ class AutonomousResearchTests(unittest.TestCase):
             self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
             replay.assert_called_once_with(snapshot,research._connect,local_passes=3)
             self.assertEqual(rescan.call_args.args[1],["NSE"])
+
+    def test_new_company_action_schedules_local_rescan_without_waiting_for_other_jobs(self):
+        ready={"enabled":True,"sections":[{"section":"NSE","status":"READY"}]}
+        invalidated={"enabled":True,"sections":[{"section":"NSE","status":"STALE",
+            "error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"},{"section":"BSE","status":"READY"}]}
+        with patch.object(research,"read_market_snapshot",side_effect=[ready,invalidated]), \
+             patch.object(research.automatic_company_evidence,"permitted",return_value=True), \
+             patch.object(research.automatic_company_evidence,"refresh",return_value="AVAILABLE"), \
+             patch.object(research.forward_earnings,"due_identities",return_value=[]), \
+             patch.object(research.research_jobs,"request_action_rescan") as rescan:
+            self.assertEqual(research._execute_job("COMPANY_EVIDENCE"),"PASS_COMPLETED")
+            self.assertEqual(rescan.call_count,1)
+            self.assertEqual(rescan.call_args.args[1],["NSE"])
+
+    def test_fund_company_action_also_schedules_affected_stock_rescan(self):
+        invalidated={"enabled":True,"sections":[{"section":"BSE","status":"STALE",
+            "error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"}]}
+        with patch.object(research.fund_portfolios,"permitted",return_value=True), \
+             patch.object(research.automatic_company_evidence,"permitted",return_value=True), \
+             patch.object(research,"_fund_research_targets",return_value=[]), \
+             patch.object(research.fund_portfolios,"research_identities",return_value=["INE002A01018"]), \
+             patch.object(research.automatic_company_evidence,"refresh",return_value="PARTIAL"), \
+             patch.object(research,"read_market_snapshot",return_value=invalidated), \
+             patch.object(research.research_jobs,"request_action_rescan") as rescan:
+            self.assertEqual(research._execute_job("FUND_COMPANY_EVIDENCE"),"PASS_COMPLETED")
+            self.assertEqual(rescan.call_args.args[1],["BSE"])
 
     def test_invalid_interval_disables_scheduler(self):
         with patch.dict(os.environ, {"ATLAS_AUTONOMOUS_RESEARCH_INTERVAL_SECONDS": "1"}):

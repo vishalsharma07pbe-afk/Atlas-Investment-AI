@@ -231,7 +231,7 @@ def _official_history_candidates(historical,category,today):
     Do not merge an inferred Upstox ticker/name match or invent missing factors."""
     label=OFFICIAL_CATEGORY_LABELS[category]
     items=historical.get("research_candidates",historical.get("items",[]))
-    if not isinstance(items,list) or len(items)>40:
+    if not isinstance(items,list) or len(items)>500:
         return []
     ids=[r.get("scheme_code") for r in items if isinstance(r,dict)]
     if len(ids)!=len(items) or any(type(i) is not int or not 1<=i<=999999999 for i in ids) or len(set(ids))!=len(ids):

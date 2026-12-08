@@ -33,6 +33,18 @@ class DurableResearchJobsTests(unittest.TestCase):
         self.assertTrue(jobs.finish(self.connect, *scan, self.clock+3, 900, "PASS_COMPLETED"))
         self.assertEqual(jobs.claim(self.connect, definitions, self.clock+4, "LOCAL_SCANS")[0], "SECTION:BSE")
 
+    def test_slow_private_portfolio_review_does_not_block_public_research(self):
+        definitions={"PORTFOLIO_REVIEW":0,"OFFICIAL_AMFI_TER":1,"SECTION:LARGE_CAP":2,"SECTION:NSE":3}
+        private=jobs.claim(self.connect,definitions,self.clock,"PRIVATE_REVIEW")
+        public=jobs.claim(self.connect,definitions,self.clock+1,"RESEARCH")
+        local=jobs.claim(self.connect,definitions,self.clock+2,"LOCAL_SCANS")
+        self.assertEqual(private[0],"PORTFOLIO_REVIEW")
+        self.assertEqual(public[0],"OFFICIAL_AMFI_TER")
+        self.assertEqual(local[0],"SECTION:NSE")
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+3,"PRIVATE_REVIEW"))
+        self.assertTrue(jobs.finish(self.connect,*public,self.clock+4,900,"PASS_COMPLETED"))
+        self.assertEqual(jobs.claim(self.connect,definitions,self.clock+5,"RESEARCH")[0],"SECTION:LARGE_CAP")
+
     def test_priority_claim_and_persisted_cadence(self):
         definitions={"LOW":20,"HIGH":0}
         job,token=jobs.claim(self.connect,definitions,self.clock)

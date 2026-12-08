@@ -12,7 +12,7 @@ final class PortfolioJournalLots {
   private static final int LIMIT=5000;
   record Lot(LocalDate acquired,BigDecimal quantity,BigDecimal unitPrice){}
   record OpenLot(String acquired,BigDecimal quantity,BigDecimal unitPrice,long calendarDaysHeld){}
-  record Holding(String symbol,String assetType,String status,BigDecimal recordedQuantity,
+  record Holding(String symbol,String assetType,String identity,String status,BigDecimal recordedQuantity,
       BigDecimal journalQuantity,BigDecimal journalOpenCost,BigDecimal recordedCost,List<OpenLot> openLots){}
   static Map<String,Object> collect(JdbcTemplate jdbc,UUID owner,List<Map<String,Object>> holdings,LocalDate today){
     var trades=jdbc.queryForList("""
@@ -203,7 +203,7 @@ final class PortfolioJournalLots {
       usedKeys.add(k);usedKeys.add(symbolKey);
       if("PROVISIONAL_JOURNAL_RECONCILED".equals(status))
         covered.put(exact.isEmpty()?symbolKey:k,replay.realized());
-      results.add(new Holding(symbol,asset,status,quantity,journalQuantity,journalCost,cost,visible));
+      results.add(new Holding(symbol,asset,k,status,quantity,journalQuantity,journalCost,cost,visible));
     }
     // A completely sold-out exact journal identity can contribute even when
     // no current holding row exists. Never treat an unrecognized symbol-only

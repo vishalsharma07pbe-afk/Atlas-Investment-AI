@@ -153,7 +153,7 @@ public class OwnerCapitalService {
         var mandate=json.readValue((String)row.get("mandate"),CapitalMandate.class);
         String before=holdingsRevision(owner);
         var review=keep(json.valueToTree(reviews.current(owner)),"holdings","holding_count","investment_analysis",
-            "portfolio_level_risk","diversification","generated_at","journal_revision");
+            "portfolio_level_risk","diversification","generated_at","journal_revision","manual_choices");
         Instant now=Instant.now();
         if (mandate.cashDate() == null) continue;
         String cashRevision = PortfolioCashReconciliation.revision(db, owner, mandate.cashDate());
@@ -163,6 +163,7 @@ public class OwnerCapitalService {
             : OwnerCapitalSizing.held(cash.status(),0);
         var plan = new LinkedHashMap<>(sizing);
         plan.put("cash_reconciliation", cash);
+        plan.put("manual_choices",review.path("manual_choices"));
         Instant expires=now.plusSeconds(180);
         Instant midnight=now.atZone(MarketCalendarService.IST).toLocalDate().plusDays(1)
             .atStartOfDay(MarketCalendarService.IST).toInstant();

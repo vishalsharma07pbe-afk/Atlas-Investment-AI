@@ -68,4 +68,19 @@ class PortfolioSaleResearchTest {
     var scenarios=scenarios(h,trades());
     assertTrue(scenarios.stream().allMatch(s->"INSUFFICIENT_SALE_EVIDENCE".equals(s.status())));
   }
+  @Test void sameDisplaySymbolUsesEachExactJournalIdentity(){
+    var h=List.of(holding("SAME",A,"8","100","400"),holding("SAME",B,"2","100","240"));
+    var t=List.of(buy(A,400,"8","50"),buy(B,150,"2","120"));
+    var journal=PortfolioJournalLots.assess(h,t,TODAY);
+    assertEquals(2L,journal.get("reconciled_count"));
+    var scenarios=scenarios(h,t);
+    var redistribution=scenarios.getFirst();
+    assertEquals("PROVISIONAL_SALE_EVIDENCE",redistribution.status());
+    equal("750",redistribution.grossProceeds());
+    equal("480",redistribution.provisionalOpenCost());
+    var equalWeight=scenarios.get(2);
+    assertEquals("PROVISIONAL_SALE_EVIDENCE",equalWeight.status());
+    equal("300",equalWeight.grossProceeds());
+    equal("150",equalWeight.provisionalOpenCost());
+  }
 }
