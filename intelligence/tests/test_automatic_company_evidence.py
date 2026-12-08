@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime,timedelta,timezone
 from unittest.mock import patch
-from app import automatic_company_evidence as company, autonomous_research as research
+from app import automatic_company_evidence as company, autonomous_research as research, nse_financial_filings, nse_pledge_filings
 
 class CompanyEvidenceTests(unittest.TestCase):
     def setUp(self):
@@ -18,6 +18,37 @@ class CompanyEvidenceTests(unittest.TestCase):
         self.isin="INE002A01018"
         self.item={"isin":self.isin,"exchange":"NSE","symbol":"TEST"}
         self.snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{"horizons":{"LONG_TERM":{"candidates":[self.item]}}}}]}
+
+    def test_current_strategy_watch_reaches_filing_priority_without_qualification(self):
+        day="2026-12-07"
+        observed={"id":7,"isin":self.isin,"symbol":"TEST","exchange":"NSE","as_of":day}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":"2026-12-08",
+            "sections":[{"section":"NSE","status":"READY","result":{
+                "horizons":{},"company_research_universe":[observed],"eligible_count":1,
+                "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":"2026-12-08",
+                    "expected_session":day}}}]}
+        ranking={"methodology":"MULTI-STRATEGY-1","status":"RESEARCH_AVAILABLE","qualified":False,
+            "items":[{**observed,"qualified":False}]}
+        with patch.object(research,"read_market_snapshot",return_value=snapshot),patch(
+                "app.multi_strategy.summarize",return_value=ranking):
+            ready=research._filing_priority_snapshot(datetime(2026,12,8,10,tzinfo=timezone.utc))
+        self.assertEqual([(r["id"],i) for r,i in company.identify_priority(ready)],[(7,self.isin)])
+        with patch.object(nse_financial_filings,"collect",return_value={self.isin:[observed]}),patch.object(
+                nse_financial_filings,"index_permitted",return_value=True):
+            targets,priority=nse_financial_filings._targets(ready,datetime(2026,12,8,10,tzinfo=timezone.utc),{})
+        self.assertEqual(targets[self.isin],"TEST")
+        self.assertEqual(priority,{self.isin})
+        with patch.object(nse_pledge_filings,"collect",return_value={self.isin:[observed]}):
+            pledge_targets,pledge_priority=nse_pledge_filings.targets_for(
+                ready,datetime(2026,12,8,10,tzinfo=timezone.utc))
+        self.assertEqual(pledge_targets[self.isin],"TEST")
+        self.assertEqual(pledge_priority,{self.isin})
+        for changed in ({"id":8},{"as_of":"2026-12-04"},{"isin":"INE003A01016"}):
+            ready["multi_strategy"]={**ranking,"items":[{**ranking["items"][0],**changed}]}
+            self.assertEqual(list(company.identify_priority(ready)),[])
+        ready["multi_strategy"]=ranking
+        ready["scope"]="OWNER_PRIVATE_RESEARCH"
+        self.assertEqual(list(company.identify_priority(ready)),[])
 
     def report(self,isin,key):
         self.assertEqual(key,"NSE_EQ|"+self.isin)

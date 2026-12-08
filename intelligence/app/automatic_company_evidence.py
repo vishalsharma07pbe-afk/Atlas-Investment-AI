@@ -56,6 +56,39 @@ def identify_priority(snapshot,instant=None,*,fip_items=None):
         for item,isin in (identify_fip_priority(snapshot,instant) if fip_items is None else fip_items):
             yield item,isin
     yield from identify(snapshot)
+    # The analyst's current non-FIP watches come from the separately ranked
+    # multi-strategy shortlist. Give those exact public identities the same
+    # source-acquisition opportunity as Elite/FIP watches. This only changes
+    # queue order; it does not attach or qualify a financial observation.
+    strategy=snapshot.get("multi_strategy")
+    if (snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY"
+            and isinstance(strategy,dict) and strategy.get("methodology")=="MULTI-STRATEGY-1"
+            and strategy.get("status")=="RESEARCH_AVAILABLE" and strategy.get("qualified") is False
+            and isinstance(strategy.get("items"),list) and len(strategy["items"])<=10):
+        current={}
+        for section in snapshot.get("sections",[]):
+            if not isinstance(section,dict) or section.get("status")!="READY" or section.get("section") not in ("NSE","BSE"):
+                continue
+            result=section.get("result") or {}
+            coverage=result.get("discovery_coverage") or {}
+            if (coverage.get("calendar_status")!="PUBLISHED_SESSION"
+                    or coverage.get("calendar_checked_on")!=snapshot.get("research_date")
+                    or not isinstance(coverage.get("expected_session"),str)):
+                continue
+            rows=result.get("company_research_universe")
+            if not isinstance(rows,list) or len(rows)>20000:continue
+            current[section["section"]]={
+                (r.get("id"),r.get("isin"),r.get("as_of")) for r in rows
+                if isinstance(r,dict) and r.get("exchange")==section["section"]
+                and type(r.get("id")) is int and isinstance(r.get("isin"),str)
+                and ISIN.fullmatch(r["isin"])
+            },coverage["expected_session"]
+        for item in strategy["items"]:
+            if not isinstance(item,dict) or item.get("qualified") is not False:continue
+            venue=item.get("exchange");selected=current.get(venue)
+            if (selected and item.get("as_of")==selected[1]
+                    and (item.get("id"),item.get("isin"),item.get("as_of")) in selected[0]):
+                yield item,item["isin"]
     # Deepen the actual Elite candidates without expanding report attachment.
     for section in snapshot.get("sections",[]):
         if section.get("status")!="READY" or section.get("section") not in ("NSE","BSE"):

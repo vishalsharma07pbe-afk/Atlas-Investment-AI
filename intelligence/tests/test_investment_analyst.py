@@ -1,5 +1,6 @@
 import unittest
-from datetime import date
+from datetime import date,datetime,timezone
+from unittest.mock import patch
 from app import investment_analyst as a
 
 TODAY=date(2026,11,28)
@@ -86,3 +87,21 @@ class AnalystTest(unittest.TestCase):
         row["adjustment_verified_for_screen"]=True
         row["price_plan"]["reward_risk"]=None
         self.assertIsNone(a.analyze(s,TODAY)["stocks"][0]["price_plan"])
+
+    def test_exact_strategy_filing_evidence_reaches_valuation_reconciliation(self):
+        s=snapshot();section=s["sections"][0]["result"]
+        section["company_research_universe"]=[{"id":2,"isin":"INE002A01018","exchange":"NSE","as_of":"2026-11-27"}]
+        watch={"id":2,"isin":"INE002A01018","symbol":"RELIANCE","exchange":"NSE","as_of":"2026-11-27",
+               "close":100,"qualified":False,"adjustment_verified_for_screen":True,"strategies":["QUALITY_PROXY"],
+               "families":["QUALITY"],"observed_facts":{},"independent_annual_financial_evidence":{"source_sha256":"official-annual"}}
+        s["multi_strategy"]={"methodology":"MULTI-STRATEGY-1","status":"RESEARCH_AVAILABLE","qualified":False,"items":[watch]}
+        instant=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        seen=[]
+        with patch("app.integrated_valuation.attach",side_effect=lambda stocks,evidence,snapshot,at:seen.extend(evidence)):
+            a.analyze(s,TODAY,instant)
+        self.assertIn(("STRATEGY",watch),seen)
+        watch["id"]=3
+        seen.clear()
+        with patch("app.integrated_valuation.attach",side_effect=lambda stocks,evidence,snapshot,at:seen.extend(evidence)):
+            a.analyze(s,TODAY,instant)
+        self.assertNotIn(("STRATEGY",watch),seen)

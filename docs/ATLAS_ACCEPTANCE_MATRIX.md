@@ -1,5 +1,23 @@
 # ATLAS acceptance matrix
 
+## Current-session integration check, 9 December 2026 IST
+
+The current branch now connects exact non-FIP strategy rows to cached official filing/pledge attachment and to the analyst's existing valuation evidence list. The wrong-ID regression withholds that join; full no-network intelligence regression passes **1,144 tests**. Running intelligence was rebuilt/restarted without database reset. Positive live valuation acceptance remains open because the 9 December IST session rollover exposed zero eligible 8 December histories in the latest stored scans: 1,643 NSE and 1,624 BSE were marked `SESSION_MISMATCH`; only 30 NSE and 12 BSE validated 8 December observations had arrived at measurement. History acquisition is progressing under the existing budget (42 successful, 19 failed 8 December attempts in three hours). Do not reclassify stale 5/7 December research as current or claim stock qualification. Current-watch official TER, dated mandate and permitted gross TRI are still missing; no fund qualified. Exact updated-branch hosted CI and real owner-local manual acceptance remain separate gates.
+
+At the next unattended 18:46 UTC scans, eligible current histories recovered to **39 NSE / 14 BSE** and two technical research leads appeared. No official annual/pledge packet was attached to the three current priority issuers; no stock valuation qualified. The preceding code head passed all ten hosted application and six security jobs; native preview remained queued. This later live observation supersedes the zero-eligible snapshot, without establishing full breadth or end-to-end decision acceptance.
+
+## Exact merged-tree and live-source acceptance, 8 December 2026 IST
+
+Merged PR #332 tree `65b38919` equals its tested head `bb2ea8f5`; GitHub connector confirmed ten application, six security and three native jobs completed successfully. The local follow-up on `codex/atlas-live-intelligence-20261208` changes the current analyst-to-official-stock-source priority handoff and is not covered by that hosted CI. Its focused 26 and full 1,143 intelligence tests pass; rebuilt running intelligence source SHA-256 matched checkout. No source, AI budget, brokerage, migration, signing or qualification gate was relaxed.
+
+| Requirement | Direct acceptance evidence | Unmet condition |
+| --- | --- | --- |
+| M01/D03 broad market data | Exact merged runtime backend healthy, intelligence `UP`/`RESEARCH_ONLY`; current local NSE/BSE sweeps later reached 1,587/1,579 against active EQ registry 2,816/2,708. Last-hour acquisition 189 successes and one failure per venue; BSE stored raw, NSE adjusted. | Full eligible adjusted/total-return coverage and historic inactive/delisted corpus. BSE adjusted source rights still unconfirmed. |
+| S01–S03 current stock source workflow | Three live analyst watches were valid filing targets but zero were priority. Exact current multi-strategy identity/session linkage now places 3/3 in the source priority queue. At measurement 23 quarterly, 20 annual receipts and four current priority annual matches; all three analyst valuations still reported `ANNUAL_FILING_REQUIRED`. | Complete current issuer annual/capital/action/cash-debt chain and independent signed review. Zero qualified stock valuations or decisions. |
+| F01–F06 fund qualification | Five current official TER records and nine exact SSD mappings; 26 generic historical extraction failures and six new direct-identity failures are recorded under publisher cooldown. Official gross TRI zero; retained dated mandate observations zero. | Current-watch TER overlap zero, complete dated mandate history and authorized compatible TRI absent. Zero qualified funds. |
+| P01–P05/V01–V05/X release | Exact merged images rebuilt/restarted without database reset; 45 SQL migrations plus baseline applied. Two focused synthetic cash-funding tests pass. Public strategy sample 125 with 12 research lanes; policy replay and long-history remain disabled/not authorized. Owner acceptance command returns `AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED`; browser host unavailable. | Real owner-local manual-mode acceptance and authorized point-in-time corpus/mature outcomes remain separate. Broker verification stays `DEFERRED_OWNER_AUTHORIZATION`; no investment policy promotion or public-release approval. |
+
+
 ## Consolidated branch acceptance
 
 PR #322's local observations and the original PR #323 engineering evidence are retained separately. Exact combined-revision checks remain pending. No previous pass is carried forward as a combined-revision pass.
