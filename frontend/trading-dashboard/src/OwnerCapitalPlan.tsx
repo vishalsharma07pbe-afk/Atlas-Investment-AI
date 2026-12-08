@@ -18,11 +18,13 @@ type Saved = {
 type ManualChoice = {kind:string;scope?:string;scenario?:string;status:string;qualification:string;
   purchaseNotional?:number;saleNotional?:number;conditionalTaxIfThresholdUsed?:number|null;
   fundingStatus?:string;recordedCashBudget?:number;conditionalCashRequired?:number;conditionalCashHeadroom?:number;
+  combinedFundingStatus?:string;cashAfterNextInstallmentsAndRebalance?:number;conditionalAfterSettlementCashRequired?:number;
   costSensitivity?:{basisPointsPerSide:number;additionalCashIncludingTransactionCost:number;
     conditionalCashIfThresholdUsed:number|null}[];
   schemeCode?:number;monthlyInstallment?:number;alternativeSchemeCode?:number;
   historicalReplay?:{continuingValue:number;redirectingValue:number;cashValue:number}|null};
-type ManualChoices = {status:string;scope:string;choices:ManualChoice[];notice:string};
+type ManualChoices = {status:string;scope:string;choices:ManualChoice[];notice:string;
+  nextInstallmentBudget?:{status:string;planCount:number;installmentTotal?:number;cashAfterInstallments?:number}};
 type CapitalComparison = {kind:string;purchaseAmount:number;illustrativeCosts:number;cashAfterCosts:number;
   cashAtHigherCosts:number;reserveHeadroom:number;equityValue:number;fundValue:number;
   largestDirectPositionPercent:number|null;combinedShockLoss:number;postShockValueIncludingCash:number;newEquityStopRisk:number;
@@ -190,6 +192,12 @@ export default function OwnerCapitalPlan() {
     {current&&currentPlan?.manual_choices?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
       <details><summary>Manual portfolio alternatives</summary>
         <p>{currentPlan.manual_choices.notice}</p>
+        {currentPlan.manual_choices.nextInstallmentBudget&&
+          <p>{currentPlan.manual_choices.nextInstallmentBudget.installmentTotal==null?
+            "Current SIP schedule evidence required.":`Next recorded installments: ${amount(currentPlan.manual_choices.nextInstallmentBudget.installmentTotal)} across ${currentPlan.manual_choices.nextInstallmentBudget.planCount} plans.`}
+            {currentPlan.manual_choices.nextInstallmentBudget.cashAfterInstallments!=null&&
+              <> Cash after reserve and next installments: {amount(currentPlan.manual_choices.nextInstallmentBudget.cashAfterInstallments)}.</>}
+          </p>}
         <ul>{currentPlan.manual_choices.choices.map((choice,index)=><li key={`${choice.kind}:${choice.scope??""}:${choice.scenario??choice.schemeCode??index}`}>
           {choice.kind==="MAINTAIN_RECORDED_HOLDINGS"?<strong>Maintain recorded holdings and cash · research baseline</strong>:
             choice.kind==="REBALANCE_HYPOTHETICAL"?<>
@@ -200,6 +208,9 @@ export default function OwnerCapitalPlan() {
                 choice.fundingStatus==="CONDITIONAL_COST_EVIDENCE_REQUIRED"?<p>Complete conditional costs required for cash comparison.</p>:
                 (choice.fundingStatus==="RECORDED_CASH_COVERS_CONDITIONAL_COST"||choice.fundingStatus==="RECORDED_CASH_SHORTFALL")&&
                 <p>Recorded cash after reserve {amount(choice.recordedCashBudget??0)} · conditional cash required {amount(choice.conditionalCashRequired??0)}. {choice.fundingStatus==="RECORDED_CASH_SHORTFALL"?"Recorded cash is insufficient.":"Recorded cash covers this hypothetical cost; research only."}</p>}
+              {choice.conditionalAfterSettlementCashRequired!=null&&<p>Conditional extra cash after full hypothetical sale settlement: {amount(choice.conditionalAfterSettlementCashRequired)}. Not available cash.</p>}
+              {choice.cashAfterNextInstallmentsAndRebalance!=null&&<p>Cash after reserve, next installments and this hypothetical rebalance: {amount(choice.cashAfterNextInstallmentsAndRebalance)}.</p>}
+              {choice.combinedFundingStatus==="SIP_SCHEDULE_EVIDENCE_REQUIRED"&&<p>Combined SIP and rebalance affordability cannot be assessed.</p>}
               {choice.costSensitivity?.map(cost=><p key={cost.basisPointsPerSide}>
                 {cost.basisPointsPerSide} basis point charge: additional cash {amount(cost.additionalCashIncludingTransactionCost)}; cash including conditional tax {cost.conditionalCashIfThresholdUsed==null?"unverified":amount(cost.conditionalCashIfThresholdUsed)}.
               </p>)}

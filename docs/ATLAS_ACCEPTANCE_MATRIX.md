@@ -231,3 +231,7 @@ Voice deferred. Synthetic finance records only until new trust boundary and inde
 | UI-01/02 | Docked panel, explicit legacy fallback, width control and responsive CSS; browser tests updated, unverified. |
 | UI-03/CAT-02 | Ledger-derived period overview and net category drill-down with paging; selector test added, unverified. Full hierarchy/merchant/account/export/source detail remains incomplete. |
 | SRC/LED/LOAN/DEBT/WLT/PNL/TAX/AI/PRIV/SEC/OPS/REG/PROD | Prior requirements retained; not certified by this slice. |
+
+
+### Broker-independent portfolio module continuation — 8 December
+O03/O04/O05: existing owner-local review and background plan now compare all recorded next SIP installments against confirmed cash less reserve, and each independent purchase-only rebalance against the same remaining budget at the conservative conditional cost. Missing, stale, duplicate or incomplete SIP schedule coverage withholds joint affordability. Sale-dependent scenarios may display conditional additional cash after hypothetical full settlement but remain settlement-blocked and never fund sizing. Existing owner-plan UI displays the comparisons; backend and frontend regressions added. This covers the joint next-installment budgeting workflow, not complete future cash forecasting, independently verified statutory taxes, owner runtime acceptance or validated optimized security weights. Hosted exact-head verification pending.
