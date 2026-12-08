@@ -140,6 +140,8 @@ CASH_COMPONENT_LABELS={
     "borrowing_proceeds_cr":"Proceeds from borrowings",
     "borrowing_repayments_cr":"Repayments of borrowings",
     "lease_payments_cr":"Payments of lease liabilities",
+    # Never use aggregate dividends paid (which may include minority interests).
+    "parent_dividends_paid_cr":"Dividends paid to owners of parent",
     "depreciation_amortisation_cr":"Adjustments for depreciation and amortisation expense",
     "working_capital_cash_adjustment_cr":"Adjustments for changes in working capital",
     "investing_cash_cr":"Net cash flows from (used in) investing activities",

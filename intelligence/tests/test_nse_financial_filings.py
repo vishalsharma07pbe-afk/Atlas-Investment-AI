@@ -538,3 +538,10 @@ class FinancialFilingTests(unittest.TestCase):
         self.assertIsNone(f.annual_balance_sheet([rows],date(2025,4,1),date(2026,3,31)))
         for bad in (rows[:7]+rows[8:],rows+[rows[7]],rows[:8]+[["Non-controlling interests","100"],rows[-1]]):
             self.assertIsNone(f.reported_parent_equity([bad],date(2025,4,1),date(2026,3,31),"Audited"))
+
+    def test_parent_dividend_leaf_is_not_aggregate_dividends(self):
+        self.assertEqual(f.cash_components([["Dividends paid","(2000)"]]),{})
+        self.assertEqual(f.cash_components([["Dividends paid to owners of parent","(2000)"]]),
+                         {"parent_dividends_paid_cr":-20})
+        self.assertEqual(f.cash_components([["Dividends paid to owners of parent","(2000)"],
+                                           ["Dividends paid to owners of parent","(1000)"]]),{})

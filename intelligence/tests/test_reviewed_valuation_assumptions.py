@@ -63,5 +63,13 @@ class ReviewedAssumptionTests(unittest.TestCase):
                 write(body)
                 self.assertIsNone(a.read(date(2026,12,8),path,key_path))
                 self.assertEqual(a.read(date(2026,12,8),path,key_path,sector_type="FINANCIAL")["sha256"],sha256(a.canonical(body)).hexdigest())
+                both=deepcopy(body)
+                both["scenarios"]["DIVIDEND_DISCOUNT"]=[{"case":name,"growth_percent":growth,
+                    "discount_percent":discount,"terminal_growth_percent":2}
+                    for name,growth,discount in (("BEAR",0,15),("BASE",5,12),("BULL",10,10))]
+                write(both)
+                self.assertIsNotNone(a.read(date(2026,12,8),path,key_path,sector_type="FINANCIAL"))
+                both["scenarios"]["DIVIDEND_DISCOUNT"][1]["discount_percent"]=3;write(both)
+                self.assertIsNone(a.read(date(2026,12,8),path,key_path,sector_type="FINANCIAL"))
                 bad=deepcopy(body);bad["scenarios"]["RESIDUAL_INCOME"][0]["roe_percent"]=20;write(bad)
                 self.assertIsNone(a.read(date(2026,12,8),path,key_path,sector_type="FINANCIAL"))

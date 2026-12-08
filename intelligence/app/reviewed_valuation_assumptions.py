@@ -65,7 +65,17 @@ def read(today,path=PATH,key_path=KEY,*,sector_type="NON_FINANCIAL"):
         scenarios=body["scenarios"]
         if not isinstance(scenarios,dict):return None
         if sector_type=="FINANCIAL":
-            if set(scenarios)!={"RESIDUAL_INCOME"}:return None
+            if set(scenarios) not in ({"RESIDUAL_INCOME"},{"RESIDUAL_INCOME","DIVIDEND_DISCOUNT"}):return None
+            if "DIVIDEND_DISCOUNT" in scenarios:
+                dividends=scenarios["DIVIDEND_DISCOUNT"]
+                if not isinstance(dividends,list) or len(dividends)!=3 or [r.get("case") for r in dividends if isinstance(r,dict)]!=["BEAR","BASE","BULL"]:return None
+                for case in dividends:
+                    if set(case)!={"case","growth_percent","discount_percent","terminal_growth_percent"}:return None
+                    g,d,t=(case[k] for k in ("growth_percent","discount_percent","terminal_growth_percent"))
+                    if not (num(g,-40,40) and num(d,5,40) and num(t,0,8) and d-t>=2):return None
+                if not dividends[0]["growth_percent"]<=dividends[1]["growth_percent"]<=dividends[2]["growth_percent"]:return None
+                if not dividends[0]["discount_percent"]>=dividends[1]["discount_percent"]>=dividends[2]["discount_percent"]:return None
+                if not dividends[0]["terminal_growth_percent"]<=dividends[1]["terminal_growth_percent"]<=dividends[2]["terminal_growth_percent"]:return None
             cases=scenarios["RESIDUAL_INCOME"]
             if not isinstance(cases,list) or len(cases)!=3 or [r.get("case") for r in cases if isinstance(r,dict)]!=["BEAR","BASE","BULL"]:return None
             for case in cases:

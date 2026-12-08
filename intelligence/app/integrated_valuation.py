@@ -73,6 +73,7 @@ def reviews(path=PATH, *, today=None, key_path=None):
             # Never trust manifest-supplied internal authentication markers.
             loaded.pop("_signed_issuer_review_sha256",None)
             loaded.pop("_financial_equity_basis",None)
+            loaded.pop("_financial_dividend_basis",None)
             if review_digest is not None:
                 loaded["_signed_issuer_review_sha256"]=review_digest
             if root["schema"] in (BRIDGE_VERSION,SIGNED_VERSION):
@@ -83,10 +84,14 @@ def reviews(path=PATH, *, today=None, key_path=None):
                     if proof["isin"]!=isin or proof["annual_sha256"]!=e.get("annual_sha256"):continue
                     if e.get("sector_type")=="FINANCIAL":
                         if (root["schema"]!=SIGNED_VERSION or proof["schema"]!=FINANCIAL_BASIS
-                                or set(proof)!={"schema","isin","annual_sha256","common_equity_basis"}):continue
+                                or set(proof) not in ({"schema","isin","annual_sha256","common_equity_basis"},
+                                    {"schema","isin","annual_sha256","common_equity_basis","common_dividend_basis"})):continue
                         basis=proof["common_equity_basis"]
                         if not isinstance(basis,dict):continue
                         loaded["_financial_equity_basis"]=basis
+                        if "common_dividend_basis" in proof:
+                            if not isinstance(proof["common_dividend_basis"],dict):continue
+                            loaded["_financial_dividend_basis"]=proof["common_dividend_basis"]
                     else:
                         bridge=proof["reference_balance_bridge"]
                         if proof["schema"]!=BRIDGE_VERSION or not isinstance(bridge,dict):continue
@@ -391,6 +396,47 @@ def financial_equity(annual):
     return {k:block[k] for k in ("basis","period","units","audit_status",*keys,"qualified")}
 
 
+def reported_parent_dividends(annual):
+    """Signed review still needed to identify distributions to common owners."""
+    cash=obj(annual.get("cash_flow_ytd"))
+    raw=obj(cash.get("reported_components_cr")).get("parent_dividends_paid_cr")
+    if (cash.get("period_basis")!="FULL_FISCAL_YEAR" or cash.get("component_sign_basis")!="AS_REPORTED"
+            or annual.get("year_to_date_audit_status")!="Audited" or not amount(raw)):
+        return None
+    return raw
+
+
+def financial_dividend_model(review,annual,common,policy,today):
+    """Optional separate model. Missing dividend evidence never implies zero."""
+    cases=obj(policy.get("scenarios")).get("DIVIDEND_DISCOUNT")
+    if cases is None:return None,"SIGNED_DIVIDEND_ASSUMPTIONS_REQUIRED"
+    raw=reported_parent_dividends(annual)
+    if raw is None:return None,"EXACT_REPORTED_PARENT_DIVIDENDS_REQUIRED"
+    basis=obj(review.get("_financial_dividend_basis"))
+    approvals=("common_dividend_scope_reviewed","payout_sustainability_reviewed",
+               "regulatory_distribution_capacity_reviewed","current_share_basis_reviewed")
+    if (set(basis)!={"period","outflow_sign","reported_parent_dividends_cr",
+                     "noncommon_dividends_cr","annual_common_dividends_cr",*approvals}
+            or basis.get("period")!=annual.get("period")
+            or not all(basis.get(k) is True for k in approvals)):
+        return None,"REVIEWED_COMMON_DIVIDENDS_REQUIRED"
+    sign=basis["outflow_sign"]
+    if sign not in ("NEGATIVE_CASH_FLOW","POSITIVE_MAGNITUDE"):
+        return None,"REVIEWED_COMMON_DIVIDENDS_REQUIRED"
+    gross=-raw if sign=="NEGATIVE_CASH_FLOW" else raw
+    reported,noncommon,common_paid=(basis[k] for k in
+        ("reported_parent_dividends_cr","noncommon_dividends_cr","annual_common_dividends_cr"))
+    if (not all(amount(x) for x in (reported,noncommon,common_paid)) or gross<=0 or noncommon<0
+            or common_paid<=0 or not near(gross,reported) or not near(gross-noncommon,common_paid)):
+        return None,"REVIEWED_COMMON_DIVIDENDS_REQUIRED"
+    model=iv.scenario({**common,"model":"DIVIDEND_DISCOUNT","annual_dividends_cr":common_paid,
+                       "scenarios":cases},today)
+    if not model:return None,"REVIEWED_DIVIDEND_SCENARIO_REQUIRED"
+    model.update(source_basis="SIGNED_FINANCIAL_ISSUER_AND_FISCAL_COMMON_DIVIDENDS",
+                 dividend_reference_period=annual["period"],annual_common_dividends_cr=common_paid)
+    return model,None
+
+
 def calculate_financial(review,annual,share,price,events,today,assumption_policy):
     """Signed financial-sector residual income using an explicitly dated fiscal book.
 
@@ -448,10 +494,11 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
         if (set(policy_ref)!={"policy_id","sha256"} or policy.get("sector_type")!="FINANCIAL"
                 or policy_ref["policy_id"]!=policy.get("policy_id") or policy_ref["sha256"]!=policy.get("sha256")):
             return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
-        scenario=iv.scenario({"isin":isin,"operator_reviewed":True,"scope":"CONSOLIDATED_INR_CRORE",
-            "sector_type":"FINANCIAL","model":"RESIDUAL_INCOME","fiscal_period_end":annual["period"],
+        common={"isin":isin,"operator_reviewed":True,"scope":"CONSOLIDATED_INR_CRORE",
+            "sector_type":"FINANCIAL","fiscal_period_end":annual["period"],
             "review_date":review["review_date"],"price_date":price["price_date"],"price_basis":"ACTUAL_UNADJUSTED_INR",
-            "same_share_basis":True,"price_inr":price["price_inr"],"diluted_shares_cr":shares/1e7,
+            "same_share_basis":True,"price_inr":price["price_inr"],"diluted_shares_cr":shares/1e7}
+        scenario=iv.scenario({**common,"model":"RESIDUAL_INCOME",
             "audited_common_equity_cr":basis["audited_common_equity_cr"],"clean_surplus_scope_reviewed":True,
             "regulatory_capital_basis_reviewed":True,"scenarios":obj(policy.get("scenarios")).get("RESIDUAL_INCOME")},today)
         if not scenario:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
@@ -459,12 +506,20 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
                         book_reference_date=annual["period"])
         if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
             scenario.update(price_source="NSE_UDIFF_FINAL",price_source_sha256=price["source_sha256"])
+        models={"RESIDUAL_INCOME":scenario}
+        dividend,dividend_gap=financial_dividend_model(review,annual,common,policy,today)
+        if dividend:
+            dividend["source_hashes"]=hashes
+            if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
+                dividend.update(price_source="NSE_UDIFF_FINAL",price_source_sha256=price["source_sha256"])
+            models["DIVIDEND_DISCOUNT"]=dividend
         return {"methodology":SIGNED_VERSION,"status":"RECONCILED_FINANCIAL_CONDITIONAL_SCENARIOS","qualified":False,
                 "fully_diluted_shares":shares,"annual_period":annual["period"],"price_date":price["price_date"],
                 "reported_parent_equity":equity,"audited_common_equity_cr":basis["audited_common_equity_cr"],
                 "assumption_policy":policy_ref,"signed_issuer_review_sha256":review["_signed_issuer_review_sha256"],
-                "source_hashes":hashes,"models":{"RESIDUAL_INCOME":scenario},
-                "notice":"Signed research-only residual-income scenario on dated fiscal common equity; not current regulatory capital, calibrated effectiveness or investment qualification."}
+                "source_hashes":hashes,"models":models,
+                **({"dividend_discount_missing_evidence":dividend_gap} if dividend_gap else {}),
+                "notice":"Signed research-only financial scenarios on dated fiscal evidence; not current regulatory capital, calibrated effectiveness or investment qualification."}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
 
 
@@ -669,6 +724,10 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                     packet["reported_parent_equity"]=equity
                     packet["financial_sector_missing_reviews"]=["REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED",
                         "INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED"]
+                    raw_dividends=reported_parent_dividends(annual)
+                    if raw_dividends is not None:
+                        packet["reported_parent_dividends_cash_flow_cr"]=raw_dividends
+                        packet["financial_sector_missing_reviews"].append("REVIEWED_COMMON_DIVIDENDS_REQUIRED")
             balance["source_bound_input_packet"]=packet
         if gaps:
             row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}

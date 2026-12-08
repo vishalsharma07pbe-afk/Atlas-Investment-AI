@@ -489,3 +489,28 @@ class IntegratedValuationTests(unittest.TestCase):
                     "INDEPENDENT_ISSUER_REVIEW_REQUIRED")
                 (root/"basis.json").write_bytes(raw+b" ")
                 self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+
+    def test_optional_financial_dividend_model_requires_exact_signed_common_distribution(self):
+        review,annual,share,price=inputs()
+        common={"isin":ISIN,"operator_reviewed":True,"scope":"CONSOLIDATED_INR_CRORE","sector_type":"FINANCIAL",
+            "fiscal_period_end":annual["period"],"review_date":review["review_date"],"price_date":price["price_date"],
+            "price_basis":"ACTUAL_UNADJUSTED_INR","same_share_basis":True,"price_inr":100,"diluted_shares_cr":10}
+        policy={"scenarios":{"DIVIDEND_DISCOUNT":review["scenarios"]["FCFE"]}}
+        self.assertEqual(v.financial_dividend_model(review,annual,common,policy,DAY)[1],
+                         "EXACT_REPORTED_PARENT_DIVIDENDS_REQUIRED")
+        annual["cash_flow_ytd"]["reported_components_cr"]["parent_dividends_paid_cr"]=-20
+        basis={"period":annual["period"],"outflow_sign":"NEGATIVE_CASH_FLOW",
+            "reported_parent_dividends_cr":20,"noncommon_dividends_cr":2,"annual_common_dividends_cr":18,
+            "common_dividend_scope_reviewed":True,"payout_sustainability_reviewed":True,
+            "regulatory_distribution_capacity_reviewed":True,"current_share_basis_reviewed":True}
+        review["_financial_dividend_basis"]=basis
+        result,gap=v.financial_dividend_model(review,annual,common,policy,DAY)
+        self.assertIsNone(gap)
+        self.assertEqual(result["model"],"DIVIDEND_DISCOUNT")
+        self.assertEqual(result["cash_base_cr"],18)
+        self.assertFalse(result["qualified"])
+        for mutation in ({"outflow_sign":"POSITIVE_MAGNITUDE"},{"annual_common_dividends_cr":20},
+                         {"regulatory_distribution_capacity_reviewed":False},{"period":"2025-03-31"}):
+            self.assertIsNone(v.financial_dividend_model({**review,"_financial_dividend_basis":{**basis,**mutation}},
+                              annual,common,policy,DAY)[0])
+        self.assertEqual(v.financial_dividend_model(review,annual,common,{},DAY)[1],"SIGNED_DIVIDEND_ASSUMPTIONS_REQUIRED")
