@@ -621,6 +621,16 @@ def read_snapshot(include_ai=True):
             snapshot["multi_strategy"]=multi_strategy.summarize(snapshot,_connect,current)
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError,sqlite3.Error):
             snapshot["multi_strategy"]={"methodology":multi_strategy.VERSION,"status":"UNAVAILABLE","items":[],"notice":multi_strategy.NOTICE}
+        # The shortlist is built after the horizon evidence pass. Attach only
+        # locally cached official observations to its newly selected identities
+        # before the analyst projects valuation inputs; no publisher request is
+        # made by either attach routine.
+        if snapshot["multi_strategy"].get("items"):
+            try:
+                nse_pledge_filings.attach(snapshot,_connect,current)
+                nse_financial_filings.attach(snapshot,_connect,current)
+            except (ValueError,TypeError,OSError,sqlite3.Error):
+                snapshot["independent_financial_filings"]={"status":"UNAVAILABLE","notice":nse_financial_filings.NOTICE}
         snapshot["multi_strategy"]["historical_validation"]=(snapshot.get("strategy_validation") or {}).get("multi_strategy")
         try:
             from . import multi_strategy_prospective

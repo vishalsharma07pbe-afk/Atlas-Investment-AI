@@ -257,6 +257,12 @@ def analyze(snapshot,today,instant=None):
             if v and v["price_date"]==row["as_of"]:row["valuation_scenario"]=v
     # Join exact current listing observations only, not a different company or period.
     evidence=list(company_reports.entries(snapshot))
+    # Current non-FIP watches are selected after company_reports.entries is
+    # built. Their official filing attachments must participate in the same
+    # conservative exact-ISIN/period valuation reconciliation.
+    from .automatic_company_evidence import identify_priority
+    strategy_ids={id(r) for r in rows(obj(snapshot.get("multi_strategy")).get("items"))}
+    evidence.extend(("STRATEGY",r) for r,_ in identify_priority(snapshot) if id(r) in strategy_ids)
     if instant is not None:
         from . import integrated_valuation
         integrated_valuation.attach(stocks,evidence,snapshot,instant)
