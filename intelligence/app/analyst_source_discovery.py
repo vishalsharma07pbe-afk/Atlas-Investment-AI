@@ -45,8 +45,8 @@ def native_annual_packet_available(row):
     Never suppress acquisition merely because a search-recovered packet exists.
     """
     from . import nse_financial_filings as filings
-    packet=(row.get("automated_valuation") or {}).get("source_bound_input_packet") or {}
     try:
+        packet=(row.get("automated_valuation") or {}).get("source_bound_input_packet") or {}
         if (not filings.permitted() or packet["status"]!="OFFICIAL_ISSUER_INPUT_PACKET"
                 or packet["qualified"] is not False or packet["isin"]!=row["isin"]
                 or packet["acquisition_basis"] not in (filings.ANNUAL_ARCHIVE_METHOD,filings.ANNUAL_INDEX_METHOD)
