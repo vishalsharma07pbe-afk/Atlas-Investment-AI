@@ -493,6 +493,9 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             if capital:balance["reported_share_checkpoints"]=capital
         packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),
             balances=checkpoints) if annual_allowed else None
+        if packet:
+            packet["acquisition_basis"]=method
+            packet["annual_retrieved_at"]=annual["retrieved_at"]
         # Recovery remains a distinct research source, not native provenance.
         from . import filing_recovery, analyst_source_discovery
         recovered=unique("recovered_annual_financial_evidence")
