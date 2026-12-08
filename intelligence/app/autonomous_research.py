@@ -843,19 +843,23 @@ def _fund_fee_targets(current):
     return tuple(sorted({code for _,code,_ in _fund_watch_rows(current)}))
 
 
-def _fund_tri_targets(current):
-    """Prioritize supported exact publisher-disclosed names, never proxies."""
+def _fund_tri_target_categories(current,watches=None):
+    """Map exact public scheme mandates to affected categories, never proxies."""
     from . import fund_local_evidence as local,fund_mandates
     today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
     identities={}
+    categories={}
     conflicts=set()
-    for _,code,isin in _fund_watch_rows(current):
+    for category,code,isin in (_fund_watch_rows(current) if watches is None else watches):
         if not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin):continue
         if code in identities and identities[code]!=isin:conflicts.add(code)
         identities[code]=isin
+        categories.setdefault(code,set()).add(category)
     for code in conflicts:identities.pop(code,None)
-    if not identities:return ()
-    found=set()
+    if not identities:return {}
+    found={}
+    def add(code,name):
+        if name in local.NIFTY_INDEXES:found.setdefault(name,set()).update(categories[code])
     loaded=local.load(today)
     for code,isin in identities.items():
         scheme=loaded.get("schemes",{}).get(int(code),{})
@@ -863,23 +867,42 @@ def _fund_tri_targets(current):
                 and scheme.get("option")=="GROWTH" and scheme.get("disclosure_date")):
             try:
                 if 0<=(today-local.day(scheme["disclosure_date"])).days<=60:
-                    found.add(scheme["benchmark"])
+                    add(code,scheme["benchmark"])
                 for segment in scheme.get("mandate_history",[]):
                     if (local.day(segment["through_close"])>=today-timedelta(days=1101)
                             and local.day(segment["from_close"])<=today
                             and loaded.get("mandate_directory")
                             and fund_mandates.verify_document(loaded["mandate_directory"],segment["source_sha256"])):
-                        found.add(segment["benchmark"])
+                        add(code,segment["benchmark"])
             except (ValueError,KeyError,TypeError,OSError):continue
     if official_amc_factsheet.permitted():
         for notice in fund_mandates.retained_observations(_connect,set(identities),current):
             if (identities.get(notice["scheme_code"])==notice["isin_growth"]
                     and notice["status"]=="PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY"
                     and today-timedelta(days=1101)<=local.day(notice["effective_on"])<=today):
-                found.update((notice["old_benchmark"],notice["new_benchmark"]))
-    # BSE/export-only names do not activate a Nifty transport. The adapter
-    # still independently checks its manifest, website grant and cooldown.
-    return tuple(sorted(found & set(local.NIFTY_INDEXES)))
+                for name in (notice["old_benchmark"],notice["new_benchmark"]):
+                    add(notice["scheme_code"],name)
+    return found
+
+
+def _fund_tri_targets(current):
+    return tuple(sorted(_fund_tri_target_categories(current)))
+
+
+def _tri_watch_facts(report,names):
+    # Exact marks and content digest, never retrieval time alone.
+    from hashlib import sha256
+    result={}
+    for name in names:
+        series=report.get("indices",{}).get(name)
+        provenance=report.get("provenance",{}).get(name,{})
+        if not isinstance(series,dict) or not series:continue
+        try:
+            digest=sha256(json.dumps([(d.isoformat(),v) for d,v in sorted(series.items())],
+                separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        except (ValueError,TypeError,AttributeError):continue
+        result[name]=(digest,provenance.get("source_sha256"),provenance.get("status"))
+    return result
 
 
 def _fee_watch_facts(watches,current):
@@ -924,7 +947,15 @@ def _execute_job(job):
     if job=="OFFICIAL_TRI_DOWNLOAD":
         if not official_tri.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         current=now()
-        return "PASS_COMPLETED" if official_tri.refresh(current,preferred_names=_fund_tri_targets(current)) else "WAITING_EVIDENCE"
+        targets=_fund_tri_target_categories(current)
+        before=_tri_watch_facts(official_tri.read(current),targets) if targets else {}
+        collected=official_tri.refresh(current,preferred_names=tuple(sorted(targets)))
+        if targets:
+            after=_tri_watch_facts(official_tri.read(current),targets)
+            affected={category for name,categories in targets.items()
+                      if before.get(name)!=after.get(name) for category in categories}
+            if affected:research_jobs.request_fund_rescan(_connect,affected,CATEGORIES,now().timestamp())
+        return "PASS_COMPLETED" if collected else "WAITING_EVIDENCE"
     if job=="FUND_AI_REVIEW":
         if not automatic_ai_review.providers() or not fund_portfolios.permitted() or not automatic_company_evidence.permitted():
             return "DISABLED_OR_NOT_AUTHORIZED"

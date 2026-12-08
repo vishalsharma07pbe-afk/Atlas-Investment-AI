@@ -179,13 +179,20 @@ def refresh(instant,*,path=PATH,loader=fetch,connect=None,preferred_names=()):
             return False
         due = [name for name in links if name not in old or old[name]["url"] != links[name]
                or old[name]["attempted_at"] <= (instant-timedelta(seconds=INTERVAL)).isoformat()]
-        if due:
+        rotation=db.execute("SELECT priority_streak FROM official_tri_priority_rotation WHERE lane='TRANSPORT'").fetchone()
+        streak=rotation[0] if rotation else 0
+        website_turn=False
+        if due and streak>=2 and website_permitted():
+            website_table(db)
+            website_turn=bool(_website_due(db,today,instant,links))
+        if due and not website_turn:
             token = _claim_publisher(db, instant)
             if token is None:
                 return False
             _,name=_priority_claim(db,"DIRECT",[(old[k]["attempted_at"] if k in old else "",k)
                 for k in due],set(preferred_names))
-    if not due:
+            db.execute("INSERT OR REPLACE INTO official_tri_priority_rotation VALUES('TRANSPORT',?)",(min(2,streak+1),))
+    if website_turn or not due:
         if website_permitted():
             # A partial direct manifest may coexist with a separately granted
             # website lane for other indices. Both still share a publisher hold.
@@ -427,6 +434,21 @@ def website_table(db):
         AND source_hash IS NOT NULL AND observations IS NOT NULL""")
 
 
+def _website_due(db,today,instant,exclude):
+    windows=website_windows(today)
+    old={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
+    due=[]
+    for name in WEBSITE_NAMES:
+        if name in exclude:continue
+        for start,end in windows:
+            previous=old.get((name,start.isoformat()))
+            current=end==windows[-1][1]
+            period=timedelta(hours=6) if current or previous and previous["status"]!="AVAILABLE" else timedelta(days=30)
+            if previous is None or (not current and previous["status"]=="AVAILABLE" and previous["end_date"]!=end.isoformat()) or previous["attempted_at"]<=(instant-period).isoformat():
+                due.append((previous["attempted_at"] if previous else "",name,start,end))
+    return due
+
+
 def refresh_website(instant,*,connect=None,loader=fetch_website,exclude=(),preferred_names=()):
     if not website_permitted():return False
     connect=connect or nav_catalog._connect;today=instant.astimezone(IST).date()
@@ -435,21 +457,13 @@ def refresh_website(instant,*,connect=None,loader=fetch_website,exclude=(),prefe
         db.execute("BEGIN IMMEDIATE");website_table(db)
         cooldown=db.execute("SELECT blocked_until FROM official_tri_cooldown WHERE singleton=1").fetchone()
         if cooldown and datetime.fromisoformat(cooldown[0])>instant:return False
-        old={(r["benchmark"],r["start_date"]):r for r in db.execute("SELECT * FROM official_tri_website_chunks")}
-        due=[]
-        for name in WEBSITE_NAMES:
-            if name in exclude:continue
-            for start,end in windows:
-                previous=old.get((name,start.isoformat()))
-                current=end==windows[-1][1]
-                period=timedelta(hours=6) if current or previous and previous["status"]!="AVAILABLE" else timedelta(days=30)
-                if previous is None or (not current and previous["status"]=="AVAILABLE" and previous["end_date"]!=end.isoformat()) or previous["attempted_at"]<=(instant-period).isoformat():
-                    due.append((previous["attempted_at"] if previous else "",name,start,end))
+        due=_website_due(db,today,instant,exclude)
         if due:
             token = _claim_publisher(db, instant)
             if token is None:
                 return False
             _,name,start,end=_priority_claim(db,"WEBSITE",due,set(preferred_names))
+            db.execute("INSERT OR REPLACE INTO official_tri_priority_rotation VALUES('TRANSPORT',0)")
             stamp=instant.isoformat()
             db.execute("""INSERT INTO official_tri_website_chunks VALUES(?,?,?,?,'RUNNING',NULL,NULL)
                 ON CONFLICT(benchmark,start_date) DO UPDATE SET end_date=excluded.end_date,attempted_at=excluded.attempted_at,status='RUNNING'

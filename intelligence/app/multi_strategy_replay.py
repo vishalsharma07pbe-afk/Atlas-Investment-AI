@@ -157,6 +157,9 @@ def replay(payload,benchmark,today):
         "history_count":len(c),"history_start":c[0].date,"test_start":c[start].date,"test_end":c[end].date,
         "turtle_channel_experiment":turtle_channel_replay(c,{**signal_map,**{i:signals(c,i) for i in range(end-HOLD+1,end)}},start,end),
         "full_folds":len(folds),"lanes":lanes,"fold_correlation":correlation,"qualified":False,
+        "_portfolio_signal_trace":{"signal_policy":SIGNAL_POLICY,"history_count":len(c),
+            "test_start":c[start].date,"test_end":c[end].date,
+            "signals":[[c[i].date,sorted(signal_map[i].intersection(LANES))] for i in range(start-1,end-HOLD+1)]},
         "historical_universe_verified":False,"total_return_benchmark_verified":False,"notice":NOTICE}
 
 def summarize(payloads,today):

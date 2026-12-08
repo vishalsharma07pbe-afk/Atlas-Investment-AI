@@ -147,6 +147,31 @@ class OfficialTRITest(unittest.TestCase):
                 with patch.object(t,"website_permitted",return_value=False):
                     self.assertEqual(set(t.read(later,path=path,connect=connect)["indices"]),{NAME})
 
+    def test_due_direct_sources_do_not_starve_separately_authorized_website(self):
+        names=(NAME,"NIFTY 50 TRI","NIFTY NEXT 50 TRI")
+        site="NIFTY MIDCAP 150 TRI"
+        original=t.refresh_website
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"sources.json"
+            urls={name:"https://www.niftyindices.com/sample-"+str(i)+".csv" for i,name in enumerate(names)}
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,
+                "sources":[{"benchmark":name,"url":url} for name,url in urls.items()]}))
+            def connect():
+                db=sqlite3.connect(Path(d)/"cache.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            def direct(url):
+                name=next(k for k,v in urls.items() if v==url);calls.append("DIRECT")
+                return csv_bytes().replace(b"Nifty 100",name.removesuffix(" TRI").encode())
+            def website(name,start,end):
+                self.assertEqual(name,site);calls.append("WEBSITE")
+                return json.dumps({"d":json.dumps([{"Index Name":name.removesuffix(" TRI"),
+                    "Date":start.strftime("%d %b %Y"),"TotalReturnsIndex":"100"}])}).encode()
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"website_permitted",return_value=True), \
+                    patch.object(t,"WEBSITE_NAMES",(site,)),patch.object(t,"refresh_website",side_effect=lambda now,**kw:original(now,loader=website,**kw)):
+                for step in range(4):
+                    t.refresh(NOW+timedelta(minutes=15*step),path=path,loader=direct,connect=connect)
+            self.assertEqual(calls,["DIRECT","DIRECT","WEBSITE","DIRECT"])
+
     def test_website_failed_refresh_retains_original_chunk_and_does_not_publish_it(self):
         import httpx
         with tempfile.TemporaryDirectory() as d:
