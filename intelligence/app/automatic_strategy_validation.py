@@ -347,6 +347,8 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                                         result["multi_strategy_replay"]["notice"]+=" Includes verified live special days; execution and volume are not comparable to normal sessions."
                                     from . import portfolio_channel_replay, strategy_validation
                                     result["_portfolio_channel_history"]=portfolio_channel_replay.pack(strategy_validation._history(payload,today))
+                                    trace=result["multi_strategy_replay"].pop("_portfolio_signal_trace",None)
+                                    if trace is not None:result["_portfolio_fixed_signal_trace"]=trace
                             for horizon in result["horizons"].values():
                                 horizon["history_provenance"]={**audit,"calendar_continuity":full_continuity if bounded else continuity}
                                 if bounded:
@@ -497,11 +499,14 @@ def read(connect,instant=None,*,snapshot=None):
     # registry IDs must not crowd every usable history out of shared-capital replay.
     eligible=[p for p in full_payloads if isinstance(p.get("_portfolio_channel_history"),list)]
     multi["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(eligible[:48],today)
+    from . import portfolio_fixed_replay
+    multi["shared_cash_fixed_lane_replay"]=portfolio_fixed_replay.from_cache(full_payloads,today)
     special_count=sum(p.get("calendar_basis")=="DAILY_OFFICIAL_SPECIAL_SESSIONS" for p in eligible[:48])
     recent=multi_strategy_replay.summarize(bounded_payloads,today)
     recent["calendar_basis"]="FIXED_RECENT_316_DESCRIPTIVE"
     recent["notice"]="Fixed recent-window descriptive experiments; full-history qualification is not established."
     recent["shared_cash_channel_replay"]=portfolio_channel_replay.from_cache(bounded_payloads[:48],today)
+    recent["shared_cash_fixed_lane_replay"]=portfolio_fixed_replay.from_cache(bounded_payloads,today)
     if isinstance(recent["shared_cash_channel_replay"],dict):
         recent["shared_cash_channel_replay"]["calendar_basis"]="DESCRIPTIVE_FIXED_RECENT_WINDOW"
         recent["shared_cash_channel_replay"]["notice"]="Fixed recent-window inputs; full-history qualification is not established."
@@ -513,4 +518,4 @@ def read(connect,instant=None,*,snapshot=None):
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
         "new_action_withheld_count":withheld,
-        "notice":"Bounded rotating current-registry sample alternating recent validated adjusted-history hints with general registry entries, not selected by current watch score. History availability selection bias remains. Delisted/suspended historical membership is not established; survivorship and selection bias remain. Per-instrument replay only; results are not independent or a portfolio backtest. Nifty 50 price-index comparison and signal-date trend cohorts require matching observed dates; Repeated fixed-rule test windows are descriptive; no prospective validation. No recommendation gate is lifted."}
+        "notice":"Bounded rotating current-registry sample alternating recent validated adjusted-history hints with general registry entries, not selected by current watch score. History availability selection bias remains. Delisted/suspended historical membership is not established; survivorship and selection bias remain. Individual replay results are not independent; separate bounded shared-capital samples are descriptive, not point-in-time portfolio validation. Nifty 50 price-index comparison and signal-date trend cohorts require matching observed dates; Repeated fixed-rule test windows are descriptive; no prospective validation. No recommendation gate is lifted."}

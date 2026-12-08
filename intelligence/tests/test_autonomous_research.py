@@ -44,6 +44,25 @@ class AutonomousResearchTests(unittest.TestCase):
                  {**observation,"isin_growth":"INF000000001","new_benchmark":"NIFTY NEXT 50 TRI"}]):
             self.assertEqual(research._fund_tri_targets(instant),("NIFTY 100 TRI","NIFTY 50 TRI"))
 
+    def test_tri_acquisition_and_withdrawal_rescan_exact_affected_categories(self):
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        name="NIFTY 100 TRI";other="NIFTY MIDCAP 150 TRI"
+        targets={name:{"LARGE_CAP"},other:{"MID_CAP"}}
+        before={"indices":{other:{instant.date():100}},"provenance":{}}
+        after={"indices":{**before["indices"],name:{instant.date():101}},"provenance":{}}
+        with patch.object(research,"now",return_value=instant),patch.object(research,"_fund_tri_target_categories",return_value=targets), \
+             patch.object(research.official_tri,"permitted",return_value=True), \
+             patch.object(research.official_tri,"refresh",side_effect=[True,False,False]) as collect, \
+             patch.object(research.official_tri,"read",side_effect=[before,after,after,before,before,before]), \
+             patch.object(research.research_jobs,"request_fund_rescan") as rescan:
+            self.assertEqual(research._execute_job("OFFICIAL_TRI_DOWNLOAD"),"PASS_COMPLETED")
+            self.assertEqual(research._execute_job("OFFICIAL_TRI_DOWNLOAD"),"WAITING_EVIDENCE")
+            self.assertEqual(research._execute_job("OFFICIAL_TRI_DOWNLOAD"),"WAITING_EVIDENCE")
+            self.assertEqual(rescan.call_count,2)
+            for call in rescan.call_args_list:
+                self.assertEqual(call.args,(research._connect,{"LARGE_CAP"},research.CATEGORIES,instant.timestamp()))
+            self.assertEqual(collect.call_args.kwargs["preferred_names"],tuple(sorted(targets)))
+
     def test_fee_acquisition_rescans_only_changed_exact_current_watch_categories(self):
         instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
         watches=(("LARGE_CAP","119250","INF123456789"),("MID_CAP","119251","INF123456780"))
