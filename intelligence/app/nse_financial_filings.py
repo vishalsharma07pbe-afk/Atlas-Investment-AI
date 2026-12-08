@@ -739,7 +739,32 @@ def attach(snapshot,connect,instant,path=PATH):
         if independent_valuation.permitted():
             summary["reported_cash_flow_research"]=valuation_scenarios.reported_coverage(approved_annual.values(),instant)
     matched=set();annual_matched=set();audited_matched=set()
-    for item,isin in identify_priority(snapshot):
+    priority_items=list(identify_priority(snapshot))
+    recovered={};recovery_conflicts=set();recovered_matches=set()
+    if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
+        from . import filing_recovery
+        recovered,recovery_conflicts=filing_recovery.current_statements(connect,{i for _,i in priority_items},instant)
+    for item,isin in priority_items:
+        item.pop("recovered_annual_financial_evidence",None)
+        item.pop("recovered_quarterly_financial_evidence",None)
+        item.pop("recovered_filing_conflict",None)
+        for annual,key in ((True,"recovered_annual_financial_evidence"),(False,"recovered_quarterly_financial_evidence")):
+            lane=(isin,annual)
+            if lane in recovery_conflicts:
+                item["recovered_filing_conflict"]=True
+                continue
+            value=recovered.get(lane)
+            if not value:continue
+            native=approved_annual.get(isin) if annual else (
+                current_quarter(saved[isin],links,instant,today,allow_index) if isin in saved else None)
+            if native:
+                if native["period"]==value["period"] and native["source_sha256"]!=value["source_sha256"]:
+                    item["recovered_filing_conflict"]=True
+                continue
+            # Explicit operator-selected evidence must not be silently replaced.
+            if isin in (annual_links if annual else links):continue
+            item[key]=dict(value)
+            recovered_matches.add(lane)
         item.pop("independent_financial_evidence",None)
         item.pop("independent_annual_financial_evidence",None)
         if isin in approved_annual:
@@ -779,6 +804,8 @@ def attach(snapshot,connect,instant,path=PATH):
                    "AWAITING_EVIDENCE" if links or annual_links or allow_index else "AWAITING_OFFICIAL_LINKS",
                    matched_companies=len(matched), annual_matched_companies=len(annual_matched),
                    audited_share_matched_companies=len(audited_matched),
+                   recovered_research_annual_companies=sum(annual for _,annual in recovered_matches),
+                   recovered_research_quarterly_companies=sum(not annual for _,annual in recovered_matches),
                    supplied_links=len(links), supplied_annual_links=len(annual_links),
                    annual_manifest_status="INVALID" if annual_manifest_links is None else
                    "CONFIGURED" if annual_links else "NO_LINKS")
