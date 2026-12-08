@@ -459,10 +459,14 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
                 db.execute("UPDATE official_amfi_ter_cooldown SET until=MAX(until,?) WHERE singleton=1",(block,))
     return len(items) if updated else 0
 
-def read(today,path=PATH):
+def read(today,path=PATH,*,preferred_codes=None):
     out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE,
          "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{},"failure_counts":{},
          "pagination_diagnostics":[],"publisher_cooldown_active":False}
+    targets={str(code) for code in (preferred_codes or ()) if re.fullmatch(r"[1-9][0-9]{5,8}",str(code))}
+    if preferred_codes is not None:
+        out["watch_coverage"]={"target_count":len(targets),"mapped_count":None,"current_count":None,
+                               "unmapped_count":None,"mapped_without_current_count":None}
     if not permitted():return out
     out["status"]="AWAITING_CURRENT_MAPPED_RESPONSE"
     try:
@@ -487,12 +491,19 @@ def read(today,path=PATH):
         except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,sqlite3.Error):
             out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
         out.update(crosswalk_status="AUTHORIZED_DOCUMENT_CROSSWALK_LOADED" if mapping else "AWAITING_AUTHORIZED_SCHEME_DOCUMENTS",mapped_scheme_count=len(mapping))
-        if not mapping:return out
+        if not mapping:
+            if preferred_codes is not None:
+                out["watch_coverage"].update(mapped_count=0,current_count=0,
+                    unmapped_count=len(targets),mapped_without_current_count=0)
+            return out
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
         out["crosswalk_status"]="INVALID_OR_STALE_CROSSWALK";return out
     else:
         out.update(crosswalk_status="AUTHORIZED_OPERATOR_CROSSWALK_LOADED",mapped_scheme_count=len(mapping))
     identities={(amc,str(v["scheme_code"])):v for (amc,_),v in mapping.items()}
+    mapped=targets & {code for _,code in identities}
+    if preferred_codes is not None:
+        out["watch_coverage"].update(mapped_count=len(mapped),unmapped_count=len(targets-mapped))
     try:
         with nav_catalog._LOCK,closing(nav_catalog._connect()) as db:
             _table(db)
@@ -528,6 +539,9 @@ def read(today,path=PATH):
                 except (ValueError,TypeError,KeyError,AttributeError):
                     continue
                 out["items"][code]=v
+        if preferred_codes is not None:
+            current=mapped & set(out["items"])
+            out["watch_coverage"].update(current_count=len(current),mapped_without_current_count=len(mapped-current))
         if out["items"]:out["status"]="CURRENT_MAPPED_RESPONSES"
     except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):out["items"]={};out["status"]="AWAITING_CURRENT_MAPPED_RESPONSE"
     return out
