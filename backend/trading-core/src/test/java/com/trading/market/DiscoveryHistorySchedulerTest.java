@@ -202,10 +202,14 @@ class DiscoveryHistorySchedulerTest {
       &&sql.contains("s.session_date>=h.first_managed_date")
       &&sql.contains("FROM mapped u") && sql.contains("h.observed_managed_dates")
       &&sql.contains("CASE WHEN oldest_position=1 THEN 1 ELSE 0 END DESC,priority DESC")
-      &&sql.contains("workload=0 AND position<=4")
-      &&sql.contains("workload=1 AND position<=5")
+      &&sql.contains("h.managed_dates>0 AND NOT coalesce(h.managed_current,false) THEN 0")
+      &&sql.contains("WHEN h.raw_dates>=253 THEN 1 WHEN h.managed_dates>0 THEN 3 ELSE 2 END workload")
+      &&sql.contains("AND c.is_complete AND c.quality_status='PROVIDER_VALIDATED'")
+      &&sql.contains("workload=0 AND position<=6")
+      &&sql.contains("workload=1 AND position<=2")
       &&sql.contains("workload=2 AND position<=1")
-      &&sql.contains("position,workload LIMIT 10")),
+      &&sql.contains("workload=3 AND position<=1")
+      &&sql.contains("workload,position LIMIT 10")),
       eq("NSE"),eq(floor),eq(end),eq(end),eq(floor),eq(end),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end));
   }
 

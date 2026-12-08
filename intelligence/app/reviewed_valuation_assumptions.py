@@ -32,21 +32,30 @@ def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
 
 
-def read(today,path=PATH,key_path=KEY):
-    """Return only a current, pinned and independently signed sector policy."""
+def verify_envelope(envelope, key_path=KEY):
+    """Authenticate a valuation review without exposing or generating keys."""
     try:
         pin=os.getenv(PIN_ENV,"").strip()
         if (not re.fullmatch(r"[a-f0-9]{64}",pin)
                 or pin==os.getenv("ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256","").strip()):return None
         key=bounded_read(key_path,32)
         if len(key)!=32 or sha256(key).hexdigest()!=pin:return None
-        envelope=json.loads(bounded_read(path,48_000),object_pairs_hook=_unique)
         if not isinstance(envelope,dict) or set(envelope)!={"payload","signature"}:return None
         body=envelope["payload"]
-        if not isinstance(body,dict) or set(body)!={"schema","policy_id","sector_type","reviewed_on","expires_on","scenarios"}:return None
+        if not isinstance(body,dict):return None
         signature=b64decode(envelope["signature"],validate=True)
         if len(signature)!=64:return None
         Ed25519PublicKey.from_public_bytes(key).verify(signature,canonical(body))
+        return body
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,InvalidSignature,OverflowError,Base64Error):return None
+
+
+def read(today,path=PATH,key_path=KEY):
+    """Return only a current, pinned and independently signed sector policy."""
+    try:
+        envelope=json.loads(bounded_read(path,48_000),object_pairs_hook=_unique)
+        body=verify_envelope(envelope,key_path)
+        if body is None or set(body)!={"schema","policy_id","sector_type","reviewed_on","expires_on","scenarios"}:return None
         if (body["schema"]!=VERSION or body["sector_type"]!="NON_FINANCIAL"
                 or not isinstance(body["policy_id"],str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9_.-]{2,79}",body["policy_id"])):return None
         reviewed=date.fromisoformat(body["reviewed_on"]);expires=date.fromisoformat(body["expires_on"])

@@ -346,3 +346,21 @@ class SourceDiscoveryTests(unittest.TestCase):
             rows.append(("SHORT_TERM",{"isin":isin,"independent_financial_evidence":dict(filing,source_sha256="c"*64)}))
             checks=d.official_cross_checks(report,{},instant)
             self.assertEqual(checks,[{"identity":isin,"period":"2026-09-30","status":"CONFLICT_REVIEW","qualified":False}])
+
+    def test_watch_research_claims_outrank_background_without_starvation(self):
+        now=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        current=[("INE002A01018","ANNUAL_AUDITED"),("INE009A01021","QUARTERLY_FILING"),
+                 ("INE242A01010","ANNUAL_AUDITED")]
+        broad=("INE001A01010","ANNUAL_AUDITED")
+        targets={broad:2,**{key:1 for key in current}}
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"priority.sqlite"
+            def connect():return sqlite3.connect(path)
+            claimed=[]
+            for _ in range(4):
+                batch=research_documents.claim_search_batch(connect,targets,now)
+                self.assertEqual(len(batch),1)
+                key=batch[0][:2]
+                claimed.append(key)
+                self.assertTrue(research_documents.finish_search(connect,batch[0],now,"NO_OFFICIAL_CITATIONS",[]))
+            self.assertEqual(claimed,[current[0],current[1],broad,current[2]])

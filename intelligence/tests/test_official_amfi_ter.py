@@ -179,3 +179,27 @@ class OfficialTerTest(unittest.TestCase):
                 self.assertEqual(t.refresh(first+timedelta(days=3),loader,path),0)
                 self.assertEqual(calls,["12-2026","11-2026","12-2026"])
                 self.assertEqual(t.read(first.date(),path)["mapped_scheme_count"],1)
+
+    def test_current_watch_amcs_receive_bounded_priority_without_bypassing_cooldown(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json"
+            mapping={(amc,f"SSD/{amc}"):{"scheme_code":123450+amc,
+                "isin_growth":"INF"+str(amc).zfill(9),"plan":"DIRECT","option":"GROWTH"}
+                for amc in (1,2,3,4)}
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            def loader(amc,month):
+                calls.append(amc)
+                return b'{"meta":{"page":1,"pageCount":0,"total":0},"data":[]}'
+            with patch.object(t,"permitted",return_value=True), \
+                 patch.object(t,"crosswalk",return_value=(mapping,"a"*64)), \
+                 patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                # Three current codes include an unmapped one. The two
+                # matched AMCs go first, then the oldest broad AMC.
+                for minutes in (0,1,15,30,45):
+                    t.refresh(NOW+timedelta(minutes=minutes),loader,path,
+                              preferred_codes=("123453","123454","999999"))
+                self.assertEqual(calls,[3,4,1,2])
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT priority_streak FROM official_amfi_ter_rotation").fetchone()[0],0)

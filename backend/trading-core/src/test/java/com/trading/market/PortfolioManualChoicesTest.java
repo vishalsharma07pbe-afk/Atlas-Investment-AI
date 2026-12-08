@@ -17,6 +17,43 @@ class PortfolioManualChoicesTest {
     assertEquals("MAINTAIN_RECORDED_HOLDINGS",((Map<?,?>)choices.getFirst()).get("kind"));
   }
 
+  @Test void manualCashBudgetDoesNotUseHypotheticalSaleProceedsOrUnknownCosts(){
+    LocalDate today=LocalDate.of(2026,12,8);
+    var mandate=new CapitalMandate("Research","MODERATE",60,10000,2000,20,100,
+      Set.of("EQUITY","MUTUAL_FUND"),Set.of(),today,today.plusDays(7),true);
+    var cash=new PortfolioCashReconciliation.Result("OWNER-CASH-JOURNAL-2","OWNER_ANCHOR_PLUS_JOURNAL",
+      10000,BigDecimal.ZERO,0,today.toString());
+    var json=new com.fasterxml.jackson.databind.ObjectMapper();
+    var raw=json.createObjectNode();
+    raw.put("scope","OWNER_LOCAL_RESEARCH_ONLY");
+    var choices=raw.putArray("choices");
+    var buy=choices.addObject();
+    buy.put("kind","REBALANCE_HYPOTHETICAL");buy.put("status","CONDITIONAL_COMPONENTS_AVAILABLE");
+    buy.put("qualification","RESEARCH_ONLY_PROVISIONAL");
+    buy.put("saleNotional",0);buy.put("purchaseNotional",7000);
+    var cost=buy.putArray("costSensitivity").addObject();
+    cost.put("conditionalCashIfThresholdUsed",7200);cost.put("conditionalCashIfThresholdUnused",7200);
+    var sell=buy.deepCopy();sell.put("saleNotional",2000);choices.add(sell);
+    var unknown=buy.deepCopy();unknown.put("status","PARTIAL_COMPONENTS");choices.add(unknown);
+    var tooMuch=buy.deepCopy();
+    ((com.fasterxml.jackson.databind.node.ObjectNode)tooMuch.path("costSensitivity").get(0))
+      .put("conditionalCashIfThresholdUsed",9000);
+    choices.add(tooMuch);
+    var out=PortfolioManualChoices.withBudget(raw,mandate,cash,today).path("choices");
+    assertEquals("RECORDED_CASH_COVERS_CONDITIONAL_COST",out.get(0).path("fundingStatus").asText());
+    assertEquals(800,out.get(0).path("conditionalCashHeadroom").asInt());
+    assertEquals("SALE_SETTLEMENT_REQUIRED",out.get(1).path("fundingStatus").asText());
+    assertFalse(out.get(1).has("conditionalCashRequired"));
+    assertEquals("CONDITIONAL_COST_EVIDENCE_REQUIRED",out.get(2).path("fundingStatus").asText());
+    assertEquals("RECORDED_CASH_SHORTFALL",out.get(3).path("fundingStatus").asText());
+    assertEquals("RESEARCH_ONLY_PROVISIONAL",out.get(0).path("qualification").asText());
+    assertFalse(buy.has("fundingStatus"));
+    var blocked=new PortfolioCashReconciliation.Result("OWNER-CASH-JOURNAL-2","CASH_ANCHOR_INVALID",
+      0,BigDecimal.ZERO,0,today.toString());
+    assertEquals("CASH_EVIDENCE_REQUIRED",PortfolioManualChoices.withBudget(raw,mandate,blocked,today)
+      .path("choices").get(0).path("fundingStatus").asText());
+  }
+
   @Test void combinesProvisionalSaleCostsAndSameCashSipWithoutPromotingEither(){
     var estimate=new PortfolioRebalancingFunding.Estimate(10,n("100"),n("125"),null,null,null);
     var comparison=new PortfolioRebalancingFunding.Comparison("MIXED_ALLOCATION","EQUAL_WEIGHTS",

@@ -280,8 +280,8 @@ public class DiscoveryHistoryScheduler {
   }
 
   /** Uses the existing ten-request venue budget and claim/cooldown ledger.
-   * Established raw histories get a migration allocation, existing managed
-   * histories a maintenance allocation, and new listings retain a slot. */
+   * Recover stale managed histories first, while reserving migration, new
+   * listing and current-history gap repair slots. Unused slots are borrowed. */
   void refreshAdjustedExchange(String exchange,LocalDate end){
     LocalDate floor=end.minusMonths(30);
     var rows=jdbc.queryForList("""
@@ -306,7 +306,8 @@ public class DiscoveryHistoryScheduler {
       ), candidates AS (
         SELECT u.instrument_id AS id,u.instrument_key,a.attempted_at,
           coalesce(q.priority,0) priority,h.managed_dates,h.raw_dates,
-          CASE WHEN h.managed_dates>0 THEN 0 WHEN h.raw_dates>=253 THEN 1 ELSE 2 END workload
+          CASE WHEN h.managed_dates>0 AND NOT coalesce(h.managed_current,false) THEN 0
+               WHEN h.raw_dates>=253 THEN 1 WHEN h.managed_dates>0 THEN 3 ELSE 2 END workload
         FROM mapped u JOIN instruments i ON i.id=u.instrument_id AND i.isin=u.isin
         LEFT JOIN discovery_history_attempts a ON a.instrument_id=i.id
         LEFT JOIN priorities q ON q.instrument_id=i.id AND q.isin=u.isin AND q.instrument_key=u.instrument_key
@@ -323,6 +324,7 @@ public class DiscoveryHistoryScheduler {
               OR c.quality_status<>'PROVIDER_VALIDATED'
               OR (c.adjustment_status='ADJUSTED' AND c.source_revision IS DISTINCT FROM 'UPSTOX_V3_PRICE_ADJUSTED_V1')) protected,
             bool_or(c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
+              AND c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
               AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata') managed_current
           FROM market_candles c WHERE c.instrument_id=i.id AND c.timeframe='1d'
             AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
@@ -355,10 +357,11 @@ public class DiscoveryHistoryScheduler {
         FROM oldest
       )
       SELECT id,instrument_key FROM ranked
-      ORDER BY CASE WHEN workload=0 AND position<=4 THEN 0
-                    WHEN workload=1 AND position<=5 THEN 1
-                    WHEN workload=2 AND position<=1 THEN 2 ELSE 3 END,
-        position,workload LIMIT 10
+      ORDER BY CASE WHEN workload=0 AND position<=6 THEN 0
+                    WHEN workload=1 AND position<=2 THEN 1
+                    WHEN workload=2 AND position<=1 THEN 2
+                    WHEN workload=3 AND position<=1 THEN 3 ELSE 4 END,
+        workload,position LIMIT 10
       """,exchange,floor,end,end,floor,end,exchange,end.minusMonths(BACKFILL_MONTHS),end,end);
     for(var row:rows){
       if(OperatorFeedCooldown.blocked(jdbc))return;

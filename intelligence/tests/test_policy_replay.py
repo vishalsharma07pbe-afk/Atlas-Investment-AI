@@ -335,3 +335,20 @@ class PolicyReplayTests(TestCase):
         funding["available_on"]=sold["date"]
         with self.assertRaisesRegex(ValueError,"SALE_SETTLEMENT_PROVENANCE"):
             simulate()
+
+    def test_same_day_new_trace_invalidates_waiting_cache_and_resumes(self):
+        file=self.path.with_suffix(".json")
+        file.write_text(json.dumps(corpus()))
+        now=datetime.combine(FIRST+timedelta(days=7),datetime.min.time(),tzinfo=timezone.utc)
+        with patch.object(replay.history,"permitted",return_value=True):
+            self.assertFalse(replay.refresh(self.connect,now,file))
+            old=replay.read(self.connect,file)
+            self.assertEqual(old["status"],"AWAITING_ELIGIBLE_AS_ISSUED_DECISIONS")
+            with self.connect() as db:
+                publish(db,FIRST)
+            self.assertEqual(replay.read(self.connect,file)["status"],"AWAITING_REPLAY")
+            self.assertTrue(replay.refresh(self.connect,now+timedelta(minutes=15),file))
+            new=replay.read(self.connect,file)
+            self.assertEqual(new["status"],"DESCRIPTIVE_AS_ISSUED_REPLAY")
+            self.assertNotEqual(old["trace_input_sha256"],new["trace_input_sha256"])
+            self.assertFalse(new["qualified"])

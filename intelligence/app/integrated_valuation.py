@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 PATH=iv.PATH.with_name("valuation-basis.json")
 VERSION="RECONCILED-VALUATION-1"
 BRIDGE_VERSION="RECONCILED-VALUATION-2"
+SIGNED_VERSION="RECONCILED-VALUATION-3"
 BALANCE_BASIS="REPORTED_BORROWINGS_PLUS_LEASES"
 CAPEX=("ppe_purchases_cr","investment_property_purchases_cr","intangible_purchases_cr","intangible_development_purchases_cr","biological_asset_purchases_cr","other_long_term_asset_purchases_cr")
 DEBT=("debt_security_proceeds_cr","borrowing_proceeds_cr","borrowing_repayments_cr","lease_payments_cr")
@@ -26,11 +27,24 @@ def amount(v):return iv.num(v,-1e12,1e12)
 def near(a,b):return abs(a-b)<=.020001 # displayed 2-lakh rounding tolerance
 def obj(v):return v if isinstance(v,dict) else {}
 
-def reviews(path=PATH):
+def reviews(path=PATH, *, today=None, key_path=None):
     if not iv.permitted():return {}
+    today=today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
     try:
-        root=json.loads(iv.bounded_read(path,iv.MAX_BYTES))
-        if root.get("schema") not in (VERSION,BRIDGE_VERSION) or root.get("authorization_attested") is not True:return {}
+        root=json.loads(iv.bounded_read(path,iv.MAX_BYTES),object_pairs_hook=reviewed_valuation_assumptions._unique)
+        review_digest=None
+        if isinstance(root,dict) and ("signature" in root or "payload" in root):
+            root=reviewed_valuation_assumptions.verify_envelope(root,
+                key_path or reviewed_valuation_assumptions.KEY)
+            if (root is None or set(root)!={"schema","authorization_attested","reviewed_on","expires_on","companies"}
+                    or root["schema"]!=SIGNED_VERSION):return {}
+            reviewed=date.fromisoformat(root["reviewed_on"])
+            expires=date.fromisoformat(root["expires_on"])
+            if not reviewed<=today<=expires<=reviewed+timedelta(days=30):return {}
+            review_digest=sha256(reviewed_valuation_assumptions.canonical(root)).hexdigest()
+        elif not isinstance(root,dict) or root.get("schema") not in (VERSION,BRIDGE_VERSION):
+            return {}
+        if root.get("authorization_attested") is not True:return {}
         rows=root["companies"]
         if not isinstance(rows,list) or len(rows)>200:return {}
         result={};duplicates=set();size=0
@@ -38,6 +52,14 @@ def reviews(path=PATH):
             if not isinstance(e,dict) or not exact_isin(e.get("isin")) or e.get("operator_reviewed") is not True:continue
             isin=e["isin"]
             if isin in result:duplicates.add(isin);continue
+            if review_digest is not None:
+                try:
+                    policy=obj(e.get("assumption_policy"))
+                    if (set(policy)!={"policy_id","sha256"} or not digest(policy.get("sha256"))
+                            or not isinstance(policy.get("policy_id"),str)
+                            or not re.fullmatch(r"[A-Z0-9][A-Z0-9_.-]{2,79}",policy["policy_id"])
+                            or not reviewed<=date.fromisoformat(e["review_date"])<=today):continue
+                except (ValueError,TypeError,KeyError):continue
             src=obj(e.get("basis_document"));name=src.get("file");h=src.get("sha256")
             if not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}",name) or ".." in name or not digest(h):continue
             try:
@@ -47,11 +69,15 @@ def reviews(path=PATH):
                 if sha256(raw).hexdigest()!=h:continue
             except (ValueError,OSError):continue
             loaded={**e,"_basis_version":root["schema"]}
-            if root["schema"]==BRIDGE_VERSION:
+            # Never trust manifest-supplied internal authentication markers.
+            loaded.pop("_signed_issuer_review_sha256",None)
+            if review_digest is not None:
+                loaded["_signed_issuer_review_sha256"]=review_digest
+            if root["schema"] in (BRIDGE_VERSION,SIGNED_VERSION):
                 # Consume the actual hashed movement record. A manifest entry
                 # cannot substitute uncited reference cash or debt movements.
                 try:
-                    proof=json.loads(raw)
+                    proof=json.loads(raw,object_pairs_hook=reviewed_valuation_assumptions._unique)
                     bridge=proof["reference_balance_bridge"]
                     if (proof["schema"]!=BRIDGE_VERSION or proof["isin"]!=isin
                             or proof["annual_sha256"]!=e.get("annual_sha256") or not isinstance(bridge,dict)):continue
@@ -346,7 +372,10 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
         if shares is None:return blocked("SHARE_ACTION_RECONCILIATION_REQUIRED")
         if review.get("reference_balance_date")!=ref.isoformat() or review.get("financial_basis_reviewed") is not True:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
         version=review.get("_basis_version",VERSION)
-        if version==BRIDGE_VERSION:
+        if version==SIGNED_VERSION and (not digest(review.get("_signed_issuer_review_sha256"))
+                or not obj(review.get("assumption_policy"))):
+            return blocked("INDEPENDENT_ISSUER_REVIEW_REQUIRED")
+        if version in (BRIDGE_VERSION,SIGNED_VERSION):
             # Recompute from the exact filing inputs at attach; an amended or missing
             # interim filing invalidates the supplementary movement review.
             balances=reviewed_reference_balances(review,checkpoints)
@@ -390,6 +419,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
             **({"assumption_policy":{"policy_id":assumption_policy["policy_id"],"sha256":assumption_policy["sha256"]}} if policy_ref else {}),
+            **({"signed_issuer_review_sha256":review["_signed_issuer_review_sha256"]} if version==SIGNED_VERSION else {}),
             **({"price_source":"NSE_UDIFF_FINAL","price_source_sha256":price["source_sha256"]} if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" else {}),
             "source_hashes":hashes,
             "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
@@ -411,7 +441,8 @@ def primary_scenario(result):
 
 def attach(stocks,evidence,snapshot,instant,path=PATH):
     if not iv.permitted():return
-    saved=reviews(path);today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    saved=reviews(path,today=today)
     assumption_policy=reviewed_valuation_assumptions.read(today)
     events=snapshot.get("_valuation_action_events")
     for row in stocks:
@@ -432,10 +463,18 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             method == filings.ANNUAL_ARCHIVE_METHOD or method == filings.ANNUAL_INDEX_METHOD
             and filings.index_permitted() and annual.get("index_source") == filings.INDEX
             and digest(annual.get("index_sha256")))
-        annual_allowed=source_allowed and annual.get("status")=="REPORTED_ANNUAL_FILING"
+        def current_source(value, days):
+            try:
+                stamp=datetime.fromisoformat(value["retrieved_at"])
+                return stamp.tzinfo is not None and instant-timedelta(days=days)<=stamp<=instant
+            except (ValueError,TypeError,KeyError):return False
+        annual_allowed=(source_allowed and annual.get("status")=="REPORTED_ANNUAL_FILING"
+                        and current_source(annual,30))
+        share_allowed=(pledge.permitted() and bool(obj(share.get("share_capital")))
+                       and current_source(share,7))
         if not annual_allowed:
             gaps.append("ANNUAL_FILING_REQUIRED")
-        if not pledge.permitted() or not share or not obj(share.get("share_capital")):gaps.append("EXACT_SHARE_FILING_REQUIRED")
+        if not share_allowed:gaps.append("EXACT_SHARE_FILING_REQUIRED")
         if not price:gaps.append("CURRENT_RAW_PRICE_REQUIRED")
         if not review:gaps.append("REVIEWED_SOURCE_BASIS_REQUIRED")
         checkpoints=None
@@ -449,7 +488,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             except (ValueError,TypeError,KeyError):
                 pass
         balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
-        if annual_allowed and share and pledge.permitted():
+        if annual_allowed and share_allowed:
             capital=reported_share_checkpoints(annual,share,today)
             if capital:balance["reported_share_checkpoints"]=capital
         packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),

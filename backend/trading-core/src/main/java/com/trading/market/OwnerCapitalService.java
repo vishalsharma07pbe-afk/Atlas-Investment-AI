@@ -163,7 +163,8 @@ public class OwnerCapitalService {
             : OwnerCapitalSizing.held(cash.status(),0);
         var plan = new LinkedHashMap<>(sizing);
         plan.put("cash_reconciliation", cash);
-        plan.put("manual_choices",review.path("manual_choices"));
+        plan.put("manual_choices",PortfolioManualChoices.withBudget(review.path("manual_choices"),mandate,cash,
+            now.atZone(MarketCalendarService.IST).toLocalDate()));
         Instant expires=now.plusSeconds(180);
         Instant midnight=now.atZone(MarketCalendarService.IST).toLocalDate().plusDays(1)
             .atStartOfDay(MarketCalendarService.IST).toInstant();
