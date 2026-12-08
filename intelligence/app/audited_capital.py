@@ -271,6 +271,8 @@ def table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS nse_audited_capital(
       isin TEXT PRIMARY KEY, annual_hash TEXT NOT NULL, attempted_at TEXT NOT NULL,
       next_due TEXT NOT NULL, status TEXT NOT NULL, reason TEXT, payload TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_audited_capital_rotation(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
 
 
 def refresh(snapshot, connect, instant, loader=download):
@@ -283,6 +285,7 @@ def refresh(snapshot, connect, instant, loader=download):
         nse=[r for r in rows if r.get("exchange")=="NSE" and r.get("as_of")]
         if len(nse)==1 and re.fullmatch(r"[A-Z0-9._&-]{1,40}",nse[0].get("symbol","")):
             eligible[isin]=nse[0]["symbol"]
+    priority={isin for _,isin in f.identify_priority(snapshot)} & set(eligible)
     stamp=instant.isoformat();cut=(instant-timedelta(seconds=f.INTERVAL)).isoformat()
     with closing(connect()) as db,db:
         f._table(db)
@@ -315,7 +318,13 @@ def refresh(snapshot, connect, instant, loader=download):
             except (TypeError,ValueError,KeyError,AttributeError):
                 continue
         if not due:return False,False
-        _,isin,period,annual=min(due)
+        rotation=db.execute("SELECT priority_streak FROM nse_audited_capital_rotation WHERE singleton=1").fetchone()
+        streak=rotation[0] if rotation else 0
+        watch=[row for row in due if row[1] in priority]
+        background=[row for row in due if row[1] not in priority]
+        _,isin,period,annual=min(watch if watch and (not background or streak<2) else background)
+        db.execute("INSERT OR REPLACE INTO nse_audited_capital_rotation VALUES(1,?)",
+                   (min(2,streak+1) if isin in priority else 0,))
         digest=annual["source_sha256"]
         db.execute("INSERT OR REPLACE INTO nse_audited_capital VALUES(?,?,?,?,'RUNNING',NULL,NULL)",
                    (isin,digest,stamp,(instant+timedelta(hours=1)).isoformat()))
