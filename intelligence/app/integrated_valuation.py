@@ -18,6 +18,9 @@ VERSION="RECONCILED-VALUATION-1"
 BRIDGE_VERSION="RECONCILED-VALUATION-2"
 SIGNED_VERSION="RECONCILED-VALUATION-3"
 FINANCIAL_BASIS="FINANCIAL-COMMON-EQUITY-1"
+CAPITAL_BRIDGE_VERSION="SIGNED-CAPITAL-MOVEMENTS-1"
+CAPITAL_FIELDS=("outstanding_shares","fully_paid_shares","partly_paid_shares","depositary_receipt_shares",
+                "convertible_shares","warrant_shares","esop_shares","fully_diluted_shares")
 BALANCE_BASIS="REPORTED_BORROWINGS_PLUS_LEASES"
 CAPEX=("ppe_purchases_cr","investment_property_purchases_cr","intangible_purchases_cr","intangible_development_purchases_cr","biological_asset_purchases_cr","other_long_term_asset_purchases_cr")
 DEBT=("debt_security_proceeds_cr","borrowing_proceeds_cr","borrowing_repayments_cr","lease_payments_cr")
@@ -74,6 +77,7 @@ def reviews(path=PATH, *, today=None, key_path=None):
             loaded.pop("_signed_issuer_review_sha256",None)
             loaded.pop("_financial_equity_basis",None)
             loaded.pop("_financial_dividend_basis",None)
+            loaded.pop("_verified_capital_bridge",None)
             if review_digest is not None:
                 loaded["_signed_issuer_review_sha256"]=review_digest
             if root["schema"] in (BRIDGE_VERSION,SIGNED_VERSION):
@@ -83,9 +87,10 @@ def reviews(path=PATH, *, today=None, key_path=None):
                     proof=json.loads(raw,object_pairs_hook=reviewed_valuation_assumptions._unique)
                     if proof["isin"]!=isin or proof["annual_sha256"]!=e.get("annual_sha256"):continue
                     if e.get("sector_type")=="FINANCIAL":
+                        required={"schema","isin","annual_sha256","common_equity_basis"}
                         if (root["schema"]!=SIGNED_VERSION or proof["schema"]!=FINANCIAL_BASIS
-                                or set(proof) not in ({"schema","isin","annual_sha256","common_equity_basis"},
-                                    {"schema","isin","annual_sha256","common_equity_basis","common_dividend_basis"})):continue
+                                or not required<=set(proof)
+                                or set(proof)-required-{"common_dividend_basis","capital_bridge"}):continue
                         basis=proof["common_equity_basis"]
                         if not isinstance(basis,dict):continue
                         loaded["_financial_equity_basis"]=basis
@@ -96,10 +101,95 @@ def reviews(path=PATH, *, today=None, key_path=None):
                         bridge=proof["reference_balance_bridge"]
                         if proof["schema"]!=BRIDGE_VERSION or not isinstance(bridge,dict):continue
                         loaded["reference_balance_bridge"]={**bridge,"movements_sha256":h}
-                except (ValueError,TypeError,KeyError,AttributeError):continue
+                    if "capital_bridge" in proof:
+                        if review_digest is None:continue
+                        capital=proof["capital_bridge"]
+                        if not isinstance(capital,dict):continue
+                        movements=capital.get("movements")
+                        if not isinstance(movements,list) or len(movements)>32:continue
+                        valid=True
+                        for movement in movements:
+                            source=obj(obj(movement).get("source"))
+                            file=source.get("file");pin=source.get("sha256")
+                            if (set(source)!={"file","sha256"} or not digest(pin)
+                                    or pin in (h,e.get("annual_sha256"),e.get("share_sha256"))
+                                    or not isinstance(file,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}",file)
+                                    or ".." in file):valid=False;break
+                            remaining=iv.MAX_TOTAL_DOCUMENT_BYTES-size
+                            if remaining<=0:return {}
+                            data=iv.bounded_read(path.parent/file,min(iv.MAX_DOC,remaining));size+=len(data)
+                            if sha256(data).hexdigest()!=pin:valid=False;break
+                        if not valid:continue
+                        loaded["_verified_capital_bridge"]=capital
+                except (ValueError,TypeError,KeyError,AttributeError,OSError):continue
             result[isin]=loaded
         return {i:e for i,e in result.items() if i not in duplicates}
     except (ValueError,TypeError,OSError,KeyError,AttributeError):return {}
+
+def capital_counts(value):
+    """Validate exact components without treating weighted-average EPS as capital."""
+    if not isinstance(value,dict) or any(type(value.get(k)) is not int or not 0<=value[k]<=10**15 for k in CAPITAL_FIELDS):
+        return None
+    cap={k:value[k] for k in CAPITAL_FIELDS}
+    if (cap["outstanding_shares"]<=0 or cap["partly_paid_shares"] or cap["depositary_receipt_shares"]
+            or cap["fully_paid_shares"]!=cap["outstanding_shares"]
+            or cap["fully_diluted_shares"]!=cap["outstanding_shares"]+sum(cap[k] for k in
+                ("convertible_shares","warrant_shares","esop_shares"))):return None
+    return cap
+
+
+def signed_capital_basis(review,share,price,events,cap,start,end):
+    """Recompute a signed chain of exact dated capital observations.
+
+    Positive observed crossings are mandatory to reconcile. The signed
+    completeness review, not an empty event cache, establishes coverage.
+    Financing effects must be reviewed separately from share-count arithmetic.
+    """
+    bridge=obj(review.get("_verified_capital_bridge"))
+    if (review.get("_basis_version")!=SIGNED_VERSION or not digest(review.get("_signed_issuer_review_sha256"))
+            or set(bridge)!={"schema","isin","share_sha256","through","complete_reviewed",
+                             "no_movements_confirmed","movements"}
+            or bridge["schema"]!=CAPITAL_BRIDGE_VERSION or bridge["isin"]!=review["isin"]
+            or share.get("isin")!=review["isin"] or price.get("isin")!=review["isin"]
+            or bridge["share_sha256"]!=share["source_sha256"] or bridge["through"]!=end.isoformat()
+            or bridge["complete_reviewed"] is not True or review.get("share_actions")!=[]):return None
+    movements=bridge["movements"]
+    if (not isinstance(movements,list) or len(movements)>32
+            or bridge["no_movements_confirmed"] is not (not movements)):return None
+    current=capital_counts(cap);seen=set();previous=start
+    if current is None:return None
+    for movement in movements:
+        if not isinstance(movement,dict):return None
+        kind=movement.get("action_type")
+        keys={"date","action_type","source","before","after","valuation_financing_reviewed"}
+        if kind in ("SPLIT","BONUS"):keys|={"ratio_numerator","ratio_denominator"}
+        elif kind not in ("RIGHTS","OTHER"):return None
+        if set(movement)!=keys or movement["valuation_financing_reviewed"] is not True:return None
+        day=date.fromisoformat(movement["date"])
+        if not previous<day<=end:return None
+        source=obj(movement["source"])
+        if set(source)!={"file","sha256"} or not digest(source["sha256"]):return None
+        if set(obj(movement["before"]))!=set(CAPITAL_FIELDS) or set(obj(movement["after"]))!=set(CAPITAL_FIELDS):return None
+        before=capital_counts(movement["before"]);after=capital_counts(movement["after"])
+        if before!=current or after is None or before==after:return None
+        if kind in ("SPLIT","BONUS"):
+            n=movement["ratio_numerator"];d=movement["ratio_denominator"]
+            if type(n) is not int or type(d) is not int or not 1<=n<=1000 or not 1<=d<=1000:return None
+            ratio=Fraction(n,d)
+            if ratio==1 or kind=="BONUS" and ratio<=1:return None
+            if any(before[k]*ratio!=after[k] for k in CAPITAL_FIELDS):return None
+        if kind=="RIGHTS" and after["outstanding_shares"]<=before["outstanding_shares"]:return None
+        if (kind in ("RIGHTS","OTHER") or after["fully_diluted_shares"]!=after["outstanding_shares"]
+                or before["fully_diluted_shares"]!=before["outstanding_shares"]):
+            if review.get("dilution_financing_reviewed") is not True:return None
+        seen.add((movement["date"],kind));previous=day;current=after
+    for event in events:
+        day=date.fromisoformat(event["date"]);kind=event["action_type"]
+        if start<day<=end and kind!="DIVIDEND" and (event["date"],kind) not in seen:return None
+    value=current["fully_diluted_shares"]
+    if type(review.get("reviewed_current_diluted_shares")) is not int or review["reviewed_current_diluted_shares"]!=value:return None
+    return value
+
 
 def share_basis(review,share,price,events):
     cap=obj(share.get("share_capital"))
@@ -115,6 +205,8 @@ def share_basis(review,share,price,events):
         if cap["fully_diluted_shares"]!=cap["outstanding_shares"] and review.get("dilution_financing_reviewed") is not True:return None
         actions=review["share_actions"]
         if not isinstance(actions,list) or len(actions)>32 or not isinstance(events,list) or len(events)>100:return None
+        if "_verified_capital_bridge" in review:
+            return signed_capital_basis(review,share,price,events,cap,start,end)
         factor=Fraction(1);seen=set();days=set()
         for action in actions:
             day=date.fromisoformat(action["date"]);kind=action["action_type"];key=(action["date"],kind)
@@ -130,6 +222,13 @@ def share_basis(review,share,price,events):
         if adjusted.denominator!=1 or not 0<adjusted<=10**15 or review.get("reviewed_current_diluted_shares")!=adjusted.numerator:return None
         return adjusted.numerator
     except (ValueError,TypeError,KeyError,AttributeError,ZeroDivisionError,OverflowError):return None
+
+def capital_bridge_provenance(review):
+    bridge=obj(review.get("_verified_capital_bridge"))
+    if not bridge:return {}
+    return {"capital_movement_basis":CAPITAL_BRIDGE_VERSION,
+            "capital_movement_source_hashes":sorted({m["source"]["sha256"] for m in bridge["movements"]})}
+
 
 def reported_cash_inputs(annual,outflow_sign=None):
     """Read exact reconciled annual cash leaves and keep financing separate."""
@@ -518,6 +617,7 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
                 "reported_parent_equity":equity,"audited_common_equity_cr":basis["audited_common_equity_cr"],
                 "assumption_policy":policy_ref,"signed_issuer_review_sha256":review["_signed_issuer_review_sha256"],
                 "source_hashes":hashes,"models":models,
+                **capital_bridge_provenance(review),
                 **({"dividend_discount_missing_evidence":dividend_gap} if dividend_gap else {}),
                 "notice":"Signed research-only financial scenarios on dated fiscal evidence; not current regulatory capital, calibrated effectiveness or investment qualification."}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
@@ -592,6 +692,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             result["source_basis"]="RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
         return {"methodology":version,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
+                **capital_bridge_provenance(review),
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
             **({"assumption_policy":{"policy_id":assumption_policy["policy_id"],"sha256":assumption_policy["sha256"]}} if policy_ref else {}),

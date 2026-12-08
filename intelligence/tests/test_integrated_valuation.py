@@ -514,3 +514,91 @@ class IntegratedValuationTests(unittest.TestCase):
             self.assertIsNone(v.financial_dividend_model({**review,"_financial_dividend_basis":{**basis,**mutation}},
                               annual,common,policy,DAY)[0])
         self.assertEqual(v.financial_dividend_model(review,annual,common,{},DAY)[1],"SIGNED_DIVIDEND_ASSUMPTIONS_REQUIRED")
+
+    def test_signed_capital_movements_reconcile_rights_and_option_conversion(self):
+        import base64,json
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        a=v.reviewed_valuation_assumptions
+        key=Ed25519PrivateKey.generate()
+        public=key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+        review,annual,interim,share,price=balance_inputs()
+        review.pop("_basis_version")
+        scenarios=review.pop("scenarios")
+        policy={"policy_id":"NONFIN_2026Q4","sha256":"e"*64,"scenarios":scenarios}
+        review["assumption_policy"]={"policy_id":policy["policy_id"],"sha256":policy["sha256"]}
+        review["dilution_financing_reviewed"]=True
+        opening=v.capital_counts(share["share_capital"])
+        after_rights={**opening,"outstanding_shares":110000000,"fully_paid_shares":110000000,
+                      "fully_diluted_shares":112000000,"esop_shares":2000000}
+        after_conversion={**after_rights,"outstanding_shares":111000000,"fully_paid_shares":111000000,
+                          "esop_shares":1000000}
+        docs=[b"synthetic rights allotment and option grant evidence",b"synthetic option conversion evidence"]
+        movements=[{"date":day,"action_type":kind,"source":{"file":f"movement-{i}.txt","sha256":sha256(docs[i]).hexdigest()},
+                    "before":before,"after":after,"valuation_financing_reviewed":True}
+                    for i,(day,kind,before,after) in enumerate((("2026-10-15","RIGHTS",opening,after_rights),
+                        ("2026-11-20","OTHER",after_rights,after_conversion)))]
+        review["reviewed_current_diluted_shares"]=112000000
+        bridge={"schema":v.CAPITAL_BRIDGE_VERSION,"isin":ISIN,"share_sha256":share["source_sha256"],
+                "through":price["price_date"],"complete_reviewed":True,"no_movements_confirmed":False,"movements":movements}
+        proof={"schema":v.BRIDGE_VERSION,"isin":ISIN,"annual_sha256":review["annual_sha256"],
+               "reference_balance_bridge":review.pop("reference_balance_bridge"),"capital_bridge":bridge}
+        raw=json.dumps(proof).encode()
+        review["basis_document"]={"file":"basis.json","sha256":sha256(raw).hexdigest()}
+        body={"schema":v.SIGNED_VERSION,"authorization_attested":True,"reviewed_on":"2026-11-28",
+              "expires_on":"2026-12-15","companies":[review]}
+        events=[{"date":m["date"],"action_type":m["action_type"]} for m in movements]
+        with TemporaryDirectory() as folder:
+            root=Path(folder);manifest=root/"valuation-basis.json";key_path=root/"key.bin";key_path.write_bytes(public)
+            (root/"basis.json").write_bytes(raw)
+            for i,doc in enumerate(docs):(root/f"movement-{i}.txt").write_bytes(doc)
+            manifest.write_text(json.dumps({"payload":body,"signature":base64.b64encode(key.sign(a.canonical(body))).decode()}))
+            with patch.object(v.iv,"permitted",return_value=True),patch.dict("os.environ",{a.PIN_ENV:sha256(public).hexdigest(),
+                    "ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256":"f"*64}):
+                loaded=v.reviews(manifest,today=DAY,key_path=key_path)[ISIN]
+                self.assertEqual(v.share_basis(loaded,share,price,events),112000000)
+                points=v.reported_balance_checkpoints(annual,interim,price,DAY)
+                result=v.calculate(loaded,annual,share,price,events,DAY,checkpoints=points,assumption_policy=policy)
+                self.assertEqual(result["status"],"RECONCILED_CONDITIONAL_SCENARIOS")
+                self.assertEqual(result["capital_movement_basis"],v.CAPITAL_BRIDGE_VERSION)
+                self.assertFalse(result["qualified"])
+                self.assertIsNone(v.share_basis(loaded,share,price,events+[{"date":"2026-11-21","action_type":"BONUS"}]))
+                self.assertIsNone(v.share_basis({**loaded,"dilution_financing_reviewed":False},share,price,events))
+                self.assertIsNone(v.share_basis({**loaded,"_signed_issuer_review_sha256":None},share,price,events))
+                bad=deepcopy(loaded);bad["_verified_capital_bridge"]["movements"][1]["before"]=opening
+                self.assertIsNone(v.share_basis(bad,share,price,events))
+                bad=deepcopy(loaded);bad["_verified_capital_bridge"]["movements"].reverse()
+                self.assertIsNone(v.share_basis(bad,share,price,events))
+                bad=deepcopy(loaded);bad["_verified_capital_bridge"]["movements"][1]["valuation_financing_reviewed"]=False
+                self.assertIsNone(v.share_basis(bad,share,price,events))
+                self.assertIsNone(v.share_basis({**loaded,"reviewed_current_diluted_shares":112000001},share,price,events))
+                (root/"movement-1.txt").write_bytes(b"tampered")
+                self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+
+    def test_signed_capital_chain_preserves_split_ratio_and_explicit_empty_review(self):
+        review,annual,share,price=inputs()
+        opening=v.capital_counts(share["share_capital"])
+        review.update(_basis_version=v.SIGNED_VERSION,_signed_issuer_review_sha256="f"*64)
+        bridge={"schema":v.CAPITAL_BRIDGE_VERSION,"isin":ISIN,"share_sha256":share["source_sha256"],
+                "through":price["price_date"],"complete_reviewed":True,"no_movements_confirmed":True,"movements":[]}
+        review["_verified_capital_bridge"]=bridge
+        self.assertEqual(v.share_basis(review,share,price,[]),100000000)
+        event={"date":"2026-11-01","action_type":"SPLIT"}
+        self.assertIsNone(v.share_basis(review,share,price,[event]))
+        bridge["no_movements_confirmed"]=False
+        self.assertIsNone(v.share_basis(review,share,price,[]))
+        after={k:2*value for k,value in opening.items()}
+        movement={**event,"source":{"file":"split.pdf","sha256":"d"*64},"before":opening,
+                  "after":after,"valuation_financing_reviewed":True,"ratio_numerator":2,"ratio_denominator":1}
+        bridge["movements"]=[movement]
+        review["reviewed_current_diluted_shares"]=200000000
+        self.assertEqual(v.share_basis(review,share,price,[event]),200000000)
+        movement["ratio_numerator"]=3
+        self.assertIsNone(v.share_basis(review,share,price,[event]))
+        movement["ratio_numerator"]=2
+        bridge["share_sha256"]="e"*64
+        self.assertIsNone(v.share_basis(review,share,price,[event]))

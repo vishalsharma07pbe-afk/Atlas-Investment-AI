@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## Signed current-capital movement reconciliation — 8 December 2026 IST
+
+Baseline: merged PR #326, main `4f173075`. Exact predecessor head `a54ea6a1` passed all ten application, six security and three native checks. New branch acceptance remains pending.
+
+S03/D04: implemented an optional `SIGNED-CAPITAL-MOVEMENTS-1` chain in the existing independently signed issuer basis. The chain pins exact ISIN, current quarterly share source and reference price date. Each strictly ordered movement requires an individually hash-verified bounded local evidence document, exact before/after issued and conversion-component counts, complete review and financing review. Splits/bonuses must reconcile every component to the explicit rational ratio; rights and other movements require signed actual counts, not an inferred ratio. Every positive observed non-dividend crossing in the interval must be represented. A missing event cache never attests absence. An explicitly reviewed empty chain is permitted only without conflicting observed crossings. Tampered, incomplete, unsigned, stale-source or inconsistent chains are withheld, without fallback to the legacy share path. Existing signed/legacy issuer review, cash/debt, sector policy and qualification requirements are retained. Both financial and nonfinancial conditional models consume the new capital calculation; output records the movement evidence hashes. Synthetic regression covers rights/option conversion, full valuation, source tampering, missing crossing, financing scope, ratio and explicit no-movement cases.
+
+No actual issuer capital movement evidence, real independent signature, qualified valuation, external grant, migration, paid inference or private access is claimed. The local evidence documents are reviewed supplementary inputs, not independently authenticated filings merely because their bytes match. Exact new-head CI and live/local acceptance remain required. Continue authorized movement discovery and actual signed issuer reviews, current-watch TER/TRI and point-in-time corpus, rather than counting synthetic calculations as investment qualification.
+
 ## Financial-sector dividend model and presentation — 8 December 2026 IST
 
 Continues existing PR #326. Prior head `26fabb07` passed Python, Java, React, eight of ten application jobs, all six security jobs and Android at inspection; production image/full HTTP integration and iOS/macOS remained pending. New-head CI is required.
