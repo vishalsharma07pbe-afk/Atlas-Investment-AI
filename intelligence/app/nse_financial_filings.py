@@ -140,6 +140,8 @@ CASH_COMPONENT_LABELS={
     "borrowing_proceeds_cr":"Proceeds from borrowings",
     "borrowing_repayments_cr":"Repayments of borrowings",
     "lease_payments_cr":"Payments of lease liabilities",
+    # Never use aggregate dividends paid (which may include minority interests).
+    "parent_dividends_paid_cr":"Dividends paid to owners of parent",
     "depreciation_amortisation_cr":"Adjustments for depreciation and amortisation expense",
     "working_capital_cash_adjustment_cr":"Adjustments for changes in working capital",
     "investing_cash_cr":"Net cash flows from (used in) investing activities",
@@ -215,6 +217,36 @@ def reported_balance_sheet(tables,start,end,audit_status):
         return {"period":end.isoformat(),"basis":"REPORTED_BORROWINGS_PLUS_LEASES","units":"INR_CRORE",
                 **{k:float(v/100) for k,v in amounts.items()},"borrowings_plus_leases_cr":float(debt/100)}
     except (ValueError,StopIteration):return None
+
+
+def reported_parent_equity(tables,start,end,audit_status):
+    """Parent equity is not consolidated total equity or automatically common equity.
+
+    Optional extraction also works without industrial borrowing classifications.
+    """
+    candidates=[t for t in tables if any("Total assets" in r for r in t)]
+    if len(candidates)!=1:return None
+    table=candidates[0]
+    try:
+        if (field(table,PERIOD_START,1)!=[start.strftime("%d-%m-%Y")]
+                or field(table,PERIOD_END,1)!=[end.strftime("%d-%m-%Y")]
+                or field(table,SCOPE,1)!=["Consolidated"] or field(table,AUDITED,1)!=[audit_status]):return None
+        def value(label):return number(field(table,label,1)[0])
+        def exact_alias(labels):
+            present=[label for label in labels if any(label in row for row in table)]
+            if len(present)!=1:raise ValueError("EQUITY_LABEL_AMBIGUOUS")
+            return value(present[0])
+        assets=value("Total assets");liabilities=value("Total liabilities");equity=value("Total equity")
+        parent=exact_alias(("Equity attributable to owners of parent","Equity attributable to owners of the parent"))
+        minority=exact_alias(("Non-controlling interests","Non controlling interest","Non-controlling interest"))
+        combined=exact_alias(("Total equity and liabilites","Total equity and liabilities"))
+        if (assets<=0 or liabilities<0 or parent<=0 or abs(assets-liabilities-equity)>2
+                or abs(combined-assets)>2 or abs(parent+minority-equity)>2):return None
+        return {"period":end.isoformat(),"units":"INR_CRORE","audit_status":audit_status,
+                "basis":"REPORTED_PARENT_EQUITY_NOT_COMMON_EQUITY",
+                "parent_equity_cr":float(parent/100),"noncontrolling_equity_cr":float(minority/100),
+                "total_equity_cr":float(equity/100),"qualified":False}
+    except (ValueError,TypeError,ArithmeticError):return None
 
 
 def annual_balance_sheet(tables,start,end):
@@ -317,6 +349,7 @@ def parse(payload,isin,expected,today,*,annual=False):
         "quarter_start":qstart.isoformat(),"year_to_date_start":fy.isoformat(),"quarter_audit_status":audit[0],"year_to_date_audit_status":audit[1],
         "quarter":amounts(0),"year_to_date":amounts(1),"audit_opinion":opinion,"cash_flow_ytd":cash,
         "reported_share_inputs":reported_share_inputs(table),
+        "reported_parent_equity":reported_parent_equity(parser.tables,fy,expected,audit[1]),
         "reported_operating_candidates":reported_operating_candidates(table,data,cash) if annual else None,
         **({"annual_balance_sheet":annual_balance_sheet(parser.tables,fy,expected)} if annual else
            {"interim_balance_sheet":reported_balance_sheet(parser.tables,fy,expected,audit[1])})}

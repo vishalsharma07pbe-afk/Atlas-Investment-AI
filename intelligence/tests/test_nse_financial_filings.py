@@ -525,3 +525,23 @@ class FinancialFilingTests(unittest.TestCase):
                 with connect() as db:
                     self.assertEqual(db.execute("SELECT priority_streak FROM nse_annual_financial_filing_rotation").fetchone()[0],1)
                     self.assertIsNone(db.execute("SELECT priority_streak FROM nse_financial_filing_rotation").fetchone())
+
+    def test_parent_equity_reconciliation_does_not_require_industrial_debt_sections(self):
+        rows=[[f.PERIOD_START,"01-04-2025"],[f.PERIOD_END,"31-03-2026"],[f.SCOPE,"Consolidated"],
+            [f.AUDITED,"Audited"],["Total assets","1200"],["Total liabilities","700"],["Total equity","500"],
+            ["Equity attributable to owners of parent","450"],["Non-controlling interests","50"],
+            ["Total equity and liabilities","1200"]]
+        got=f.reported_parent_equity([rows],date(2025,4,1),date(2026,3,31),"Audited")
+        self.assertEqual(got["parent_equity_cr"],4.5)
+        self.assertEqual(got["noncontrolling_equity_cr"],.5)
+        self.assertFalse(got["qualified"])
+        self.assertIsNone(f.annual_balance_sheet([rows],date(2025,4,1),date(2026,3,31)))
+        for bad in (rows[:7]+rows[8:],rows+[rows[7]],rows[:8]+[["Non-controlling interests","100"],rows[-1]]):
+            self.assertIsNone(f.reported_parent_equity([bad],date(2025,4,1),date(2026,3,31),"Audited"))
+
+    def test_parent_dividend_leaf_is_not_aggregate_dividends(self):
+        self.assertEqual(f.cash_components([["Dividends paid","(2000)"]]),{})
+        self.assertEqual(f.cash_components([["Dividends paid to owners of parent","(2000)"]]),
+                         {"parent_dividends_paid_cr":-20})
+        self.assertEqual(f.cash_components([["Dividends paid to owners of parent","(2000)"],
+                                           ["Dividends paid to owners of parent","(1000)"]]),{})

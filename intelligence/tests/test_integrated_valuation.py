@@ -433,3 +433,84 @@ class IntegratedValuationTests(unittest.TestCase):
             interim["retrieved_at"]=(instant-timedelta(days=2)).isoformat()
             v.attach([row],[(None,item)],{},instant)
             self.assertNotIn("reported_archive_cash_debt_checkpoints",row["automated_valuation"])
+
+    def test_signed_financial_issuer_uses_exact_parent_equity_and_reviewed_common_basis(self):
+        import base64,json
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        a=v.reviewed_valuation_assumptions
+        key=Ed25519PrivateKey.generate()
+        public=key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+        review,annual,share,price=inputs()
+        annual.update(status="REPORTED_ANNUAL_FILING",board_approval_date="2026-05-02",
+            audit_opinion="ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED",
+            reported_parent_equity={"basis":"REPORTED_PARENT_EQUITY_NOT_COMMON_EQUITY","period":annual["period"],
+                "units":"INR_CRORE","audit_status":"Audited","parent_equity_cr":500,
+                "noncontrolling_equity_cr":25,"total_equity_cr":525,"qualified":False})
+        review["sector_type"]="FINANCIAL"
+        cases=[{"case":name,"roe_percent":roe,"retention_percent":50,"terminal_roe_percent":roe,
+                "discount_percent":discount,"terminal_growth_percent":2}
+               for name,roe,discount in (("BEAR",8,15),("BASE",12,12),("BULL",16,10))]
+        policy={"sector_type":"FINANCIAL","policy_id":"FIN_2026Q4","sha256":"e"*64,"scenarios":{"RESIDUAL_INCOME":cases}}
+        review["assumption_policy"]={"policy_id":policy["policy_id"],"sha256":policy["sha256"]}
+        basis={"period":annual["period"],"reported_parent_equity_cr":500,"noncommon_equity_cr":20,
+            "audited_common_equity_cr":480,"common_equity_scope_reviewed":True,"clean_surplus_scope_reviewed":True,
+            "regulatory_capital_basis_reviewed":True,"financial_sector_reviewed":True,
+            "fiscal_book_current_share_scope_reviewed":True}
+        proof={"schema":v.FINANCIAL_BASIS,"isin":ISIN,"annual_sha256":review["annual_sha256"],"common_equity_basis":basis}
+        raw=json.dumps(proof).encode()
+        review["basis_document"]={"file":"basis.json","sha256":sha256(raw).hexdigest()}
+        body={"schema":v.SIGNED_VERSION,"authorization_attested":True,"reviewed_on":"2026-11-28",
+              "expires_on":"2026-12-15","companies":[review]}
+        with TemporaryDirectory() as folder:
+            root=Path(folder);manifest=root/"valuation-basis.json";key_path=root/"key.bin";key_path.write_bytes(public)
+            (root/"basis.json").write_bytes(raw)
+            manifest.write_text(json.dumps({"payload":body,"signature":base64.b64encode(key.sign(a.canonical(body))).decode()}))
+            with patch.object(v.iv,"permitted",return_value=True),patch.dict("os.environ",{a.PIN_ENV:sha256(public).hexdigest(),
+                    "ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256":"f"*64}):
+                loaded=v.reviews(manifest,today=DAY,key_path=key_path)[ISIN]
+                result=v.calculate(loaded,annual,share,price,[],DAY,assumption_policy=policy)
+                self.assertEqual(result["status"],"RECONCILED_FINANCIAL_CONDITIONAL_SCENARIOS")
+                self.assertEqual(result["audited_common_equity_cr"],480)
+                self.assertEqual(set(result["models"]),{"RESIDUAL_INCOME"})
+                self.assertFalse(result["qualified"])
+                self.assertEqual(result["models"]["RESIDUAL_INCOME"]["book_reference_date"],annual["period"])
+                self.assertIsNone(v.primary_scenario(result))
+                self.assertEqual(v.calculate(loaded,annual,share,price,[],DAY,assumption_policy=None)["reason"],
+                    "REVIEWED_ASSUMPTIONS_REQUIRED")
+                changed={**annual,"reported_parent_equity":{**annual["reported_parent_equity"],"parent_equity_cr":525}}
+                self.assertEqual(v.calculate(loaded,changed,share,price,[],DAY,assumption_policy=policy)["reason"],
+                    "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED")
+                self.assertEqual(v.calculate(review,annual,share,price,[],DAY,assumption_policy=policy)["reason"],
+                    "INDEPENDENT_ISSUER_REVIEW_REQUIRED")
+                (root/"basis.json").write_bytes(raw+b" ")
+                self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+
+    def test_optional_financial_dividend_model_requires_exact_signed_common_distribution(self):
+        review,annual,share,price=inputs()
+        common={"isin":ISIN,"operator_reviewed":True,"scope":"CONSOLIDATED_INR_CRORE","sector_type":"FINANCIAL",
+            "fiscal_period_end":annual["period"],"review_date":review["review_date"],"price_date":price["price_date"],
+            "price_basis":"ACTUAL_UNADJUSTED_INR","same_share_basis":True,"price_inr":100,"diluted_shares_cr":10}
+        policy={"scenarios":{"DIVIDEND_DISCOUNT":review["scenarios"]["FCFE"]}}
+        self.assertEqual(v.financial_dividend_model(review,annual,common,policy,DAY)[1],
+                         "EXACT_REPORTED_PARENT_DIVIDENDS_REQUIRED")
+        annual["cash_flow_ytd"]["reported_components_cr"]["parent_dividends_paid_cr"]=-20
+        basis={"period":annual["period"],"outflow_sign":"NEGATIVE_CASH_FLOW",
+            "reported_parent_dividends_cr":20,"noncommon_dividends_cr":2,"annual_common_dividends_cr":18,
+            "common_dividend_scope_reviewed":True,"payout_sustainability_reviewed":True,
+            "regulatory_distribution_capacity_reviewed":True,"current_share_basis_reviewed":True}
+        review["_financial_dividend_basis"]=basis
+        result,gap=v.financial_dividend_model(review,annual,common,policy,DAY)
+        self.assertIsNone(gap)
+        self.assertEqual(result["model"],"DIVIDEND_DISCOUNT")
+        self.assertEqual(result["cash_base_cr"],18)
+        self.assertFalse(result["qualified"])
+        for mutation in ({"outflow_sign":"POSITIVE_MAGNITUDE"},{"annual_common_dividends_cr":20},
+                         {"regulatory_distribution_capacity_reviewed":False},{"period":"2025-03-31"}):
+            self.assertIsNone(v.financial_dividend_model({**review,"_financial_dividend_basis":{**basis,**mutation}},
+                              annual,common,policy,DAY)[0])
+        self.assertEqual(v.financial_dividend_model(review,annual,common,{},DAY)[1],"SIGNED_DIVIDEND_ASSUMPTIONS_REQUIRED")
