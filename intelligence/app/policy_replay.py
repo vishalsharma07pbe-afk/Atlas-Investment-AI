@@ -19,7 +19,7 @@ from . import action_effectiveness as audit, capital_eligibility, decision_quali
 from .independent_valuation import bounded_read
 
 VERSION = "AS-ISSUED-SHARED-CAPITAL-1"
-CALCULATION_VERSION = 7
+CALCULATION_VERSION = 8
 PATH = history.PATH.with_name("policy-replay-execution.json")
 IST = ZoneInfo("Asia/Kolkata")
 MAX_SESSIONS = 3000
@@ -361,11 +361,28 @@ def _exit(position, mark, day):
     return None
 
 
+def _execution_trace_days(dates, signals):
+    """Map the latest prior frozen trace to each execution session once.
+
+    A newer incomplete or explicit no-action trace supersedes an older
+    instruction. Traces at or after the last close have no execution session.
+    """
+    remaining = iter(sorted(signals))
+    next_signal = next(remaining,None)
+    selected = {}
+    for day in dates:
+        latest=None
+        while next_signal is not None and next_signal<day:
+            latest=next_signal
+            next_signal=next(remaining,None)
+        if latest is not None:selected[day]=latest
+    return selected
+
+
 def _comparison(parsed, signals, stress):
     initial, dates, marks, tri, split, flows, strict, _, limits = parsed
     marks_by_day = dict(zip(dates, marks))
-    remaining_signals = iter(sorted(signals))
-    next_signal = next(remaining_signals, None)
+    execution_trace_days = _execution_trace_days(dates,signals)
     cash, pending, dated_sales, receivables, fractional_receivables, held = initial, {}, {}, {}, {}, {}
     path, exposures = [], []
     turnover = fees = taxes = execution_friction = D(0)
@@ -381,10 +398,7 @@ def _comparison(parsed, signals, stress):
         # A calendar-day gap is not extended into a fresh instruction. Use
         # the previous session or an observation between the two sessions.
         previous = dates[index-1] if index else None
-        latest = None
-        while next_signal is not None and next_signal < day:
-            latest = next_signal
-            next_signal = next(remaining_signals, None)
+        latest = execution_trace_days.get(day)
         selections = signals.get(latest) or []
         # Shared opening capital excludes unsettled sale proceeds. Positions
         # still held at the open need a mark to bound exposure and size.
@@ -597,12 +611,21 @@ def replay(corpus, connect, today):
         rows = _trace_rows(db, dates[0].isoformat(), dates[-1].isoformat())
         observations, fingerprints = _observations(db, dates, rows=rows)
     usable = [values for values in observations.values() if values is not None]
+    selected=_execution_trace_days(dates,observations)
+    execution_ready=[day for day,trace_day in selected.items() if observations.get(trace_day)]
+    selected_days=set(selected.values())
     result = {"methodology":VERSION,"qualified":False,"notice":NOTICE,
               "trace_window_start":dates[0].isoformat(),"trace_window_end":dates[-1].isoformat(),
               "trace_input_sha256":_trace_input_digest(rows),
               "eligible_trace_days":len(usable),"explicit_no_signal_days":sum(not x for x in usable),
               "missing_session_trace_days":sum(observations.get(day) is None for day in dates),
-              "sessions":len(dates),"benchmark":parsed[7],"evaluation_start":dates[parsed[4]].isoformat(),
+              "sessions":len(dates),"benchmark":parsed[7],
+              "benchmark_source_sha256":corpus["benchmark"]["source_sha256"],
+              "executable_eligible_trace_days":len(execution_ready),
+              "eligible_traces_without_next_session":sum(bool(v) for d,v in observations.items() if d>=dates[-1]),
+              "eligible_traces_superseded_before_execution":sum(bool(v) for d,v in observations.items()
+                  if d<dates[-1] and d not in selected_days),
+              "evaluation_start":dates[parsed[4]].isoformat(),
               "execution_contract":parsed[6] or "BASELINE_SCENARIO",
               "capital_mandate": "DATED_PUBLIC_SCENARIO" if parsed[8][0].source_sha256 else "BASELINE_SCENARIO",
               "trace_sha256":_digest([(day, fingerprints[day]) for day in sorted(fingerprints)]),
@@ -613,7 +636,7 @@ def replay(corpus, connect, today):
               "fund_mandate_evidence_marks":sum(mark.mandate_series_id is not None for session in parsed[2] for mark in session.values())}
     # Preserve no-action and missingness denominators. A simulation without
     # an observed eligible decision cannot establish a trade comparison.
-    if not any(usable):
+    if not execution_ready:
         return {**result,"status":"AWAITING_ELIGIBLE_AS_ISSUED_DECISIONS"}
     return {**result,"status":"DESCRIPTIVE_AS_ISSUED_REPLAY",
             "cost_sensitivity":[_comparison(parsed,observations,cost) for cost in (0,15,30)]}
