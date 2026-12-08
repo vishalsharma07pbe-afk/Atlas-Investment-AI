@@ -201,6 +201,7 @@ class DiscoveryHistorySchedulerTest {
       &&sql.contains("h.managed_dates<253 AND i.listed_on IS NOT NULL")
       &&sql.contains("s.session_date>=h.first_managed_date")
       &&sql.contains("FROM mapped u") && sql.contains("h.observed_managed_dates")
+      &&sql.replaceAll("\\s+"," ").contains("count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date) FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED' AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates")
       &&sql.contains("CASE WHEN oldest_position=1 THEN 1 ELSE 0 END DESC,priority DESC")
       &&sql.contains("h.managed_dates>0 AND NOT coalesce(h.managed_current,false) THEN 0")
       &&sql.contains("WHEN h.raw_dates>=253 THEN 1 WHEN h.managed_dates>0 THEN 3 ELSE 2 END workload")

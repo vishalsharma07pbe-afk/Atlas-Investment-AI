@@ -31,6 +31,18 @@ class AllocationTests(unittest.TestCase):
         result=allocation_plan([holding(1,"EQUITY","1",None)],self.request())
         self.assertEqual(result["status"],"NO_PRICED_VALUE")
         self.assertEqual(result["allocations"],[])
+    def test_whole_paise_conserved_with_deterministic_ties(self):
+        request=PlanRequest(contribution="0.02",targets=[
+            {"asset_type":key,"weight_percent":"25"} for key in ("A","B","C","D")])
+        holdings=[holding(i,key,"1","1") for i,key in enumerate(("A","B","C","D"))]
+        result=allocation_plan(holdings,request)
+        amounts=[row["hypothetical_contribution"] for row in result["allocations"]]
+        self.assertEqual(amounts,["0.01","0.01","0.00","0.00"])
+        self.assertEqual(sum(map(Decimal,amounts))+Decimal(result["unallocated_contribution"]),Decimal("0.02"))
+        self.assertEqual(result,allocation_plan(list(reversed(holdings)),request))
+    def test_fractional_paise_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.request("0.001")
     def test_invalid_targets_rejected(self):
         with self.assertRaises(ValidationError):
             PlanRequest(targets=[{"asset_type":"EQUITY","weight_percent":90}])

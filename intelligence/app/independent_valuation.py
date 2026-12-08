@@ -159,11 +159,17 @@ def scenario(e,today):
             "notice":"Operator-reviewed source-bound cash/share inputs and explicit assumptions; not independently audited, calibrated, or an executable price target."}
     except (TypeError,ValueError,KeyError,OverflowError,AttributeError,ZeroDivisionError):return None
 
+def _unique_fields(pairs):
+    result=dict(pairs)
+    if len(result)!=len(pairs):raise ValueError("DUPLICATE_FIELD")
+    return result
+
+
 def read(instant,path=PATH,*,identities=None):
     if not permitted():return {}
     try:
         today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
-        root=json.loads(bounded_read(path,MAX_BYTES))
+        root=json.loads(bounded_read(path,MAX_BYTES),object_pairs_hook=_unique_fields)
         if root.get("methodology")!=VERSION or root.get("authorization_attested") is not True:return {}
         rows=root["companies"]
         if not isinstance(rows,list) or len(rows)>200:return {}

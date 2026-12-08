@@ -313,10 +313,14 @@ public class DiscoveryHistoryScheduler {
         LEFT JOIN priorities q ON q.instrument_id=i.id AND q.isin=u.isin AND q.instrument_key=u.instrument_key
         LEFT JOIN security_context security ON security.instrument_id=i.id AND security.isin=u.isin AND security.instrument_key=u.instrument_key
         CROSS JOIN LATERAL (
-          SELECT count(*) FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates,
-            count(*) FILTER (WHERE c.adjustment_status='RAW_UNADJUSTED') raw_dates,
+          SELECT count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
+              FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
+                AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates,
+            count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
+              FILTER (WHERE c.adjustment_status='RAW_UNADJUSTED') raw_dates,
             min((c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
-              FILTER (WHERE c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') first_managed_date,
+              FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
+                AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') first_managed_date,
             array_agg(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date)
               FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED'
                 AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') observed_managed_dates,

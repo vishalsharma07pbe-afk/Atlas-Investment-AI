@@ -63,6 +63,14 @@ class IndependentValuationTest(unittest.TestCase):
             with patch.object(v,"permitted",return_value=True):
                 self.assertIn(row["isin"],v.read(now,p))
                 self.assertEqual(v.read(now,p,identities={"INE467B01029"}),{})
+                original=p.read_text()
+                for ambiguous in (original.replace('"authorization_attested": true','"authorization_attested": false, "authorization_attested": true'),
+                                  original.replace('"capex_cr": 20','"capex_cr": 999, "capex_cr": 20')):
+                    self.assertNotEqual(original,ambiguous)
+                    p.write_text(ambiguous)
+                    self.assertEqual(v.read(now,p),{})
+                p.write_text(original)
+                self.assertIn(row["isin"],v.read(now,p))
                 (p.parent/"document-0.txt").write_text("changed")
                 self.assertEqual(v.read(now,p),{})
 
