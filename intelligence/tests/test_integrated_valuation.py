@@ -578,3 +578,27 @@ class IntegratedValuationTests(unittest.TestCase):
                 self.assertIsNone(v.share_basis({**loaded,"reviewed_current_diluted_shares":112000001},share,price,events))
                 (root/"movement-1.txt").write_bytes(b"tampered")
                 self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+
+    def test_signed_capital_chain_preserves_split_ratio_and_explicit_empty_review(self):
+        review,annual,share,price=inputs()
+        opening=v.capital_counts(share["share_capital"])
+        review.update(_basis_version=v.SIGNED_VERSION,_signed_issuer_review_sha256="f"*64)
+        bridge={"schema":v.CAPITAL_BRIDGE_VERSION,"isin":ISIN,"share_sha256":share["source_sha256"],
+                "through":price["price_date"],"complete_reviewed":True,"no_movements_confirmed":True,"movements":[]}
+        review["_verified_capital_bridge"]=bridge
+        self.assertEqual(v.share_basis(review,share,price,[]),100000000)
+        event={"date":"2026-11-01","action_type":"SPLIT"}
+        self.assertIsNone(v.share_basis(review,share,price,[event]))
+        bridge["no_movements_confirmed"]=False
+        self.assertIsNone(v.share_basis(review,share,price,[]))
+        after={k:2*value for k,value in opening.items()}
+        movement={**event,"source":{"file":"split.pdf","sha256":"d"*64},"before":opening,
+                  "after":after,"valuation_financing_reviewed":True,"ratio_numerator":2,"ratio_denominator":1}
+        bridge["movements"]=[movement]
+        review["reviewed_current_diluted_shares"]=200000000
+        self.assertEqual(v.share_basis(review,share,price,[event]),200000000)
+        movement["ratio_numerator"]=3
+        self.assertIsNone(v.share_basis(review,share,price,[event]))
+        movement["ratio_numerator"]=2
+        bridge["share_sha256"]="e"*64
+        self.assertIsNone(v.share_basis(review,share,price,[event]))
