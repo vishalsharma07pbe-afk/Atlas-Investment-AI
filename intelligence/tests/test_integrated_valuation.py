@@ -303,3 +303,54 @@ class IntegratedValuationTests(unittest.TestCase):
         self.assertEqual(cap["fully_diluted_shares"],105)
         table[-1][16]="106"
         self.assertIsNone(p.capital_summary(table,header))
+
+    def test_signed_issuer_review_binds_entire_manifest_and_requires_current_policy(self):
+        import base64,json
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        a=v.reviewed_valuation_assumptions
+        key=Ed25519PrivateKey.generate()
+        public=key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+        review,annual,interim,share,price=balance_inputs()
+        scenarios=review.pop("scenarios")
+        policy={"policy_id":"NONFIN_2026Q4","sha256":"e"*64,"scenarios":scenarios}
+        review["assumption_policy"]={"policy_id":policy["policy_id"],"sha256":policy["sha256"]}
+        proof={"schema":v.BRIDGE_VERSION,"isin":ISIN,"annual_sha256":review["annual_sha256"],
+               "reference_balance_bridge":review.pop("reference_balance_bridge")}
+        raw=json.dumps(proof).encode()
+        review["basis_document"]={"file":"basis.json","sha256":sha256(raw).hexdigest()}
+        body={"schema":v.SIGNED_VERSION,"authorization_attested":True,"reviewed_on":"2026-11-28",
+              "expires_on":"2026-12-15","companies":[review]}
+        def envelope():
+            return {"payload":body,"signature":base64.b64encode(key.sign(a.canonical(body))).decode()}
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            manifest=root/"valuation-basis.json"
+            key_path=root/"review-key.bin";key_path.write_bytes(public)
+            (root/"basis.json").write_bytes(raw)
+            with patch.object(v.iv,"permitted",return_value=True), \
+                 patch.dict("os.environ",{a.PIN_ENV:sha256(public).hexdigest(),"ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256":"f"*64}):
+                manifest.write_text(json.dumps(envelope()))
+                loaded=v.reviews(manifest,today=DAY,key_path=key_path)[ISIN]
+                self.assertEqual(loaded["_signed_issuer_review_sha256"],sha256(a.canonical(body)).hexdigest())
+                points=v.reported_balance_checkpoints(annual,interim,price,DAY)
+                result=v.calculate(loaded,annual,share,price,[],DAY,checkpoints=points,assumption_policy=policy)
+                self.assertEqual(result["status"],"RECONCILED_CONDITIONAL_SCENARIOS")
+                self.assertEqual(result["signed_issuer_review_sha256"],loaded["_signed_issuer_review_sha256"])
+                self.assertFalse(result["qualified"])
+                self.assertEqual(v.calculate(loaded,annual,share,price,[],DAY,checkpoints=points)["reason"],
+                                 "REVIEWED_ASSUMPTIONS_REQUIRED")
+                self.assertEqual(v.reviews(manifest,today=date(2026,12,16),key_path=key_path),{})
+                tampered=envelope();tampered["payload"]=deepcopy(body)
+                tampered["payload"]["companies"][0]["fcff_inputs"]["ebit_cr"]=999
+                manifest.write_text(json.dumps(tampered))
+                self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+                manifest.write_text(json.dumps(body))
+                self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+                manifest.write_text(json.dumps(envelope()))
+                with patch.dict("os.environ",{a.PIN_ENV:""}):
+                    self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
