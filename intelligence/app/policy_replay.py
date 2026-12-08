@@ -638,7 +638,11 @@ def read(connect, path=PATH):
                         last=value.get("trace_window_end")
                         if first and last and value.get("trace_input_sha256")==_trace_input_digest(_trace_rows(db,first,last)):
                             return value
-                        if value.get("status")=="INVALID_OR_INCOMPLETE_REPLAY_EVIDENCE":
+                        # An invalid corpus has no trustworthy session window;
+                        # the file key itself is its only recovery dependency.
+                        # A valid corpus with an invalid trace must resume as
+                        # soon as an immutable newer trace enters that window.
+                        if value.get("status")=="INVALID_OR_INCOMPLETE_REPLAY_EVIDENCE" and not (first and last):
                             return value
     except FileNotFoundError:
         return {**result,"status":"AWAITING_AUTHORIZED_EXECUTION_CORPUS"}
@@ -703,6 +707,17 @@ def refresh(connect, instant, path=PATH):
         revision = corpus.get("execution_correction")
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
         result = {"methodology":VERSION,"qualified":False,"notice":NOTICE,"status":"INVALID_OR_INCOMPLETE_REPLAY_EVIDENCE"}
+        # Preserve the exact trace dependency even when a trace fails parsing.
+        # This is a local SQLite read; it cannot acquire historical data or
+        # turn a malformed trace into an eligible investment signal.
+        try:
+            parsed = _parse(corpus,today)
+            first,last=parsed[1][0].isoformat(),parsed[1][-1].isoformat()
+            with closing(connect()) as db:
+                trace_hash=_trace_input_digest(_trace_rows(db,first,last))
+            result.update(trace_window_start=first,trace_window_end=last,trace_input_sha256=trace_hash)
+        except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,UnboundLocalError):
+            pass
     result["corpus_sha256"] = sha256(raw).hexdigest()
     result["calculation_version"] = CALCULATION_VERSION
     result["evaluated_on"] = today.isoformat()
