@@ -28,6 +28,23 @@ class SSDTests(unittest.TestCase):
                 mapped,_=s.mapping({other:9,URL:9},NOW,
                     expected={other:{(146550,"INF174V01739")},URL:{(146549,"INF174V01721")}})
                 self.assertEqual(mapped[(9,"MAHM/O/E/LCF/18/09/0009")]["scheme_code"],146549)
+    def test_due_current_watch_precedes_older_failed_broad_document(self):
+        broad="https://portal.amfiindia.com/spages/SSD_14008.pdf"
+        calls=[]
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                with connect() as db:
+                    s._table(db)
+                    db.execute("INSERT INTO official_amfi_ssd VALUES(?,?,?,'UNAVAILABLE',NULL,NULL)",
+                               (broad,9,(NOW-timedelta(days=2)).timestamp()))
+                self.assertTrue(s.refresh_one({broad:9,URL:9},NOW,
+                    loader=lambda url:(calls.append(url) or b"%PDF-test"),
+                    extractor=lambda _:s.parse_text(TEXT),
+                    expected={broad:{(146550,"INF174V01739")},URL:{(146549,"INF174V01721")}},
+                    preferred_codes=("146549",)))
+                self.assertEqual(calls,[URL])
     def test_fee_identity_digest_follows_its_document_across_coverage_changes(self):
         identity=s.parse_text(TEXT)
         first={"amc_id":9,"url":URL,"source_hash":"a"*64,"payload":json.dumps(identity)}
@@ -92,6 +109,21 @@ class SSDTests(unittest.TestCase):
                 diagnostic=s.acquisition_diagnostics(NOW+timedelta(minutes=16),sources)
                 self.assertEqual(diagnostic["ssd_failure_counts"],{"EXTRACTION_FAILED":2})
                 self.assertTrue(diagnostic["publisher_cooldown_active"])
+
+    def test_bounded_parser_failure_is_classified_without_document_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                def invalid(_):raise ValueError("SSD_DIRECT_IDENTITY")
+                self.assertTrue(s.refresh_one({URL:9},NOW,lambda _:b"%PDF-test",invalid))
+                counts=s.acquisition_diagnostics(NOW+timedelta(minutes=1),{URL:9})["ssd_failure_counts"]
+                self.assertEqual(counts,{"SSD_DIRECT_IDENTITY":1})
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT payload FROM official_amfi_ssd WHERE url=?",(URL,)).fetchone()[0],None)
+            with patch.object(s.subprocess,"run",return_value=s.subprocess.CompletedProcess([],0,b'{"error":"SSD_SEBI_CODE"}\n')):
+                with self.assertRaisesRegex(ValueError,"SSD_SEBI_CODE"):
+                    s.parse_pdf(b"%PDF-test")
 
     def test_document_then_ter_shared_budget_and_exact_matching(self):
         with tempfile.TemporaryDirectory() as d:

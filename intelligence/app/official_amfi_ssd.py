@@ -21,6 +21,7 @@ CORE_CATEGORIES=("LARGE_CAP","MID_CAP","SMALL_CAP")
 VERSION="AMFI-SSD-SOURCES-1"
 DIRECT_GROWTH=r"Direct\s*(?:Plan\s*)?[-–:]\s*Growth(?:\s*Option)?"
 FIELD_SEPARATOR=r"\s*[-–:]\s*"
+PARSER_FAILURES=frozenset({"SSD_DIRECT_IDENTITY","SSD_SEBI_CODE","SSD_ISIN","SSD_PDF","SSD_PAGES"})
 def valid_url(url):
     if not isinstance(url,str) or len(url)>200:return False
     p=urlsplit(url)
@@ -113,7 +114,12 @@ def parse_pdf(raw,*,expected=()):
     p=subprocess.run([sys.executable,"-m","app.official_amfi_ssd",json.dumps(identity)],input=raw,
                      stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=False)
     if p.returncode or not 0<len(p.stdout)<=2048:raise ValueError("SSD_EXTRACTION_FAILED")
-    return json.loads(p.stdout,object_pairs_hook=local.unique)
+    result=json.loads(p.stdout,object_pairs_hook=local.unique)
+    if isinstance(result,dict) and result.get("error") in PARSER_FAILURES and set(result)=={"error"}:
+        raise ValueError(result["error"])
+    if not isinstance(result,dict) or set(result)!={"nsdl_scheme_code","scheme_code","isin_growth","plan","option"}:
+        raise ValueError("SSD_EXTRACTION_FAILED")
+    return result
 
 def fetch(url):
     if not valid_url(url):raise ValueError("SSD_URL")
@@ -313,7 +319,7 @@ def identity_rows(db,instant):
 
 SSD_DIAGNOSTIC_CODES={"DOCUMENT_NOT_FOUND","ACCESS_DENIED","RATE_LIMITED","HTTP_REJECTED",
                       "TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","PDF_RESPONSE_INVALID",
-                      "IDENTITY_MISMATCH","EXTRACTION_FAILED","AVAILABLE"}
+                      "IDENTITY_MISMATCH","EXTRACTION_FAILED","AVAILABLE"} | PARSER_FAILURES
 
 
 def acquisition_diagnostics(instant, sources=None):
@@ -498,8 +504,12 @@ def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None,pref
         if not due:return False
         rank={u:i for i,u in enumerate(sources)}
         preferred={str(code) for code in preferred_codes if re.fullmatch(r"[1-9][0-9]{5,8}",str(code))}
-        url=min(due,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,
+        # A stale failed broad document must not consume the next source slot
+        # ahead of a due exact current-watch scheme. Once preferred documents
+        # are attempted they leave this lane until their normal retry date.
+        url=min(due,key=lambda u:(
             0 if expected is not None and any(str(code) in preferred for code,_ in expected.get(u,())) else 1,
+            rows[u]["attempted_at"] if u in rows else 0,
             rank[u] if expected is not None else u));amc=sources[url]
         db.execute("INSERT OR REPLACE INTO official_amfi_ssd VALUES(?,?,?,'RUNNING',NULL,NULL)",(url,amc,ts))
         db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
@@ -534,7 +544,8 @@ def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None,pref
             if expected is not None and (result["scheme_code"],result["isin_growth"]) not in expected.get(url,set()):raise ValueError("SSD_OFFICIAL_IDENTITY_MISMATCH")
             digest=sha256(raw).hexdigest()
         except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError) as error:
-            reason="IDENTITY_MISMATCH" if str(error)=="SSD_OFFICIAL_IDENTITY_MISMATCH" else "EXTRACTION_FAILED"
+            reason=("IDENTITY_MISMATCH" if str(error)=="SSD_OFFICIAL_IDENTITY_MISMATCH" else
+                    str(error) if str(error) in PARSER_FAILURES else "EXTRACTION_FAILED")
             result=None
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         updated=db.execute("UPDATE official_amfi_ssd SET status=?,source_hash=?,payload=? WHERE url=? AND attempted_at=? AND status='RUNNING'",
@@ -553,5 +564,12 @@ if __name__=="__main__":
         data=sys.stdin.buffer.read(MAX_BYTES+1)
         expected=json.loads(sys.argv[1]) if len(sys.argv)==2 else []
         print(json.dumps(_extract(data,expected=expected),allow_nan=False))
+    except ValueError as error:
+        # Only an internal fixed code crosses the process boundary. No PDF
+        # text, URL, or exception detail enters logs or persisted diagnostics.
+        if str(error) in PARSER_FAILURES:
+            print(json.dumps({"error":str(error)}))
+        else:
+            sys.exit(1)
     except Exception:
         sys.exit(1)

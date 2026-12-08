@@ -1,5 +1,17 @@
 # ATLAS acceptance matrix
 
+## Post-merge package verification, 8 December 2026 IST
+
+PR #321 merge is present locally at `a47834a0`; hosted application/security success is owner-reported. The unmerged follow-up changes official AMFI SSD due ordering and bounded extraction failure classification, with regressions. Focused SSD 17/17 and full intelligence 1,105/1,105 passed against this checkout. The intelligence image was rebuilt/restarted, with exact changed-source SHA-256 parity; database and other services were retained. These tests do not establish real stock/fund qualification or hosted CI for the follow-up.
+
+| Requirement | Directly observed acceptance | Remaining gate |
+| --- | --- | --- |
+| Broad NSE/BSE history and unattended recovery | Both running sections returned `READY` after action invalidation; 629/648 completed local sweeps, against 2,816/2,708 active EQ registry members. Acquisition attempts 4,235 successful, 62 failed, two running. | Full eligible-denominator coverage and strict adjusted/corporate-action replay. BSE adjusted permission remains separate from raw data. |
+| Issuer filing to reviewed valuation | 18 available annual and 18 quarterly public receipts; one current priority issuer matched both. | Complete current cohort, diluted-share/cash-debt bridge and independent issuer assumptions; zero qualified valuations established. |
+| Current-watch TER, mandate and gross TRI | Exact current-watch source ordering and fixed-code future extraction diagnostics tested and running; 524 identities, nine SSD mappings, four current TER rows, 30 watch targets, zero watch/TER overlap. | 26 historical generic SSD extraction failures await permitted scheduled retries for root-cause classification; complete dated mandate coverage and authorized exact gross TRI remain open. Zero qualified funds. |
+| Manual portfolio and replay | Merged permanent manual mode and conservative replay code retained; no broker request. | Real brokerage verification deferred by owner. Authorized point-in-time corpus and mature effectiveness observations remain unavailable; replay/policy qualification remains off. |
+
+
 ## Coordinated package evidence, 8 December 2026 IST
 
 | Requirement group | Current verified evidence | Acceptance still open |
