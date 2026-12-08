@@ -36,6 +36,24 @@ class SourceDiscoveryTests(unittest.TestCase):
         row["filing_context"]["status"]="CONFLICT_REVIEW"
         self.assertEqual(set(d.targets(report)),{(isin,"PUBLISHER_CORRECTION")})
 
+    def test_native_annual_packet_avoids_redundant_annual_search_without_quarter(self):
+        from app import nse_financial_filings as filings,filing_recovery
+        isin="INE002A01018"
+        source={"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,
+            "url":"https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_123_04112026211009_iXBRL_WEB.html"}
+        packet={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":isin,
+                "annual_period":"2026-03-31","acquisition_basis":filings.ANNUAL_ARCHIVE_METHOD,
+                "sources":[source],"reported_annual_income":{"revenue":100},
+                "reported_annual_cash_inputs":{"operating_cash_cr":10}}
+        row={"isin":isin,"qualified":False,"automated_valuation":{"source_bound_input_packet":packet}}
+        report={"status":"RESEARCH_AVAILABLE","stocks":[row],"funds":[]}
+        with patch.object(filings,"permitted",return_value=True):
+            self.assertEqual(d.targets(report),{(isin,"QUARTERLY_FILING"):1})
+            packet["acquisition_basis"]=filing_recovery.STATEMENT_VERSION
+            self.assertEqual(d.targets(report),{(isin,"ANNUAL_AUDITED"):1,(isin,"QUARTERLY_FILING"):1})
+            row["automated_valuation"]["reason"]="CONFLICTING_ARCHIVE_FILING_EVIDENCE"
+            self.assertEqual(d.targets(report),{(isin,"ANNUAL_AUDITED"):0,(isin,"QUARTERLY_FILING"):0})
+
     def test_publisher_change_links_only_one_exact_direct_growth_scheme(self):
         url="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
         instant=datetime(2026,12,2,tzinfo=timezone.utc)
