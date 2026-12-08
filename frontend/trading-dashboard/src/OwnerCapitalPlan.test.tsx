@@ -53,7 +53,7 @@ it("shows broker independent manual alternatives even when new allocation is hel
         choices:[{kind:"MAINTAIN_RECORDED_HOLDINGS",status:"BASELINE",qualification:"RESEARCH_ONLY"},
           {kind:"REBALANCE_HYPOTHETICAL",scope:"DIRECT_EQUITY_ALLOCATION",scenario:"EQUAL_WEIGHTS",
             status:"PARTIAL_COMPONENTS",qualification:"RESEARCH_ONLY_PROVISIONAL",purchaseNotional:10000,
-            saleNotional:10000,conditionalTaxIfThresholdUsed:null,
+            saleNotional:10000,conditionalTaxIfThresholdUsed:null,fundingStatus:"SALE_SETTLEMENT_REQUIRED",recordedCashBudget:8000,
             costSensitivity:[{basisPointsPerSide:10,additionalCashIncludingTransactionCost:100,
               conditionalCashIfThresholdUsed:null}]},
           {kind:"SIP_CONTINUE_OR_PAUSE",scope:"RECORDED_SIP",schemeCode:123456,monthlyInstallment:1000,
@@ -63,6 +63,7 @@ it("shows broker independent manual alternatives even when new allocation is hel
   fireEvent.click(await screen.findByText("Manual portfolio alternatives"));
   expect(screen.getByText(/Maintain recorded holdings and cash/)).toBeTruthy();
   expect(screen.getByText(/Complete after-tax cost unavailable/)).toBeTruthy();
+  expect(screen.getByText(/Sale settlement is unverified; sale proceeds are not counted/)).toBeTruthy();
   expect(screen.getByText(/cash including conditional tax unverified/)).toBeTruthy();
   expect(screen.getByText(/Historical values: continue ₹12,000, redirect ₹12,100, cash ₹12,000/)).toBeTruthy();
   expect(screen.queryByRole("button",{name:/Mark .* reviewed/})).toBeNull();

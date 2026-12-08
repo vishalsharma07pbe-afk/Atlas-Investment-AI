@@ -557,13 +557,23 @@ def _comparison(parsed, signals, stress):
             "overlapping_signals_skipped":overlapping,"missing_entry_marks":absent_marks}
 
 
-def _observations(db, dates):
+def _trace_rows(db, first, last):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_action_day'").fetchone():
-        return {}, {}
-    rows = db.execute("""SELECT observed_day,captured_at,evidence FROM final_action_day
+        return []
+    return db.execute("""SELECT policy,observed_day,captured_at,evidence FROM final_action_day
         WHERE policy IN (?,?) AND observed_day BETWEEN ? AND ?
         ORDER BY observed_day,CASE WHEN policy=? THEN 1 ELSE 0 END""",
-        (audit.VERSION,audit.COMPLETE_TRACE_POLICY,dates[0].isoformat(),dates[-1].isoformat(),audit.COMPLETE_TRACE_POLICY))
+        (audit.VERSION,audit.COMPLETE_TRACE_POLICY,first,last,audit.COMPLETE_TRACE_POLICY)).fetchall()
+
+
+def _trace_input_digest(rows):
+    return _digest([(row["policy"],row["observed_day"],row["captured_at"],
+                     sha256(row["evidence"].encode()).hexdigest()) for row in rows])
+
+
+def _observations(db, dates, *, rows=None):
+    if rows is None:
+        rows = _trace_rows(db, dates[0].isoformat(), dates[-1].isoformat())
     signals, fingerprints = {}, {}
     for row in rows:
         observed = date.fromisoformat(row["observed_day"])
@@ -584,9 +594,12 @@ def replay(corpus, connect, today):
     parsed = _parse(corpus, today)
     dates = parsed[1]
     with closing(connect()) as db:
-        observations, fingerprints = _observations(db, dates)
+        rows = _trace_rows(db, dates[0].isoformat(), dates[-1].isoformat())
+        observations, fingerprints = _observations(db, dates, rows=rows)
     usable = [values for values in observations.values() if values is not None]
     result = {"methodology":VERSION,"qualified":False,"notice":NOTICE,
+              "trace_window_start":dates[0].isoformat(),"trace_window_end":dates[-1].isoformat(),
+              "trace_input_sha256":_trace_input_digest(rows),
               "eligible_trace_days":len(usable),"explicit_no_signal_days":sum(not x for x in usable),
               "missing_session_trace_days":sum(observations.get(day) is None for day in dates),
               "sessions":len(dates),"benchmark":parsed[7],"evaluation_start":dates[parsed[4]].isoformat(),
@@ -619,7 +632,14 @@ def read(connect, path=PATH):
                     value = json.loads(row[0])
                     if (value.get("methodology")==VERSION and value.get("qualified") is False
                             and value.get("calculation_version")==CALCULATION_VERSION):
-                        return value
+                        # Invalidate on a newly captured or removed input within
+                        # the corpus window, even before the next IST day.
+                        first=value.get("trace_window_start")
+                        last=value.get("trace_window_end")
+                        if first and last and value.get("trace_input_sha256")==_trace_input_digest(_trace_rows(db,first,last)):
+                            return value
+                        if value.get("status")=="INVALID_OR_INCOMPLETE_REPLAY_EVIDENCE":
+                            return value
     except FileNotFoundError:
         return {**result,"status":"AWAITING_AUTHORIZED_EXECUTION_CORPUS"}
     except (OSError,ValueError,TypeError,AttributeError):

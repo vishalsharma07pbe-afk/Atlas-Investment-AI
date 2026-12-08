@@ -17,6 +17,7 @@ type Saved = {
 };
 type ManualChoice = {kind:string;scope?:string;scenario?:string;status:string;qualification:string;
   purchaseNotional?:number;saleNotional?:number;conditionalTaxIfThresholdUsed?:number|null;
+  fundingStatus?:string;recordedCashBudget?:number;conditionalCashRequired?:number;conditionalCashHeadroom?:number;
   costSensitivity?:{basisPointsPerSide:number;additionalCashIncludingTransactionCost:number;
     conditionalCashIfThresholdUsed:number|null}[];
   schemeCode?:number;monthlyInstallment?:number;alternativeSchemeCode?:number;
@@ -194,6 +195,11 @@ export default function OwnerCapitalPlan() {
             choice.kind==="REBALANCE_HYPOTHETICAL"?<>
               <strong>{choice.scope?.replace(/_/g," ")} · {choice.scenario?.replace(/_/g," ")}</strong>
               <p>Hypothetical purchases {amount(choice.purchaseNotional??0)} · sales {amount(choice.saleNotional??0)}. {choice.status==="PARTIAL_COMPONENTS"?"Complete after-tax cost unavailable.":"Conditional cost components available; tax basis remains provisional."}</p>
+              {choice.fundingStatus==="SALE_SETTLEMENT_REQUIRED"?<p>Sale settlement is unverified; sale proceeds are not counted as available cash.</p>:
+                choice.fundingStatus==="CASH_EVIDENCE_REQUIRED"?<p>Current recorded cash evidence required.</p>:
+                choice.fundingStatus==="CONDITIONAL_COST_EVIDENCE_REQUIRED"?<p>Complete conditional costs required for cash comparison.</p>:
+                (choice.fundingStatus==="RECORDED_CASH_COVERS_CONDITIONAL_COST"||choice.fundingStatus==="RECORDED_CASH_SHORTFALL")&&
+                <p>Recorded cash after reserve {amount(choice.recordedCashBudget??0)} · conditional cash required {amount(choice.conditionalCashRequired??0)}. {choice.fundingStatus==="RECORDED_CASH_SHORTFALL"?"Recorded cash is insufficient.":"Recorded cash covers this hypothetical cost; research only."}</p>}
               {choice.costSensitivity?.map(cost=><p key={cost.basisPointsPerSide}>
                 {cost.basisPointsPerSide} basis point charge: additional cash {amount(cost.additionalCashIncludingTransactionCost)}; cash including conditional tax {cost.conditionalCashIfThresholdUsed==null?"unverified":amount(cost.conditionalCashIfThresholdUsed)}.
               </p>)}
