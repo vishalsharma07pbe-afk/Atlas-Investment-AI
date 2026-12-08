@@ -26,6 +26,7 @@ MAX_PAGES=120
 MAX_COLLECTION_ROWS=60000
 MAX_COLLECTION_BYTES=32_000_000
 COLLECTION_TTL=36*3600
+MAX_REUSABLE_BYTES=2*MAX_COLLECTION_BYTES
 FIELDS=dict(base_expense_percent="D_BER",brokerage_percent="D_BrokerageCost",
     transaction_percent="D_TransactionCost",statutory_levies_percent="D_StatutoryLevies",ter_percent="D_TER")
 NOTICE="AMFI website response with operator-authorized identity crosswalk (manual or exact publisher scheme summary extraction); not independently authenticated identity or qualified ranking evidence."
@@ -169,6 +170,12 @@ def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_pages(
       amc_id INTEGER NOT NULL,month TEXT NOT NULL,page INTEGER NOT NULL,captured_at REAL NOT NULL,raw BLOB NOT NULL,
       PRIMARY KEY(amc_id,month,page))""")
+    # Complete responses may be reused only for the same short collection
+    # window. Partial pages never enter this table.
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_completed_pages(
+      amc_id INTEGER NOT NULL,month TEXT NOT NULL,page INTEGER NOT NULL,
+      first_at REAL NOT NULL,completed_at REAL NOT NULL,mapping_fingerprint TEXT NOT NULL,
+      raw BLOB NOT NULL,PRIMARY KEY(amc_id,month,page))""")
 
 
 TER_CONTRACT_FAILURES = {
@@ -229,6 +236,94 @@ def _staged_pages(db,amc,month,stamp):
     return [row["raw"] for row in saved]
 
 
+def _mapping_fingerprint(mapping,digest,amc):
+    members=sorted((nsdl,identity["scheme_code"],identity["isin_growth"],
+                    mapping_digest(digest,amc,str(identity["scheme_code"])))
+                   for (a,nsdl),identity in mapping.items() if a==amc)
+    return sha256(json.dumps(members,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def _prune_complete(db,stamp,amcs):
+    db.execute("""DELETE FROM official_amfi_ter_completed_pages
+        WHERE (amc_id,month) IN (SELECT amc_id,month FROM official_amfi_ter_completed_pages
+        WHERE first_at<? OR completed_at>? OR first_at>completed_at)""",
+        (stamp-COLLECTION_TTL,stamp))
+    total=0
+    for row in db.execute("""SELECT amc_id,month,sum(length(raw)) AS bytes
+        FROM official_amfi_ter_completed_pages GROUP BY amc_id,month
+        ORDER BY max(completed_at) DESC,amc_id,month""").fetchall():
+        if row["amc_id"] not in amcs or total+row["bytes"]>MAX_REUSABLE_BYTES:
+            db.execute("DELETE FROM official_amfi_ter_completed_pages WHERE amc_id=? AND month=?",
+                       (row["amc_id"],row["month"]))
+        else:total+=row["bytes"]
+
+
+def _save_complete(db,amc,month,stamp,raw_pages,mapping,digest):
+    first=db.execute("SELECT min(captured_at) FROM official_amfi_ter_pages WHERE amc_id=? AND month=?",
+                     (amc,month)).fetchone()[0]
+    first=stamp if first is None else first
+    db.execute("DELETE FROM official_amfi_ter_completed_pages WHERE amc_id=? AND month=?",(amc,month))
+    if not stamp-COLLECTION_TTL<=first<=stamp:return
+    fingerprint=_mapping_fingerprint(mapping,digest,amc)
+    db.executemany("INSERT INTO official_amfi_ter_completed_pages VALUES(?,?,?,?,?,?,?)",
+        ((amc,month,i,first,stamp,fingerprint,raw) for i,raw in enumerate(raw_pages,1)))
+    _prune_complete(db,stamp,{a for a,_ in mapping})
+
+
+def _reuse_complete(db,instant,mapping,digest):
+    """Reparse complete, still-authorized publisher receipts after mapping expansion.
+
+    Do not redownload, redate, infer scheme identity, resurrect superseded
+    snapshots, or change publisher pacing/attempt status.
+    """
+    today=instant.astimezone(IST).date();stamp=instant.timestamp()
+    amcs={a for a,_ in mapping}
+    _prune_complete(db,stamp,amcs)
+    changed=0
+    for group in db.execute("""SELECT amc_id,month,min(first_at) AS first_at,
+        max(completed_at) AS completed_at,min(mapping_fingerprint) AS fingerprint,
+        count(*) AS count,sum(length(raw)) AS bytes
+        FROM official_amfi_ter_completed_pages GROUP BY amc_id,month
+        ORDER BY completed_at DESC,amc_id,month""").fetchall():
+        amc=group["amc_id"];month=group["month"]
+        fingerprint=_mapping_fingerprint(mapping,digest,amc)
+        if fingerprint==group["fingerprint"]:continue
+        try:
+            if not 1<=group["count"]<=MAX_PAGES or not 0<group["bytes"]<=MAX_COLLECTION_BYTES:
+                raise ValueError("RESPONSE_SIZE")
+            rows=db.execute("""SELECT page,first_at,completed_at,raw FROM official_amfi_ter_completed_pages
+                WHERE amc_id=? AND month=? ORDER BY page""",(amc,month)).fetchall()
+            if (any(r["page"]!=i or r["first_at"]!=group["first_at"]
+                    or r["completed_at"]!=group["completed_at"] for i,r in enumerate(rows,1))):
+                raise ValueError("RESPONSE_INCOMPLETE")
+            pages=[_page(r["raw"],i) for i,r in enumerate(rows,1)]
+            if len(pages)!=max(1,pages[0].count) or any(p.scope!=pages[0].scope for p in pages):
+                raise ValueError("RESPONSE_INCOMPLETE")
+            items=_items(pages,amc,month,today,mapping)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,InvalidOperation):
+            # A previously unmapped malformed row is not newly verified.
+            items={}
+        for code,value in items.items():
+            pin=mapping_digest(digest,amc,code)
+            old=db.execute("SELECT * FROM official_amfi_ter_cache WHERE scheme_code=?",(code,)).fetchone()
+            if old:
+                try:
+                    prior=json.loads(old["payload"])
+                    prior_stamp=datetime.fromisoformat(old["collected_at"]).timestamp()
+                    if old["amc_id"]==amc and old["mapping_hash"]==pin and (
+                            prior["ter_date"]>value["ter_date"] or
+                            prior["ter_date"]==value["ter_date"] and prior_stamp>=group["completed_at"]):
+                        continue
+                except (ValueError,TypeError,KeyError,AttributeError):pass
+            original=datetime.fromtimestamp(group["completed_at"],timezone.utc).isoformat()
+            db.execute("INSERT OR REPLACE INTO official_amfi_ter_cache VALUES(?,?,?,?,?)",
+                       (code,amc,pin,original,json.dumps(value,allow_nan=False)))
+            changed+=1
+        db.execute("UPDATE official_amfi_ter_completed_pages SET mapping_fingerprint=? WHERE amc_id=? AND month=?",
+                   (fingerprint,amc,month))
+    return changed
+
+
 def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
     if not permitted():return 0
     instant=instant or datetime.now(timezone.utc);today=instant.astimezone(IST).date()
@@ -252,6 +347,8 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
     ts=instant.timestamp()
     with nav_catalog._LOCK,closing(nav_catalog._connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
+        reused=_reuse_complete(db,instant,mapping,digest)
+        if reused:return reused
         block=db.execute("SELECT until FROM official_amfi_ter_cooldown WHERE singleton=1").fetchone()
         if block and block[0]>ts:return 0
         attempts={r["amc_id"]:r for r in db.execute("SELECT * FROM official_amfi_ter_attempt")}
@@ -333,6 +430,8 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
             if status=="COLLECTING":
                 db.execute("INSERT INTO official_amfi_ter_pages VALUES(?,?,?,?,?)",(amc,month,requested,ts,raw))
             elif status!="UNAVAILABLE" or not retain_pages:
+                if status in ("AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES"):
+                    _save_complete(db,amc,month,ts,[*saved,raw],mapping,digest)
                 db.execute("DELETE FROM official_amfi_ter_pages WHERE amc_id=? AND month=?",(amc,month))
             # New successful snapshot replaces this AMC; a failed attempt
             # does not redate or destroy the last successful evidence.
