@@ -1,5 +1,15 @@
 # ATLAS implementation checkpoint
 
+## Mandate-directed acquisition and evidence-to-scan continuation — 8 December 2026 IST
+
+Continues the same PR #325 review branch. Earlier head `112e0e18` had passed hosted security and the completed application jobs at inspection; native and remaining integration jobs were pending. Exact new-head CI is required.
+
+- F03/A02: current exact public Direct Growth watch identity and authorized dated scheme disclosures or retained effective publisher change notices now prioritize supported gross TRI acquisition. Conflicting identities, future notices, category proxies and unsupported indices cannot establish priority. Direct CSV and website acquisition maintain separate durable two-to-one watch/background rotations within the existing authorized source lists, publisher lease and cooldown. No new URL, publisher entitlement or complete benchmark mandate is inferred.
+- F02/R01/X01: successful official TER acquisition compares current-watch exact code/ISIN and dated fee observations before and after collection. A material new observation schedules only affected current fund category scans; unchanged observations or wrong identities do not advance scans. Existing successful section jobs may be advanced with a five-minute floor, not failed/running jobs or publisher workers. Ordinary adapter permission, cache and pacing controls still apply.
+- Added synthetic regressions for exact benchmark target selection, direct/website fairness, excluded routes, changed-fee dispatch and scan backoff. No live TRI or new matched TER observation is claimed.
+
+No PostgreSQL migration changes, private-account access, signing-key creation, paid fallback or investment promotion. Live public-data coverage, exact review basis, mandate-qualified TRI, replay corpus, owner-local operation and release acceptance remain open.
+
 ## Evidence reuse and coordinated acquisition — 8 December 2026 IST
 
 Baseline: merged PR #324, main `2acbd548`. Its hosted Python, Java, React, private finance integration, production image/gateway, six security and all three native jobs passed at inspection; full local stack HTTP job remained in progress. These are predecessor results, not exact new-branch acceptance.
