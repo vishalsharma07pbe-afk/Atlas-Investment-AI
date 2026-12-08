@@ -1,8 +1,9 @@
 """Resolve public search leads through the permissioned NSE statement parser."""
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
+import re
 
 import httpx
 
@@ -10,6 +11,7 @@ from . import nse_financial_filings as filings, research_documents
 
 OBJECTIVES = {"QUARTERLY_FILING", "ANNUAL_AUDITED", "PUBLISHER_CORRECTION"}
 STATUS = "REPORTED_ARCHIVE_STATEMENT"
+STATEMENT_VERSION = "NSE-RECOVERED-RESEARCH-1"
 
 
 def pending_targets(snapshot, connect, instant):
@@ -35,7 +37,7 @@ def pending_targets(snapshot, connect, instant):
     return targets
 
 
-def _extract(raw, identity, objective, url, today):
+def _extract(raw, identity, objective, url, today, *, include_statement=False):
     # Use the statement's own reporting window. A citation's title, snippet,
     # filename date and model summary cannot determine the fiscal period.
     if not 0 < len(raw) <= filings.MAX_BYTES:
@@ -56,10 +58,14 @@ def _extract(raw, identity, objective, url, today):
               "source_url": url, "source_sha256": sha256(raw).hexdigest()}
     if annual and not filings.annual_document_valid(record, identity, period, url, today):
         raise ValueError("ANNUAL_SCOPE")
-    return {"identity": identity, "period": period.isoformat(), "objective": objective,
-            "units": record["units"], "scope": record["scope"],
-            "revenue_crore": record["year_to_date" if annual else "quarter"]["revenue"],
-            "audit_opinion": record["audit_opinion"], "status": STATUS, "qualified": False}
+    summary = {"identity": identity, "period": period.isoformat(), "objective": objective,
+               "units": record["units"], "scope": record["scope"],
+               "revenue_crore": record["year_to_date" if annual else "quarter"]["revenue"],
+               "audit_opinion": record["audit_opinion"], "status": STATUS, "qualified": False}
+    if include_statement:
+        return summary, {**record, "acquisition_method": STATEMENT_VERSION,
+                         "status": STATUS, "qualified": False}
+    return summary
 
 
 def _load(url):
@@ -128,7 +134,8 @@ def refresh(snapshot, connect, instant, loader=_load):
     identity, objective = unique[url]
     try:
         raw = loader(url)
-        record = _extract(raw, identity, objective, url, instant.astimezone(filings.IST).date())
+        record, statement = _extract(raw, identity, objective, url, instant.astimezone(filings.IST).date(),
+                                     include_statement=True)
     except (ValueError, TypeError, KeyError, ArithmeticError, OSError, httpx.HTTPError) as error:
         _, _, blocked = research_documents.retry(error, instant, work[3])
         if blocked:
@@ -139,5 +146,71 @@ def refresh(snapshot, connect, instant, loader=_load):
         return True, False
     receipt = {"url": url, "content_type": "text/html", "bytes": len(raw), "sha256": sha256(raw).hexdigest(),
                "retrieved_at": instant.isoformat(), "status": STATUS, "valuation_grade": False,
-               "official_extraction": record, "financial_facts_verified": False}
+               "official_extraction": record, "normalized_statement": statement,
+               "financial_facts_verified": False}
     return True, research_documents.finish(connect, work, instant, receipt)
+
+def current_statements(connect, identities, instant):
+    """Reuse typed leased archive receipts for public research only."""
+    from . import analyst_source_discovery
+    if not identities or not filings.permitted() or not analyst_source_discovery.enabled():
+        return {}, set()
+    today = instant.astimezone(filings.IST).date()
+    candidates = {}
+    conflicts = set()
+    for url, _, status, _, _, raw, *_ in research_documents.current(connect, sorted(identities), instant, limit=None):
+        if status != "RETRIEVED" or not raw or not filings.valid_url(url):
+            continue
+        try:
+            receipt = json.loads(raw)
+            summary = receipt["official_extraction"]
+            statement = receipt["normalized_statement"]
+            stamp = datetime.fromisoformat(receipt["retrieved_at"])
+            identity = summary["identity"]
+            objective = summary["objective"]
+            period = date.fromisoformat(statement["period"])
+            annual = objective == "ANNUAL_AUDITED"
+            if (receipt["url"] != url or receipt["status"] != STATUS
+                    or receipt["financial_facts_verified"] is not False
+                    or receipt["valuation_grade"] is not False
+                    or stamp.tzinfo is None or not instant-timedelta(hours=24)<=stamp<=instant
+                    or identity not in identities or not filings.exact_isin(identity)
+                    or objective not in ("ANNUAL_AUDITED","QUARTERLY_FILING")
+                    or statement["isin"] != identity or statement["period"] != summary["period"]
+                    or statement["source_url"] != url or statement["source_sha256"] != receipt["sha256"]
+                    or not re.fullmatch(r"[a-f0-9]{64}",receipt["sha256"])
+                    or statement["parser_revision"] != filings.PARSER_REVISION
+                    or statement["status"] != STATUS or statement["qualified"] is not False
+                    or statement["acquisition_method"] != STATEMENT_VERSION
+                    or statement["scope"] != "CONSOLIDATED" or statement["units"] != "INR_CRORE"
+                    or summary["qualified"] is not False or summary["status"] != STATUS
+                    or research_documents.targets_for_url(connect,url,instant) != [identity]):
+                continue
+            if annual:
+                if not filings.annual_document_valid(statement,identity,period,url,today):
+                    continue
+            elif not filings.fresh_period(period,today):
+                continue
+            if summary["revenue_crore"] != statement["year_to_date" if annual else "quarter"]["revenue"]:
+                continue
+            key = (identity, annual, period)
+            value = {**statement,"retrieved_at":stamp.isoformat()}
+            prior = candidates.get(key)
+            if prior and (prior["source_sha256"] != value["source_sha256"]
+                          or prior["source_url"] != value["source_url"]):
+                conflicts.add(key)
+            if prior is None or prior["retrieved_at"] < value["retrieved_at"]:
+                candidates[key] = value
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+            continue
+    result = {}
+    blocked = set()
+    for identity, annual, period in sorted(candidates, reverse=True):
+        lane = (identity,annual)
+        if lane in result or lane in blocked:
+            continue
+        if (identity,annual,period) in conflicts:
+            blocked.add(lane)
+        else:
+            result[lane] = candidates[identity,annual,period]
+    return result, blocked
