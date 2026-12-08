@@ -69,8 +69,11 @@ public class OwnerCapitalService {
       SELECT m.revision,m.active,m.mandate::text,p.id AS plan_id,p.plan::text,p.generated_at,p.expires_at,p.holdings_revision,
         p.inputs->'review'->>'journal_revision' AS journal_revision,
         p.inputs->>'cashRevision' AS cash_revision,p.inputs->>'methodology' AS methodology,
-        (SELECT md5(coalesce(string_agg(id::text,',' ORDER BY id),'')) FROM
-           (SELECT id FROM portfolio_transactions WHERE user_id=m.user_id AND transaction_type IN ('BUY','SELL') ORDER BY id LIMIT 5001) j) AS current_journal
+        p.inputs->'review'->>'sip_revision' AS sip_revision,
+        (SELECT md5(coalesce(string_agg(jsonb_build_array(id,transaction_date,transaction_type,
+           asset_type,symbol,quantity,unit_price,cash_amount,source_reference)::text,',' ORDER BY id),'')) FROM
+           (SELECT id,transaction_date,transaction_type,asset_type,symbol,quantity,unit_price,cash_amount,source_reference
+            FROM portfolio_transactions WHERE user_id=m.user_id AND transaction_type IN ('BUY','SELL','DIVIDEND','FEE') ORDER BY id LIMIT 5001) j) AS current_journal
       FROM portfolio_research_mandates m LEFT JOIN LATERAL
         (SELECT * FROM portfolio_capital_plans p WHERE p.user_id=m.user_id AND p.mandate_revision=m.revision
          ORDER BY generated_at DESC,id DESC LIMIT 1) p ON true WHERE m.user_id=?
@@ -85,6 +88,8 @@ public class OwnerCapitalService {
     if(active && enabled && OwnerCapitalSizing.VERSION.equals(r.get("methodology"))
         && r.get("expires_at") instanceof java.sql.Timestamp expires && expires.toInstant().isAfter(Instant.now())
         && currentCashRevision(owner, mandate, r.get("cash_revision"))
+        && r.get("sip_revision") instanceof String sipRevision
+        && sipRevision.equals(PortfolioSipComparison.revision(db,owner))
         && Objects.equals(r.get("holdings_revision"),holdingsRevision(owner)) && Objects.equals(r.get("current_journal"),r.get("journal_revision"))){
       reply.put("plan",decode((String)r.get("plan")));reply.put("expiresAt",expires.toInstant());reply.put("generatedAt",((java.sql.Timestamp)r.get("generated_at")).toInstant());
       reply.put("planId",r.get("plan_id"));
@@ -108,6 +113,13 @@ public class OwnerCapitalService {
     } catch (DateTimeException ex) {
       return false;
     }
+  }
+
+  static Long nextInstallmentReserve(JsonNode budget){
+    if(!Set.of("RECORDED_CASH_COVERS_NEXT_INSTALLMENTS","RECORDED_CASH_SHORTFALL").contains(budget.path("status").asText()))return null;
+    JsonNode total=budget.path("installmentTotal");
+    if(!total.isNumber()||!Double.isFinite(total.asDouble())||total.asDouble()<0||total.asDouble()>100000000000000d)return null;
+    return total.decimalValue().setScale(0,java.math.RoundingMode.CEILING).longValueExact();
   }
 
   private JsonNode publicReport(){
@@ -153,18 +165,24 @@ public class OwnerCapitalService {
         var mandate=json.readValue((String)row.get("mandate"),CapitalMandate.class);
         String before=holdingsRevision(owner);
         var review=keep(json.valueToTree(reviews.current(owner)),"holdings","holding_count","investment_analysis",
-            "portfolio_level_risk","diversification","generated_at","journal_revision","manual_choices");
+            "portfolio_level_risk","diversification","generated_at","journal_revision","manual_choices","sip_revision");
         Instant now=Instant.now();
         if (mandate.cashDate() == null) continue;
         String cashRevision = PortfolioCashReconciliation.revision(db, owner, mandate.cashDate());
         var cash = PortfolioCashReconciliation.collect(db, owner, mandate,
             now.atZone(MarketCalendarService.IST).toLocalDate(), (java.sql.Timestamp)row.get("updated_at"));
-        Map<String,Object> sizing = cash.usable() ? OwnerCapitalSizing.compute(mandate,review,report,now,cash.availableCash())
-            : OwnerCapitalSizing.held(cash.status(),0);
+        JsonNode manual=PortfolioManualChoices.withBudget(review.path("manual_choices"),mandate,cash,
+            now.atZone(MarketCalendarService.IST).toLocalDate());
+        var installment=manual.path("nextInstallmentBudget");
+        Map<String,Object> sizing;
+        Long commitments=nextInstallmentReserve(installment);
+        if(!cash.usable())sizing=OwnerCapitalSizing.held(cash.status(),0);
+        else if(commitments==null)sizing=OwnerCapitalSizing.held("SIP_SCHEDULE_EVIDENCE_REQUIRED",cash.availableCash());
+        else sizing=OwnerCapitalSizing.compute(mandate,review,report,now,cash.availableCash(),commitments);
         var plan = new LinkedHashMap<>(sizing);
         plan.put("cash_reconciliation", cash);
-        plan.put("manual_choices",PortfolioManualChoices.withBudget(review.path("manual_choices"),mandate,cash,
-            now.atZone(MarketCalendarService.IST).toLocalDate()));
+        plan.put("manual_choices",manual);
+        if(commitments!=null)plan.put("nextInstallmentsReserved",commitments);
         Instant expires=now.plusSeconds(180);
         Instant midnight=now.atZone(MarketCalendarService.IST).toLocalDate().plusDays(1)
             .atStartOfDay(MarketCalendarService.IST).toInstant();
@@ -190,7 +208,9 @@ public class OwnerCapitalService {
         String encoded=encode(inputs);
         String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded.getBytes(StandardCharsets.UTF_8)));
         if(!Objects.equals(before,holdingsRevision(owner)) ||
-            !Objects.equals(cashRevision,PortfolioCashReconciliation.revision(db, owner, mandate.cashDate()))) continue;
+            !Objects.equals(cashRevision,PortfolioCashReconciliation.revision(db, owner, mandate.cashDate()))||
+            !review.path("sip_revision").isTextual()||
+            !Objects.equals(review.path("sip_revision").asText(),PortfolioSipComparison.revision(db,owner))) continue;
         db.update("""
           WITH published AS (
             INSERT INTO portfolio_capital_plans(user_id,mandate_revision,holdings_revision,input_hash,generated_at,expires_at,inputs,plan)

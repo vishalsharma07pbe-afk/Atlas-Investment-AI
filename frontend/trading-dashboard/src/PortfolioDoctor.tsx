@@ -163,7 +163,7 @@ function LookThroughDigest({report}:{report:LookThrough}){
  </section>;
 }
 function HistoricalAllocationDigest({report,mixed=false}:{report:HistoricalAllocation;mixed?:boolean}){
- const labels:Record<string,string>={CURRENT_WEIGHTS:"Current weights",HALFWAY_TO_EQUAL:"Halfway to equal weights",EQUAL_WEIGHTS:"Equal weights"};
+ const labels:Record<string,string>={CURRENT_WEIGHTS:"Current weights",HALFWAY_TO_EQUAL:"Halfway to equal weights",EQUAL_WEIGHTS:"Equal weights",BOUNDED_EARLIER_SAMPLE_MIN_VARIANCE:"Bounded earlier-sample risk search"};
  const label=(kind:string)=>labels[kind]??kind.replace(/_/g," ").toLowerCase();
  if(mixed&&report.status==="NO_MIXED_POSITIVE_HOLDINGS")return null;
  const title=mixed?"Mixed stock and fund allocation alternatives":"Historical allocation alternatives";

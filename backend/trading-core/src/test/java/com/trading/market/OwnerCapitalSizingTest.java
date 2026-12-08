@@ -51,6 +51,21 @@ class OwnerCapitalSizingTest {
     assertEquals(0L,OwnerCapitalSizing.compute(mandate("MODERATE",Set.of("F:123456")),review,report,NOW).get("planned"));
   }
 
+  @Test void nextSipCommitmentsReduceSizingAndStressBudgetWithoutCountingSales() throws Exception {
+    var mandate=mandate("MODERATE",Set.of());
+    var plan=json.valueToTree(OwnerCapitalSizing.compute(mandate,review(),report(),NOW,100000,20000));
+    assertEquals(15000,plan.path("planned").asInt());
+    var alternative=plan.path("afterCostComparisons").get(1);
+    assertEquals(44955,alternative.path("reserveHeadroom").asInt());
+    assertTrue(alternative.path("cashAtHigherCosts").asLong()>=40000);
+    assertEquals("SIP_COMMITMENTS_EXCEED_AVAILABLE_CASH",
+        OwnerCapitalSizing.compute(mandate,review(),report(),NOW,100000,80001).get("status"));
+    var budget=json.createObjectNode().put("status","RECORDED_CASH_COVERS_NEXT_INSTALLMENTS").put("installmentTotal",new java.math.BigDecimal("100.01"));
+    assertEquals(101L,OwnerCapitalService.nextInstallmentReserve(budget));
+    budget.put("status","SIP_SCHEDULE_EVIDENCE_REQUIRED");
+    assertNull(OwnerCapitalService.nextInstallmentReserve(budget));
+  }
+
   @Test void manualHoldingsCanReceiveBrokerIndependentConditionalResearchBudget() throws Exception {
     var review=review();
     review.put("holding_count",1);

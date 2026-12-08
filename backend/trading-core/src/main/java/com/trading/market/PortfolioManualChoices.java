@@ -21,37 +21,85 @@ final class PortfolioManualChoices {
     ObjectNode result=original.deepCopy();
     boolean usable=cash.usable()&&mandate.valid(today);
     BigDecimal budget=usable?BigDecimal.valueOf(Math.max(0,cash.availableCash()-mandate.reserve())):null;
+    // Compare each independent rebalance with the same next-installment
+    // obligations; never add mutually exclusive rebalances together.
+    ObjectNode sip=result.putObject("nextInstallmentBudget");
+    BigDecimal installmentTotal=BigDecimal.ZERO;
+    int count=0;
+    boolean complete=Set.of("RECORDED_SIP_ALTERNATIVES","NO_ACTIVE_RECORDED_SIPS")
+        .contains(result.path("sipCoverageStatus").asText());
+    Set<Long> seen=new HashSet<>();
+    for(JsonNode choice:result.path("choices"))if("SIP_CONTINUE_OR_PAUSE".equals(choice.path("kind").asText())){
+      count++;
+      BigDecimal payment=money(choice.path("monthlyInstallment"));
+      try{
+        LocalDate due=LocalDate.parse(choice.path("nextInstallment").asText());
+        long code=choice.path("schemeCode").asLong(-1);
+        if(code<=0||!seen.add(code)||payment==null||payment.signum()<=0||
+            due.isBefore(today)||due.isAfter(today.plusDays(45))||
+            "SCHEDULE_CONFIRMATION_REQUIRED".equals(choice.path("status").asText()))complete=false;
+        else installmentTotal=installmentTotal.add(payment);
+      }catch(java.time.DateTimeException ex){complete=false;}
+    }
+    if(count!=result.path("sipExpectedCount").asInt(-1)||count>15)complete=false;
+    sip.put("scope","ONE_NEXT_RECORDED_INSTALLMENT_PER_ACTIVE_PLAN");
+    sip.put("planCount",count);
+    sip.put("status",!complete?"SIP_SCHEDULE_EVIDENCE_REQUIRED":!usable?"CASH_EVIDENCE_REQUIRED":
+        installmentTotal.compareTo(budget)<=0?"RECORDED_CASH_COVERS_NEXT_INSTALLMENTS":"RECORDED_CASH_SHORTFALL");
+    if(complete)sip.put("installmentTotal",installmentTotal);
+    if(complete&&usable){
+      sip.put("recordedCashAfterReserve",budget);
+      sip.put("cashAfterInstallments",budget.subtract(installmentTotal));
+    }
     for(JsonNode choice:result.path("choices"))if(choice instanceof ObjectNode row){
-      row.remove(List.of("fundingStatus","recordedCashBudget","conditionalCashRequired","conditionalCashHeadroom"));
+      row.remove(List.of("fundingStatus","recordedCashBudget","conditionalCashRequired","conditionalCashHeadroom",
+          "combinedFundingStatus","cashAfterNextInstallmentsAndRebalance","conditionalAfterSettlementCashRequired"));
       if(!"REBALANCE_HYPOTHETICAL".equals(row.path("kind").asText()))continue;
       String state="CASH_EVIDENCE_REQUIRED";
       if(usable){
         row.put("recordedCashBudget",budget);
         BigDecimal sale=money(row.path("saleNotional")),purchase=money(row.path("purchaseNotional"));
         if(sale==null||purchase==null)state="CONDITIONAL_COST_EVIDENCE_REQUIRED";
-        else if(sale.signum()>0)state="SALE_SETTLEMENT_REQUIRED";
+        else if(sale.signum()>0){
+          state="SALE_SETTLEMENT_REQUIRED";
+          // A net cash scenario is shown only as conditional on full future
+          // settlement. It is never used as spendable cash or sizing authority.
+          BigDecimal required=conditionalCost(row,purchase.subtract(sale).max(BigDecimal.ZERO));
+          if(required!=null)row.put("conditionalAfterSettlementCashRequired",required);
+        }
         else{
-          JsonNode estimates=row.path("costSensitivity");
-          BigDecimal required=BigDecimal.ZERO;
-          boolean complete="CONDITIONAL_COMPONENTS_AVAILABLE".equals(row.path("status").asText())&&
-              estimates.isArray()&&!estimates.isEmpty()&&estimates.size()<=20;
-          for(JsonNode estimate:estimates){
-            BigDecimal a=money(estimate.path("conditionalCashIfThresholdUsed"));
-            BigDecimal b=money(estimate.path("conditionalCashIfThresholdUnused"));
-            if(a==null||b==null||a.compareTo(purchase)<0||b.compareTo(purchase)<0){complete=false;break;}
-            required=required.max(a).max(b);
-          }
-          if(complete){
+          BigDecimal required=conditionalCost(row,purchase);
+          if(required!=null){
             BigDecimal headroom=budget.subtract(required);
             row.put("conditionalCashRequired",required);
             row.put("conditionalCashHeadroom",headroom);
             state=headroom.signum()>=0?"RECORDED_CASH_COVERS_CONDITIONAL_COST":"RECORDED_CASH_SHORTFALL";
+            if(complete){
+              BigDecimal combined=headroom.subtract(installmentTotal);
+              row.put("cashAfterNextInstallmentsAndRebalance",combined);
+              row.put("combinedFundingStatus",combined.signum()>=0?
+                  "RECORDED_CASH_COVERS_BOTH":"RECORDED_CASH_SHORTFALL");
+            }else row.put("combinedFundingStatus","SIP_SCHEDULE_EVIDENCE_REQUIRED");
           }else state="CONDITIONAL_COST_EVIDENCE_REQUIRED";
         }
       }
       row.put("fundingStatus",state);
     }
     return result;
+  }
+
+  private static BigDecimal conditionalCost(JsonNode row,BigDecimal minimum){
+    JsonNode estimates=row.path("costSensitivity");
+    if(!"CONDITIONAL_COMPONENTS_AVAILABLE".equals(row.path("status").asText())||
+        !estimates.isArray()||estimates.isEmpty()||estimates.size()>20)return null;
+    BigDecimal required=BigDecimal.ZERO;
+    for(JsonNode estimate:estimates){
+      BigDecimal a=money(estimate.path("conditionalCashIfThresholdUsed"));
+      BigDecimal b=money(estimate.path("conditionalCashIfThresholdUnused"));
+      if(a==null||b==null||a.compareTo(minimum)<0||b.compareTo(minimum)<0)return null;
+      required=required.max(a).max(b);
+    }
+    return required;
   }
 
   private static BigDecimal money(JsonNode value){
@@ -85,6 +133,12 @@ final class PortfolioManualChoices {
         choices.add(row);
       }
     }
+    String sipCoverage="SIP_REVIEW_UNAVAILABLE";
+    int sipExpected=-1;
+    if(review.get("sip_comparison") instanceof Map<?,?> source){
+      sipCoverage=String.valueOf(source.get("status"));
+      if(source.get("items") instanceof List<?> items)sipExpected=items.size();
+    }
     if(review.get("sip_comparison") instanceof Map<?,?> sip&&
         "RECORDED_SIP_ALTERNATIVES".equals(sip.get("status"))&&sip.get("items") instanceof List<?> items){
       Set<Object> seen=new HashSet<>();
@@ -107,6 +161,7 @@ final class PortfolioManualChoices {
     }
     return Map.of("methodology",VERSION,"status",choices.size()==1?"BASELINE_ONLY":"CONDITIONAL_COMPARISONS_AVAILABLE",
       "scope","OWNER_LOCAL_RESEARCH_ONLY","choices",List.copyOf(choices),
-      "notice","Comparisons reuse recorded manual holdings and existing hypothetical cost, journal and official NAV evidence. They are not ranked investment instructions. Recorded cash, provisional lots, conditional tax and historical SIP replay do not establish settled funds, statutory basis or prospective performance. Keep the existing qualification and expiry gates before any personalized action.");
+      "sipCoverageStatus",sipCoverage,"sipExpectedCount",sipExpected,
+      "notice","Comparisons reuse recorded manual holdings and existing hypothetical cost, journal and official NAV evidence. They are not ranked investment instructions. Recorded cash, provisional lots, conditional tax and historical SIP replay do not establish settled funds, statutory basis or prospective performance. Next-installment cash comparisons cover one recorded installment per active plan, not a full future spending forecast. Each alternative is independent. Keep the existing qualification and expiry gates before any personalized action.");
   }
 }

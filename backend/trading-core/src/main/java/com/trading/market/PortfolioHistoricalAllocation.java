@@ -60,13 +60,14 @@ final class PortfolioHistoricalAllocation {
       }
     }
     List<Alternative> alternatives=new ArrayList<>();
-    for(int step=0;step<=2;step++){
+    double[] optimized=PortfolioAllocationValidation.optimized(current,observations);
+    for(int step=0;step<3+(optimized==null?0:1);step++){
       double blend=step/2.0;
       double[] w=new double[n];
       List<Weight> weights=new ArrayList<>();
       double turnover=0,largest=0;
       for(int j=0;j<n;j++){
-        w[j]=current[j]*(1-blend)+blend/n;
+        w[j]=step==3?optimized[j]:current[j]*(1-blend)+blend/n;
         turnover+=Math.abs(w[j]-current[j]);largest=Math.max(largest,w[j]);
         weights.add(new Weight(ids.get(j),symbols.getOrDefault(ids.get(j),ids.get(j)),w[j]*100));
       }
@@ -78,7 +79,7 @@ final class PortfolioHistoricalAllocation {
       if(!Double.isFinite(mean*100)||!Double.isFinite(volatility)){
         out.put("status","INVALID_ADJUSTED_RETURNS");return out;
       }
-      alternatives.add(new Alternative(List.of("CURRENT_WEIGHTS","HALFWAY_TO_EQUAL","EQUAL_WEIGHTS").get(step),
+      alternatives.add(new Alternative(step==3?PortfolioAllocationValidation.OPTIMIZED:List.of("CURRENT_WEIGHTS","HALFWAY_TO_EQUAL","EQUAL_WEIGHTS").get(step),
         mean*100,volatility,largest*100,turnover*50,weights));
     }
     var lowest=alternatives.stream().min(Comparator.comparingDouble(Alternative::sampleVolatilityPercent)).orElseThrow();

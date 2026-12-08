@@ -44,6 +44,7 @@ class PortfolioManualChoicesTest {
     assertEquals(800,out.get(0).path("conditionalCashHeadroom").asInt());
     assertEquals("SALE_SETTLEMENT_REQUIRED",out.get(1).path("fundingStatus").asText());
     assertFalse(out.get(1).has("conditionalCashRequired"));
+    assertEquals(7200,out.get(1).path("conditionalAfterSettlementCashRequired").asInt());
     assertEquals("CONDITIONAL_COST_EVIDENCE_REQUIRED",out.get(2).path("fundingStatus").asText());
     assertEquals("RECORDED_CASH_SHORTFALL",out.get(3).path("fundingStatus").asText());
     assertEquals("RESEARCH_ONLY_PROVISIONAL",out.get(0).path("qualification").asText());
@@ -52,6 +53,38 @@ class PortfolioManualChoicesTest {
       0,BigDecimal.ZERO,0,today.toString());
     assertEquals("CASH_EVIDENCE_REQUIRED",PortfolioManualChoices.withBudget(raw,mandate,blocked,today)
       .path("choices").get(0).path("fundingStatus").asText());
+  }
+
+  @Test void jointBudgetRespectsReserveAndAllNextInstallmentsWithoutCountingSales(){
+    LocalDate today=LocalDate.of(2026,12,8);
+    var mandate=new CapitalMandate("Research","MODERATE",60,10000,2000,20,100,
+      Set.of("EQUITY","MUTUAL_FUND"),Set.of(),today,today.plusDays(7),true);
+    var cash=new PortfolioCashReconciliation.Result("OWNER-CASH-JOURNAL-2","OWNER_ANCHOR_PLUS_JOURNAL",
+      10000,BigDecimal.ZERO,0,today.toString());
+    var json=new com.fasterxml.jackson.databind.ObjectMapper();
+    var raw=json.createObjectNode();
+    raw.put("scope","OWNER_LOCAL_RESEARCH_ONLY");
+    raw.put("sipCoverageStatus","RECORDED_SIP_ALTERNATIVES");raw.put("sipExpectedCount",2);
+    var choices=raw.putArray("choices");
+    for(int i=0;i<2;i++){
+      var sip=choices.addObject();sip.put("kind","SIP_CONTINUE_OR_PAUSE");
+      sip.put("schemeCode",123456+i);sip.put("monthlyInstallment",1500);
+      sip.put("nextInstallment",today.plusDays(i+1).toString());
+    }
+    var buy=choices.addObject();buy.put("kind","REBALANCE_HYPOTHETICAL");
+    buy.put("saleNotional",0);buy.put("purchaseNotional",4900);
+    buy.put("status","CONDITIONAL_COMPONENTS_AVAILABLE");
+    var costs=buy.putArray("costSensitivity").addObject();
+    costs.put("conditionalCashIfThresholdUsed",5100);costs.put("conditionalCashIfThresholdUnused",5000);
+    var out=PortfolioManualChoices.withBudget(raw,mandate,cash,today);
+    assertEquals(3000,out.path("nextInstallmentBudget").path("installmentTotal").asInt());
+    assertEquals(5000,out.path("nextInstallmentBudget").path("cashAfterInstallments").asInt());
+    assertEquals("RECORDED_CASH_SHORTFALL",out.path("choices").get(2).path("combinedFundingStatus").asText());
+    assertEquals(-100,out.path("choices").get(2).path("cashAfterNextInstallmentsAndRebalance").asInt());
+    ((com.fasterxml.jackson.databind.node.ObjectNode)choices.get(1)).put("nextInstallment",today.minusDays(1).toString());
+    out=PortfolioManualChoices.withBudget(raw,mandate,cash,today);
+    assertEquals("SIP_SCHEDULE_EVIDENCE_REQUIRED",out.path("nextInstallmentBudget").path("status").asText());
+    assertFalse(out.path("choices").get(2).has("cashAfterNextInstallmentsAndRebalance"));
   }
 
   @Test void combinesProvisionalSaleCostsAndSameCashSipWithoutPromotingEither(){

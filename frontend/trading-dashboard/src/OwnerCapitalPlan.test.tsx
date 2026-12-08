@@ -50,6 +50,7 @@ it("shows broker independent manual alternatives even when new allocation is hel
     expiresAt:new Date(Date.now()+60_000).toISOString(),plan:{status:"OWNER_EVIDENCE_INCOMPLETE",
       reserved:0,allocations:[],manual_choices:{scope:"OWNER_LOCAL_RESEARCH_ONLY",
         status:"CONDITIONAL_COMPARISONS_AVAILABLE",notice:"Recorded holdings only; statutory basis unverified.",
+        nextInstallmentBudget:{status:"RECORDED_CASH_COVERS_NEXT_INSTALLMENTS",planCount:1,installmentTotal:1000,cashAfterInstallments:7000},
         choices:[{kind:"MAINTAIN_RECORDED_HOLDINGS",status:"BASELINE",qualification:"RESEARCH_ONLY"},
           {kind:"REBALANCE_HYPOTHETICAL",scope:"DIRECT_EQUITY_ALLOCATION",scenario:"EQUAL_WEIGHTS",
             status:"PARTIAL_COMPONENTS",qualification:"RESEARCH_ONLY_PROVISIONAL",purchaseNotional:10000,
@@ -62,6 +63,7 @@ it("shows broker independent manual alternatives even when new allocation is hel
   render(<OwnerCapitalPlan/>);
   fireEvent.click(await screen.findByText("Manual portfolio alternatives"));
   expect(screen.getByText(/Maintain recorded holdings and cash/)).toBeTruthy();
+  expect(screen.getByText(/Next recorded installments: ₹1,000 across 1 plans/)).toBeTruthy();
   expect(screen.getByText(/Complete after-tax cost unavailable/)).toBeTruthy();
   expect(screen.getByText(/Sale settlement is unverified; sale proceeds are not counted/)).toBeTruthy();
   expect(screen.getByText(/cash including conditional tax unverified/)).toBeTruthy();

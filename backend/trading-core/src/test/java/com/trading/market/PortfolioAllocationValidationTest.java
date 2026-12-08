@@ -42,6 +42,20 @@ class PortfolioAllocationValidationTest {
     assertEquals("CURRENT_WEIGHTS",report.get("selected_kind"));
     assertEquals("BASELINE_SELECTED",report.get("comparison"));
   }
+  @Test void boundedOptimizerUsesOnlyEarlierReturnsAndConservesWeights(){
+    double[] initial={.8,.2};
+    double[] a=PortfolioAllocationValidation.optimized(initial,observations(60,false));
+    double[] b=PortfolioAllocationValidation.optimized(initial,observations(60,true));
+    assertNotNull(a);
+    assertArrayEquals(a,b,1e-12);
+    assertEquals(1,a[0]+a[1],1e-9);
+    assertEquals(.55,a[0],1e-8);
+    assertEquals(.45,a[1],1e-8);
+    assertTrue(Math.abs(a[0]-initial[0])<=.25+1e-9);
+    assertTrue(a[0]>=0&&a[1]>=0&&Math.max(a[0],a[1])<=.8+1e-9);
+    assertNull(PortfolioAllocationValidation.optimized(initial,observations(44,false)));
+  }
+
   @Test void shortHistoryWithholdsValidation(){
     var report=PortfolioAllocationValidation.assess(new double[]{0.8,0.2},observations(44,false),dates(44));
     assertEquals("INSUFFICIENT_HOLDOUT_HISTORY",report.get("status"));
