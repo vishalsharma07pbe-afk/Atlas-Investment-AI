@@ -357,3 +357,29 @@ class SSDTests(unittest.TestCase):
                 s.refresh_identities(later,loader)
                 self.assertIn("FLEXI_CAP",calls)
                 self.assertEqual(s.automatic_sources(later),({URL:9},{URL:{(146549,flexi["isin_growth"])}}))
+
+    def test_partial_label_layout_requires_independent_exact_pair(self):
+        mixed=TEXT.replace("Regular Plan - Growth - 146551, Direct - Growth - 146549, Direct Plan - IDCW - 146550",
+                           "146551,146550,146549")
+        self.assertEqual(s.parse_text(mixed,expected={(146549,"INF174V01721")}),s.parse_text(TEXT))
+        self.assertEqual(s.parse_text(mixed,expected=[[146549,"INF174V01721"]]),s.parse_text(TEXT))
+        for expected in ((),{(146550,"INF174V01739")},{(146549,"INF174V01721"),(146550,"INF174V01739")}):
+            with self.assertRaisesRegex(ValueError,"SSD_DIRECT_IDENTITY"):
+                s.parse_text(mixed,expected=expected)
+        with self.assertRaisesRegex(ValueError,"SSD_DIRECT_IDENTITY"):
+            s.parse_text(TEXT,expected={(146550,"INF174V01739")})
+
+    def test_ssd_rotation_retains_broad_retries(self):
+        urls=[f"https://portal.amfiindia.com/spages/SSD_{1000+i}.pdf" for i in range(4)]
+        expected={url:{(123450+i,"INF"+str(i).zfill(9))} for i,url in enumerate(urls)}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"nav.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            def fail(raw):raise ValueError("SSD_DIRECT_IDENTITY")
+            with patch.object(s,"permitted",return_value=True),patch.object(s.nav_catalog,"_connect",side_effect=connect):
+                for i in range(4):
+                    self.assertTrue(s.refresh_one(dict.fromkeys(urls,9),NOW+timedelta(minutes=i*15),
+                        loader=lambda url:(calls.append(url) or b"%PDF-test"),extractor=fail,
+                        expected=expected,preferred_codes=("123451","123452","123453")))
+                self.assertEqual(calls,[urls[1],urls[2],urls[0],urls[3]])
