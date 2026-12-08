@@ -1,5 +1,11 @@
 # ATLAS implementation checkpoint
 
+## Financial-sector valuation continuation — 8 December 2026 IST
+
+Baseline merged PR #325, main `76b899e9`: all ten hosted application and six security checks passed on head `320abe9a`; Android and iOS passed, macOS queued. Exact new revision checks pending.
+
+S02/S03: added optional exact parent-equity extraction independent of industrial debt sections, requiring consolidated balance totals, explicit parent/non-controlling equity and reconciliation. This is not common equity; older cached statements lacking the optional field remain incomplete for this path until normal authorized acquisition. Added separate signed FINANCIAL residual-income assumption policy and signed issuer common-equity proof (FINANCIAL-COMMON-EQUITY-1) bound to the exact annual source and hash-verified basis file. The calculation requires current native annual and capital evidence, reviewed non-common equity deductions, clean-surplus/regulatory capital/financial-sector scope, reconciliation of fiscal book with the current share basis, current raw close and reviewed diluted shares. The residual-income model is dated to fiscal book rather than claiming current book/regulatory capital, and remains conditional research-only within automated valuation output. Legacy primary-scenario publication remains unchanged pending consumer parity verification. Non-financial FCFF/FCFE paths remain intact. No dividend-discount automation, actual reviewer key/signature, real financial issuer result or policy promotion is claimed. Synthetic regressions cover parser, policy separation, signature/hash, equity reconciliation and calculation. No new migrations, private-account access, paid fallback or expanded permissions. Exact CI, live source labels, actual signed financial issuer basis and broader six-package acceptance remain open.
+
 ## Source-bound recovered balance reconciliation — 8 December 2026 IST
 
 Continues open PR #325. Earlier head `2bb982a5` passed Python, Java, React, nine of ten application jobs and all six security checks at inspection; full local stack HTTP and macOS/iOS were still running. Android passed. Exact new-head checks are required.
