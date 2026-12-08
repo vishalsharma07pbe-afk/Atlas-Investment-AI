@@ -128,3 +128,32 @@ class AuditedCapitalTests(unittest.TestCase):
                 self.assertEqual(a.refresh(public,connect,now+timedelta(hours=2),load),(True,False))
                 with connect() as db:
                     self.assertNotIn(isin,a.cached(db,now+timedelta(hours=2)))
+
+    def test_audited_capital_watch_priority_preserves_background_progress(self):
+        instant=datetime(2026,12,2,5,tzinfo=timezone.utc)
+        identities=["INE001A01010","INE002A01018","INE009A01021","INE242A01010"]
+        symbols={isin:"TEST"+str(i) for i,isin in enumerate(identities)}
+        annual_url="https://nsearchives.nseindia.in/corporate/ixbrl/INTEGRATED_FILING_INDAS_123_16052026144736_iXBRL_WEB.html"
+        base={"period":PERIOD.isoformat(),"scope":"CONSOLIDATED","units":"INR_CRORE",
+              "source_url":annual_url,"source_sha256":"a"*64,"acquisition_method":f.ANNUAL_ARCHIVE_METHOD,
+              "year_to_date_start":"2025-04-01","year_to_date_audit_status":"Audited",
+              "cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR","component_sign_basis":"AS_REPORTED","operating_cash_flow_cr":10}}
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"research.sqlite");db.row_factory=sqlite3.Row;return db
+            with connect() as db:
+                f._table(db)
+                for isin in identities:
+                    db.execute("INSERT INTO nse_annual_financial_filings VALUES(?,?,?,?,?,'AVAILABLE',?)",
+                        (isin,PERIOD.isoformat(),annual_url,(instant-timedelta(hours=1)).isoformat(),
+                         instant.isoformat(),json.dumps({**base,"isin":isin})))
+            public={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
+            calls=[]
+            def fail(symbol,*_):
+                calls.append(symbol);raise ValueError("AUDITED_REPORT_EXTRACTION_FAILED")
+            with patch.object(f,"index_permitted",return_value=True), \
+                 patch.object(a,"collect",return_value={i:[{"exchange":"NSE","symbol":s,"as_of":"2026-12-01"}] for i,s in symbols.items()}), \
+                 patch.object(f,"identify_priority",return_value=[({},i) for i in identities[1:]]):
+                for step in range(4):
+                    self.assertEqual(a.refresh(public,connect,instant+timedelta(hours=2*step),fail),(True,False))
+                self.assertEqual(calls,[symbols[i] for i in (identities[1],identities[2],identities[0],identities[3])])

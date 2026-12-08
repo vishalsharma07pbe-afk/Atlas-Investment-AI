@@ -135,6 +135,22 @@ def request_action_rescan(connect,exchanges,instant):
                 (instant,instant,"SECTION:"+exchange))
 
 
+def request_fund_rescan(connect,categories,supported,instant):
+    """Re-evaluate changed exact fee evidence, with a five-minute scan floor.
+
+    Never override a failed or running job, nor advance a publisher worker.
+    Existing fund adapters still apply their own cache and pacing constraints.
+    """
+    with closing(connect()) as db,db:
+        _table(db)
+        db.execute("BEGIN IMMEDIATE")
+        for category in set(categories)&set(supported)-{"NSE","BSE"}:
+            db.execute("""UPDATE research_job_state
+                SET next_due=min(next_due,max(?,coalesce(finished_at,?)+300))
+                WHERE job=? AND status='PASS_COMPLETED'""",
+                (instant,instant,"SECTION:"+category))
+
+
 def _stamp(value):
     return datetime.fromtimestamp(value,timezone.utc).isoformat() if value is not None else None
 

@@ -202,3 +202,14 @@ class DurableResearchJobsTests(unittest.TestCase):
         self.assertTrue(jobs.finish(self.connect,job,token,self.clock,900,"WAITING_EVIDENCE"))
         self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899))
         self.assertEqual(jobs.claim(self.connect,definitions,self.clock+900)[0],job)
+
+    def test_new_fee_evidence_advances_successful_fund_scan_only(self):
+        definitions={"SECTION:LARGE_CAP":0,"SECTION:MID_CAP":1,"OFFICIAL_AMFI_TER":2}
+        for expected,status in (("SECTION:LARGE_CAP","PASS_COMPLETED"),("SECTION:MID_CAP","FAILED"),("OFFICIAL_AMFI_TER","PASS_COMPLETED")):
+            job,token=jobs.claim(self.connect,definitions,self.clock)
+            self.assertEqual(job,expected)
+            self.assertTrue(jobs.finish(self.connect,job,token,self.clock,900,status))
+        jobs.request_fund_rescan(self.connect,["LARGE_CAP","MID_CAP","OFFICIAL_AMFI_TER"],["LARGE_CAP","MID_CAP"],self.clock+10)
+        with closing(self.connect()) as db:
+            due={r["job"]:r["next_due"] for r in db.execute("SELECT job,next_due FROM research_job_state")}
+        self.assertEqual(due,{"SECTION:LARGE_CAP":self.clock+300,"SECTION:MID_CAP":self.clock+60,"OFFICIAL_AMFI_TER":self.clock+900})

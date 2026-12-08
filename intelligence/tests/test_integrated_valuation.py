@@ -381,3 +381,55 @@ class IntegratedValuationTests(unittest.TestCase):
             v.attach([row],[(None,item)],{},instant)
             self.assertEqual(row["automated_valuation"]["reason"],"CONFLICTING_ARCHIVE_FILING_EVIDENCE")
             self.assertNotIn("source_bound_input_packet",row["automated_valuation"])
+
+    def test_recovered_period_balances_are_arithmetic_research_not_a_reviewed_bridge(self):
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        from app import filing_recovery,analyst_source_discovery
+        review,annual,interim,share,price=balance_inputs()
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        annual.update(status="REPORTED_ANNUAL_FILING",retrieved_at=instant.isoformat(),
+                      acquisition_method=v.filings.ANNUAL_ARCHIVE_METHOD)
+        interim.update(status=filing_recovery.STATUS,qualified=False,
+                       acquisition_method=filing_recovery.STATEMENT_VERSION,retrieved_at=instant.isoformat())
+        self.assertIsNone(v.reported_balance_checkpoints(annual,interim,price,DAY))
+        points=v.reported_balance_checkpoints(annual,interim,price,DAY,allow_archive_research=True)
+        self.assertEqual(points["status"],"RESEARCH_ONLY_ARCHIVE_PERIOD_CHECKPOINTS")
+        self.assertEqual(points["reported_cash_change_cr"],-103)
+        self.assertEqual(points["reported_debt_change_cr"],-2)
+        self.assertEqual(points["reported_net_debt_change_cr"],101)
+        self.assertFalse(points["qualified"])
+        self.assertEqual(points["latest_interim"]["acquisition_basis"],filing_recovery.STATEMENT_VERSION)
+        self.assertIsNone(v.reviewed_reference_balances(review,points))
+        self.assertEqual(v.calculate(review,annual,share,price,[],DAY,checkpoints=points)["reason"],
+                         "PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED")
+        row={"isin":ISIN,"as_of":"2026-11-27"}
+        share["retrieved_at"]=instant.isoformat()
+        item={**row,"independent_annual_financial_evidence":annual,
+              "recovered_quarterly_financial_evidence":interim,"independent_pledge_evidence":share}
+        with patch.object(v.iv,"permitted",return_value=True), \
+             patch.object(v.filings,"permitted",return_value=True), \
+             patch.object(v.pledge,"permitted",return_value=True), \
+             patch.object(analyst_source_discovery,"enabled",return_value=True), \
+             patch.object(v,"reviews",return_value={ISIN:review}), \
+             patch.object(v.company_venues,"valuation_price",return_value=price):
+            v.attach([row],[(None,item)],{"_valuation_action_events":{}},instant)
+            result=row["automated_valuation"]
+            self.assertEqual(result["reason"],"PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED")
+            self.assertNotIn("reported_cash_debt_checkpoints",result)
+            self.assertEqual(result["reported_archive_cash_debt_checkpoints"],points)
+            self.assertEqual(result["source_bound_input_packet"]["reported_cash_debt_checkpoints"],points)
+            self.assertIn("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED",
+                          result["source_bound_input_packet"]["missing_reviews"])
+            self.assertNotIn("valuation_scenario",row)
+            item.pop("independent_annual_financial_evidence")
+            item["recovered_annual_financial_evidence"]={**annual,"status":filing_recovery.STATUS,
+                "qualified":False,"acquisition_method":filing_recovery.STATEMENT_VERSION}
+            v.attach([row],[(None,item)],{},instant)
+            result=row["automated_valuation"]
+            self.assertEqual(result["reason"],"ANNUAL_FILING_REQUIRED")
+            self.assertEqual(result["reported_archive_cash_debt_checkpoints"]["fiscal_close"]["acquisition_basis"],
+                             filing_recovery.STATEMENT_VERSION)
+            interim["retrieved_at"]=(instant-timedelta(days=2)).isoformat()
+            v.attach([row],[(None,item)],{},instant)
+            self.assertNotIn("reported_archive_cash_debt_checkpoints",row["automated_valuation"])

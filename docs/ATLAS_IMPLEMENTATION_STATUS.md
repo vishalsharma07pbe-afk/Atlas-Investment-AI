@@ -1,5 +1,33 @@
 # ATLAS implementation checkpoint
 
+## Source-bound recovered balance reconciliation — 8 December 2026 IST
+
+Continues open PR #325. Earlier head `2bb982a5` passed Python, Java, React, nine of ten application jobs and all six security checks at inspection; full local stack HTTP and macOS/iOS were still running. Android passed. Exact new-head checks are required.
+
+S01/S03: the existing recovered annual and quarterly statement path now forms a distinct research-only dated cash/debt bridge, including actual cash, borrowings plus leases and net-debt movements from the two reported period ends. A native annual plus recovered quarterly statement, or two recovered statements, can produce a source-bound worksheet when both satisfy current source/period/scope checks and have a valid current price reference. Recovered source provenance is explicit on the worksheet; conflicting or stale receipts do not contribute. The native calculation continues to use only native reconciled checkpoints; even a supplied reviewed movement record cannot accept research-only archive checkpoints. No independently reviewed reference-date debt or stock valuation is claimed. Synthetic regression covers arithmetic, mixed-source and recovered-only worksheets, stale data and gate separation.
+
+No new PostgreSQL migrations, source grants, paid inference, private-account access or investment promotion. Existing external evidence and independent review gates remain. GitHub-only work; exact hosted CI and local runtime acceptance are pending.
+
+## Mandate-directed acquisition and evidence-to-scan continuation — 8 December 2026 IST
+
+Continues the same PR #325 review branch. Earlier head `112e0e18` had passed hosted security and the completed application jobs at inspection; native and remaining integration jobs were pending. Exact new-head CI is required.
+
+- F03/A02: current exact public Direct Growth watch identity and authorized dated scheme disclosures or retained effective publisher change notices now prioritize supported gross TRI acquisition. Conflicting identities, future notices, category proxies and unsupported indices cannot establish priority. Direct CSV and website acquisition maintain separate durable two-to-one watch/background rotations within the existing authorized source lists, publisher lease and cooldown. No new URL, publisher entitlement or complete benchmark mandate is inferred.
+- F02/R01/X01: successful official TER acquisition compares current-watch exact code/ISIN and dated fee observations before and after collection. A material new observation schedules only affected current fund category scans; unchanged observations or wrong identities do not advance scans. Existing successful section jobs may be advanced with a five-minute floor, not failed/running jobs or publisher workers. Ordinary adapter permission, cache and pacing controls still apply.
+- Added synthetic regressions for exact benchmark target selection, direct/website fairness, excluded routes, changed-fee dispatch and scan backoff. No live TRI or new matched TER observation is claimed.
+
+No PostgreSQL migration changes, private-account access, signing-key creation, paid fallback or investment promotion. Live public-data coverage, exact review basis, mandate-qualified TRI, replay corpus, owner-local operation and release acceptance remain open.
+
+## Evidence reuse and coordinated acquisition — 8 December 2026 IST
+
+Baseline: merged PR #324, main `2acbd548`. Its hosted Python, Java, React, private finance integration, production image/gateway, six security and all three native jobs passed at inspection; full local stack HTTP job remained in progress. These are predecessor results, not exact new-branch acceptance.
+
+- F01/F02: completed AMFI publisher responses now have a bounded local reuse window (existing 36-hour collection TTL from the first page; 64 MB aggregate completed-response cap). Only complete validated responses are eligible, with original page SHA-256 pins, date, and collection timestamp. A newly established or changed exact authorized mapping triggers deterministic revalidation of the saved response, without consuming another publisher request or redating fees. Same-month successful replacement supersedes earlier responses; partial, expired, altered or unauthorized evidence is excluded. Reuse leaves existing publisher cooldowns and attempt status intact. Aggregate current-watch diagnostics separate unmapped targets from mapped targets without current fees; unavailable evidence is not represented as a measured zero. No raw payload is exposed through the job endpoint.
+- S01/S03/D03: annual statement and audited share-capital workers have independent durable two-to-one watch/background rotations. Current watches progress without starving previously discovered annual links or broad audited capital evidence. Existing per-issuer retries, annual/quarterly alternation and publisher pacing are retained.
+- A02/S01/X01: native annual valuation input packets identify their actual acquisition basis so the source planner avoids redundant annual model searches when complete native inputs exist independently of quarterly evidence. Archive-recovered research-only inputs cannot suppress that requirement. Conflicting archive evidence schedules annual and quarterly re-discovery separately within the existing search budget; no valuation or governance clearance is inferred.
+
+New synthetic regressions cover mapping expansion during cooldown, original fee provenance, incomplete/superseded/expired/modified responses, exact aggregate coverage, annual and audited share fairness, and independent annual planning. No new SQL migration files, source grant, paid fallback, private brokerage access or policy promotion. No live TER, stock valuation, replay corpus or investment effectiveness claim. Exact branch CI and Mac runtime verification are required. Continue actual authorized issuer/SSD retrieval, current share and cash/debt reconciliation and independent valuation reviews, dated scheme mandate/gross TRI and point-in-time corpus acceptance. Manual holdings remain supported; live broker acceptance stays deferred by owner authorization.
+
 ## Public evidence integration continuation — 8 December 2026 IST
 
 Baseline: main `132cb5e6`, containing merged PRs #322/#323. The combined predecessor's Python, Java, React, production image, API/security bridge and all six security jobs passed. Private finance preview and iOS jobs were cancelled; full local stack HTTP integration was still running at inspection. Android and macOS passed. No exact new-revision CI or local runtime acceptance is claimed.

@@ -38,6 +38,29 @@ def identities(report):
     return sorted({identity for identity,_ in targets(report)})
 
 
+def native_annual_packet_available(row):
+    """Scheduling hint only; a packet is not a reviewed valuation.
+
+    The native annual source remains useful even when the quarter is missing.
+    Never suppress acquisition merely because a search-recovered packet exists.
+    """
+    from . import nse_financial_filings as filings
+    try:
+        packet=(row.get("automated_valuation") or {}).get("source_bound_input_packet") or {}
+        if (not filings.permitted() or packet["status"]!="OFFICIAL_ISSUER_INPUT_PACKET"
+                or packet["qualified"] is not False or packet["isin"]!=row["isin"]
+                or packet["acquisition_basis"] not in (filings.ANNUAL_ARCHIVE_METHOD,filings.ANNUAL_INDEX_METHOD)
+                or (packet["acquisition_basis"]==filings.ANNUAL_INDEX_METHOD and not filings.index_permitted())
+                or not isinstance(packet["reported_annual_income"],dict)
+                or not isinstance(packet["reported_annual_cash_inputs"],dict)):return False
+        sources=[s for s in packet["sources"] if s.get("role")=="AUDITED_ANNUAL"]
+        if len(sources)!=1:return False
+        source=sources[0]
+        return (source["period"]==packet["annual_period"] and filings.valid_url(source["url"])
+                and re.fullmatch(r"[a-f0-9]{64}",source["sha256"]) is not None)
+    except (ValueError,TypeError,KeyError,AttributeError):return False
+
+
 def targets(report):
     if report.get("status")!="RESEARCH_AVAILABLE":return {}
     from .research_synthesis import obj
@@ -46,12 +69,19 @@ def targets(report):
         if not isinstance(r,dict) or r.get("qualified") is not False or not isinstance(r.get("isin"),str) or not re.fullmatch(r"INE[A-Z0-9]{9}",r["isin"]):continue
         filing=obj(r.get("filing_context"))
         status=filing.get("status")
-        if status=="CONFLICT_REVIEW":
+        valuation=obj(r.get("automated_valuation"))
+        if valuation.get("reason")=="CONFLICTING_ARCHIVE_FILING_EVIDENCE":
+            # The conflicting receipt may be annual, quarterly or both.
+            # Re-discover each separately instead of routing an annual
+            # correction into the quarterly-only correction parser.
+            target[r["isin"],"ANNUAL_AUDITED"]=0
+            target[r["isin"],"QUARTERLY_FILING"]=0
+        elif status=="CONFLICT_REVIEW":
             target[r["isin"],"PUBLISHER_CORRECTION"]=0
         else:
             # Annual valuation and quarterly trend evidence are independent.
             # A missing quarter must not hide an absent audited annual report.
-            if not filing.get("annual_valuation_inputs"):
+            if not filing.get("annual_valuation_inputs") and not native_annual_packet_available(r):
                 target[r["isin"],"ANNUAL_AUDITED"]=1
             if status not in ("PARTIAL_COMPARISON","CORROBORATED_REPORTED_QUARTER"):
                 target[r["isin"],"QUARTERLY_FILING"]=1

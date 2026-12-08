@@ -195,3 +195,39 @@ class OfficialTRITest(unittest.TestCase):
                 start,end=t.website_windows(NOW.date())[0]
                 with self.assertRaises(ValueError):
                     t.parse_website(loader(NAME,start,end).replace(b"NIFTY 100",b"NIFTY 50"),NAME,start,end)
+
+    def test_direct_watch_priority_preserves_authorized_broad_rotation(self):
+        names=("NIFTY 50 TRI","NIFTY 100 TRI","NIFTY 500 TRI","NIFTY NEXT 50 TRI")
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"sources.json"
+            urls={name:"https://www.niftyindices.com/example-"+str(i)+".csv" for i,name in enumerate(names)}
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,
+                "sources":[{"benchmark":name,"url":url} for name,url in urls.items()]}))
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            called=[]
+            def loader(url):
+                name=next(name for name,value in urls.items() if value==url)
+                called.append(name)
+                return csv_bytes().replace(b"Nifty 100",name.removesuffix(" TRI").encode())
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"website_permitted",return_value=False):
+                for step in range(4):
+                    self.assertTrue(t.refresh(NOW+timedelta(minutes=15*step),path=path,connect=connect,
+                        loader=loader,preferred_names=(*names[1:],"BSE 100 TRI")))
+                self.assertEqual(called,[names[1],names[2],names[0],names[3]])
+
+    def test_website_watch_priority_never_bypasses_exclusion_or_cooldown(self):
+        names=("NIFTY 50 TRI","NIFTY 100 TRI","NIFTY MIDCAP 150 TRI")
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            called=[]
+            def loader(name,start,end):
+                called.append(name)
+                return json.dumps({"d":json.dumps([{"Index Name":name.removesuffix(" TRI"),
+                    "Date":start.strftime("%d %b %Y"),"TotalReturnsIndex":"100"}])}).encode()
+            with patch.object(t,"website_permitted",return_value=True),patch.object(t,"WEBSITE_NAMES",names):
+                for step in range(4):
+                    t.refresh_website(NOW+timedelta(minutes=15*step),connect=connect,loader=loader,
+                        preferred_names=(names[1],names[2]),exclude=(names[2],))
+                self.assertEqual(called,[names[1],names[1],names[0],names[1]])

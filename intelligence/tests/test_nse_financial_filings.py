@@ -493,3 +493,35 @@ class FinancialFilingTests(unittest.TestCase):
                 self.assertFalse(f.refresh(snap,connect,instant+timedelta(minutes=1),path=path,index_loader=fail))
                 self.assertFalse(f.refresh(snap,connect,instant+timedelta(minutes=15),path=path,index_loader=fail))
                 self.assertEqual(calls,[ISIN,other])
+
+    def test_annual_priority_has_independent_persisted_background_fairness(self):
+        from pathlib import Path
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        march=date(2026,3,31)
+        identities=["INE001A01010","INE002A01018","INE009A01021","INE242A01010"]
+        links={isin:(march,URL.replace("_209923_",f"_{209923+i}_"))
+               for i,isin in enumerate(identities)}
+        priority=set(identities[1:])
+        calls=[]
+        def annual_loader(isin,period,url,today):
+            calls.append(isin)
+            return {"isin":isin,"period":period.isoformat(),"source_url":url,"source_sha256":"c"*64,
+                "scope":"CONSOLIDATED","units":"INR_CRORE","year_to_date_start":"2025-04-01",
+                "year_to_date_audit_status":"Audited","parser_revision":f.PARSER_REVISION,
+                "cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR","component_sign_basis":"AS_REPORTED",
+                                 "operating_cash_flow_cr":100}}
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"research.sqlite");db.row_factory=sqlite3.Row;return db
+            def targets(snapshot,instant,provided):
+                return ({i:None for i in provided},priority) if provided else ({},set())
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=False), \
+                 patch.object(f,"annual_manifest",return_value=links),patch.object(f,"_targets",side_effect=targets):
+                snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
+                for step in range(4):
+                    self.assertTrue(f.refresh(snapshot,connect,instant+timedelta(minutes=15*step),
+                        path=Path(folder)/"absent.json",annual_loader=annual_loader))
+                self.assertEqual(calls,[identities[1],identities[2],identities[0],identities[3]])
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT priority_streak FROM nse_annual_financial_filing_rotation").fetchone()[0],1)
+                    self.assertIsNone(db.execute("SELECT priority_streak FROM nse_financial_filing_rotation").fetchone())
