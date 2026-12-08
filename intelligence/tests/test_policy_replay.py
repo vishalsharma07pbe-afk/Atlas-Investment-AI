@@ -352,3 +352,28 @@ class PolicyReplayTests(TestCase):
             self.assertEqual(new["status"],"DESCRIPTIVE_AS_ISSUED_REPLAY")
             self.assertNotEqual(old["trace_input_sha256"],new["trace_input_sha256"])
             self.assertFalse(new["qualified"])
+
+    def test_final_close_only_trace_does_not_claim_executable_replay(self):
+        data=corpus()
+        last=date.fromisoformat(data["sessions"][-1]["date"])
+        with self.connect() as db:publish(db,last)
+        result=replay.replay(data,self.connect,last+timedelta(days=1))
+        self.assertEqual(result["eligible_trace_days"],1)
+        self.assertEqual(result["executable_eligible_trace_days"],0)
+        self.assertEqual(result["eligible_traces_without_next_session"],1)
+        self.assertEqual(result["benchmark_source_sha256"],data["benchmark"]["source_sha256"])
+        self.assertEqual(result["status"],"AWAITING_ELIGIBLE_AS_ISSUED_DECISIONS")
+        self.assertNotIn("cost_sensitivity",result)
+
+    def test_between_session_no_action_supersedes_older_eligible_instruction(self):
+        data=corpus()
+        del data["sessions"][1]
+        data["evaluation_start"]=data["sessions"][2]["date"]
+        with self.connect() as db:
+            publish(db,FIRST)
+            publish(db,FIRST+timedelta(days=1),active=False)
+        result=replay.replay(data,self.connect,FIRST+timedelta(days=6))
+        self.assertEqual(result["eligible_traces_superseded_before_execution"],1)
+        self.assertEqual(result["executable_eligible_trace_days"],0)
+        self.assertEqual(result["status"],"AWAITING_ELIGIBLE_AS_ISSUED_DECISIONS")
+        self.assertNotIn("cost_sensitivity",result)

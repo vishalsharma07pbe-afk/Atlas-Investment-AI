@@ -74,3 +74,27 @@ class FinalDecisionQualityTest(unittest.TestCase):
         self.assertEqual(b["action"],"RESEARCH_FOR_ENTRY")
         b["filing_context"]["audit_opinion"]="QUALIFIED_OPINION"
         self.assertEqual(q.stock(b,TODAY)["state"],"REVIEW_REQUIRED")
+
+    def test_conflicting_publisher_notice_vetoes_previously_matched_mandate(self):
+        row=fund()
+        evidence=row["fund_evidence"]
+        context=evidence["benchmark_context"]
+        from datetime import date,timedelta
+        last=date.fromisoformat(row["nav_date"])
+        effective=last-timedelta(days=30)
+        notice={"scheme_code":row["identifier"],"isin_growth":row["isin_growth"],
+                "scheme_name":"DSP Large Cap Fund",
+                "published_on":(effective-timedelta(days=5)).isoformat(),"effective_on":effective.isoformat(),
+                "old_benchmark":"NIFTY 50 TRI" if context["benchmark"]!="NIFTY 50 TRI" else "NIFTY 100 TRI",
+                "new_benchmark":"NIFTY 500 TRI" if context["benchmark"]!="NIFTY 500 TRI" else "NIFTY 100 TRI",
+                "source_url":"https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/change.pdf",
+                "source_sha256":"f"*64,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+        evidence["reported_mandate_changes"]=[{**notice,"isin_growth":"INF000000001"}]
+        self.assertEqual(q.fund(row,TODAY)["state"],"PRIORITY_RESEARCH")
+        evidence["reported_mandate_changes"]=[notice]
+        report={"status":"RESEARCH_AVAILABLE","stocks":[],"funds":[{"category":"LARGE_CAP","items":[row]}]}
+        q.attach(report,TODAY)
+        self.assertEqual(row["decision_quality"]["state"],"REVIEW_REQUIRED")
+        self.assertIn("MATCHED_TRI_HISTORY",row["decision_quality"]["missing_checks"])
+        self.assertIn("CONFLICTING_DATED_BENCHMARK_MANDATE",row["decision_quality"]["adverse_findings"])
+        self.assertEqual(row["action"],"REVIEW_BEFORE_NEW_SIP")

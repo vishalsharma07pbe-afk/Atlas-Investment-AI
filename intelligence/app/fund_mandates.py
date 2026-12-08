@@ -331,6 +331,42 @@ def comparison(row, scheme, loaded, verified, compare):
         return None
 
 
+def notice_conflicts(context, observations, identifier, isin, nav_date):
+    """Veto contradictory positive notices; never establish a mandate from them.
+
+    A notice's calendar effective date need not be a trading close. A nearby
+    matching transition is only compatible, not proof of the correct close.
+    Independently reviewed interval documents remain mandatory.
+    """
+    from .fund_local_evidence import day
+    try:
+        if not observations or not valid_context(context,identifier,nav_date,isin):return []
+        segments=context["mandate_segments"]
+        first=day(segments[0]["from_close"]);last=day(nav_date)
+        conflicts=set()
+        for notice in observations:
+            if not isinstance(notice,dict) or notice.get("scheme_code")!=identifier or notice.get("isin_growth")!=isin:
+                continue
+            if notice.get("qualified") is not False or notice.get("status") not in (
+                    "PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","MANDATE_CHANGE_CONFLICT_REVIEW"):
+                continue
+            # Revalidate a conflict marker using the underlying observation schema.
+            if not _valid_observation({**notice,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY"},last):
+                continue
+            effective=day(notice["effective_on"])
+            if not first<effective<=last:continue
+            if notice["status"]=="MANDATE_CHANGE_CONFLICT_REVIEW":
+                conflicts.add(effective.isoformat());continue
+            matches=[a for a,b in zip(segments,segments[1:])
+                     if a["benchmark"]==notice["old_benchmark"] and b["benchmark"]==notice["new_benchmark"]
+                     and 0<=(effective-day(a["through_close"])).days<=7]
+            if len(matches)!=1:conflicts.add(effective.isoformat())
+        return sorted(conflicts)
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        # No new qualification can be inferred from an invalid notice.
+        return []
+
+
 def valid_context(context, identifier, nav_date, isin=None):
     """Recheck the persisted scope, identity, interval chain and index transport."""
     from .fund_local_evidence import INDEXES, day
