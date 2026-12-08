@@ -9,6 +9,22 @@ def fixture():
     row={"nav_date":days[-1].isoformat(),"weekly_anchor_series":[{"date":d.isoformat(),"nav":100+2*i} for i,d in enumerate(days)],"matched_weekly_comparison":{"methodology":"MF-WEEKLY-MATCH-1","first_date":days[0].isoformat(),"last_date":days[-1].isoformat(),"date_digest":sha256("".join(d.isoformat()+"\n" for d in days).encode()).hexdigest()}}
     return data,row,days
 class LocalEvidenceTests(unittest.TestCase):
+    def test_local_export_rejects_nonregular_and_oversized_inputs(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(f,"permitted",return_value=True):
+            path=Path(tmp)/"evidence.json"
+            path.write_bytes(b"")
+            self.assertEqual(f.load(TODAY,path)["status"],"MISSING_OR_INVALID_LOCAL_EXPORTS")
+            with path.open("wb") as stream:stream.truncate(f.MAX_BYTES+1)
+            self.assertEqual(f.load(TODAY,path)["status"],"MISSING_OR_INVALID_LOCAL_EXPORTS")
+            data,_,_=fixture()
+            path.write_text(json.dumps(data))
+            self.assertEqual(f.load(TODAY,path)["status"],"LOCAL_EXPORTS_LOADED")
+            alias=Path(tmp)/"alias.json";alias.symlink_to(path)
+            self.assertEqual(f.load(TODAY,alias)["status"],"MISSING_OR_INVALID_LOCAL_EXPORTS")
+
     def test_exact_total_return_comparison(self):
         data,row,days=fixture()
         loaded=f.parse(json.dumps(data).encode(),TODAY)
