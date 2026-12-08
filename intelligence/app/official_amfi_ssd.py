@@ -79,7 +79,7 @@ def parse_text(text,*,expected=()):
     code_pattern=r"[1-9][0-9]{5,8}"
     isin=direct("isin",isin_pattern)
     code=direct("amfi",code_pattern)
-    if not isin and not code and len(expected)==1:
+    if (not isin or not code) and len(expected)==1:
         # Some PDFs publish only the scheme's complete identifier lists.
         # Require the pair already established by exact official NAV identity.
         # List position alone cannot identify the Direct Growth plan.
@@ -90,9 +90,19 @@ def parse_text(text,*,expected=()):
         isins=listed("isin",isin_pattern)
         codes=listed("amfi",code_pattern)
         exact_code,exact_isin=next(iter(expected))
-        if len(isins)==len(codes) and exact_isin in isins and str(exact_code) in codes:
+        # If one field is explicitly labelled, the other may be a complete
+        # identifier list. Only the independently established exact NAV pair
+        # can bridge the missing label; conflicting labelled values fail.
+        if not isin and not code and len(isins)==len(codes) and exact_isin in isins and str(exact_code) in codes:
             isin,code=exact_isin,str(exact_code)
+        elif isin==exact_isin and not code and str(exact_code) in codes:
+            code=str(exact_code)
+        elif code==str(exact_code) and not isin and exact_isin in isins:
+            isin=exact_isin
     if not isin or not code:raise ValueError("SSD_DIRECT_IDENTITY")
+    # The subprocess receives JSON arrays rather than Python tuples.
+    if expected and not any(c==int(code) and i==isin for c,i in expected):
+        raise ValueError("SSD_DIRECT_IDENTITY")
     codes={re.sub(r"\s*/\s*","/",value.strip()) for value in fields["sebi"]}
     if len(codes)!=1:raise ValueError("SSD_SEBI_CODE")
     sebi=next(iter(codes))
@@ -140,6 +150,8 @@ def _table(db):
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),until REAL NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_attempt(
       amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,next_due REAL NOT NULL,status TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ssd_rotation(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ssd_diagnostics(
       url TEXT PRIMARY KEY,attempted_at REAL NOT NULL,reason TEXT NOT NULL)""")
 
@@ -507,10 +519,15 @@ def refresh_one(sources,instant,loader=fetch,extractor=None,*,expected=None,pref
         # A stale failed broad document must not consume the next source slot
         # ahead of a due exact current-watch scheme. Once preferred documents
         # are attempted they leave this lane until their normal retry date.
-        url=min(due,key=lambda u:(
-            0 if expected is not None and any(str(code) in preferred for code,_ in expected.get(u,())) else 1,
-            rows[u]["attempted_at"] if u in rows else 0,
+        watch=[u for u in due if expected is not None and any(str(code) in preferred for code,_ in expected.get(u,()))]
+        broad=[u for u in due if u not in watch]
+        rotation=db.execute("SELECT priority_streak FROM official_amfi_ssd_rotation WHERE singleton=1").fetchone()
+        streak=rotation[0] if rotation else 0
+        pool=watch if watch and (not broad or streak<2) else broad
+        url=min(pool,key=lambda u:(rows[u]["attempted_at"] if u in rows else 0,
             rank[u] if expected is not None else u));amc=sources[url]
+        db.execute("INSERT OR REPLACE INTO official_amfi_ssd_rotation VALUES(1,?)",
+                   (min(2,streak+1) if url in watch else 0,))
         db.execute("INSERT OR REPLACE INTO official_amfi_ssd VALUES(?,?,?,'RUNNING',NULL,NULL)",(url,amc,ts))
         db.execute("INSERT INTO official_amfi_ter_cooldown VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET until=MAX(until,excluded.until)",(ts+900,))
     result=None;digest=None;cooldown=0;reason=None
