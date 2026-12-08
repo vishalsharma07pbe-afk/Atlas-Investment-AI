@@ -4,7 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime,timedelta,timezone
+from datetime import date,datetime,timedelta,timezone
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -227,3 +227,24 @@ class MandateHistoryTests(unittest.TestCase):
         previous["publisher_ticker"]="BSE100T"
         new["source_url"]=new["source_url"].replace("dspim.com","dspim.com.invalid")
         self.assertNotEqual(self.report()["benchmark_comparison"]["status"],fund_mandates.BASIS)
+
+    def test_notice_compatibility_never_certifies_a_mandate_and_flags_conflicts(self):
+        context=self.report()["benchmark_comparison"]
+        nav_date=self.row["nav_date"]
+        effective=self.switch+timedelta(days=1)
+        notice={"scheme_code":"123456","isin_growth":self.identity,
+                "scheme_name":"DSP Large Cap Fund",
+                "published_on":(self.switch-timedelta(days=5)).isoformat(),
+                "effective_on":effective.isoformat(),"old_benchmark":self.first_name,
+                "new_benchmark":self.last_name,
+                "source_url":"https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/change.pdf",
+                "source_sha256":"e"*64,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+        def conflicts(rows):
+            return fund_mandates.notice_conflicts(context,rows,"123456",self.identity,nav_date)
+        self.assertEqual(conflicts([notice]),[])
+        self.assertEqual(conflicts([{**notice,"old_benchmark":"NIFTY 500 TRI"}]),[effective.isoformat()])
+        self.assertEqual(conflicts([{**notice,"status":"MANDATE_CHANGE_CONFLICT_REVIEW"}]),[effective.isoformat()])
+        self.assertEqual(conflicts([{**notice,"isin_growth":"INF000000001"}]),[])
+        future=(date.fromisoformat(nav_date)+timedelta(days=1)).isoformat()
+        self.assertEqual(conflicts([{**notice,"effective_on":future}]),[])
+        self.assertFalse(notice["qualified"])

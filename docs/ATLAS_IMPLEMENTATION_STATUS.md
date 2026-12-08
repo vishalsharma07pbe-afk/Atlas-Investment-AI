@@ -1,5 +1,15 @@
 # ATLAS implementation checkpoint
 
+## Fund mandate contradiction protection and executable replay — 8 December 2026 IST
+
+Baseline: merged PR #327, main `19db9710`. Predecessor head `0d233fc0` passed nine application jobs, all six security scans and Android; full stack HTTP and iOS/macOS still pending at inspection. Exact new branch CI remains required.
+
+F03/U01: the existing retained exact-scheme publisher notices are now reconciled against an already independently documented mandate history at the final decision gate. A conflicting effective notice within the NAV comparison window, an unresolved contradictory notice, or a missing compatible old/new transition with a plausible nearby close vetoes MATCHED_TRI_HISTORY and triggers review before new SIP research. The seven-calendar-day boundary compatibility window is deliberately conservative, not evidence of the exact transition close. Wrong-identity and future-effective notices do not establish a conflict in this historical window. A compatible notice never establishes qualification, fills an incomplete mandate or substitutes TRI. Added regressions for matching, conflicting and unrelated notices and the final allocation veto. Current publisher notice coverage and live gross TRI remain unverified.
+
+V02/V05: replay calculation version 8 uses the same next-session trace selection for executable coverage and simulation. An eligible trace captured on the final historical session, or superseded by a newer incomplete/no-action trace before execution, cannot alone produce a descriptive executable comparison. Separately expose executable eligible traces, superseded and no-next-session counts, and original benchmark source hash. Preserve missingness, transaction assumptions, immutable archives and correction linkage. Version 7 archives are retained unchanged; corrections under version 8 require a matched version 8 original replay of the authorized original corpus. Synthetic regressions added; actual historical corpus, mature outcomes and live policy effectiveness are not established.
+
+No PostgreSQL migrations, new source grants, paid inference, production keys, private accounts or investment promotion. New CI and owner-local runtime acceptance pending.
+
 ## Signed current-capital movement reconciliation — 8 December 2026 IST
 
 Baseline: merged PR #326, main `4f173075`. Exact predecessor head `a54ea6a1` passed all ten application, six security and three native checks. New branch acceptance remains pending.
