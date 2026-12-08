@@ -5,7 +5,7 @@ import java.time.*;
 import java.util.*;
 
 final class OwnerCapitalSizing {
-  static final String VERSION = "OWNER-CAPITAL-2";
+  static final String VERSION = "OWNER-CAPITAL-3";
   private static final Set<String> CORE = Set.of("LARGE_CAP","MID_CAP","SMALL_CAP");
   private static final Set<String> CALM = Set.of("HOLD_MONITOR","COMPARE_FOR_ACCUMULATION");
   private static final Set<String> STOCK_RISK = Set.of("LOW","MEDIUM");
@@ -41,9 +41,16 @@ final class OwnerCapitalSizing {
   }
 
   static Map<String,Object> compute(CapitalMandate mandate, JsonNode review, JsonNode report, Instant now, long cash) {
+    return compute(mandate,review,report,now,cash,0);
+  }
+
+  static Map<String,Object> compute(CapitalMandate mandate, JsonNode review, JsonNode report, Instant now, long cash, long commitments) {
     LocalDate today=now.atZone(MarketCalendarService.IST).toLocalDate();
     if (!mandate.valid(today)) return held("MANDATE_OR_CASH_EXPIRED",cash);
-    if (mandate.risk().equals("LOW") || mandate.horizonMonths()<60 || cash<=mandate.reserve())
+    if(commitments<0||commitments>Math.max(0,cash-mandate.reserve()))
+      return held("SIP_COMMITMENTS_EXCEED_AVAILABLE_CASH",cash);
+    long reserve=mandate.reserve()+commitments;
+    if (mandate.risk().equals("LOW") || mandate.horizonMonths()<60 || cash<=reserve)
       return held("RESERVE_FOR_MANDATE",cash);
     var gate=report.path("capital_eligibility");
     Instant issued=timestamp(gate.path("issued_at")), expires=timestamp(gate.path("expires_at"));
@@ -106,23 +113,23 @@ final class OwnerCapitalSizing {
         if(!(stop>0 && ref>stop && Math.abs(ref-number(s.path("close")))<=.0051))continue;
         choices.add(new Position(key,s.path("symbol").asText(),"EQUITY",ref,stop));
       }
-    long investable=cash-mandate.reserve();
+    long investable=cash-reserve;
     long budget=(long)Math.floor(investable*(attention?.4:high?.75:.6));
     List<Allocation> planned=allocate(mandate,choices,look,total,investable,budget,attention,high);
     List<Allocation> staged=allocate(mandate,choices,look,total,investable,budget/2,attention,high);
     List<Allocation> equityOnly=allocate(mandate,choices.stream().filter(p->p.reference()>0).toList(),
         look,total,investable,budget,attention,high);
     var comparisons=new ArrayList<Map<String,Object>>();
-    comparisons.add(compare("KEEP_CASH_UNALLOCATED",List.of(),existing,cash,mandate.reserve()));
-    if(!planned.isEmpty())comparisons.add(compare("POLICY_BUDGET",planned,existing,cash,mandate.reserve()));
-    if(!staged.isEmpty()&&!staged.equals(planned))comparisons.add(compare("STAGE_WITH_MORE_CASH",staged,existing,cash,mandate.reserve()));
+    comparisons.add(compare("KEEP_CASH_UNALLOCATED",List.of(),existing,cash,reserve));
+    if(!planned.isEmpty())comparisons.add(compare("POLICY_BUDGET",planned,existing,cash,reserve));
+    if(!staged.isEmpty()&&!staged.equals(planned))comparisons.add(compare("STAGE_WITH_MORE_CASH",staged,existing,cash,reserve));
     if(!equityOnly.isEmpty()&&!equityOnly.equals(planned)&&!equityOnly.equals(staged))
-      comparisons.add(compare("DIRECT_EQUITY_ONLY",equityOnly,existing,cash,mandate.reserve()));
+      comparisons.add(compare("DIRECT_EQUITY_ONLY",equityOnly,existing,cash,reserve));
     var fundOnly=planned.stream().filter(a->a.position().reference()==0).toList();
     if(!fundOnly.isEmpty()&&!fundOnly.equals(planned)&&!fundOnly.equals(staged))
-      comparisons.add(compare("FUNDS_ONLY",fundOnly,existing,cash,mandate.reserve()));
+      comparisons.add(compare("FUNDS_ONLY",fundOnly,existing,cash,reserve));
     var optimized=optimizeDownside(mandate,choices,look,total,investable,budget,attention,high,planned);
-    if(!optimized.equals(planned))comparisons.add(compare("LOWER_MODELED_DOWNSIDE",optimized,existing,cash,mandate.reserve()));
+    if(!optimized.equals(planned))comparisons.add(compare("LOWER_MODELED_DOWNSIDE",optimized,existing,cash,reserve));
     long amount=planned.stream().mapToLong(Allocation::amount).sum(),charges=cost(planned,BASE_COST_BPS);
     return Map.of("methodology",VERSION,"status",amount==0?"NO_SUPPORTED_ALLOCATION":"CONDITIONAL_RESEARCH_BUDGET",
         "allocations",planned.stream().map(Allocation::present).toList(),"planned",amount,"reserved",cash-amount,

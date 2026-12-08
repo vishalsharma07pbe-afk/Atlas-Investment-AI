@@ -132,9 +132,10 @@ class LiveFeedsDatabaseIntegrationTest {
   String emptyJournal="d41d8cd98f00b204e9800998ecf8427e";
   var manualChoices=Map.of("methodology","MANUAL-PORTFOLIO-CHOICES-1",
       "scope","OWNER_LOCAL_RESEARCH_ONLY","status","BASELINE_ONLY",
+      "sipCoverageStatus","NO_ACTIVE_RECORDED_SIPS","sipExpectedCount",0,
       "choices",List.of(Map.of("kind","MAINTAIN_RECORDED_HOLDINGS","qualification","RESEARCH_ONLY")));
   when(reviews.current(owner)).thenReturn(Map.of("generated_at",now.toString(),"holdings",List.of(),
-      "holding_count",0,"journal_revision",emptyJournal,"investment_analysis",Map.of("scope","OWNER_LOCAL"),
+      "holding_count",0,"journal_revision",emptyJournal,"sip_revision",emptyJournal,"investment_analysis",Map.of("scope","OWNER_LOCAL"),
       "manual_choices",manualChoices));
   String overview="""
     {"investment_analyst":{"research_date":"%s","capital_eligibility":{"status":"EVALUATED",
@@ -203,6 +204,12 @@ class LiveFeedsDatabaseIntegrationTest {
     db.update("UPDATE portfolio_research_mandates SET last_planned_at=clock_timestamp()-interval '3 minutes' WHERE user_id=?",owner);
     service.refreshDue();
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(17500);
+    db.update("""
+      INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date,active)
+      VALUES (?,970002,'Synthetic commitment',20000,?,?,true)
+      """,owner,day.minusMonths(1),day.plusDays(3));
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/status").asText()).isEqualTo("AWAITING_CURRENT_PLAN");
+    db.update("DELETE FROM mutual_fund_sip_plans WHERE user_id=?",owner);
     assertThat(db.queryForObject("SELECT count(*) FROM user_notification_history WHERE user_id=? AND event_type='CAPITAL_RESEARCH_PLAN'",
         Integer.class,owner)).isEqualTo(1);
     db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost) VALUES (?,'FEEDTEST','EQUITY',1,100)",owner);

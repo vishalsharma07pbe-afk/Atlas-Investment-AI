@@ -11,7 +11,7 @@ type Saved = {
   revision: number; active: boolean; mandate?: Mandate; generatedAt?: string; expiresAt?: string; planId?: number;
   acknowledgedActions?: AcknowledgedAction[];
   plan: {status: string; reserved: number; allocations: {identity: string; label: string; amount: number}[];
-    remainingCashAfterCharges?:number; afterCostComparisons?:CapitalComparison[];
+    remainingCashAfterCharges?:number; afterCostComparisons?:CapitalComparison[];nextInstallmentsReserved?:number;
     manual_choices?:ManualChoices;
     research_actions?: {rank:number; identity:string; label:string; amount:number}[]};
 };
@@ -62,6 +62,8 @@ const status: Record<string,string> = {
   PUBLIC_POLICY_UNAVAILABLE:"Current research eligibility is unavailable.",
   SCHEDULER_DISABLED:"Background planning is disabled.",
   RESERVE_FOR_MANDATE:"The current mandate keeps this capital in reserve.",
+  SIP_SCHEDULE_EVIDENCE_REQUIRED:"Confirm the recorded SIP schedule before allocating additional capital.",
+  SIP_COMMITMENTS_EXCEED_AVAILABLE_CASH:"Recorded next installments exceed cash available after the reserve.",
   NO_SUPPORTED_ALLOCATION:"Current evidence supports keeping the capital unallocated.",
   CONDITIONAL_RESEARCH_BUDGET:"Conditional background research budget.",
 };
@@ -167,6 +169,8 @@ export default function OwnerCapitalPlan() {
     <h4>Background capital plan</h4>
     <p>{!saved?"Background plan currently unavailable.":currentPlan?.allocations.length&&!current
       ?"Waiting for a current background calculation.":status[currentPlan?.status??""]??"Planning evidence unavailable."}</p>
+    {current&&typeof currentPlan?.nextInstallmentsReserved==="number"&&currentPlan.nextInstallmentsReserved>0&&
+      <p>Reserved for next recorded SIP installments: {amount(currentPlan.nextInstallmentsReserved)}.</p>}
     {current && !!currentPlan?.allocations.length && <>
       <ol>{(currentPlan.research_actions ?? currentPlan.allocations).map(row=><li key={row.identity}>
         {row.label} · {amount(row.amount)}
