@@ -163,16 +163,29 @@ def cash_basis(review,annual):
         "depreciation_cr":reported["depreciation_cr"],"net_debt_cr":debt["reference_debt_cr"]-debt["reference_cash_cr"]}
 
 
-def reported_balance_checkpoints(annual,interim,price,today):
-    """Compare exact period-end balances. Subsequent changes need separate evidence."""
+def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_research=False):
+    """Compare exact period-end balances, preserving the authority of each input.
+
+    Recovered archive statements can support a research worksheet only. They
+    cannot be promoted to native filing provenance or a reviewed price-date bridge.
+    """
+    from . import filing_recovery
+    def archive(value):
+        return (value.get("status")==filing_recovery.STATUS
+                and value.get("acquisition_method")==filing_recovery.STATEMENT_VERSION
+                and value.get("qualified") is False)
     try:
+        recovered_annual=archive(annual);recovered_interim=archive(interim)
+        if (recovered_annual or recovered_interim) and not allow_archive_research:return None
+        if allow_archive_research and not (recovered_annual or recovered_interim):return None
         isin=price["isin"]
         reference=date.fromisoformat(price["price_date"])
         fiscal=date.fromisoformat(annual["period"])
         quarter=date.fromisoformat(interim["period"])
         if not (exact_isin(isin) and isin==interim["isin"]
                 and filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today)
-                and interim["status"]=="REPORTED_CONSOLIDATED_FILING" and filings.valid_url(interim["source_url"])
+                and (interim["status"]=="REPORTED_CONSOLIDATED_FILING" or recovered_interim)
+                and filings.valid_url(interim["source_url"])
                 and interim["scope"]=="CONSOLIDATED" and interim["units"]=="INR_CRORE"
                 and interim["year_to_date_start"]==(fiscal+timedelta(days=1)).isoformat()
                 and filings.fresh_period(quarter,today) and fiscal<quarter<=reference<=today):return None
@@ -191,8 +204,14 @@ def reported_balance_checkpoints(annual,interim,price,today):
             points.append({"period":report["period"],"source_sha256":digest_,"source_url":report["source_url"],
                            "audit_status":audit,"debt_cr":debt,"cash_cr":cash,"net_debt_cr":round(debt-cash,8)})
         close,recent=points
-        return {"status":"RECONCILED_REPORTED_PERIOD_CHECKPOINTS","balance_basis":BALANCE_BASIS,
+        status="RESEARCH_ONLY_ARCHIVE_PERIOD_CHECKPOINTS" if recovered_annual or recovered_interim else "RECONCILED_REPORTED_PERIOD_CHECKPOINTS"
+        if allow_archive_research:
+            close["acquisition_basis"]=filing_recovery.STATEMENT_VERSION if recovered_annual else "NATIVE_ANNUAL"
+            recent["acquisition_basis"]=filing_recovery.STATEMENT_VERSION if recovered_interim else "NATIVE_QUARTER"
+        return {"status":status,"balance_basis":BALANCE_BASIS,
                 "units":"INR_CRORE","fiscal_close":close,"latest_interim":recent,
+                "reported_cash_change_cr":round(recent["cash_cr"]-close["cash_cr"],8),
+                "reported_debt_change_cr":round(recent["debt_cr"]-close["debt_cr"],8),
                 "reported_net_debt_change_cr":round(recent["net_debt_cr"]-close["net_debt_cr"],8),
                 "reference_date":reference.isoformat(),"tail_days":(reference-quarter).days,"qualified":False}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
@@ -323,7 +342,7 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
 
 def reviewed_reference_balances(review,checkpoints):
     """Apply only independently supplied, explicitly complete dated movements."""
-    if not checkpoints:return None
+    if not checkpoints or checkpoints.get("status")!="RECONCILED_REPORTED_PERIOD_CHECKPOINTS":return None
     try:
         bridge=review["reference_balance_bridge"]
         interim=checkpoints["latest_interim"]
@@ -499,21 +518,46 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         # Recovery remains a distinct research source, not native provenance.
         from . import filing_recovery, analyst_source_discovery
         recovered=unique("recovered_annual_financial_evidence")
+        recovered_quarter=unique("recovered_quarterly_financial_evidence")
         conflict=any(r.get("recovered_filing_conflict") is True for r in candidates)
         if conflict:
             row.pop("valuation_scenario",None)
             row["automated_valuation"]={**blocked("CONFLICTING_ARCHIVE_FILING_EVIDENCE"),
                                        "missing_dependencies":["CONFLICTING_ARCHIVE_FILING_EVIDENCE",*gaps]}
             continue
-        if not packet and not annual_allowed and filings.permitted() and recovered and analyst_source_discovery.enabled():
-            if (recovered.get("acquisition_method")==filing_recovery.STATEMENT_VERSION
-                    and recovered.get("status")==filing_recovery.STATUS
-                    and recovered.get("qualified") is False and recovered.get("isin")==isin
-                    and current_source(recovered,1)):
-                packet=source_bound_input_packet(recovered,share,price,today)
+        def valid_recovery(value):
+            return (value.get("acquisition_method")==filing_recovery.STATEMENT_VERSION
+                    and value.get("status")==filing_recovery.STATUS
+                    and value.get("qualified") is False and value.get("isin")==isin
+                    and current_source(value,1))
+        if filings.permitted() and analyst_source_discovery.enabled():
+            research_annual=annual if annual_allowed else recovered if valid_recovery(recovered) else {}
+            research_interim=interim if (interim.get("status")=="REPORTED_CONSOLIDATED_FILING"
+                and current_source(interim,7)) else recovered_quarter if valid_recovery(recovered_quarter) else {}
+            archive_points=None
+            if research_annual and research_interim and price and checkpoints is None:
+                archive_points=reported_balance_checkpoints(research_annual,research_interim,price,today,
+                    allow_archive_research=True)
+                if archive_points:
+                    balance["reported_archive_cash_debt_checkpoints"]=archive_points
+            if research_annual and not annual_allowed:
+                packet=source_bound_input_packet(research_annual,share if share_allowed else {},price,today,
+                                                balances=archive_points)
                 if packet:
                     packet["acquisition_basis"]=filing_recovery.STATEMENT_VERSION
+                    packet["annual_retrieved_at"]=research_annual["retrieved_at"]
                     packet["missing_reviews"].append("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED")
+            elif archive_points and packet:
+                # The native annual is valid but the interim archive remains
+                # review-only. Rebuild the packet without changing the native
+                # checkpoints supplied to the actual calculation below.
+                archive_packet=source_bound_input_packet(annual,share if share_allowed else {},price,today,
+                    capital=balance.get("reported_share_checkpoints"),balances=archive_points)
+                if archive_packet:
+                    archive_packet["acquisition_basis"]=method
+                    archive_packet["annual_retrieved_at"]=annual["retrieved_at"]
+                    archive_packet["missing_reviews"].append("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED")
+                    packet=archive_packet
         if packet:balance["source_bound_input_packet"]=packet
         if gaps:
             row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}

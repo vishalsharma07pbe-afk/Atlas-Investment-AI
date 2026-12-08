@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## Source-bound recovered balance reconciliation — 8 December 2026 IST
+
+Continues open PR #325. Earlier head `2bb982a5` passed Python, Java, React, nine of ten application jobs and all six security checks at inspection; full local stack HTTP and macOS/iOS were still running. Android passed. Exact new-head checks are required.
+
+S01/S03: the existing recovered annual and quarterly statement path now forms a distinct research-only dated cash/debt bridge, including actual cash, borrowings plus leases and net-debt movements from the two reported period ends. A native annual plus recovered quarterly statement, or two recovered statements, can produce a source-bound worksheet when both satisfy current source/period/scope checks and have a valid current price reference. Recovered source provenance is explicit on the worksheet; conflicting or stale receipts do not contribute. The native calculation continues to use only native reconciled checkpoints; even a supplied reviewed movement record cannot accept research-only archive checkpoints. No independently reviewed reference-date debt or stock valuation is claimed. Synthetic regression covers arithmetic, mixed-source and recovered-only worksheets, stale data and gate separation.
+
+No new PostgreSQL migrations, source grants, paid inference, private-account access or investment promotion. Existing external evidence and independent review gates remain. GitHub-only work; exact hosted CI and local runtime acceptance are pending.
+
 ## Mandate-directed acquisition and evidence-to-scan continuation — 8 December 2026 IST
 
 Continues the same PR #325 review branch. Earlier head `112e0e18` had passed hosted security and the completed application jobs at inspection; native and remaining integration jobs were pending. Exact new-head CI is required.
