@@ -99,7 +99,7 @@ final class PortfolioSaleResearch {
     if(!validTotal(positions,total))blockers.add("Scenario value does not reconcile with recorded holdings");
     for(JsonNode alternative:report.path("alternatives")){
       String kind=alternative.path("kind").asText();
-      if(!Set.of("CURRENT_WEIGHTS","HALFWAY_TO_EQUAL","EQUAL_WEIGHTS").contains(kind))continue;
+      if(!Set.of("CURRENT_WEIGHTS","HALFWAY_TO_EQUAL","EQUAL_WEIGHTS",PortfolioAllocationValidation.OPTIMIZED).contains(kind))continue;
       if(!blockers.isEmpty()){out.add(withheld(scope,kind,blockers));continue;}
       Map<String,BigDecimal> targets=new TreeMap<>();
       Set<String> seen=new HashSet<>();

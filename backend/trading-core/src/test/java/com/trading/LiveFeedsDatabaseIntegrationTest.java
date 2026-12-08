@@ -210,6 +210,10 @@ class LiveFeedsDatabaseIntegrationTest {
       """,owner,day.minusMonths(1),day.plusDays(3));
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/status").asText()).isEqualTo("AWAITING_CURRENT_PLAN");
     db.update("DELETE FROM mutual_fund_sip_plans WHERE user_id=?",owner);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(17500);
+    db.update("UPDATE portfolio_transactions SET cash_amount=11000 WHERE user_id=? AND transaction_type='WITHDRAWAL'",owner);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/status").asText()).isEqualTo("AWAITING_CURRENT_PLAN");
+    db.update("UPDATE portfolio_transactions SET cash_amount=10000 WHERE user_id=? AND transaction_type='WITHDRAWAL'",owner);
     assertThat(db.queryForObject("SELECT count(*) FROM user_notification_history WHERE user_id=? AND event_type='CAPITAL_RESEARCH_PLAN'",
         Integer.class,owner)).isEqualTo(1);
     db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost) VALUES (?,'FEEDTEST','EQUITY',1,100)",owner);

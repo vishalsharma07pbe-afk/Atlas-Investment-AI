@@ -27,9 +27,11 @@ public class PortfolioReviewService {
   // the holdings hash used by the existing risk notification pipeline.
   private String journalRevision(UUID owner){
     return jdbc.queryForObject("""
-      SELECT md5(coalesce(string_agg(id::text,',' ORDER BY id),''))
-      FROM (SELECT id FROM portfolio_transactions WHERE user_id=?
-        AND transaction_type IN ('BUY','SELL') ORDER BY id LIMIT 5001) journal
+      SELECT md5(coalesce(string_agg(jsonb_build_array(id,transaction_date,transaction_type,
+        asset_type,symbol,quantity,unit_price,cash_amount,source_reference)::text,',' ORDER BY id),''))
+      FROM (SELECT id,transaction_date,transaction_type,asset_type,symbol,quantity,unit_price,cash_amount,source_reference
+        FROM portfolio_transactions WHERE user_id=?
+        AND transaction_type IN ('BUY','SELL','DIVIDEND','FEE') ORDER BY id LIMIT 5001) journal
       """,String.class,owner);
   }
 

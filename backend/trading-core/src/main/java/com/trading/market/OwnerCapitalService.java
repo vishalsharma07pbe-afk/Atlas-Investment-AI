@@ -70,8 +70,10 @@ public class OwnerCapitalService {
         p.inputs->'review'->>'journal_revision' AS journal_revision,
         p.inputs->>'cashRevision' AS cash_revision,p.inputs->>'methodology' AS methodology,
         p.inputs->'review'->>'sip_revision' AS sip_revision,
-        (SELECT md5(coalesce(string_agg(id::text,',' ORDER BY id),'')) FROM
-           (SELECT id FROM portfolio_transactions WHERE user_id=m.user_id AND transaction_type IN ('BUY','SELL') ORDER BY id LIMIT 5001) j) AS current_journal
+        (SELECT md5(coalesce(string_agg(jsonb_build_array(id,transaction_date,transaction_type,
+           asset_type,symbol,quantity,unit_price,cash_amount,source_reference)::text,',' ORDER BY id),'')) FROM
+           (SELECT id,transaction_date,transaction_type,asset_type,symbol,quantity,unit_price,cash_amount,source_reference
+            FROM portfolio_transactions WHERE user_id=m.user_id AND transaction_type IN ('BUY','SELL','DIVIDEND','FEE') ORDER BY id LIMIT 5001) j) AS current_journal
       FROM portfolio_research_mandates m LEFT JOIN LATERAL
         (SELECT * FROM portfolio_capital_plans p WHERE p.user_id=m.user_id AND p.mandate_revision=m.revision
          ORDER BY generated_at DESC,id DESC LIMIT 1) p ON true WHERE m.user_id=?

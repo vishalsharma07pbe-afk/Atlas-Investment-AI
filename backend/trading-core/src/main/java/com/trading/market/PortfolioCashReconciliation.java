@@ -22,8 +22,10 @@ final class PortfolioCashReconciliation {
 
   static String revision(JdbcTemplate db, UUID owner, LocalDate anchor) {
     return VERSION + ":" + db.queryForObject("""
-      SELECT md5(coalesce(string_agg(id::text,',' ORDER BY id),''))
-      FROM (SELECT id FROM portfolio_transactions
+      SELECT md5(coalesce(string_agg(jsonb_build_array(id,transaction_date,transaction_type,
+        asset_type,symbol,cash_amount,source_code,source_reference,created_at)::text,',' ORDER BY id),''))
+      FROM (SELECT id,transaction_date,transaction_type,asset_type,symbol,cash_amount,source_code,source_reference,created_at
+        FROM portfolio_transactions
         WHERE user_id=? AND transaction_date>=? ORDER BY id LIMIT 5001) recorded
       """, String.class, owner, anchor);
   }
