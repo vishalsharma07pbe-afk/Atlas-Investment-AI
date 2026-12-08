@@ -203,3 +203,66 @@ class OfficialTerTest(unittest.TestCase):
                 self.assertEqual(calls,[3,4,1,2])
                 with connect() as db:
                     self.assertEqual(db.execute("SELECT priority_streak FROM official_amfi_ter_rotation").fetchone()[0],0)
+
+    def test_completed_fee_response_reuses_new_exact_mapping_without_network_or_redating(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json"
+            other=(9,"HDFC/O/E/SECOND")
+            mapping=dict(MAPPING)
+            packet=response()
+            packet["data"].append({**packet["data"][0],"NSDLSchemeCode":other[1],
+                                  "D_BER":"0.4000","D_TER":"0.6000"})
+            packet["meta"]["total"]=2
+            raw=json.dumps(packet).encode()
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            calls=[]
+            def loader(a,m):
+                calls.append((a,m));return raw
+            def crosswalk(*_):return mapping,"a"*64
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"crosswalk",side_effect=crosswalk), \
+                 patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(NOW,loader,path),1)
+                mapping[other]={"scheme_code":234567,"isin_growth":"INF179K01BB3","plan":"DIRECT","option":"GROWTH"}
+                # Local re-linking is allowed even during network cooldown.
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=1),loader,path),1)
+                self.assertEqual(calls,[(9,"11-2026")])
+                with connect() as db:
+                    second=db.execute("SELECT collected_at,payload FROM official_amfi_ter_cache WHERE scheme_code='234567'").fetchone()
+                    self.assertEqual(second["collected_at"],NOW.isoformat())
+                    item=json.loads(second["payload"])
+                    self.assertEqual(item["source_sha256"],sha256(raw).hexdigest())
+                    self.assertEqual(item["ter_percent"],.6)
+                    self.assertEqual(item["ter_date"],"2026-11-27")
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=2),loader,path),0)
+                mapping.pop(other)
+                self.assertNotIn("234567",t.read(NOW.date(),path)["items"])
+                mapping[other]={"scheme_code":345678,"isin_growth":"INF179K01BB4","plan":"DIRECT","option":"GROWTH"}
+                later=NOW+timedelta(hours=37)
+                # Expired raw pages must never be reused. Normal authorized
+                # acquisition is permitted once its existing daily slot is due.
+                self.assertEqual(t.refresh(later,lambda *_:b'{"meta":{"page":1,"pageCount":0,"total":0},"data":[]}',path),0)
+                self.assertNotIn("345678",t.read(later.date(),path)["items"])
+
+    def test_partial_and_superseded_fee_responses_are_not_reusable(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json";mapping=dict(MAPPING)
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            packet=response();packet["meta"].update(pageCount=2,pageSize=1,total=2)
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"crosswalk",side_effect=lambda *_:(mapping,"a"*64)), \
+                 patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(NOW,lambda *_:json.dumps(packet).encode(),path),0)
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM official_amfi_ter_completed_pages").fetchone()[0],0)
+                other=(9,"HDFC/O/E/SECOND")
+                mapping[other]={"scheme_code":234567,"isin_growth":"INF179K01BB3","plan":"DIRECT","option":"GROWTH"}
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=1),lambda *_:self.fail("cooldown"),path),0)
+                packet["meta"]["page"]=2
+                packet["data"][0]["NSDLSchemeCode"]=other[1]
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=15),lambda *_:json.dumps(packet).encode(),path),2)
+                self.assertEqual(t.refresh(NOW+timedelta(days=1,minutes=15),
+                    lambda *_:b'{"meta":{"page":1,"pageCount":0,"total":0},"data":[]}',path),0)
+                mapping[(9,"HDFC/O/E/THIRD")]={"scheme_code":345678,"isin_growth":"INF179K01BB4","plan":"DIRECT","option":"GROWTH"}
+                self.assertEqual(t.refresh(NOW+timedelta(days=1,minutes=16),lambda *_:self.fail("cooldown"),path),0)
+                self.assertEqual(t.read((NOW+timedelta(days=1)).date(),path)["items"],{})
