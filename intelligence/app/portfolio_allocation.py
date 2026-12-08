@@ -3,7 +3,7 @@
 No prices are fetched, no transactions are proposed or executed. Unpriced holdings
 are excluded explicitly; cash-only contributions cannot reduce existing positions.
 """
-from decimal import Decimal,ROUND_HALF_UP
+from decimal import Decimal,ROUND_HALF_UP,ROUND_DOWN
 from pydantic import BaseModel,Field,model_validator
 
 def money(n:Decimal)->str:
@@ -15,7 +15,7 @@ class Target(BaseModel):
 
 class PlanRequest(BaseModel):
     targets:list[Target]=Field(min_length=1,max_length=20)
-    contribution:Decimal=Field(default=Decimal("0"),ge=0,le=100000000)
+    contribution:Decimal=Field(default=Decimal("0"),ge=0,le=100000000,decimal_places=2)
     @model_validator(mode="after")
     def validate_targets(self):
         if len({t.asset_type for t in self.targets})!=len(self.targets):
@@ -48,7 +48,16 @@ def allocation_plan(holdings,request:PlanRequest)->dict:
     deficit_total=sum(deficits.values(),Decimal(0))
     # Contribution-only allocation is proportional to positive target deficits.
     spend=min(request.contribution,deficit_total)
-    planned={key:(spend*deficits[key]/deficit_total if deficit_total else Decimal(0)) for key in categories}
+    # Allocate whole paise by largest remainder; stable category order breaks ties.
+    paise=Decimal("0.01")
+    spend=spend.quantize(paise,rounding=ROUND_DOWN)
+    quotas={key:(spend*deficits[key]/deficit_total if deficit_total else Decimal(0)) for key in categories}
+    planned={key:quota.quantize(paise,rounding=ROUND_DOWN) for key,quota in quotas.items()}
+    remaining=int((spend-sum(planned.values(),Decimal(0)))/paise)
+    ranked=sorted((key for key in categories if deficits[key]>0),
+                  key=lambda key:(-(quotas[key]-planned[key]),key))
+    for key in ranked[:remaining]:
+        planned[key]+=paise
     allocations=[]
     for key in categories:
         current=values.get(key,Decimal(0))
@@ -64,4 +73,4 @@ def allocation_plan(holdings,request:PlanRequest)->dict:
         "recorded_value":money(total),"contribution":money(request.contribution),
         "unpriced_holdings":unpriced,"allocations":allocations,
         "unallocated_contribution":money(request.contribution-spend),
-        "notice":"Hypothetical contribution-only allocation using recorded prices. Rounding may create paise differences. No sales, fees, taxes, live quotes, investment advice or trade execution."}
+        "notice":"Hypothetical contribution-only allocation using recorded prices. Contribution amounts conserve the entered whole-paise budget; other displayed metrics are rounded. No sales, fees, taxes, live quotes, investment advice or trade execution."}
