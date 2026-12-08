@@ -12,9 +12,14 @@ type Saved = {
   acknowledgedActions?: AcknowledgedAction[];
   plan: {status: string; reserved: number; allocations: {identity: string; label: string; amount: number}[];
     remainingCashAfterCharges?:number; afterCostComparisons?:CapitalComparison[];nextInstallmentsReserved?:number;
-    manual_choices?:ManualChoices;
+    manual_choices?:ManualChoices;contribution_funding?:ContributionFunding;
     research_actions?: {rank:number; identity:string; label:string; amount:number}[]};
 };
+type ContributionFunding = {status:string;scope:string;notice:string;cashAfterReserve?:number;reserveShortfall?:number;
+  contributionCoverage?:string;scenarios:{kind:string;months:number;hypotheticalNewIdentities:number;
+    monthlySipCommitment:number;monthlyAdditionalContribution:number;monthlyStressCharge:number;
+    monthlyCashRequired:number;totalCashRequired:number;additionalFundingRequired:number;fullyFundedMonths:number;
+    meetsIllustrativeLimits:boolean}[]};
 type ManualChoice = {kind:string;scope?:string;scenario?:string;status:string;qualification:string;
   purchaseNotional?:number;saleNotional?:number;conditionalTaxIfThresholdUsed?:number|null;
   fundingStatus?:string;recordedCashBudget?:number;conditionalCashRequired?:number;conditionalCashHeadroom?:number;
@@ -193,6 +198,22 @@ export default function OwnerCapitalPlan() {
         {row.allocations.length>0&&<ul>{row.allocations.map(item=><li key={item.identity}>{item.label} · {amount(item.amount)}{item.wholeShares>0&&<> · {item.wholeShares} shares</>}</li>)}</ul>}
       </li>)}</ul>
     </details>}
+    {current&&currentPlan?.contribution_funding?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
+      <details><summary>Monthly contribution funding</summary>
+        <p>{currentPlan.contribution_funding.notice}</p>
+        {currentPlan.contribution_funding.status==="CONDITIONAL_CASH_RUNWAY_AVAILABLE"?<>
+          <p>Recorded cash after reserve: {amount(currentPlan.contribution_funding.cashAfterReserve??0)}.
+            {(currentPlan.contribution_funding.reserveShortfall??0)>0&&<> Reserve shortfall: {amount(currentPlan.contribution_funding.reserveShortfall!)}.</>}</p>
+          <div className="tablewrap"><table><thead><tr><th>Independent scenario</th><th>Months</th><th>Monthly cash</th><th>Total cash</th><th>Additional funding</th><th>Months covered</th></tr></thead>
+            <tbody>{currentPlan.contribution_funding.scenarios.map(row=><tr key={row.kind+":"+row.months+":"+row.hypotheticalNewIdentities}>
+              <td>{row.kind==="CONTINUE_RECORDED_SIPS"?"Continue recorded SIPs":row.kind==="EXISTING_IDENTITY_EQUALIZATION"?"Existing identity top-ups":row.hypotheticalNewIdentities+" hypothetical new identities"}</td>
+              <td>{row.months}</td><td>{amount(row.monthlyCashRequired)}</td><td>{amount(row.totalCashRequired)}</td>
+              <td>{amount(row.additionalFundingRequired)}</td><td>{row.fullyFundedMonths} of {row.months}</td>
+            </tr>)}</tbody></table></div>
+          {currentPlan.contribution_funding.contributionCoverage!=="MONTHLY_ILLUSTRATIONS_AVAILABLE"&&
+            <p>No additional concentration contribution alternatives are available from current evidence.</p>}
+        </>:<p>Current cash and SIP schedule evidence required.</p>}
+      </details>}
     {current&&currentPlan?.manual_choices?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
       <details><summary>Manual portfolio alternatives</summary>
         <p>{currentPlan.manual_choices.notice}</p>

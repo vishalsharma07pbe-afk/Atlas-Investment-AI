@@ -182,6 +182,9 @@ public class OwnerCapitalService {
         var plan = new LinkedHashMap<>(sizing);
         plan.put("cash_reconciliation", cash);
         plan.put("manual_choices",manual);
+        plan.put("contribution_funding",PortfolioContributionFunding.assess(
+            review.path("diversification").path("monthly_contribution_research"),manual,mandate,cash,
+            OwnerCapitalSizing.timestamp(review.path("generated_at")),now));
         if(commitments!=null)plan.put("nextInstallmentsReserved",commitments);
         Instant expires=now.plusSeconds(180);
         Instant midnight=now.atZone(MarketCalendarService.IST).toLocalDate().plusDays(1)
