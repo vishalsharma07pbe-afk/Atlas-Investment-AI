@@ -93,8 +93,11 @@ def load(today,path=PATH):
         # changes after stat; no uploaded network URLs are followed.
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):raise ValueError("FILE_TYPE")
-            raw=f.read(MAX_BYTES+1)
+            before=os.fstat(f.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=MAX_BYTES:raise ValueError("FILE_TYPE")
+            raw=f.read(MAX_BYTES+1);after=os.fstat(f.fileno())
+            if len(raw)!=before.st_size or before.st_size!=after.st_size or before.st_mtime_ns!=after.st_mtime_ns:
+                raise ValueError("FILE_CHANGED")
         parsed = parse(raw, today)
         return {"status":"LOCAL_EXPORTS_LOADED","mandate_directory":Path(path).parent / "mandates",**parsed}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return {"status":"MISSING_OR_INVALID_LOCAL_EXPORTS"}

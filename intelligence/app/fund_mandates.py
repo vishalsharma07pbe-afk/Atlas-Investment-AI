@@ -144,11 +144,13 @@ def record_observation(connect, value, instant):
     except (sqlite3.Error,OSError,ValueError,TypeError):return False
 
 
-def retained_observations(connect, codes, instant):
-    """Return current exact-identity observations; conflicting notices stay unqualified."""
-    if instant.tzinfo is None:return []
+def retained_observations(connect, codes, instant, *, strict=False):
+    """Return exact observations; strict callers distinguish unavailable evidence."""
+    unavailable=None if strict else []
+    if instant.tzinfo is None:return unavailable
     selected=sorted(code for code in codes if isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5,8}",code))
-    if not selected or len(selected)>1000:return []
+    if len(selected)>1000:return unavailable
+    if not selected:return []
     try:
         with closing(connect()) as db:
             _observation_table(db)
@@ -160,21 +162,23 @@ def retained_observations(connect, codes, instant):
                     WHERE scheme_code IN ({marks})
                     ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1001""",chunk).fetchall()
                 # Never silently truncate a notice history.
-                if len(batch)>1000 or len(rows)+len(batch)>2000:return []
+                if len(batch)>1000 or len(rows)+len(batch)>2000:return unavailable
                 rows.extend(batch)
         found=[];by_event={}
         for raw,observed_at in rows:
             value=json.loads(raw)
             observed=datetime.fromisoformat(observed_at)
-            if observed.tzinfo is None or observed>instant:continue
-            if value.get("scheme_code") not in codes or not _valid_observation(value,instant.astimezone(IST).date()):continue
+            if observed.tzinfo is None:return unavailable
+            if observed>instant:continue
+            if not isinstance(value,dict) or value.get("scheme_code") not in codes or not _valid_observation(value,instant.astimezone(IST).date()):
+                return unavailable
             key=(value["scheme_code"],value["isin_growth"],value["effective_on"])
             by_event.setdefault(key,set()).add((value["old_benchmark"],value["new_benchmark"]))
             found.append(value)
         return [{**value,"status":"MANDATE_CHANGE_CONFLICT_REVIEW"} if len(by_event[
             (value["scheme_code"],value["isin_growth"],value["effective_on"])])>1 else value
             for value in found]
-    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):return []
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):return unavailable
 
 
 def reported_timeline(observations, today):
@@ -217,14 +221,16 @@ def attach_reported_changes(report,connect,instant):
     """Carry dated public notice observations into exact fund detail, unqualified."""
     from .investment_analyst import rows
     funds=[row for group in rows(report.get("funds")) for row in rows(group.get("items"))]
-    retained=retained_observations(connect,{r.get("identifier") for r in funds},instant)
+    retained=retained_observations(connect,{r.get("identifier") for r in funds},instant,strict=True)
     linked=[]
     for row in funds:
         context=row.get("fund_evidence")
-        if isinstance(context,dict):
-            context.pop("reported_mandate_changes",None)
-            context.pop("reported_mandate_timeline",None)
-    for value in retained:
+        if not isinstance(context,dict):
+            context={};row["fund_evidence"]=context
+        context.pop("reported_mandate_changes",None)
+        context.pop("reported_mandate_timeline",None)
+        context["mandate_notice_read_status"]="UNAVAILABLE" if retained is None else "AVAILABLE"
+    for value in retained or []:
         matches=[r for r in funds if r.get("identifier")==value["scheme_code"]
                  and r.get("isin_growth")==value["isin_growth"] and r.get("qualified") is False
                  and isinstance(r.get("name"),str) and re.fullmatch(
@@ -271,6 +277,7 @@ def intervals(rows, supported, today, *, include_url=True):
 
 def verify_document(directory, digest):
     """Read a local immutable original stored by SHA-256; never fetch supplied URLs."""
+    if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):return False
     try:
         fd = os.open(Path(directory) / (digest + ".pdf"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as source:

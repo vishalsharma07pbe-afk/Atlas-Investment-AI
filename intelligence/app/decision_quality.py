@@ -73,7 +73,8 @@ def fund(row,today):
            and num(b.get("three_year_difference_pp"), -1e6, 1e6) and num(b.get("rolling_outperformance_percent"), 0, 100))
     notice_conflicts=fund_mandates.notice_conflicts(b,f.get("reported_mandate_changes"),
         row.get("identifier"),row.get("isin_growth"),row.get("nav_date")) if tri else []
-    if notice_conflicts:tri=False
+    notice_unavailable=f.get("mandate_notice_read_status")=="UNAVAILABLE"
+    if notice_conflicts or notice_unavailable:tri=False
     growth=g.get("status")=="UNCALIBRATED_UNDERLYING_GROWTH_SCENARIO" and num(g.get("coverage_percent"),70,100.5) and all(num(g.get(k),-50,100) for k in ("revenue_yoy_percent","profit_yoy_percent"))
     checks={"CURRENT_NAV":fresh(row.get("nav_date"),today,0,7),
         "MATCHED_PEER_HISTORY":num(row.get("score"),50,100) and num(facts.get("historical_cagr_percent"),.00001,1e6),
@@ -84,6 +85,7 @@ def fund(row,today):
     if row.get("tier")=="DRIVER_REVIEW":adverse.append("UNDERLYING_BUSINESS_REVIEW")
     if f.get("ter_status")=="CONFLICTING_SAME_DATE_TER":adverse.append("CONFLICTING_FUND_EXPENSE_EVIDENCE")
     if notice_conflicts:adverse.append("CONFLICTING_DATED_BENCHMARK_MANDATE")
+    if notice_unavailable:adverse.append("BENCHMARK_NOTICE_LEDGER_UNAVAILABLE")
     if growth and min(g["revenue_yoy_percent"],g["profit_yoy_percent"])<=0:adverse.append("NONPOSITIVE_UNDERLYING_SCENARIO")
     if tri and b["three_year_difference_pp"]<0 and b["rolling_outperformance_percent"]<50:adverse.append("PERSISTENT_MATCHED_BENCHMARK_LAG")
     if not checks["CURRENT_NAV"]:adverse.append("STALE_NAV_OBSERVATION")

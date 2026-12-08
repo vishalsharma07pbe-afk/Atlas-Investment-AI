@@ -228,6 +228,25 @@ class MandateHistoryTests(unittest.TestCase):
         new["source_url"]=new["source_url"].replace("dspim.com","dspim.com.invalid")
         self.assertNotEqual(self.report()["benchmark_comparison"]["status"],fund_mandates.BASIS)
 
+    def test_unavailable_notice_ledger_vetoes_existing_matched_tri(self):
+        comparison=self.report()["benchmark_comparison"]
+        context={**comparison,"basis":fund_mandates.BASIS,
+                 "three_year_difference_pp":1,"rolling_outperformance_percent":80}
+        row={**self.short,"fund_evidence":{"benchmark_context":context}}
+        report={"funds":[{"items":[row]}]}
+        instant=datetime.combine(TODAY,datetime.min.time(),tzinfo=timezone.utc)
+        def broken():raise sqlite3.OperationalError("unavailable")
+        self.assertIn("MATCHED_TRI_HISTORY",decision_quality.fund(row,TODAY)["supported_checks"])
+        self.assertEqual(fund_mandates.attach_reported_changes(report,broken,instant),[])
+        self.assertEqual(row["fund_evidence"]["mandate_notice_read_status"],"UNAVAILABLE")
+        self.assertIn("MATCHED_TRI_HISTORY",decision_quality.fund(row,TODAY)["missing_checks"])
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"notices.sqlite")
+            self.assertEqual(fund_mandates.attach_reported_changes(report,connect,instant),[])
+            self.assertEqual(row["fund_evidence"]["mandate_notice_read_status"],"AVAILABLE")
+            self.assertIn("MATCHED_TRI_HISTORY",decision_quality.fund(row,TODAY)["supported_checks"])
+        self.assertFalse(fund_mandates.verify_document(self.docs,"../invalid"))
+
     def test_notice_compatibility_never_certifies_a_mandate_and_flags_conflicts(self):
         context=self.report()["benchmark_comparison"]
         nav_date=self.row["nav_date"]
