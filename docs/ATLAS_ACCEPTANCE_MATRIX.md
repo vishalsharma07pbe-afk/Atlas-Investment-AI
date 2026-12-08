@@ -1,5 +1,9 @@
 # ATLAS acceptance matrix
 
+## Merged-main scheduler reliability, 9 December 2026 IST
+
+Merged `main` at `ff65c428` retains PR #333 stock handoff and PR #334 replay cache recovery. A running AI review held the shared research worker while 32/56 jobs exceeded ten minutes overdue. One serialized AI worker is now isolated from the public-source, local-scan and private-review groups. Focused scheduler 17 and full intelligence 1,145 no-network tests pass. In the rebuilt local service, AI review remains in `AI_WORK` while official filing/TER jobs advanced in `RESEARCH`; overdue count fell to two. This verifies scheduler isolation, not AI conclusion quality, successful current-watch TER, gross TRI, stock valuation, historical policy effectiveness or final release acceptance. Existing provider budgets and evidence gates remain unchanged.
+
 ## Current-session integration check, 9 December 2026 IST
 
 The current branch now connects exact non-FIP strategy rows to cached official filing/pledge attachment and to the analyst's existing valuation evidence list. The wrong-ID regression withholds that join; full no-network intelligence regression passes **1,144 tests**. Running intelligence was rebuilt/restarted without database reset. Positive live valuation acceptance remains open because the 9 December IST session rollover exposed zero eligible 8 December histories in the latest stored scans: 1,643 NSE and 1,624 BSE were marked `SESSION_MISMATCH`; only 30 NSE and 12 BSE validated 8 December observations had arrived at measurement. History acquisition is progressing under the existing budget (42 successful, 19 failed 8 December attempts in three hours). Do not reclassify stale 5/7 December research as current or claim stock qualification. Current-watch official TER, dated mandate and permitted gross TRI are still missing; no fund qualified. Exact updated-branch hosted CI and real owner-local manual acceptance remain separate gates.

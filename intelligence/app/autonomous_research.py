@@ -1192,7 +1192,8 @@ class ResearchScheduler:
         if enabled and self.task is None:
             self.stopping=asyncio.Event()
             self.task=asyncio.gather(self._loop(interval, "LOCAL_SCANS"),
-                self._loop(interval, "RESEARCH"), self._loop(interval, "PRIVATE_REVIEW"))
+                self._loop(interval, "RESEARCH"), self._loop(interval, "PRIVATE_REVIEW"),
+                self._loop(interval, "AI_WORK"))
 
     async def _loop(self,interval,group):
         while not self.stopping.is_set():

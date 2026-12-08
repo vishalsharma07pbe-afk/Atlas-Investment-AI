@@ -45,6 +45,22 @@ class DurableResearchJobsTests(unittest.TestCase):
         self.assertTrue(jobs.finish(self.connect,*public,self.clock+4,900,"PASS_COMPLETED"))
         self.assertEqual(jobs.claim(self.connect,definitions,self.clock+5,"RESEARCH")[0],"SECTION:LARGE_CAP")
 
+    def test_slow_ai_review_does_not_block_official_sources_or_private_review(self):
+        definitions={"INVESTMENT_ANALYST_AI":0,"FUND_AI_REVIEW":1,"INVESTMENT_ANALYST_SOURCES":2,
+                     "NSE_FINANCIAL_FILINGS":3,"OFFICIAL_AMFI_TER":4,"PORTFOLIO_REVIEW":5}
+        ai=jobs.claim(self.connect,definitions,self.clock,"AI_WORK")
+        self.assertEqual(ai[0],"INVESTMENT_ANALYST_AI")
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+1,"AI_WORK"))
+        source=jobs.claim(self.connect,definitions,self.clock+2,"RESEARCH")
+        private=jobs.claim(self.connect,definitions,self.clock+3,"PRIVATE_REVIEW")
+        self.assertEqual(source[0],"NSE_FINANCIAL_FILINGS")
+        self.assertEqual(private[0],"PORTFOLIO_REVIEW")
+        state=self.states(definitions,self.clock+3)
+        self.assertEqual(state["INVESTMENT_ANALYST_SOURCES"]["processing_group"],"AI_WORK")
+        self.assertEqual(state["NSE_FINANCIAL_FILINGS"]["processing_group"],"RESEARCH")
+        self.assertTrue(jobs.finish(self.connect,*source,self.clock+4,900,"PASS_COMPLETED"))
+        self.assertEqual(jobs.claim(self.connect,definitions,self.clock+5,"RESEARCH")[0],"OFFICIAL_AMFI_TER")
+
     def test_priority_claim_and_persisted_cadence(self):
         definitions={"LOW":20,"HIGH":0}
         job,token=jobs.claim(self.connect,definitions,self.clock)
