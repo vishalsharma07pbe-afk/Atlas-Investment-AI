@@ -390,6 +390,8 @@ def _table(db):
       isin TEXT PRIMARY KEY,period TEXT NOT NULL,source_url TEXT NOT NULL,attempted_at TEXT NOT NULL,next_due TEXT NOT NULL,status TEXT NOT NULL,payload TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filing_rotation(
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS nse_annual_financial_filing_rotation(
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS nse_financial_filing_cooldown(
       singleton INTEGER PRIMARY KEY CHECK(singleton=1),blocked_until TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS nse_annual_financial_filings(
@@ -566,7 +568,16 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         pool=preferred if preferred and (not broad or streak<2) else broad
         shares=complementary_available(db,"nse_pledge_filings",instant,timedelta(days=7))
         if annual:
-            isin=min(annual_targets,key=lambda i:(i not in priority,annual_old[i]["attempted_at"] if i in annual_old else "",i not in shares,i))
+            # Annual and quarterly claims retain independent fairness counters.
+            # A constantly refreshed watchlist cannot starve an older index lead.
+            rotation=db.execute("SELECT priority_streak FROM nse_annual_financial_filing_rotation WHERE singleton=1").fetchone()
+            streak=rotation[0] if rotation else 0
+            watch=[i for i in annual_targets if i in priority]
+            background=[i for i in annual_targets if i not in priority]
+            annual_pool=watch if watch and (not background or streak<2) else background
+            isin=min(annual_pool,key=lambda i:(annual_old[i]["attempted_at"] if i in annual_old else "",i not in shares,i))
+            db.execute("INSERT OR REPLACE INTO nse_annual_financial_filing_rotation VALUES(1,?)",
+                (min(2,streak+1) if isin in priority else 0,))
             period,url,index_hash=annual_targets[isin];manual=False
             table="nse_annual_financial_filings"
         else:
