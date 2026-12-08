@@ -266,3 +266,39 @@ class OfficialTerTest(unittest.TestCase):
                 mapping[(9,"HDFC/O/E/THIRD")]={"scheme_code":345678,"isin_growth":"INF179K01BB4","plan":"DIRECT","option":"GROWTH"}
                 self.assertEqual(t.refresh(NOW+timedelta(days=1,minutes=16),lambda *_:self.fail("cooldown"),path),0)
                 self.assertEqual(t.read((NOW+timedelta(days=1)).date(),path)["items"],{})
+
+    def test_current_watch_coverage_distinguishes_missing_mapping_from_missing_fee(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json"
+            other=(9,"HDFC/O/E/SECOND")
+            mapping={**MAPPING,other:{"scheme_code":234567,"isin_growth":"INF179K01BB3","plan":"DIRECT","option":"GROWTH"}}
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            targets=("123456","234567","345678","123456","invalid")
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"crosswalk",return_value=(mapping,"a"*64)), \
+                 patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(NOW,lambda *_:json.dumps(response()).encode(),path),1)
+                coverage=t.read(NOW.date(),path,preferred_codes=targets)["watch_coverage"]
+                self.assertEqual(coverage,{"target_count":3,"mapped_count":2,"current_count":1,
+                    "unmapped_count":1,"mapped_without_current_count":1})
+            with patch.object(t,"permitted",return_value=False):
+                coverage=t.read(NOW.date(),path,preferred_codes=targets)["watch_coverage"]
+                self.assertEqual(coverage["target_count"],3)
+                self.assertIsNone(coverage["mapped_count"])
+                self.assertIsNone(coverage["current_count"])
+
+    def test_completed_receipt_hash_mismatch_cannot_relink_new_scheme(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json";mapping=dict(MAPPING)
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            packet=response()
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"crosswalk",side_effect=lambda *_:(mapping,"a"*64)), \
+                 patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(NOW,lambda *_:json.dumps(packet).encode(),path),1)
+                packet["data"][0]["NSDLSchemeCode"]="HDFC/O/E/NEW"
+                with connect() as db:
+                    db.execute("UPDATE official_amfi_ter_completed_pages SET raw=?",(json.dumps(packet).encode(),))
+                mapping[(9,"HDFC/O/E/NEW")]={"scheme_code":234567,"isin_growth":"INF179K01BB3","plan":"DIRECT","option":"GROWTH"}
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=1),lambda *_:self.fail("network cooldown"),path),0)
+                self.assertNotIn("234567",t.read(NOW.date(),path)["items"])
