@@ -70,6 +70,14 @@ class SourceDiscoveryTests(unittest.TestCase):
                              ("119250","INF740K01PR3",False))
             self.assertEqual(d.linked_mandates([],report,connect,instant),linked)
             self.assertEqual(report["funds"][0]["items"][0]["fund_evidence"]["reported_mandate_changes"],linked)
+            # The same immutable key may not be silently overwritten with a
+            # contradictory benchmark. A valid old ledger does not hide the
+            # failed new receipt from the final fund decision.
+            changed={**receipt,"mandate_change":{**change,"new_benchmark":"NIFTY 500 TRI"}}
+            self.assertEqual(d.linked_mandates([changed],report,connect,instant),linked)
+            self.assertEqual(row["fund_evidence"]["mandate_notice_read_status"],"UNAVAILABLE")
+            self.assertEqual(d.linked_mandates([receipt],report,connect,instant),linked)
+            self.assertEqual(row["fund_evidence"]["mandate_notice_read_status"],"AVAILABLE")
             self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[{**row,"name":"DSP Value Fund - Direct Plan - Growth"}]}]},connect,instant),[])
             self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[{**row,"identifier":"119251"}]}]},connect,instant),[])
             self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[row,row]}]},connect,instant),[])

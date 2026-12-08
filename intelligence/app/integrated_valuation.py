@@ -729,11 +729,29 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         review=saved.get(isin)
         price=company_venues.valuation_price(snapshot,row,instant)
         candidates=[r for _,r in evidence if r.get("isin")==isin and r.get("as_of")==row["as_of"]]
+        conflicting=[]
         def unique(key):
-            values=[r[key] for r in candidates if isinstance(r.get(key),dict)]
-            return values[0] if values and all(v==values[0] for v in values) else {}
+            values=[r[key] for r in candidates if isinstance(r.get(key),dict) and r[key]]
+            if not values:return {}
+            # Retrieval timestamp differences alone are not conflicting facts.
+            # Exact typed facts and all provenance other than retrieval time
+            # must agree before any cached independent valuation can survive.
+            def content(v):return {k:x for k,x in v.items() if k!="retrieved_at"}
+            if any(content(v)!=content(values[0]) for v in values):
+                conflicting.append(key);return {}
+            def stamp(v):
+                try:
+                    t=datetime.fromisoformat(v.get("retrieved_at",""))
+                    return t.timestamp() if t.tzinfo is not None else float("-inf")
+                except (TypeError,ValueError,OverflowError):return float("-inf")
+            return max(values,key=stamp)
         annual=unique("independent_annual_financial_evidence");share=unique("independent_pledge_evidence")
         interim=unique("independent_financial_evidence")
+        if conflicting:
+            row.pop("valuation_scenario",None)
+            row["automated_valuation"]={**blocked("CONFLICTING_EXACT_ISSUER_EVIDENCE"),
+                "conflicting_evidence":conflicting,"missing_dependencies":["CONFLICTING_EXACT_ISSUER_EVIDENCE"]}
+            continue
         # Report all missing dependencies together instead of requiring a
         # new diagnostic/deployment each time the first missing gate clears.
         gaps=[]
@@ -779,7 +797,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         from . import filing_recovery, analyst_source_discovery
         recovered=unique("recovered_annual_financial_evidence")
         recovered_quarter=unique("recovered_quarterly_financial_evidence")
-        conflict=any(r.get("recovered_filing_conflict") is True for r in candidates)
+        conflict=bool(conflicting) or any(r.get("recovered_filing_conflict") is True for r in candidates)
         if conflict:
             row.pop("valuation_scenario",None)
             row["automated_valuation"]={**blocked("CONFLICTING_ARCHIVE_FILING_EVIDENCE"),

@@ -7,6 +7,28 @@ from app.horizon_research import VERSION
 from unittest.mock import patch
 
 class AutomaticValidationTests(unittest.TestCase):
+    def test_ready_registry_page_budget_rotates_past_previously_audited_low_ids(self):
+        from app.automatic_strategy_validation import _supplement_ready_registry
+        from urllib.parse import urlparse,parse_qs
+        instant=datetime(2026,11,24,10,tzinfo=timezone.utc)
+        rows=[{"id":i*1000,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE",
+               "series":"EQ","exchange":"NSE","instrument_type":"EQUITY","isin":f"INE000A010{i:02d}",
+               "as_of":"2026-11-23"} for i in range(1,13)]
+        snapshot={"sections":[{"section":"NSE","status":"READY","result":{
+            "eligible_count":len(rows),"replay_research_universe":rows}}]}
+        calls=[]
+        def loader(path):
+            cursor=int(parse_qs(urlparse(path).query)["afterId"][0])
+            calls.append(cursor)
+            return [r for r in rows if r["id"]>cursor][:1]
+        registry={}
+        _supplement_ready_registry(snapshot,"NSE",registry,instant.date(),instant,loader,
+                                   {r["id"]:instant.isoformat() for r in rows[:10]})
+        self.assertEqual(len(calls),10)
+        self.assertEqual(calls[:2],[10999,11999])
+        self.assertIn(12000,registry)
+        self.assertIn(11000,registry)
+
     def test_rotates_registry_not_current_picks_and_avoids_repeat_within_cooldown(self):
         with tempfile.TemporaryDirectory() as directory:
             def connect():

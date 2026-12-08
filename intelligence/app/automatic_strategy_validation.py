@@ -89,7 +89,7 @@ def _registry_identity(row,exchange):
         and row.get("instrument_type") in ("EQUITY","EQ","STOCK") and exact_isin(row.get("isin")))
 
 
-def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader):
+def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,attempted=None):
     """Resolve broad-scan hints omitted by the legacy turnover-ranked 200 rows.
     Read only local keyset pages, retain exact active identities, and never
     expand the general rotation pool with unrelated rows. Bound each job.
@@ -97,9 +97,13 @@ def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader):
     from urllib.parse import urlencode
     hints=_ready_hints(snapshot,exchange,today)
     missing=set(hints)-set(registry)
+    attempted=attempted or {}
     for _ in range(10):
         if not missing:break
-        cursor=min(missing)-1
+        # Starting at the smallest ID every job permanently hid later ready
+        # listings once ten pages were exhausted. Reuse the durable audit
+        # attempt timestamps: never-audited and oldest work goes first.
+        cursor=min(missing,key=lambda i:(attempted.get(i,""),i))-1
         try:
             page=loader("/api/v1/market-data/discovery-universe-page?"+urlencode({
                 "exchange":exchange,"afterId":cursor,"cutoff":instant.isoformat()}))
@@ -112,7 +116,7 @@ def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader):
             i=row["id"]
             if i in missing and _registry_identity(row,exchange) and row["isin"]==hints[i][0]:
                 registry[i]=row
-        missing={i for i in missing if i>ids[-1]}
+        missing={i for i in missing if not cursor<i<=ids[-1]}
 
 
 def _ready_ids(snapshot,exchange,registry,today):
@@ -174,7 +178,11 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
             registry={r["id"]:r for r in instruments if _registry_identity(r,exchange)}
         except Exception:
             continue
-        _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader)
+        with closing(connect()) as db,db:
+            _table(db)
+            attempted_at={r["instrument_id"]:r["attempted_at"] for r in db.execute(
+                "SELECT instrument_id,attempted_at FROM strategy_validation WHERE exchange=?",(exchange,))}
+        _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,attempted_at)
         if not registry:
             continue
         stamp=instant.isoformat()

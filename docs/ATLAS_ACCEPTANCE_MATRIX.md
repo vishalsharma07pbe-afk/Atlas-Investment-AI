@@ -1,5 +1,10 @@
 # ATLAS acceptance matrix
 
+## Consolidated engineering blocker closure candidate — 9 December 2026 IST
+
+One coordinated commit on the existing merged engine: D03/D04 separate exact raw provider/no-target failures from adjusted failures and count due recovery for managed adjusted histories; V02 rotates bounded broad replay-registry pages using durable previous attempts, without increasing local or publisher budgets; F03 retains immutable notice payload/key integrity and withholds TRI research on failed new notice persistence or source attachment; S03/X01 conflicting exact issuer evidence withdraws cached valuation and reaches the final adverse decision gate; O04/O05 retains reserve deficits even with no active SIPs and serializes recorded installment dates consistently. Regression cases added across Java and Python. These are actual code changes, not qualification promotions. No new migration, source grant, paid inference, broker authorization or relaxed qualification. Exact-commit CI and live deployment remain unverified. Authorized gross TRI, current-session market breadth, complete issuer reconciliations and independent signed reviews, point-in-time historical corpus and mature outcomes, and real owner-local acceptance remain open; complete engineering and product certification are not asserted by this commit.
+
+
 ## Merged-main scheduler reliability, 9 December 2026 IST
 
 Merged `main` at `ff65c428` retains PR #333 stock handoff and PR #334 replay cache recovery. A running AI review held the shared research worker while 32/56 jobs exceeded ten minutes overdue. One serialized AI worker is now isolated from the public-source, local-scan and private-review groups. Focused scheduler 17 and full intelligence 1,145 no-network tests pass. In the rebuilt local service, AI review remains in `AI_WORK` while official filing/TER jobs advanced in `RESEARCH`; overdue count fell to two. This verifies scheduler isolation, not AI conclusion quality, successful current-watch TER, gross TRI, stock valuation, historical policy effectiveness or final release acceptance. Existing provider budgets and evidence gates remain unchanged.

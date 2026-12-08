@@ -87,6 +87,21 @@ class PortfolioManualChoicesTest {
     assertFalse(out.path("choices").get(2).has("cashAfterNextInstallmentsAndRebalance"));
   }
 
+  @Test void noInstallmentsCannotHideAnUnfundedReserve(){
+    LocalDate today=LocalDate.of(2026,12,8);
+    var mandate=new CapitalMandate("Research","MODERATE",60,10000,2000,20,100,
+        Set.of("EQUITY"),Set.of(),today,today.plusDays(7),true);
+    var cash=new PortfolioCashReconciliation.Result("OWNER-CASH-JOURNAL-2","OWNER_ANCHOR_PLUS_JOURNAL",
+        1000,BigDecimal.ZERO,0,today.toString());
+    var json=new com.fasterxml.jackson.databind.ObjectMapper();
+    var raw=json.valueToTree(PortfolioManualChoices.assess(Map.of("sip_comparison",
+        Map.of("status","NO_ACTIVE_RECORDED_SIPS","items",List.of()))));
+    var budget=PortfolioManualChoices.withBudget(raw,mandate,cash,today).path("nextInstallmentBudget");
+    assertEquals("RECORDED_CASH_SHORTFALL",budget.path("status").asText());
+    assertEquals(1000,budget.path("reserveShortfall").asInt());
+    assertEquals(-1000,budget.path("cashAfterInstallments").asInt());
+  }
+
   @Test void combinesProvisionalSaleCostsAndSameCashSipWithoutPromotingEither(){
     var estimate=new PortfolioRebalancingFunding.Estimate(10,n("100"),n("125"),null,null,null);
     var comparison=new PortfolioRebalancingFunding.Comparison("MIXED_ALLOCATION","EQUAL_WEIGHTS",
@@ -111,6 +126,7 @@ class PortfolioManualChoicesTest {
     assertEquals("RESEARCH_ONLY_PROVISIONAL",choices.get(1).get("qualification"));
     assertEquals("SIP_CONTINUE_OR_PAUSE",choices.get(2).get("kind"));
     assertEquals(234567L,choices.get(2).get("alternativeSchemeCode"));
+    assertEquals("2026-12-20",choices.get(2).get("nextInstallment"));
     assertEquals("RESEARCH_ONLY_PROVISIONAL",choices.get(2).get("qualification"));
   }
 }

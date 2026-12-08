@@ -679,6 +679,9 @@ def read_overview():
         analyst_source_discovery.attach(snapshot["investment_analyst"],_connect,instant,snapshot)
     except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
         snapshot["investment_analyst"]["source_discovery"]={"status":"UNAVAILABLE","links":[],"notice":analyst_source_discovery.NOTICE}
+        from . import fund_mandates,official_amc_factsheet
+        if official_amc_factsheet.permitted():
+            fund_mandates.mark_unavailable(snapshot["investment_analyst"])
     from . import decision_quality,decision_outcomes
     try:
         snapshot["investment_analyst"]["decision_outcomes"]=decision_outcomes.summary(_connect,instant)

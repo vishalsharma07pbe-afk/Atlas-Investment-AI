@@ -119,7 +119,7 @@ class DiscoveryHistorySchedulerTest {
     scheduler.refreshExchange("NSE",end);
     verify(stocks).discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusDays(1),end);
     // A partial response may write rows but the requested latest session is absent.
-    verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(1),eq(360),eq(7L),any(UUID.class));
+    verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(1),eq("RAW_MISSING_TARGET_SESSION"),eq(360),eq(7L),any(UUID.class));
   }
 
   @Test void sharedCooldownSkipsClaimsAndRequests(){
@@ -159,7 +159,7 @@ class DiscoveryHistorySchedulerTest {
       .thenReturn(List.of(Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",0L)));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
     scheduler.refreshExchange("NSE",end);
-    verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(0),eq(360),eq(7L),any(UUID.class));
+    verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(0),eq("RAW_NO_VALID_ROWS"),eq(360),eq(7L),any(UUID.class));
     verify(db,never()).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("SUCCESS"),anyInt(),anyInt(),anyLong(),any(UUID.class));
   }
 
@@ -212,6 +212,13 @@ class DiscoveryHistorySchedulerTest {
       &&sql.contains("workload=3 AND position<=1")
       &&sql.contains("workload,position LIMIT 10")),
       eq("NSE"),eq(floor),eq(end),eq(end),eq(floor),eq(end),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end));
+  }
+
+  @Test void rawFailureClassificationPreservesExactSafeReasons(){
+    assertEquals("RAW_NO_VALID_ROWS",DiscoveryHistoryScheduler.rawFailureCode(new IllegalStateException("Provider returned no valid candles")));
+    assertEquals("RAW_IDENTITY_UNAVAILABLE",DiscoveryHistoryScheduler.rawFailureCode(new IllegalArgumentException("Exact equity registry mapping required")));
+    assertEquals("RAW_PROVIDER_RATE_LIMITED",DiscoveryHistoryScheduler.rawFailureCode(new FeedHttp.ProviderHttpException(429)));
+    assertEquals("RAW_ACQUISITION_FAILED",DiscoveryHistoryScheduler.rawFailureCode(new IllegalStateException("private-token")));
   }
 
   @Test void adjustedFailureClassificationNeverPersistsProviderDetails(){
