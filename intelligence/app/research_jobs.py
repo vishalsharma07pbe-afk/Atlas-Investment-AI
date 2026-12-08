@@ -42,16 +42,20 @@ def _table(db):
 
 LOCAL_SCANS = frozenset(("SECTION:NSE", "SECTION:BSE"))
 PRIVATE_REVIEW = frozenset(("PORTFOLIO_REVIEW",))
+AI_WORK = frozenset(("AI_REVIEW", "FUND_AI_REVIEW", "INVESTMENT_ANALYST_AI",
+                     "INVESTMENT_ANALYST_SOURCES"))
 
 
 def _group(job):
-    return "LOCAL_SCANS" if job in LOCAL_SCANS else "PRIVATE_REVIEW" if job in PRIVATE_REVIEW else "RESEARCH"
+    return ("LOCAL_SCANS" if job in LOCAL_SCANS else
+            "PRIVATE_REVIEW" if job in PRIVATE_REVIEW else
+            "AI_WORK" if job in AI_WORK else "RESEARCH")
 
 
 def claim(connect, jobs, instant, group=None):
     # A local scan only reads stored prices. Keep provider and AI work serialized
     # under existing budgets while allowing a price scan to finish independently.
-    if group not in (None, "LOCAL_SCANS", "PRIVATE_REVIEW", "RESEARCH"):
+    if group not in (None, "LOCAL_SCANS", "PRIVATE_REVIEW", "AI_WORK", "RESEARCH"):
         raise ValueError("INVALID_JOB_GROUP")
     if group is not None:
         jobs = {j: priority for j, priority in jobs.items() if _group(j)==group}
@@ -80,7 +84,7 @@ def claim(connect, jobs, instant, group=None):
         # Alternate bounded core recovery with all other due work. Keep the
         # oldest-due order inside each lane, never shorten a job's cadence.
         job=core[0] if core and (not other or streak<2) else other[0]
-        if group not in ("LOCAL_SCANS", "PRIVATE_REVIEW"):
+        if group not in ("LOCAL_SCANS", "PRIVATE_REVIEW", "AI_WORK"):
             db.execute("INSERT OR REPLACE INTO research_job_rotation VALUES(1,?)",
                        (min(2,streak+1) if job in CORE_JOBS else 0,))
         token=uuid4().hex
@@ -166,7 +170,7 @@ def status(connect,jobs,instant):
         if state=="RUNNING" and row["lease_until"]<=instant:
             state="INTERRUPTED"
         items.append({"job":job,"status":state,
-            "processing_group":"LOCAL_SCANS" if job in LOCAL_SCANS else "RESEARCH",
+            "processing_group":_group(job),
             "active_seconds":max(0,int(instant-row["attempted_at"])) if state=="RUNNING" else None,
             "overdue_seconds":max(0,int(instant-row["next_due"])) if row and row["next_due"]>0 and state!="RUNNING" else None,
             "attempted_at":_stamp(row["attempted_at"]) if row else None,
