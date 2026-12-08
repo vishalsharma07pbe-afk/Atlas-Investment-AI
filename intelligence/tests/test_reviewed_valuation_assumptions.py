@@ -45,3 +45,23 @@ class ReviewedAssumptionTests(unittest.TestCase):
                 with patch.dict("os.environ",{"ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256":sha256(public).hexdigest()}):
                     self.assertIsNone(a.read(date(2026,12,8),path,key_path))
             self.assertIsNone(a.read(date(2026,12,8),path,key_path))
+
+    def test_signed_financial_policy_is_separate_and_bounded(self):
+        key=Ed25519PrivateKey.generate()
+        public=key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+        cases=[{"case":name,"roe_percent":roe,"retention_percent":50,"terminal_roe_percent":roe,
+                "discount_percent":discount,"terminal_growth_percent":2}
+               for name,roe,discount in (("BEAR",8,15),("BASE",12,12),("BULL",16,10))]
+        body={"schema":a.VERSION,"policy_id":"FIN_2026Q4","sector_type":"FINANCIAL",
+              "reviewed_on":"2026-12-01","expires_on":"2026-12-31",
+              "scenarios":{"RESIDUAL_INCOME":cases}}
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"financial.json";key_path=Path(folder)/"key.bin";key_path.write_bytes(public)
+            def write(value):
+                path.write_text(json.dumps({"payload":value,"signature":base64.b64encode(key.sign(a.canonical(value))).decode()}))
+            with patch.dict("os.environ",{a.PIN_ENV:sha256(public).hexdigest(),"ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256":"f"*64}):
+                write(body)
+                self.assertIsNone(a.read(date(2026,12,8),path,key_path))
+                self.assertEqual(a.read(date(2026,12,8),path,key_path,sector_type="FINANCIAL")["sha256"],sha256(a.canonical(body)).hexdigest())
+                bad=deepcopy(body);bad["scenarios"]["RESIDUAL_INCOME"][0]["roe_percent"]=20;write(bad)
+                self.assertIsNone(a.read(date(2026,12,8),path,key_path,sector_type="FINANCIAL"))
