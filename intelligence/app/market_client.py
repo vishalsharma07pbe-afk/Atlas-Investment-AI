@@ -24,6 +24,10 @@ def _internal_path(path:str)->str:
         category = path.removeprefix("/api/v1/mutual-funds/historical-watch?category=")
         if category in CATEGORIES:
             return "/api/v1/internal/feed/fund-history?category="+category
+    if path.startswith("/api/v1/mutual-funds/scheme-discovery?category="):
+        category = path.removeprefix("/api/v1/mutual-funds/scheme-discovery?category=")
+        if category in CATEGORIES:
+            return "/api/v1/internal/feed/fund-scheme-discovery?category="+category
     if path == "/api/v1/portfolio-research-identities":
         return "/api/v1/internal/feed/portfolio-research-identities"
     if path == "/api/v1/market-data/sector-benchmarks":

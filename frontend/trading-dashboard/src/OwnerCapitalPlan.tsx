@@ -12,8 +12,16 @@ type Saved = {
   acknowledgedActions?: AcknowledgedAction[];
   plan: {status: string; reserved: number; allocations: {identity: string; label: string; amount: number}[];
     remainingCashAfterCharges?:number; afterCostComparisons?:CapitalComparison[];
+    manual_choices?:ManualChoices;
     research_actions?: {rank:number; identity:string; label:string; amount:number}[]};
 };
+type ManualChoice = {kind:string;scope?:string;scenario?:string;status:string;qualification:string;
+  purchaseNotional?:number;saleNotional?:number;conditionalTaxIfThresholdUsed?:number|null;
+  costSensitivity?:{basisPointsPerSide:number;additionalCashIncludingTransactionCost:number;
+    conditionalCashIfThresholdUsed:number|null}[];
+  schemeCode?:number;monthlyInstallment?:number;alternativeSchemeCode?:number;
+  historicalReplay?:{continuingValue:number;redirectingValue:number;cashValue:number}|null};
+type ManualChoices = {status:string;scope:string;choices:ManualChoice[];notice:string};
 type CapitalComparison = {kind:string;purchaseAmount:number;illustrativeCosts:number;cashAfterCosts:number;
   cashAtHigherCosts:number;reserveHeadroom:number;equityValue:number;fundValue:number;
   largestDirectPositionPercent:number|null;combinedShockLoss:number;postShockValueIncludingCash:number;newEquityStopRisk:number;
@@ -178,6 +186,24 @@ export default function OwnerCapitalPlan() {
         {row.allocations.length>0&&<ul>{row.allocations.map(item=><li key={item.identity}>{item.label} · {amount(item.amount)}{item.wholeShares>0&&<> · {item.wholeShares} shares</>}</li>)}</ul>}
       </li>)}</ul>
     </details>}
+    {current&&currentPlan?.manual_choices?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
+      <details><summary>Manual portfolio alternatives</summary>
+        <p>{currentPlan.manual_choices.notice}</p>
+        <ul>{currentPlan.manual_choices.choices.map((choice,index)=><li key={`${choice.kind}:${choice.scope??""}:${choice.scenario??choice.schemeCode??index}`}>
+          {choice.kind==="MAINTAIN_RECORDED_HOLDINGS"?<strong>Maintain recorded holdings and cash · research baseline</strong>:
+            choice.kind==="REBALANCE_HYPOTHETICAL"?<>
+              <strong>{choice.scope?.replace(/_/g," ")} · {choice.scenario?.replace(/_/g," ")}</strong>
+              <p>Hypothetical purchases {amount(choice.purchaseNotional??0)} · sales {amount(choice.saleNotional??0)}. {choice.status==="PARTIAL_COMPONENTS"?"Complete after-tax cost unavailable.":"Conditional cost components available; tax basis remains provisional."}</p>
+              {choice.costSensitivity?.map(cost=><p key={cost.basisPointsPerSide}>
+                {cost.basisPointsPerSide} basis point charge: additional cash {amount(cost.additionalCashIncludingTransactionCost)}; cash including conditional tax {cost.conditionalCashIfThresholdUsed==null?"unverified":amount(cost.conditionalCashIfThresholdUsed)}.
+              </p>)}
+            </>:choice.kind==="SIP_CONTINUE_OR_PAUSE"?<>
+              <strong>Recorded SIP {choice.schemeCode}: continue or pause into cash</strong>
+              <p>Monthly installment {amount(choice.monthlyInstallment??0)}. {choice.alternativeSchemeCode?`Historical same-cash redirect comparison: scheme ${choice.alternativeSchemeCode}.`:"No exact historical redirect comparison."}</p>
+              {choice.historicalReplay&&<p>Historical values: continue {amount(choice.historicalReplay.continuingValue)}, redirect {amount(choice.historicalReplay.redirectingValue)}, cash {amount(choice.historicalReplay.cashValue)}. This replay does not predict future returns.</p>}
+            </>:null}
+        </li>)}</ul>
+      </details>}
     {!!reviewed.length && <details>
       <summary>Reviewed research items</summary>
       <ul>{reviewed.map(item=><li key={`${item.plan_id}:${item.identity}`}>

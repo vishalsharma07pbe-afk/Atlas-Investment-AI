@@ -24,7 +24,7 @@ final class PortfolioSaleResearch {
   private static BigDecimal amount(Map<String,Object> row,String key){
     return row.get(key) instanceof BigDecimal n&&Double.isFinite(n.doubleValue())?n:null;
   }
-  private static String key(String asset,String symbol){return asset+":"+symbol.toUpperCase(Locale.ROOT);}
+  private static String key(String asset,String identity){return asset+":"+identity.toUpperCase(Locale.ROOT);}
   private static BigDecimal money(BigDecimal n){return n.setScale(2,RoundingMode.HALF_UP);}
   private static String identity(Map<String,Object> row){
     if("EQUITY".equals(row.get("asset_type"))&&row.get("isin") instanceof String isin&&isin.matches("INE[A-Z0-9]{9}"))return isin;
@@ -38,7 +38,7 @@ final class PortfolioSaleResearch {
     out.put("notice","Hypothetical gross sale gain or loss at recent recorded prices using provisional FIFO journal lots only. Fractional units are mathematical approximations, not executable quantities. Matching symbol-level journal cost and quantity does not verify demat or folio tax lots. Separate conditional listed-equity tax reference arithmetic is not a determination of eligibility or tax liability. No loss offset, charges, exit load, grandfathering or corporate-action adjustment is assumed. Unsupported sale evidence withholds the entire scenario's gain totals.");
     Map<String,PortfolioJournalLots.Holding> journals=new HashMap<>();
     if(report.get("journal_lot_reconciliation") instanceof Map<?,?> journal&&journal.get("holdings") instanceof List<?> lots)
-      for(Object item:lots)if(item instanceof PortfolioJournalLots.Holding h)journals.put(key(h.assetType(),h.symbol()),h);
+      for(Object item:lots)if(item instanceof PortfolioJournalLots.Holding h)journals.put(h.identity(),h);
     List<Scenario> scenarios=new ArrayList<>();
     var diversification=json.valueToTree(report.get("diversification"));
     JsonNode allocation=diversification.path("allocation_research");
@@ -73,7 +73,7 @@ final class PortfolioSaleResearch {
       if(id==null||q==null||q.signum()<=0||p==null||p.signum()<=0||q.multiply(p).compareTo(v)!=0){
         blockers.add(symbol+": exact identity or consistent recorded quantity and price required");continue;
       }
-      if(positions.putIfAbsent(id,new Position(id,symbol,asset,String.valueOf(h.get("exchange")),q,p,v,journals.get(key(asset,symbol))))!=null)
+      if(positions.putIfAbsent(id,new Position(id,symbol,asset,String.valueOf(h.get("exchange")),q,p,v,journals.get(key(asset,id))))!=null)
         blockers.add(symbol+": duplicate exact identity; journal allocation ambiguous");
     }
     return positions;

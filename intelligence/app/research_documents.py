@@ -66,17 +66,28 @@ def _remember(db, identities, urls, instant):
     db.execute("DELETE FROM public_research_document_cooldown WHERE until_at<=?", (stamp,))
 
 
-def _candidates(db, identities, instant):
+def _candidates(db, identities, instant, *, limit=120):
     if not identities:
-        return []
-    params = ",".join("?" for _ in identities)
+        return ()
+    if len(identities)>900:
+        # Keep the queue portable across SQLite builds with a 999-variable
+        # limit while preserving every saved public identity.
+        db.execute("CREATE TEMP TABLE IF NOT EXISTS active_research_identities(identity TEXT PRIMARY KEY)")
+        db.execute("DELETE FROM active_research_identities")
+        db.executemany("INSERT OR IGNORE INTO active_research_identities VALUES (?)",((identity,) for identity in identities))
+        target="EXISTS (SELECT 1 FROM public_research_document_targets t JOIN active_research_identities a ON a.identity=t.identity WHERE t.url=d.url AND t.last_seen>=?)"
+        args=((instant - RETENTION).timestamp(),)
+    else:
+        params = ",".join("?" for _ in identities)
+        target=f"EXISTS (SELECT 1 FROM public_research_document_targets t WHERE t.url=d.url AND t.identity IN ({params}) AND t.last_seen>=?)"
+        args=(*identities,(instant - RETENTION).timestamp())
+    bounded = " LIMIT 120" if limit == 120 else ""
     return db.execute(f"""SELECT d.url,d.publisher,d.status,d.due,coalesce(d.lease,0),
         d.receipt,d.attempts,coalesce(c.until_at,0),d.reason
         FROM public_research_documents d
         LEFT JOIN public_research_document_cooldown c ON c.publisher=d.publisher
-        WHERE EXISTS (SELECT 1 FROM public_research_document_targets t
-            WHERE t.url=d.url AND t.identity IN ({params}) AND t.last_seen>=?)
-        ORDER BY d.due,d.rowid LIMIT 120""", (*identities, (instant - RETENTION).timestamp())).fetchall()
+        WHERE {target}
+        ORDER BY d.due,d.rowid{bounded}""", args)
 
 
 def claim(connect, identities, instant, permitted):
@@ -87,7 +98,9 @@ def claim(connect, identities, instant, permitted):
         paced = db.execute("SELECT until_at FROM public_research_document_cooldown WHERE publisher='*'").fetchone()
         if paced and paced[0] > stamp:
             return None
-        for url, publisher, _, due, lease, receipt, attempts, blocked, _ in _candidates(db, identities, instant):
+        # The display view is bounded, but a work claim must walk past older
+        # denied or cooling leads so they cannot starve later permitted URLs.
+        for url, publisher, _, due, lease, receipt, attempts, blocked, _ in _candidates(db, identities, instant, limit=None):
             if max(due, lease, blocked) > stamp or not permitted(url):
                 continue
             token = uuid4().hex
@@ -155,10 +168,10 @@ def defer(connect, work, instant, delay):
             db.execute("DELETE FROM public_research_document_cooldown WHERE publisher='*'")
 
 
-def current(connect, identities, instant):
+def current(connect, identities, instant, *, limit=120):
     with closing(connect()) as db:
         _table(db)
-        return _candidates(db, identities, instant)
+        return list(_candidates(db, identities, instant, limit=limit))
 
 
 def pending_identities(connect, instant):
@@ -167,14 +180,14 @@ def pending_identities(connect, instant):
         return [row[0] for row in db.execute("""SELECT DISTINCT t.identity FROM public_research_document_targets t
             JOIN public_research_documents d ON d.url=t.url
             WHERE t.last_seen>=? AND d.status IN ('PENDING','RETRY_PENDING','RUNNING')
-            ORDER BY t.identity LIMIT 120""", ((instant-RETENTION).timestamp(),))]
+            ORDER BY t.identity""", ((instant-RETENTION).timestamp(),))]
 
 
 def document_identities(connect, instant):
     with closing(connect()) as db:
         _table(db)
         return [row[0] for row in db.execute("""SELECT DISTINCT identity FROM public_research_document_targets
-            WHERE last_seen>=? ORDER BY identity LIMIT 120""", ((instant-RETENTION).timestamp(),))]
+            WHERE last_seen>=? ORDER BY identity""", ((instant-RETENTION).timestamp(),))]
 
 
 def targets_for_url(connect, url, instant):

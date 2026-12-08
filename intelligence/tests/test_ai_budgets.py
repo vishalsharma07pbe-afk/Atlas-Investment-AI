@@ -41,5 +41,27 @@ class BudgetTests(unittest.TestCase):
             self.assertTrue(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=1),daily_headroom=1))
             self.assertTrue(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=2)))
             self.assertFalse(ai_budgets.reserve("CHATGPT_PLAN",now+timedelta(minutes=3)))
+    def test_transport_cooldown_persists_and_does_not_charge_or_block_other_provider(self):
+        now=datetime(2026,11,14,8,0,tzinfo=timezone.utc)
+        self.assertTrue(ai_budgets.defer("GEMINI","RATE_LIMITED",now))
+        self.assertFalse(ai_budgets.reserve("GEMINI",now+timedelta(seconds=30)))
+        self.assertEqual(ai_budgets.usage("GEMINI",now+timedelta(seconds=30))["day_used"],0)
+        self.assertEqual(ai_budgets.usage("GEMINI",now+timedelta(seconds=30))["cooldown_reason"],"RATE_LIMITED")
+        self.assertTrue(ai_budgets.reserve("GROQ",now+timedelta(seconds=30)))
+        self.assertTrue(ai_budgets.reserve("GEMINI",now+timedelta(seconds=60)))
+        self.assertFalse(ai_budgets.defer("GEMINI","AUTHENTICATION_FAILED",now))
+    def test_provider_retry_after_extends_bounded_cooldown(self):
+        now=datetime(2026,11,14,8,0,tzinfo=timezone.utc)
+        self.assertTrue(ai_budgets.defer("GROQ","RATE_LIMITED",now,retry_after_seconds=900))
+        self.assertFalse(ai_budgets.reserve("GROQ",now+timedelta(minutes=14)))
+        self.assertTrue(ai_budgets.reserve("GROQ",now+timedelta(minutes=15)))
+        with self.assertRaisesRegex(ValueError,"INVALID_PROVIDER_RETRY_AFTER"):
+            ai_budgets.defer("GROQ","RATE_LIMITED",now,retry_after_seconds=100000)
+    def test_verified_inference_marker_is_model_specific_and_expires(self):
+        now=datetime(2026,11,14,8,0,tzinfo=timezone.utc)
+        ai_budgets.record_success("GEMINI","model-one",now)
+        self.assertIsNotNone(ai_budgets.last_success("GEMINI","model-one",now+timedelta(days=1)))
+        self.assertIsNone(ai_budgets.last_success("GEMINI","model-two",now+timedelta(days=1)))
+        self.assertIsNone(ai_budgets.last_success("GEMINI","model-one",now+timedelta(days=31)))
 if __name__=="__main__":
     unittest.main()

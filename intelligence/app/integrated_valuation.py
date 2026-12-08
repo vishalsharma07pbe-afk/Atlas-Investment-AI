@@ -9,7 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from hashlib import sha256
 import json,re
-from . import independent_valuation as iv, nse_financial_filings as filings, nse_pledge_filings as pledge, company_venues, audited_capital
+from . import independent_valuation as iv, nse_financial_filings as filings, nse_pledge_filings as pledge, company_venues, audited_capital, reviewed_valuation_assumptions
 from .replay_evidence import exact_isin
 from zoneinfo import ZoneInfo
 
@@ -172,6 +172,129 @@ def reported_balance_checkpoints(annual,interim,price,today):
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
 
+def reported_share_checkpoints(annual,share,today):
+    """Expose dated audited and quarterly capital facts without inferring dilution clearance."""
+    try:
+        isin=annual["isin"];fiscal=date.fromisoformat(annual["period"])
+        quarter=date.fromisoformat(share["period"])
+        note=annual["audited_share_observation"];cap=share["share_capital"]
+        if (not exact_isin(isin) or share.get("isin")!=isin or not fiscal<=quarter<=today
+                or not filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today)
+                or not audited_capital.agrees_with_annual(note,annual)
+                or share.get("status")!="REPORTED_QUARTERLY_AGGREGATE"
+                or not pledge.archive_url(share.get("source_url"))
+                or not all(digest(v) for v in (annual.get("source_sha256"),share.get("source_sha256")))
+                or annual["source_sha256"]==share["source_sha256"]
+                or cap.get("status")!="REPORTED_FULL_CONVERSION_CAPITAL"):
+            return None
+        fields=("outstanding_shares","fully_paid_shares","partly_paid_shares","depositary_receipt_shares",
+                "convertible_shares","warrant_shares","esop_shares","fully_diluted_shares")
+        if (any(type(cap.get(k)) is not int or not 0<=cap[k]<=10**15 for k in fields)
+                or cap["outstanding_shares"]<=0 or cap["fully_paid_shares"]!=cap["outstanding_shares"]
+                or cap["partly_paid_shares"] or cap["depositary_receipt_shares"]
+                or cap["fully_diluted_shares"]!=cap["outstanding_shares"]+sum(cap[k] for k in
+                    ("convertible_shares","warrant_shares","esop_shares"))):return None
+        conflict=(fiscal==quarter and (cap["outstanding_shares"]!=note["fiscal_close_outstanding_shares"]
+                    or cap["esop_shares"]!=note["disclosed_parent_options"]))
+        return {"status":"CONFLICTING_REPORTED_PERIOD_CAPITAL" if conflict else "DATED_REPORTED_CAPITAL_CHECKPOINTS",
+            "isin":isin,"audited_period":fiscal.isoformat(),"quarterly_period":quarter.isoformat(),
+            "audited_weighted_diluted_shares":note["diluted_weighted_average_shares"],
+            "audited_fiscal_close_shares":note["fiscal_close_outstanding_shares"],
+            "audited_parent_options":note["disclosed_parent_options"],
+            "quarterly_outstanding_shares":cap["outstanding_shares"],
+            "quarterly_full_conversion_shares":cap["fully_diluted_shares"],
+            "source_hashes":[annual["source_sha256"],share["source_sha256"]],"qualified":False,
+            "notice":"Different-period share counts are reported checkpoints, not a reconciled current diluted valuation basis. Conversion financing and all intervening capital actions still require review."}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+
+def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=None):
+    """Assemble reusable official issuer inputs; explicitly leave review gaps open.
+
+    This packet is deterministic public evidence for a later independent review.
+    It is never a valuation basis, current share attestation, or recommendation.
+    """
+    try:
+        isin=annual["isin"];period=date.fromisoformat(annual["period"])
+        if (not exact_isin(isin) or not filings.annual_document_valid(annual,isin,period,annual["source_url"],today)
+                or not digest(annual.get("source_sha256")) or annual.get("scope")!="CONSOLIDATED"
+                or annual.get("units")!="INR_CRORE" or annual.get("year_to_date_audit_status")!="Audited"):
+            return None
+        sources=[{"role":"AUDITED_ANNUAL","period":annual["period"],"sha256":annual["source_sha256"],
+                  "url":annual["source_url"]}]
+        missing=[]
+        if capital is None:missing.append("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED")
+        else:
+            if capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL":
+                missing.append("CONFLICTING_REPORTED_PERIOD_CAPITAL")
+            if (share.get("isin")!=isin or not digest(share.get("source_sha256"))
+                    or share["source_sha256"]==annual["source_sha256"]
+                    or not pledge.archive_url(share.get("source_url"))):return None
+            sources.append({"role":"QUARTERLY_CAPITAL","period":share["period"],
+                            "sha256":share["source_sha256"],"url":share["source_url"]})
+        cash=reported_cash_inputs(annual)
+        if cash is None:missing.append("COMPLETE_RECONCILED_ANNUAL_CASH_FLOW_REQUIRED")
+        fcfe_cash_candidate=(round(cash["operating_cash_cr"]-cash["capex_cr"]+cash["net_borrowing_cr"],8)
+                             if cash is not None else None)
+        income=obj(annual.get("year_to_date"))
+        income_keys=("revenue","other_income","total_income","expenses","profit_before_tax",
+                     "total_tax","continuing_profit","net_profit")
+        if (not all(amount(income.get(k)) for k in income_keys)
+                or income["revenue"]<0 or income["total_income"]<0
+                or not near(income["revenue"]+income["other_income"],income["total_income"])
+                or not near(income["profit_before_tax"]-income["total_tax"],income["continuing_profit"])):
+            audited_income=None
+            missing.append("RECONCILED_AUDITED_INCOME_STATEMENT_REQUIRED")
+        else:audited_income={k:income[k] for k in income_keys}
+        candidates=obj(annual.get("reported_operating_candidates"));operating={}
+        if (candidates.get("status")=="REPORTED_OPERATING_INPUT_CANDIDATES"
+                and candidates.get("qualified") is False and audited_income is not None):
+            finance=candidates.get("finance_cost_cr")
+            ebit=candidates.get("operating_ebit_arithmetic_candidate_cr")
+            if (amount(finance) and 0<=finance<=income["expenses"]+.02 and amount(ebit)
+                    and near(ebit,income["profit_before_tax"]+finance-income["other_income"])
+                    and near(income["total_income"]-income["expenses"],income["profit_before_tax"])):
+                operating.update(finance_cost_cr=finance,operating_ebit_arithmetic_candidate_cr=ebit)
+            impact=candidates.get("working_capital_cash_adjustment_cr")
+            increase=candidates.get("working_capital_increase_arithmetic_candidate_cr")
+            reported=obj(obj(annual.get("cash_flow_ytd")).get("reported_components_cr"))
+            if (amount(impact) and amount(increase) and near(impact,-increase)
+                    and reported.get("working_capital_cash_adjustment_cr")==impact):
+                operating.update(working_capital_cash_adjustment_cr=impact,
+                                 working_capital_increase_arithmetic_candidate_cr=increase)
+        if balances is None:missing.append("DATED_ANNUAL_AND_INTERIM_BALANCES_REQUIRED")
+        else:
+            recent=balances.get("latest_interim")
+            if (not isinstance(recent,dict) or not digest(recent.get("source_sha256"))
+                    or recent["source_sha256"] in {source["sha256"] for source in sources}):return None
+            sources.append({"role":"INTERIM_BALANCE","period":recent["period"],
+                            "sha256":recent["source_sha256"],"url":recent["source_url"]})
+        if (not price or price.get("isin")!=isin or price.get("status") not in
+                ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE")
+                or price.get("qualified") is not False or not amount(price.get("price_inr"))
+                or price["price_inr"]<=0 or not 0<=(today-date.fromisoformat(price["price_date"])).days<=5):
+            missing.append("CURRENT_RAW_PRICE_REQUIRED")
+            quote=None
+        else:
+            quote={"date":price["price_date"],"price_inr":price["price_inr"],"status":price["status"]}
+            if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
+                if not digest(price.get("source_sha256")) or price.get("source")!="NSE_UDIFF_FINAL":return None
+                quote["source_sha256"]=price["source_sha256"]
+        missing.extend(("CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED",
+                        "PRICE_DATE_CASH_DEBT_MOVEMENT_REVIEW_REQUIRED",
+                        "AUDITED_EBIT_WORKING_CAPITAL_TAX_REVIEW_REQUIRED",
+                        "INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED"))
+        return {"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":isin,
+                "annual_period":period.isoformat(),"sources":sources,"reported_share_checkpoints":capital,
+                "reported_cash_debt_checkpoints":balances,"reported_annual_cash_inputs":cash,
+                "annual_fcfe_cash_flow_arithmetic_candidate_cr":fcfe_cash_candidate,
+                "reported_annual_income":audited_income,
+                "reported_operating_candidates":operating or None,
+                "raw_close":quote,"missing_reviews":missing,
+                "notice":"Official reported inputs for review. Missing capital, balance movement, accounting and model attestations prevent an automatic valuation."}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+
 def reviewed_reference_balances(review,checkpoints):
     """Apply only independently supplied, explicitly complete dated movements."""
     if not checkpoints:return None
@@ -200,7 +323,7 @@ def reviewed_reference_balances(review,checkpoints):
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
 
-def calculate(review,annual,share,price,events,today,*,checkpoints=None):
+def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None):
     if not review:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
     if not price:return blocked("CURRENT_RAW_PRICE_REQUIRED")
     try:
@@ -241,7 +364,14 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None):
             "price_basis":"ACTUAL_UNADJUSTED_INR","same_share_basis":True,"price_inr":price["price_inr"],"diluted_shares_cr":shares/1e7,**cash}
         extra=obj(review.get("fcff_inputs"))
         if not all(amount(extra.get(k)) for k in ("ebit_cr","working_capital_increase_cr","tax_rate_percent")) or not 0<=extra["tax_rate_percent"]<=50:return blocked("SCENARIO_INPUTS_INCOMPLETE")
-        scenarios=obj(review.get("scenarios"))
+        policy_ref=obj(review.get("assumption_policy"))
+        if policy_ref:
+            if (not assumption_policy or set(policy_ref)!={"policy_id","sha256"}
+                    or policy_ref["policy_id"]!=assumption_policy["policy_id"]
+                    or policy_ref["sha256"]!=assumption_policy["sha256"]):return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
+            scenarios=assumption_policy["scenarios"]
+        else:
+            scenarios=obj(review.get("scenarios"))
         models={}
         for model in ("FCFF","FCFE"):
             inputs={**common,"model":model,"scenarios":scenarios.get(model)}
@@ -259,6 +389,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None):
         return {"methodology":version,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
+            **({"assumption_policy":{"policy_id":assumption_policy["policy_id"],"sha256":assumption_policy["sha256"]}} if policy_ref else {}),
             **({"price_source":"NSE_UDIFF_FINAL","price_source_sha256":price["source_sha256"]} if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" else {}),
             "source_hashes":hashes,
             "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
@@ -281,6 +412,7 @@ def primary_scenario(result):
 def attach(stocks,evidence,snapshot,instant,path=PATH):
     if not iv.permitted():return
     saved=reviews(path);today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    assumption_policy=reviewed_valuation_assumptions.read(today)
     events=snapshot.get("_valuation_action_events")
     for row in stocks:
         isin=row["isin"]
@@ -317,6 +449,12 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             except (ValueError,TypeError,KeyError):
                 pass
         balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
+        if annual_allowed and share and pledge.permitted():
+            capital=reported_share_checkpoints(annual,share,today)
+            if capital:balance["reported_share_checkpoints"]=capital
+        packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),
+            balances=checkpoints) if annual_allowed else None
+        if packet:balance["source_bound_input_packet"]=packet
         if gaps:
             row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}
             continue
@@ -328,7 +466,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             row["automated_valuation"]=blocked("SCENARIO_INPUTS_INCOMPLETE");continue
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
-        result=calculate(review,annual,share,price,events.get(isin,[]),today,checkpoints=checkpoints)
+        result=calculate(review,annual,share,price,events.get(isin,[]),today,
+            checkpoints=checkpoints,assumption_policy=assumption_policy)
         row["automated_valuation"]={**result,**balance}
         primary=primary_scenario(result)
         if primary is not None:

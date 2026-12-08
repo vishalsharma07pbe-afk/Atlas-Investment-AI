@@ -41,16 +41,20 @@ def _table(db):
 
 
 LOCAL_SCANS = frozenset(("SECTION:NSE", "SECTION:BSE"))
+PRIVATE_REVIEW = frozenset(("PORTFOLIO_REVIEW",))
+
+
+def _group(job):
+    return "LOCAL_SCANS" if job in LOCAL_SCANS else "PRIVATE_REVIEW" if job in PRIVATE_REVIEW else "RESEARCH"
 
 
 def claim(connect, jobs, instant, group=None):
     # A local scan only reads stored prices. Keep provider and AI work serialized
     # under existing budgets while allowing a price scan to finish independently.
-    if group not in (None, "LOCAL_SCANS", "RESEARCH"):
+    if group not in (None, "LOCAL_SCANS", "PRIVATE_REVIEW", "RESEARCH"):
         raise ValueError("INVALID_JOB_GROUP")
     if group is not None:
-        jobs = {j: priority for j, priority in jobs.items()
-                if (j in LOCAL_SCANS) == (group == "LOCAL_SCANS")}
+        jobs = {j: priority for j, priority in jobs.items() if _group(j)==group}
     if not jobs:
         return None
     with closing(connect()) as db, db:
@@ -63,7 +67,7 @@ def claim(connect, jobs, instant, group=None):
             next_due=?,interrupted=interrupted+1,error_code='LEASE_EXPIRED'
             WHERE status='RUNNING' AND lease_until<=?""",(instant,instant))
         running = db.execute("SELECT job FROM research_job_state WHERE status='RUNNING'").fetchall()
-        if any(group is None or (row["job"] in LOCAL_SCANS) == (group == "LOCAL_SCANS") for row in running):
+        if any(group is None or _group(row["job"])==group for row in running):
             return None
         rows=db.execute("""SELECT job FROM research_job_state WHERE next_due<=?
                            ORDER BY next_due,priority,job""",(instant,)).fetchall()
@@ -76,7 +80,7 @@ def claim(connect, jobs, instant, group=None):
         # Alternate bounded core recovery with all other due work. Keep the
         # oldest-due order inside each lane, never shorten a job's cadence.
         job=core[0] if core and (not other or streak<2) else other[0]
-        if group != "LOCAL_SCANS":
+        if group not in ("LOCAL_SCANS", "PRIVATE_REVIEW"):
             db.execute("INSERT OR REPLACE INTO research_job_rotation VALUES(1,?)",
                        (min(2,streak+1) if job in CORE_JOBS else 0,))
         token=uuid4().hex

@@ -227,7 +227,7 @@ def _staged_pages(db,amc,month,stamp):
     return [row["raw"] for row in saved]
 
 
-def refresh(instant=None,loader=_download,path=PATH):
+def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
     if not permitted():return 0
     instant=instant or datetime.now(timezone.utc);today=instant.astimezone(IST).date()
     try: mapping,digest=crosswalk(today,path)
@@ -238,8 +238,8 @@ def refresh(instant=None,loader=_download,path=PATH):
                 if not ssd.automatic_permitted():return 0
                 ssd.refresh_identities(instant)
                 if ssd.refresh_directory(instant):return 0
-                sources,expected=ssd.automatic_sources(instant)
-                if ssd.refresh_one(sources,instant,expected=expected):return 0
+                sources,expected=ssd.reusable_sources(instant)
+                if ssd.refresh_one(sources,instant,expected=expected,preferred_codes=preferred_codes):return 0
                 mapping,digest=ssd.mapping(sources,instant,expected=expected)
             else:
                 if ssd.refresh_one(sources,instant):return 0
@@ -364,7 +364,7 @@ def read(today,path=PATH):
                 out["crosswalk_status"]="MISSING_AUTHORIZED_CROSSWALK";return out
             try:
                 instant=min(datetime.now(timezone.utc),datetime.combine(today,datetime.max.time(),IST))
-                sources,expected=ssd.automatic_sources(instant)
+                sources,expected=ssd.reusable_sources(instant)
                 mapping,digest=ssd.mapping(sources,instant,expected=expected)
                 out["directory_lead_count"]=len(sources)
                 out.update(ssd.acquisition_diagnostics(instant,sources))

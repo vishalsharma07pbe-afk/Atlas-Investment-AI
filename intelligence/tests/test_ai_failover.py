@@ -127,14 +127,48 @@ class AIFailoverTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in reserve.call_args_list],
                          ["OLLAMA","GEMINI","GROQ","CHATGPT_PLAN"])
 
+    def test_rate_limited_provider_is_deferred_while_other_authorized_provider_runs(self):
+        import json
+        valid={"answer":"Review","findings":[{"statement":"Evidence","evidence_ids":["S1"]}],
+               "uncertainties":[],"follow_up_questions":[]}
+        def generate(provider,*_):
+            if provider=="GEMINI":raise ai.AIProviderError("RATE_LIMITED")
+            return json.dumps(valid)
+        with patch.object(ai,"_order",return_value=["GEMINI","GROQ"]), \
+                patch.object(ai,"_enabled",return_value=True), \
+                patch.object(ai.ai_budgets,"reserve",return_value=True), \
+                patch.object(ai.ai_budgets,"defer") as defer, \
+                patch.object(ai,"_generate",side_effect=generate):
+            result=ai.grounded_research("Review public evidence",["S1"])
+        self.assertEqual(result["provider"],"GROQ")
+        defer.assert_called_once_with("GEMINI","RATE_LIMITED")
+
     def test_health_distinguishes_configuration_from_verified_connection(self):
+        import tempfile
+        from pathlib import Path
         env={"ATLAS_GEMINI_ENABLED":"true","ATLAS_EXTERNAL_AI_ALLOWED":"true",
              "GEMINI_API_KEY":"test","ATLAS_GEMINI_RPM":"2","ATLAS_GEMINI_RPD":"30"}
-        with patch.dict("os.environ",env,clear=False),patch.object(ai.ai_budgets,"usage",return_value={}),patch.object(ai,"_LAST_SUCCESS",{}):
+        with tempfile.TemporaryDirectory() as directory,patch.dict("os.environ",env,clear=False), \
+                patch.object(ai.ai_budgets,"DB_PATH",Path(directory)/"budget.sqlite3"),patch.object(ai,"_LAST_SUCCESS",{}):
             health=ai.provider_health()
         gemini=next(p for p in health["providers"] if p["name"]=="GEMINI")
         self.assertEqual(gemini["configuration_status"],"READY_TO_CALL")
         self.assertFalse(health["active_connection_verified"])
+    def test_verified_health_survives_process_cache_clear_only_for_current_model(self):
+        import tempfile
+        from pathlib import Path
+        env={"ATLAS_GEMINI_ENABLED":"true","ATLAS_EXTERNAL_AI_ALLOWED":"true",
+             "GEMINI_API_KEY":"test","ATLAS_GEMINI_MODEL":"model-one"}
+        with tempfile.TemporaryDirectory() as directory,patch.object(ai.ai_budgets,"DB_PATH",Path(directory)/"budget.sqlite3"), \
+                patch.dict("os.environ",env,clear=False):
+            ai._record_success("GEMINI")
+            with patch.object(ai,"_LAST_SUCCESS",{}):
+                health=ai.provider_health()
+            gemini=next(p for p in health["providers"] if p["name"]=="GEMINI")
+            self.assertTrue(gemini["connection_verified"])
+            with patch.dict("os.environ",{"ATLAS_GEMINI_MODEL":"model-two"},clear=False):
+                changed=next(p for p in ai.provider_health()["providers"] if p["name"]=="GEMINI")
+                self.assertFalse(changed["connection_verified"])
     def test_groq_compatible_transport_and_no_redirects(self):
         import httpx
         from unittest.mock import MagicMock
@@ -161,6 +195,17 @@ class AIFailoverTests(unittest.TestCase):
                     ai._post(ai.CHAT_ENDPOINTS["GROQ"][0],{"Authorization":"Bearer test"},{})
                 client.stream.assert_called_once()
                 response.iter_bytes.assert_not_called()
+
+    def test_groq_retry_after_is_bounded_and_preserved_for_cooldown(self):
+        from unittest.mock import MagicMock
+        response=MagicMock(status_code=429,headers={"Retry-After":"900"})
+        with patch("httpx.Client") as factory:
+            factory.return_value.__enter__.return_value.stream.return_value.__enter__.return_value=response
+            with self.assertRaises(ai.AIProviderError) as caught:
+                ai._post(ai.CHAT_ENDPOINTS["GROQ"][0],{"Authorization":"Bearer test"},{})
+        self.assertEqual(str(caught.exception),"RATE_LIMITED")
+        self.assertEqual(caught.exception.retry_after_seconds,900)
+        self.assertIsNone(ai._retry_after({"Retry-After":"invalid private marker"}))
 
     def test_local_inference_timeout_is_bounded_and_diagnostic_is_redacted(self):
         from urllib.error import URLError

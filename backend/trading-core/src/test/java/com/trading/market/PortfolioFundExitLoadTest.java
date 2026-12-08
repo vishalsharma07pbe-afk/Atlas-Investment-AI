@@ -16,7 +16,7 @@ class PortfolioFundExitLoadTest {
   private final ObjectMapper json=new ObjectMapper();
   private BigDecimal n(String v){return new BigDecimal(v);}
   private PortfolioJournalLots.Holding journal(String code){
-    return new PortfolioJournalLots.Holding(code,"MUTUAL_FUND","PROVISIONAL_JOURNAL_RECONCILED",n("10"),n("10"),n("1000"),n("1000"),
+    return new PortfolioJournalLots.Holding(code,"MUTUAL_FUND","MUTUAL_FUND:"+code,"PROVISIONAL_JOURNAL_RECONCILED",n("10"),n("10"),n("1000"),n("1000"),
       List.of(new PortfolioJournalLots.OpenLot(TODAY.minusDays(366).toString(),n("2"),n("100"),366),
         new PortfolioJournalLots.OpenLot(TODAY.minusDays(365).toString(),n("3"),n("100"),365),
         new PortfolioJournalLots.OpenLot(TODAY.minusDays(30).toString(),n("5"),n("100"),30)));

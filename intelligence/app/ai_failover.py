@@ -3,7 +3,9 @@ import json
 import math
 import os
 import re
+import sqlite3
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from threading import Lock
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -44,11 +46,36 @@ VERDICT_SCHEMA = {
 }
 
 class AIProviderError(Exception):
-    pass
+    def __init__(self, reason, retry_after_seconds=None):
+        super().__init__(reason)
+        self.retry_after_seconds=retry_after_seconds
+
+def _retry_after(headers):
+    raw=headers.get("Retry-After","") if headers else ""
+    if not isinstance(raw,str) or len(raw)>64:return None
+    try:
+        seconds=int(raw)
+    except ValueError:
+        try:
+            due=parsedate_to_datetime(raw)
+            if due.tzinfo is None:return None
+            seconds=max(0,int((due-datetime.now(timezone.utc)).total_seconds()+.999))
+        except (ValueError,TypeError,OverflowError):return None
+    return min(seconds,86400) if 0<=seconds else None
+
+def _defer_failure(provider,error):
+    if error.retry_after_seconds is not None:
+        ai_budgets.defer(provider,str(error),retry_after_seconds=error.retry_after_seconds)
+    else:
+        ai_budgets.defer(provider,str(error))
 
 def _record_success(provider):
+    model=os.getenv("ATLAS_"+provider+"_MODEL",DEFAULT_MODELS[provider])
+    instant=datetime.now(timezone.utc).isoformat()
     with _SUCCESS_LOCK:
-        _LAST_SUCCESS[provider]=datetime.now(timezone.utc).isoformat()
+        _LAST_SUCCESS[provider]=(model,instant)
+    try:ai_budgets.record_success(provider,model)
+    except (OSError,sqlite3.Error,ValueError):pass
 
 def _http_reason(status):
     return {400:"INVALID_PROVIDER_REQUEST",401:"AUTHENTICATION_FAILED",
@@ -68,7 +95,8 @@ def _post_groq(url, headers, payload):
             with client.stream("POST",url,headers={**headers,"User-Agent":"ATLAS-Research/1.0"},
                                json=payload) as response:
                 if response.status_code != 200:
-                    raise AIProviderError(_http_reason(response.status_code))
+                    raise AIProviderError(_http_reason(response.status_code),
+                        _retry_after(response.headers) if response.status_code in (429,503) else None)
                 raw=bytearray()
                 for chunk in response.iter_bytes():
                     raw.extend(chunk)
@@ -106,7 +134,8 @@ def _post(url, headers, payload):
                 raise AIProviderError("RESPONSE_TOO_LARGE")
             return json.loads(raw)
     except HTTPError as exc:
-        raise AIProviderError(_http_reason(exc.code)) from None
+        raise AIProviderError(_http_reason(exc.code),
+            _retry_after(exc.headers) if exc.code in (429,503) else None) from None
     except TimeoutError:
         raise AIProviderError("PROVIDER_TIMEOUT") from None
     except URLError as exc:
@@ -263,6 +292,7 @@ def analyze_market(data):
                     "attempts":attempts,"personal_data_forwarded":False,
                     "note":"Model-generated commentary; not verified market data or investment advice."}
         except AIProviderError as exc:
+            _defer_failure(provider,exc)
             attempts.append({"provider":provider,"status":"FAILED","reason":str(exc)})
         except (ValueError,ValidationError,KeyError,TypeError,IndexError):
             attempts.append({"provider":provider,"status":"FAILED","reason":"INVALID_VERDICT_RESPONSE"})
@@ -365,6 +395,7 @@ def _run_grounded(prompt, evidence_ids, providers, background, schema, schema_na
                     "response": parsed, "attempts": attempts,
                     "personal_data_forwarded": False}
         except AIProviderError as exc:
+            _defer_failure(provider,exc)
             attempts.append({"provider": provider, "status": "FAILED", "reason": str(exc)})
         except (ValueError, KeyError, TypeError, json.JSONDecodeError):
             attempts.append({"provider": provider, "status": "FAILED", "reason": "INVALID_RESEARCH_RESPONSE"})
@@ -415,15 +446,16 @@ def provider_health():
     providers=[]
     for p in ALLOWED:
         status=_configuration_status(p)
-        last_success=_LAST_SUCCESS.get(p)
+        model=os.getenv("ATLAS_"+p+"_MODEL",DEFAULT_MODELS[p])
+        last_success=ai_budgets.last_success(p,model)
         providers.append({"name":p,"enabled":status=="READY_TO_CALL",
                           "configuration_status":status,
-                          "connection_verified":last_success is not None,
+                          "connection_verified":status=="READY_TO_CALL" and last_success is not None,
                           "last_success_at":last_success,
-                          "model":os.getenv("ATLAS_"+p+"_MODEL",DEFAULT_MODELS[p]),
+                          "model":model,
                           "budget":ai_budgets.usage(p)})
     return {"providers":providers,
-            "active_connection_verified":any(_LAST_SUCCESS.values()),
+            "active_connection_verified":any(p["connection_verified"] for p in providers),
             "connection_note":"READY_TO_CALL means configured, not that a remote response has been verified.",
             "external_calls_opt_in":os.getenv("ATLAS_EXTERNAL_AI_ALLOWED","false").lower()=="true",
             "paid_providers_require_separate_opt_in":True}

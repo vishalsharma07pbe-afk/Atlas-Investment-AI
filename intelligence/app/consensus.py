@@ -1,7 +1,7 @@
 """Read-only multi-model committee; never treats model consensus as verified evidence."""
 import asyncio
 from collections import Counter
-from .ai_failover import _enabled, _generate, _order, _record_success, AIProviderError
+from .ai_failover import _enabled, _generate, _order, _record_success, _defer_failure, AIProviderError
 from .ai_verdict import VERDICT_PROMPT, parse_verdict
 from .ai_budgets import reserve
 from .sanitizer import build_payload
@@ -19,6 +19,7 @@ async def _ask(provider,prompt):
         verdict["confidence_pct"]=round(verdict.pop("confidence")*100,2)
         return {"provider":provider,"status":"VALID","verdict":verdict}
     except AIProviderError as exc:
+        _defer_failure(provider,exc)
         return {"provider":provider,"status":"FAILED","reason":str(exc)}
     except (ValueError,KeyError,TypeError,IndexError):
         return {"provider":provider,"status":"FAILED","reason":"INVALID_VERDICT_RESPONSE"}

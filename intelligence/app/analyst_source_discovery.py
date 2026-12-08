@@ -48,10 +48,13 @@ def targets(report):
         status=filing.get("status")
         if status=="CONFLICT_REVIEW":
             target[r["isin"],"PUBLISHER_CORRECTION"]=0
-        elif status not in ("PARTIAL_COMPARISON","CORROBORATED_REPORTED_QUARTER"):
-            target[r["isin"],"QUARTERLY_FILING"]=1
-        elif not filing.get("annual_valuation_inputs"):
-            target[r["isin"],"ANNUAL_AUDITED"]=1
+        else:
+            # Annual valuation and quarterly trend evidence are independent.
+            # A missing quarter must not hide an absent audited annual report.
+            if not filing.get("annual_valuation_inputs"):
+                target[r["isin"],"ANNUAL_AUDITED"]=1
+            if status not in ("PARTIAL_COMPARISON","CORROBORATED_REPORTED_QUARTER"):
+                target[r["isin"],"QUARTERLY_FILING"]=1
     for g in rows(report.get("funds")):
         if not isinstance(g,dict):continue
         for r in rows(g.get("items")):
@@ -95,7 +98,7 @@ def document_permitted():
 def document_url(url):
     if links([url])!=[url]:return False
     p=urlsplit(url)
-    if p.hostname in ("dspim.com","www.dspim.com"):
+    if p.hostname in {host for domain in chatgpt_plan.AMC_RESEARCH_DOMAINS for host in (domain,"www."+domain)}:
         from . import fund_mandates,official_amc_factsheet
         if not official_amc_factsheet.permitted() or not fund_mandates._document_source(url):return False
     return p.hostname in DOCUMENT_HOSTS and not re.search(r"%(?:0[0-9a-f]|1[0-9a-f]|25|2e|2f|5c|7f)",p.path,re.I)
@@ -140,10 +143,10 @@ def _receipt(url,ids,instant,loader):
         if not body.startswith(b"%PDF-"):raise ValueError("DOCUMENT_TYPE")
         mentioned=[];state="PDF_BYTES_ONLY"
         mandate_change=None
-        if urlsplit(url).hostname in ("dspim.com","www.dspim.com"):
+        from . import fund_mandates
+        if fund_mandates._publisher(url):
             from io import BytesIO
             from pypdf import PdfReader
-            from . import fund_mandates
             pdf=PdfReader(BytesIO(body),strict=True)
             if pdf.is_encrypted or not 1<=len(pdf.pages)<=4:raise ValueError("DOCUMENT_PAGES")
             mandate_change=fund_mandates.reported_change(" ".join(page.extract_text() or "" for page in pdf.pages),url,sha256(body).hexdigest())
@@ -181,6 +184,19 @@ def refresh(report,connect,instant,runner=chatgpt_plan.generate,loader=download_
         day=date.fromisoformat(report["research_date"]).isoformat()
     except (KeyError,TypeError,ValueError):return False
     permit=document_permitted()
+    def retrieve_one():
+        work=research_documents.claim(connect,ids,instant,generic_permitted)
+        if not work:return False
+        try:
+            receipt=_receipt(work[0],research_documents.targets_for_url(connect,work[0],instant),instant,loader)
+        except (httpx.HTTPError,OSError,ValueError,TypeError,OverflowError) as error:
+            research_documents.finish(connect,work,instant,None,error)
+        else:
+            research_documents.finish(connect,work,instant,receipt)
+        return True
+    # Drain a saved permitted document before spending another scarce model
+    # allowance. A blocked or delegated lead does not prevent a new search.
+    if permit and retrieve_one():return True
     searches=research_documents.claim_search_batch(connect,plan,instant) if search_enabled else []
     result=[]
     if searches:
@@ -206,15 +222,7 @@ def refresh(report,connect,instant,runner=chatgpt_plan.generate,loader=download_
         for search in searches:
             research_documents.finish_search(connect,search,instant,status,result,approved)
     if not permit:return bool(result)
-    work=research_documents.claim(connect,ids,instant,generic_permitted)
-    if not work:return bool(result)
-    try:
-        receipt=_receipt(work[0],ids,instant,loader)
-    except (httpx.HTTPError,OSError,ValueError,TypeError,OverflowError) as error:
-        research_documents.finish(connect,work,instant,None,error)
-    else:
-        research_documents.finish(connect,work,instant,receipt)
-    return True
+    return retrieve_one() or bool(result)
 
 def official_cross_checks(report,snapshot,instant):
     """Read results from typed adapters after identity, time and rights checks."""
@@ -265,7 +273,7 @@ def recovered_filings(receipts,official,ids):
 
 
 def linked_mandates(receipts,report,connect,instant):
-    from . import official_amc_factsheet
+    from . import official_amc_factsheet,fund_mandates
     if not official_amc_factsheet.permitted():return []
     fund_rows=[row for group in rows(report.get("funds")) for row in rows(group.get("items"))]
     linked=[]
@@ -279,12 +287,16 @@ def linked_mandates(receipts,report,connect,instant):
                  and re.fullmatch(re.escape(change["scheme_name"])+r"\s*[-–:]\s*Direct(?: Plan)?\s*[-–:]\s*Growth(?: Option)?",r["name"],re.I)]
         if len(matches)!=1:continue
         row=matches[0]
-        linked.append({**change,"scheme_code":row["identifier"],"isin_growth":row["isin_growth"],
-                       "status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False})
-    return linked[:6]
+        observation={**change,"scheme_code":row["identifier"],"isin_growth":row["isin_growth"],
+                     "status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+        if fund_mandates.record_observation(connect,observation,instant):linked.append(observation)
+    return fund_mandates.attach_reported_changes(report,connect,instant)
 
 
 def attach(report,connect,instant,snapshot=None):
+    from . import fund_mandates,official_amc_factsheet
+    if official_amc_factsheet.permitted():
+        fund_mandates.attach_reported_changes(report,connect,instant)
     plan=plan_targets(report,snapshot,connect,instant) if enabled() else {}
     ids=sorted({*(i for i,_ in plan),*research_documents.document_identities(connect,instant)})
     out={"status":"AWAITING_SEARCH" if ids else "DISABLED_OR_NO_EVIDENCE","links":[],"notice":NOTICE}
@@ -305,12 +317,14 @@ def attach(report,connect,instant,snapshot=None):
     if document_permitted():
         result=links(result+[url for _,_,s,urls,stamp,_ in searches
                             if s=="LEADS_FOUND" and stamp and 0<=instant.timestamp()-stamp<=86400 for url in json.loads(urls)])
-        candidates=[r for r in research_documents.current(connect,ids,instant) if document_url(r[0])]
-        result=links(result+[r[0] for r in candidates])
+        candidates=[r for r in research_documents.current(connect,ids,instant,limit=None) if document_url(r[0])]
+        # The bounded UI lead list must not hide a newly retrieved receipt
+        # behind older pending URLs. Recovery consumes every permitted receipt.
+        result=links([r[0] for r in candidates if r[2]=="RETRIEVED"]+result+[r[0] for r in candidates])
         receipts=[]
         for candidate in candidates:
             url,_,status,_,_,stored,_,blocked,reason=candidate
-            if status!="RETRIEVED" or url not in result or not stored:continue
+            if status!="RETRIEVED" or not stored:continue
             receipt=json.loads(stored)
             stamp=datetime.fromisoformat(receipt["retrieved_at"])
             if (stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant

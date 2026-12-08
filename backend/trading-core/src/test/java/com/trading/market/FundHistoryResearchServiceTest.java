@@ -8,6 +8,24 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class FundHistoryResearchServiceTest {
+ @Test void discoveryUsesOfficialExactNavWithoutHistoricalRankingCap(){
+  JdbcTemplate jdbc=mock(JdbcTemplate.class);
+  var service=new FundHistoryResearchService(jdbc,mock(AmfiFeedService.class));
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  var rows=new ArrayList<Map<String,Object>>();
+  for(int i=0;i<61;i++)rows.add(Map.of("scheme_code",146549L+i,"isin_growth",String.format("INF%09d",i),
+    "nav_date",java.sql.Date.valueOf(today),"amfi_metadata_date",java.sql.Date.valueOf(today)));
+  when(jdbc.queryForList(contains("source_code='AMFI'"),eq(today),eq(today),eq("% - large cap fund)"))).thenReturn(rows);
+  var result=service.schemeDiscovery("LARGE_CAP");
+  assertEquals("EXACT_CURRENT_IDENTITIES",result.get("status"));
+  assertEquals(61,((List<?>)result.get("items")).size());
+  assertEquals("INF000000060",((Map<?,?>)((List<?>)result.get("items")).getLast()).get("isin_growth"));
+  verify(jdbc).queryForList(contains("s.amfi_plan='DIRECT' AND s.amfi_option='GROWTH'"),eq(today),eq(today),eq("% - large cap fund)"));
+  assertThrows(IllegalArgumentException.class,()->service.schemeDiscovery("UNSUPPORTED"));
+  when(jdbc.queryForList(contains("source_code='AMFI'"),eq(today),eq(today),eq("% - large cap fund)")))
+    .thenReturn(Collections.nCopies(501,rows.getFirst()));
+  assertEquals("IDENTITY_LIMIT_REQUIRES_PAGINATION",service.schemeDiscovery("LARGE_CAP").get("status"));
+ }
  @Test void automaticRequestsRequirePermission(){
   JdbcTemplate jdbc=mock(JdbcTemplate.class);AmfiFeedService funds=mock(AmfiFeedService.class);
   var service=new FundHistoryResearchService(jdbc,funds);service.enabled=true;service.scheduled();

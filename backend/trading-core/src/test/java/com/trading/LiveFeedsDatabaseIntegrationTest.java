@@ -130,8 +130,12 @@ class LiveFeedsDatabaseIntegrationTest {
   LocalDate day=LocalDate.now(MarketCalendarService.IST);
   Instant now=Instant.now();
   String emptyJournal="d41d8cd98f00b204e9800998ecf8427e";
+  var manualChoices=Map.of("methodology","MANUAL-PORTFOLIO-CHOICES-1",
+      "scope","OWNER_LOCAL_RESEARCH_ONLY","status","BASELINE_ONLY",
+      "choices",List.of(Map.of("kind","MAINTAIN_RECORDED_HOLDINGS","qualification","RESEARCH_ONLY")));
   when(reviews.current(owner)).thenReturn(Map.of("generated_at",now.toString(),"holdings",List.of(),
-      "holding_count",0,"journal_revision",emptyJournal,"investment_analysis",Map.of("scope","OWNER_LOCAL")));
+      "holding_count",0,"journal_revision",emptyJournal,"investment_analysis",Map.of("scope","OWNER_LOCAL"),
+      "manual_choices",manualChoices));
   String overview="""
     {"investment_analyst":{"research_date":"%s","capital_eligibility":{"status":"EVALUATED",
      "methodology":"CAPITAL-ELIGIBILITY-1","issued_at":"%s","expires_at":"%s","eligible":["F:123456"]},
@@ -174,6 +178,8 @@ class LiveFeedsDatabaseIntegrationTest {
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/planned").asInt()).isEqualTo(20000);
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/remainingCashAfterCharges").asInt()).isEqualTo(79940);
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/afterCostComparisons/1/cashAtHigherCosts").asInt()).isEqualTo(79800);
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/manual_choices/choices/0/kind").asText())
+        .isEqualTo("MAINTAIN_RECORDED_HOLDINGS");
     service.refreshDue();
     assertThat(db.queryForObject("SELECT count(*) FROM portfolio_capital_plans WHERE user_id=?",Integer.class,owner)).isEqualTo(1);
     long expiredPlan=((Number)service.current(owner).get("planId")).longValue();

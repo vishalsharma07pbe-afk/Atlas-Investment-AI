@@ -41,6 +41,98 @@ def balance_inputs():
 
 
 class IntegratedValuationTests(unittest.TestCase):
+    def test_official_issuer_input_packet_is_reusable_but_never_promoted(self):
+        from unittest.mock import patch
+        _,annual,interim,share,price=balance_inputs()
+        note={"status":v.audited_capital.STATUS,"period":annual["period"],"qualified":False,
+              "basic_weighted_average_shares":99000000,"diluted_weighted_average_shares":99500000,
+              "fiscal_close_outstanding_shares":100000000,"disclosed_parent_options":0,
+              "face_value_inr":1,"paid_up_capital_cr":10,"attributable_profit_cr":100,
+              "basic_eps_inr":10.10,"diluted_eps_inr":10.05}
+        annual["audited_share_observation"]=note
+        annual["reported_share_inputs"]={key:{"year_to_date":value} for key,value in (
+            ("face_value_inr",1),("paid_up_equity_capital_cr",10),("basic_eps_continuing_inr",10.10),
+            ("diluted_eps_continuing_inr",10.05))}
+        annual["year_to_date"]={"owners_profit":100,"revenue":200,"other_income":5,"total_income":205,
+                                "expenses":180,"profit_before_tax":25,"total_tax":5,
+                                "continuing_profit":20,"net_profit":20}
+        annual["cash_flow_ytd"]["reported_components_cr"]["working_capital_cash_adjustment_cr"]=-1.5
+        annual["reported_operating_candidates"]={"status":"REPORTED_OPERATING_INPUT_CANDIDATES",
+            "qualified":False,"finance_cost_cr":5,"operating_ebit_arithmetic_candidate_cr":25,
+            "working_capital_cash_adjustment_cr":-1.5,"working_capital_increase_arithmetic_candidate_cr":1.5}
+        with patch.object(v.filings,"annual_document_valid",return_value=True):
+            capital=v.reported_share_checkpoints(annual,share,DAY)
+            balances=v.reported_balance_checkpoints(annual,interim,price,DAY)
+            packet=v.source_bound_input_packet(annual,share,price,DAY,capital=capital,balances=balances)
+            self.assertEqual(packet["status"],"OFFICIAL_ISSUER_INPUT_PACKET")
+            self.assertFalse(packet["qualified"])
+            self.assertEqual([s["role"] for s in packet["sources"]],
+                             ["AUDITED_ANNUAL","QUARTERLY_CAPITAL","INTERIM_BALANCE"])
+            self.assertEqual(packet["reported_annual_cash_inputs"]["capex_cr"],20)
+            self.assertEqual(packet["annual_fcfe_cash_flow_arithmetic_candidate_cr"],85)
+            self.assertEqual(packet["reported_annual_income"]["profit_before_tax"],25)
+            self.assertEqual(packet["reported_operating_candidates"]["operating_ebit_arithmetic_candidate_cr"],25)
+            self.assertIn("CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED",packet["missing_reviews"])
+            self.assertIn("INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED",packet["missing_reviews"])
+            amended={**annual,"source_sha256":share["source_sha256"]}
+            self.assertIsNone(v.source_bound_input_packet(amended,share,price,DAY,capital=capital,balances=balances))
+            no_cash={**annual,"cash_flow_ytd":None}
+            self.assertIn("COMPLETE_RECONCILED_ANNUAL_CASH_FLOW_REQUIRED",
+                          v.source_bound_input_packet(no_cash,share,price,DAY)["missing_reviews"])
+            bad_income={**annual,"year_to_date":{**annual["year_to_date"],"total_income":210}}
+            self.assertIn("RECONCILED_AUDITED_INCOME_STATEMENT_REQUIRED",
+                          v.source_bound_input_packet(bad_income,share,price,DAY)["missing_reviews"])
+            unsupported={**annual,"reported_operating_candidates":{
+                **annual["reported_operating_candidates"],"operating_ebit_arithmetic_candidate_cr":35}}
+            self.assertNotIn("operating_ebit_arithmetic_candidate_cr",
+                             v.source_bound_input_packet(unsupported,share,price,DAY)["reported_operating_candidates"])
+
+    def test_shared_reviewed_scenario_policy_requires_exact_issuer_pin(self):
+        from unittest.mock import patch
+        review,annual,share,price=inputs()
+        scenarios=review.pop("scenarios")
+        policy={"policy_id":"NONFIN_2026Q4","sha256":"d"*64,"scenarios":scenarios}
+        review["assumption_policy"]={"policy_id":policy["policy_id"],"sha256":policy["sha256"]}
+        with patch.object(v.filings,"annual_document_valid",return_value=True):
+            result=v.calculate(review,annual,share,price,[],DAY,assumption_policy=policy)
+            self.assertEqual(result["status"],"RECONCILED_CONDITIONAL_SCENARIOS")
+            self.assertEqual(set(result["models"]),{"FCFF","FCFE"})
+            self.assertEqual(result["assumption_policy"]["sha256"],policy["sha256"])
+            self.assertFalse(result["qualified"])
+            self.assertEqual(v.calculate(review,annual,share,price,[],DAY)["reason"],"REVIEWED_ASSUMPTIONS_REQUIRED")
+            changed={**policy,"sha256":"e"*64}
+            self.assertEqual(v.calculate(review,annual,share,price,[],DAY,assumption_policy=changed)["reason"],
+                             "REVIEWED_ASSUMPTIONS_REQUIRED")
+
+    def test_reported_share_checkpoints_expose_periods_without_clearing_dilution(self):
+        from unittest.mock import patch
+        _,annual,share,_=inputs()
+        note={"status":v.audited_capital.STATUS,"period":annual["period"],"qualified":False,
+              "basic_weighted_average_shares":99000000,"diluted_weighted_average_shares":99500000,
+              "fiscal_close_outstanding_shares":100000000,"disclosed_parent_options":0,
+              "face_value_inr":1,"paid_up_capital_cr":10,"attributable_profit_cr":100,
+              "basic_eps_inr":10.10,"diluted_eps_inr":10.05}
+        annual["audited_share_observation"]=note
+        annual["reported_share_inputs"]={key:{"year_to_date":value} for key,value in (
+            ("face_value_inr",1),("paid_up_equity_capital_cr",10),("basic_eps_continuing_inr",10.10),
+            ("diluted_eps_continuing_inr",10.05))}
+        annual["year_to_date"]={"owners_profit":100}
+        with patch.object(v.filings,"annual_document_valid",return_value=True):
+            result=v.reported_share_checkpoints(annual,share,DAY)
+            self.assertEqual(result["status"],"DATED_REPORTED_CAPITAL_CHECKPOINTS")
+            self.assertEqual(result["quarterly_full_conversion_shares"],100000000)
+            self.assertFalse(result["qualified"])
+            self.assertNotEqual(result["audited_weighted_diluted_shares"],result["quarterly_outstanding_shares"])
+            self.assertIsNone(v.reported_share_checkpoints(annual,{**share,"source_sha256":annual["source_sha256"]},DAY))
+            bad=deepcopy(share);bad["share_capital"]["fully_diluted_shares"]+=1
+            self.assertIsNone(v.reported_share_checkpoints(annual,bad,DAY))
+            same=deepcopy(share);same["period"]=annual["period"]
+            same["share_capital"]["outstanding_shares"]+=1
+            same["share_capital"]["fully_paid_shares"]+=1
+            same["share_capital"]["fully_diluted_shares"]+=1
+            self.assertEqual(v.reported_share_checkpoints(annual,same,DAY)["status"],
+                             "CONFLICTING_REPORTED_PERIOD_CAPITAL")
+
     def test_v2_manifest_reads_movements_only_from_the_bound_basis_document(self):
         import json
         from hashlib import sha256
@@ -103,10 +195,39 @@ class IntegratedValuationTests(unittest.TestCase):
             result=row["automated_valuation"]
             self.assertEqual(result["status"],"AWAITING_EVIDENCE")
             self.assertEqual(result["reported_cash_debt_checkpoints"]["latest_interim"]["net_debt_cr"],21)
+            self.assertEqual(result["source_bound_input_packet"]["status"],"OFFICIAL_ISSUER_INPUT_PACKET")
+            self.assertFalse(result["source_bound_input_packet"]["qualified"])
+            self.assertIn("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED",
+                          result["source_bound_input_packet"]["missing_reviews"])
             self.assertNotIn("valuation_scenario",row)
             interim["retrieved_at"]="2026-11-01T05:00:00+00:00"
             v.attach([row],evidence,{},instant)
             self.assertNotIn("reported_cash_debt_checkpoints",row["automated_valuation"])
+
+    def test_automatic_attach_exposes_capital_checkpoints_without_reviewed_basis(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        _,annual,share,price=inputs()
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        annual.update(status="REPORTED_ANNUAL_FILING",retrieved_at=instant.isoformat(),
+                      acquisition_method=v.filings.ANNUAL_ARCHIVE_METHOD,
+                      audited_share_observation={"status":v.audited_capital.STATUS,"period":annual["period"],
+                          "qualified":False,"diluted_weighted_average_shares":99500000,
+                          "fiscal_close_outstanding_shares":100000000,"disclosed_parent_options":0})
+        share["retrieved_at"]=instant.isoformat()
+        row={"isin":ISIN,"as_of":"2026-11-27"}
+        evidence=[(None,{**row,"independent_annual_financial_evidence":annual,"independent_pledge_evidence":share})]
+        with (patch.object(v.iv,"permitted",return_value=True),patch.object(v.filings,"permitted",return_value=True),
+              patch.object(v.filings,"annual_document_valid",return_value=True),
+              patch.object(v.audited_capital,"agrees_with_annual",return_value=True),
+              patch.object(v.pledge,"permitted",return_value=True),patch.object(v,"reviews",return_value={}),
+              patch.object(v.company_venues,"valuation_price",return_value=price)):
+            v.attach([row],evidence,{},instant)
+        result=row["automated_valuation"]
+        self.assertEqual(result["reason"],"REVIEWED_SOURCE_BASIS_REQUIRED")
+        self.assertEqual(result["reported_share_checkpoints"]["quarterly_full_conversion_shares"],100000000)
+        self.assertFalse(result["reported_share_checkpoints"]["qualified"])
+        self.assertNotIn("valuation_scenario",row)
 
     def test_explicit_debt_scope_uses_only_bound_fiscal_balance(self):
         review,annual,share,price=inputs()
@@ -154,6 +275,11 @@ class IntegratedValuationTests(unittest.TestCase):
               patch.object(v.company_venues,"valuation_price",return_value=price)):
             v.attach([row],evidence,{"_valuation_action_events":{}},instant)
             self.assertEqual(row["automated_valuation"]["status"],"RECONCILED_CONDITIONAL_SCENARIOS")
+            policy={"policy_id":"NONFIN_2026Q4","sha256":"e"*64,"scenarios":review.pop("scenarios")}
+            review["assumption_policy"]={"policy_id":policy["policy_id"],"sha256":policy["sha256"]}
+            with patch.object(v.reviewed_valuation_assumptions,"read",return_value=policy):
+                v.attach([row],evidence,{"_valuation_action_events":{}},instant)
+            self.assertEqual(row["automated_valuation"]["assumption_policy"]["sha256"],policy["sha256"])
             annual["acquisition_method"] = v.filings.ANNUAL_INDEX_METHOD
             v.attach([row],evidence,{"_valuation_action_events":{}},instant)
             self.assertEqual(row["automated_valuation"]["reason"],"ANNUAL_FILING_REQUIRED")

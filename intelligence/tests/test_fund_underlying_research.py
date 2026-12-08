@@ -54,9 +54,19 @@ class FundUnderlyingResearchTests(unittest.TestCase):
         with patch.object(coordinator.fund_portfolios,"permitted",return_value=False),patch.object(coordinator.automatic_company_evidence,"refresh") as refresh:
             self.assertEqual(coordinator._execute_job("FUND_COMPANY_EVIDENCE"),"DISABLED_OR_NOT_AUTHORIZED")
             refresh.assert_not_called()
-        with patch.object(coordinator.fund_portfolios,"permitted",return_value=True),patch.object(coordinator.automatic_company_evidence,"permitted",return_value=True),patch.object(coordinator.fund_portfolios,"research_identities",return_value=[A,B]),patch.object(coordinator.automatic_company_evidence,"refresh",return_value="PARTIAL") as refresh:
+        # This unit test uses synthetic company evidence, not the runtime
+        # snapshot database (whose default path is inside the Docker image).
+        with patch.object(coordinator.fund_portfolios,"permitted",return_value=True), \
+             patch.object(coordinator.automatic_company_evidence,"permitted",return_value=True), \
+             patch.object(coordinator,"_fund_research_targets",return_value={}), \
+             patch.object(coordinator.fund_portfolios,"research_identities",return_value=[A,B]), \
+             patch.object(coordinator.automatic_company_evidence,"refresh",return_value="PARTIAL") as refresh, \
+             patch.object(coordinator,"read_market_snapshot",return_value={"enabled":True,"sections":[]}) as snapshot, \
+             patch.object(coordinator.research_jobs,"request_action_rescan") as rescan:
             self.assertEqual(coordinator._execute_job("FUND_COMPANY_EVIDENCE"),"PASS_COMPLETED")
             refresh.assert_called_once_with({"enabled":True,"sections":[]},coordinator._connect,explicit_isins=[A,B])
+            snapshot.assert_called_once_with()
+            rescan.assert_not_called()
 
     def test_multi_year_exposure_uses_distinct_holdings_and_fiscal_windows(self):
         def four(isin,profits,cash,month="Mar"):

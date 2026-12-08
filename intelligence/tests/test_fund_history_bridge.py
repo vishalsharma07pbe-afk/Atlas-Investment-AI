@@ -19,3 +19,4 @@ class FundHistoryBridgeTests(unittest.TestCase):
 
     def test_only_supported_category_route(self):
         self.assertEqual(_internal_path("/api/v1/mutual-funds/historical-watch?category=INDEX"),"/api/v1/internal/feed/fund-history?category=INDEX")
+        self.assertEqual(_internal_path("/api/v1/mutual-funds/scheme-discovery?category=INDEX"),"/api/v1/internal/feed/fund-scheme-discovery?category=INDEX")

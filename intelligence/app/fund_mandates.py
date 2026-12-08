@@ -8,8 +8,10 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import stat
-from datetime import date, datetime
+from contextlib import closing
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -19,30 +21,65 @@ CONTEXT_FIELDS = ("mandate_isin", "mandate_scheme_code", "mandate_series_id", "m
 NOTICE = "Exact NAV dates and gross TRI returns under the dated scheme mandate. Source mappings use operator-attested publisher documents."
 MAX_INTERVALS = 32
 TRANSPORTS = {"LOCAL_EXPORT", "DIRECT_CSV", "WEBSITE_JSON"}
+PUBLISHER_SCHEMES = {
+    "dspim.com": "DSP",
+    "amc.ppfas.com": "Parag Parikh",
+    "itiamc.com": "ITI",
+}
+
+
+def _publisher(url):
+    try:
+        source=urlsplit(url)
+        valid=(source.scheme=="https" and source.hostname and not source.username
+               and not source.password and source.port in (443,None) and not source.query
+               and not source.fragment and source.path.lower().endswith(".pdf")
+               and "%" not in source.path and ".." not in source.path.split("/"))
+    except (TypeError,ValueError,AttributeError):return None
+    if not valid:
+        return None
+    host=source.hostname.removeprefix("www.")
+    if host=="dspim.com" and not re.fullmatch(r"/media/pages/downloads/[a-f0-9]{10}-[0-9]{10}/[a-z0-9.-]{1,180}\.pdf",source.path):
+        return None
+    return PUBLISHER_SCHEMES.get(host)
+
+
+def _index_pattern():
+    from .fund_local_evidence import INDEXES
+    # Longest first prevents NIFTY 50 from consuming NIFTY 500.
+    names=sorted((re.escape(v.removesuffix(" TRI")) for v in INDEXES),key=len,reverse=True)
+    return r"(?:"+"|".join(names)+r")(?: Index)? TRI"
+
+
+def _index(value):
+    from .fund_local_evidence import INDEXES
+    name=re.sub(r"\s+Index TRI$"," TRI",value.upper(),flags=re.I).upper()
+    return name if name in INDEXES else None
 
 
 def reported_change(text, url, digest):
     """Extract the dated publisher change as an unlinked research observation."""
-    if (not isinstance(text, str) or len(text) > 50000 or not _document_source(url)
+    publisher=_publisher(url)
+    if (not isinstance(text, str) or len(text) > 50000 or not publisher
             or not re.fullmatch(r"[a-f0-9]{64}", digest)):
         return None
     normalized = " ".join(text.split())
     calendar = r"([A-Z][a-z]+ [1-9][0-9]?, 20[0-9]{2})"
+    name=re.escape(publisher)+r" [A-Za-z0-9 &-]{3,80} Fund"
+    index=_index_pattern()
     match = re.search(r"Change in Benchmark:.*?with effect from "+calendar+r":.*?"
-                      r"(DSP [A-Za-z ]{3,80} Fund)\s*(?:\(Ex\. [A-Za-z0-9 ]+ Fund\))?\s*"
-                      r"(BSE 100 TRI|NIFTY [A-Z0-9 ]+ TRI)\s*"
-                      r"(BSE 100 TRI|NIFTY [A-Z0-9 ]+ Index TRI)", normalized, re.I)
+                      r"("+name+r")\s*(?:\(Ex\. [A-Za-z0-9 ]+ Fund\))?\s*"
+                      r"("+index+r")\s+("+index+r")", normalized, re.I)
     signed = re.search(r"Date\s*:\s*"+calendar+r"\s+Authorised Signatory", normalized, re.I)
-    if not match or not signed or normalized.count("Change in Benchmark:") != 1:
+    if not match or not signed or len(re.findall(r"Change in Benchmark:",normalized,re.I)) != 1:
         return None
     try:
         effective=datetime.strptime(match[1],"%B %d, %Y").date()
         published=datetime.strptime(signed[1],"%B %d, %Y").date()
     except ValueError:return None
     if not published<=effective or (effective-published).days>90:return None
-    old=match[3].upper();new=match[4].upper().replace(" INDEX TRI"," TRI")
-    from .fund_local_evidence import INDEXES
-    if old==new or old not in INDEXES or new not in INDEXES:return None
+    old=_index(match[3]);new=_index(match[4])
+    if not old or not new or old==new:return None
     return {"scheme_name":match[2],"published_on":published.isoformat(),
             "effective_on":effective.isoformat(),"old_benchmark":old,
             "new_benchmark":new,"source_url":url,"source_sha256":digest,
@@ -50,13 +87,110 @@ def reported_change(text, url, digest):
 
 
 def _document_source(url):
-    source=urlsplit(url)
-    if (source.scheme!="https" or not source.hostname or source.username or source.password
-            or source.port not in (443,None) or source.query or source.fragment or source.path in ("", "/")):
+    try:
+        source=urlsplit(url)
+        valid=(source.scheme=="https" and source.hostname and not source.username
+               and not source.password and source.port in (443,None) and not source.query
+               and not source.fragment and source.path not in ("", "/"))
+    except (TypeError,ValueError,AttributeError):return False
+    if not valid:
         return False
-    if source.hostname in ("dspim.com","www.dspim.com"):
-        return bool(re.fullmatch(r"/media/pages/downloads/[a-f0-9]{10}-[0-9]{10}/[a-z0-9.-]{1,180}\.pdf",source.path))
+    if _publisher(url):return True
     return any(source.hostname==host or source.hostname.endswith("."+host) for host in ("amfiindia.com","ppfas.com"))
+
+
+def _observation_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS fund_mandate_change_observations(
+        scheme_code TEXT NOT NULL,isin_growth TEXT NOT NULL,effective_on TEXT NOT NULL,
+        source_sha256 TEXT NOT NULL,source_url TEXT NOT NULL,payload TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        PRIMARY KEY(scheme_code,isin_growth,effective_on,source_sha256))""")
+
+
+def _valid_observation(value, today):
+    from .fund_local_evidence import INDEXES
+    try:
+        return (isinstance(value,dict) and value.get("qualified") is False
+            and value.get("status")=="PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY"
+            and re.fullmatch(r"[1-9][0-9]{5,8}",value["scheme_code"])
+            and re.fullmatch(r"INF[A-Z0-9]{9}",value["isin_growth"])
+            and _publisher(value["source_url"]) is not None
+            and re.fullmatch(r"[a-f0-9]{64}",value["source_sha256"])
+            and value["scheme_name"].startswith(_publisher(value["source_url"])+" ")
+            and value["old_benchmark"] in INDEXES and value["new_benchmark"] in INDEXES
+            and value["old_benchmark"]!=value["new_benchmark"]
+            and date.fromisoformat(value["published_on"])<=today
+            and date.fromisoformat(value["published_on"])<=date.fromisoformat(value["effective_on"])<=today+timedelta(days=90))
+    except (KeyError,TypeError,ValueError,AttributeError):return False
+
+
+def record_observation(connect, value, instant):
+    """Retain exact linked public notices beyond the short document-work queue."""
+    if not _valid_observation(value,instant.date()):return False
+    fields=("scheme_code","isin_growth","scheme_name","published_on","effective_on",
+            "old_benchmark","new_benchmark","source_url","source_sha256","status","qualified")
+    payload={key:value[key] for key in fields}
+    try:
+        with closing(connect()) as db,db:
+            _observation_table(db)
+            db.execute("""INSERT OR IGNORE INTO fund_mandate_change_observations
+                VALUES(?,?,?,?,?,?,?)""",(payload["scheme_code"],payload["isin_growth"],
+                payload["effective_on"],payload["source_sha256"],payload["source_url"],
+                json.dumps(payload,sort_keys=True,allow_nan=False),instant.isoformat()))
+        return True
+    except (sqlite3.Error,OSError,ValueError,TypeError):return False
+
+
+def retained_observations(connect, codes, instant):
+    """Return current exact-identity observations; conflicting notices stay unqualified."""
+    selected=sorted(code for code in codes if isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5,8}",code))
+    if not selected or len(selected)>1000:return []
+    try:
+        with closing(connect()) as db:
+            _observation_table(db)
+            rows=[]
+            for start in range(0,len(selected),400):
+                chunk=selected[start:start+400]
+                marks=",".join("?" for _ in chunk)
+                rows.extend(db.execute(f"""SELECT payload FROM fund_mandate_change_observations
+                    WHERE scheme_code IN ({marks})
+                    ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1000""",chunk).fetchall())
+            if len(rows)>2000:return []
+        found=[];by_event={}
+        for (raw,) in rows:
+            value=json.loads(raw)
+            if value.get("scheme_code") not in codes or not _valid_observation(value,instant.date()):continue
+            key=(value["scheme_code"],value["isin_growth"],value["effective_on"])
+            by_event.setdefault(key,set()).add((value["old_benchmark"],value["new_benchmark"]))
+            found.append(value)
+        return [{**value,"status":"MANDATE_CHANGE_CONFLICT_REVIEW"} if len(by_event[
+            (value["scheme_code"],value["isin_growth"],value["effective_on"])])>1 else value
+            for value in found]
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):return []
+
+
+def attach_reported_changes(report,connect,instant):
+    """Carry dated public notice observations into exact fund detail, unqualified."""
+    from .investment_analyst import rows
+    funds=[row for group in rows(report.get("funds")) for row in rows(group.get("items"))]
+    retained=retained_observations(connect,{r.get("identifier") for r in funds},instant)
+    linked=[]
+    for row in funds:
+        context=row.get("fund_evidence")
+        if isinstance(context,dict):context.pop("reported_mandate_changes",None)
+    for value in retained:
+        matches=[r for r in funds if r.get("identifier")==value["scheme_code"]
+                 and r.get("isin_growth")==value["isin_growth"] and r.get("qualified") is False
+                 and isinstance(r.get("name"),str) and re.fullmatch(
+                     re.escape(value["scheme_name"])+r"\s*[-–:]\s*Direct(?: Plan)?\s*[-–:]\s*Growth(?: Option)?",
+                     r["name"],re.I)]
+        if len(matches)!=1:continue
+        row=matches[0]
+        context=row.get("fund_evidence")
+        if not isinstance(context,dict):context={};row["fund_evidence"]=context
+        context.setdefault("reported_mandate_changes",[]).append(value)
+        linked.append(value)
+    return linked[:6]
 
 
 def intervals(rows, supported, today, *, include_url=True):

@@ -1,9 +1,10 @@
 import copy
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime,timedelta,timezone
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,62 @@ from test_fund_local_evidence import fixture, TODAY
 
 
 class MandateHistoryTests(unittest.TestCase):
+    def test_persisted_notices_recover_and_conflict_without_mandate_qualification(self):
+        url="https://amc.ppfas.com/downloads/notice/benchmark-change.pdf"
+        instant=datetime(2026,12,2,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"mandates.sqlite")
+            row={"scheme_code":"120001","isin_growth":"INF123456789",
+                 "scheme_name":"Parag Parikh Large Cap Fund","published_on":"2026-05-06",
+                 "effective_on":"2026-05-16","old_benchmark":"NIFTY 50 TRI",
+                 "new_benchmark":"NIFTY 100 TRI","source_url":url,"source_sha256":"a"*64,
+                 "status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+            self.assertTrue(fund_mandates.record_observation(connect,row,instant))
+            later=instant+timedelta(days=31)
+            recovered=fund_mandates.retained_observations(connect,{"120001"},later)
+            self.assertEqual(len(recovered),1)
+            self.assertFalse(recovered[0]["qualified"])
+            self.assertFalse(fund_mandates.record_observation(connect,{**row,"qualified":True},instant))
+            rival={**row,"source_sha256":"b"*64,"old_benchmark":"NIFTY 500 TRI"}
+            self.assertTrue(fund_mandates.record_observation(connect,rival,instant))
+            conflicts=fund_mandates.retained_observations(connect,{"120001"},later)
+            self.assertEqual({v["status"] for v in conflicts},{"MANDATE_CHANGE_CONFLICT_REVIEW"})
+            self.assertEqual(fund_mandates.retained_observations(connect,{"120002"},later),[])
+
+    def test_upcoming_publisher_change_is_visible_without_becoming_effective_history(self):
+        instant=datetime(2026,12,2,tzinfo=timezone.utc)
+        row={"scheme_code":"120001","isin_growth":"INF123456789",
+             "scheme_name":"Parag Parikh Large Cap Fund","published_on":"2026-12-02",
+             "effective_on":"2026-12-20","old_benchmark":"NIFTY 50 TRI",
+             "new_benchmark":"NIFTY 100 TRI","source_url":"https://amc.ppfas.com/downloads/notice/change.pdf",
+             "source_sha256":"a"*64,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"mandates.sqlite")
+            self.assertTrue(fund_mandates.record_observation(connect,row,instant))
+            found=fund_mandates.retained_observations(connect,{"120001"},instant)
+            self.assertEqual(found[0]["effective_on"],"2026-12-20")
+            self.assertFalse(found[0]["qualified"])
+            self.assertFalse(fund_mandates.record_observation(connect,{**row,"effective_on":"2027-06-01"},instant))
+
+    def test_permitted_amc_notice_is_unlinked_and_publisher_bound(self):
+        cases=(("https://amc.ppfas.com/downloads/notice/benchmark-change.pdf",
+                "Parag Parikh Large Cap Fund"),
+               ("https://www.itiamc.com/downloads/benchmark-change.pdf",
+                "ITI Large Cap Fund"))
+        for url,scheme in cases:
+            with self.subTest(url=url):
+                text=("Change in Benchmark: with effect from May 16, 2026: "
+                      "Scheme Name Existing Benchmark Revised Benchmark "
+                      +scheme+" NIFTY 50 TRI NIFTY 100 Index TRI "
+                      "Date : May 6, 2026 Authorised Signatory")
+                result=fund_mandates.reported_change(text,url,"a"*64)
+                self.assertEqual((result["scheme_name"],result["old_benchmark"],result["new_benchmark"]),
+                                 (scheme,"NIFTY 50 TRI","NIFTY 100 TRI"))
+                self.assertFalse(result["qualified"])
+                self.assertIsNone(fund_mandates.reported_change(text.replace(scheme,"DSP Large Cap Fund"),url,"a"*64))
+                self.assertIsNone(fund_mandates.reported_change(text,url.replace(".com/",".com.evil.test/"),"a"*64))
+                self.assertIsNone(fund_mandates.reported_change(text+" Change in Benchmark:",url,"a"*64))
+
     def test_reported_trustee_change_remains_unlinked_until_exact_scheme_history(self):
         url="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
         text=("Change in Benchmark: Trustee approved with effect from May 16, 2026: "

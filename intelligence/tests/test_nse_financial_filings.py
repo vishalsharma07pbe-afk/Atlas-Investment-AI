@@ -20,6 +20,24 @@ def html(declaration="Statement on impact of audit qualification"):
     return ("<table>"+"".join(row([k,v]) for k,v in meta.items())+"</table><table>"+"".join(row(["",*r]) for r in income)+"</table><table>"+"".join(row(r) for r in cash)+"</table><table>"+row(["Auditor's opinion","Qualified opinion"])+"</table>").encode()
 
 class FinancialFilingTests(unittest.TestCase):
+    def test_optional_operating_detail_is_exact_and_remains_unqualified(self):
+        from decimal import Decimal
+        income=[["Finance costs","100","500"]]
+        reported={k:[Decimal(v),Decimal(v)] for k,v in {"total_income":20200,"expenses":16000,
+            "profit_before_tax":4200,"other_income":200}.items()}
+        cash_rows=[["Adjustments for changes in working capital","(150)"]]
+        cash={"reported_components_cr":f.cash_components(cash_rows)}
+        result=f.reported_operating_candidates(income,reported,cash)
+        self.assertEqual(result["finance_cost_cr"],5)
+        self.assertEqual(result["operating_ebit_arithmetic_candidate_cr"],45)
+        self.assertEqual(result["working_capital_cash_adjustment_cr"],-1.5)
+        self.assertEqual(result["working_capital_increase_arithmetic_candidate_cr"],1.5)
+        self.assertFalse(result["qualified"])
+        self.assertNotIn("operating_ebit_arithmetic_candidate_cr",
+                         f.reported_operating_candidates(income,{**reported,"expenses":[Decimal(15000)]*2},cash))
+        self.assertIsNone(f.reported_operating_candidates([],reported,None))
+        self.assertEqual(f.cash_components(cash_rows+cash_rows),{})
+
     def test_failed_native_issuer_can_be_researched_with_empty_watchlist(self):
         with tempfile.TemporaryDirectory() as root:
             def connect():

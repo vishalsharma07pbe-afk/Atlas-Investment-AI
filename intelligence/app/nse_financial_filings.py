@@ -32,7 +32,7 @@ ANNUAL_ARCHIVE_METHOD = "NSE-ANNUAL-ARCHIVE-MANIFEST-1"
 ANNUAL_LEAD_METHOD = "NSE-ANNUAL-INDEX-LEAD-1"
 INTERVAL=900
 MAX_BYTES=5_000_000
-PARSER_REVISION=2
+PARSER_REVISION=3
 DECLARATION="Declaration of unmodified opinion or statement on impact of audit qualification"
 PERIOD_START="Date of start of reporting period"
 PERIOD_END="Date of end of reporting period"
@@ -141,6 +141,7 @@ CASH_COMPONENT_LABELS={
     "borrowing_repayments_cr":"Repayments of borrowings",
     "lease_payments_cr":"Payments of lease liabilities",
     "depreciation_amortisation_cr":"Adjustments for depreciation and amortisation expense",
+    "working_capital_cash_adjustment_cr":"Adjustments for changes in working capital",
     "investing_cash_cr":"Net cash flows from (used in) investing activities",
     "financing_cash_cr":"Net cash flows from (used in) financing activities",
     "fx_cash_effect_cr":"Effect of exchange rate changes on cash and cash equivalents",
@@ -154,6 +155,28 @@ def cash_components(table):
         try:values[key]=float(number(field(table,label,1,allow_blank_heading=key=="fx_cash_effect_cr")[0])/100)
         except ValueError:continue
     return values
+
+
+def reported_operating_candidates(income_table,data,cash):
+    """Exact disclosed finance/WC leaves; arithmetic candidates require review.
+
+    Income and cash tables have already passed identical consolidated fiscal
+    period, units and audit checks in parse(). These fields never clear FCFF.
+    """
+    out={"status":"REPORTED_OPERATING_INPUT_CANDIDATES","qualified":False}
+    try:
+        current,year_to_date=[number(v) for v in field(income_table,"Finance costs",2)]
+        if min(current,year_to_date)>=0 and year_to_date<=data["expenses"][1]+Decimal(2):
+            out["finance_cost_cr"]=float(year_to_date/100)
+            if abs(data["total_income"][1]-data["expenses"][1]-data["profit_before_tax"][1])<=2:
+                out["operating_ebit_arithmetic_candidate_cr"]=float(
+                    (data["profit_before_tax"][1]+year_to_date-data["other_income"][1])/100)
+    except (ValueError,TypeError,KeyError):pass
+    component=(cash or {}).get("reported_components_cr",{}).get("working_capital_cash_adjustment_cr")
+    if type(component) in (int,float) and abs(component)<=1e12:
+        out["working_capital_cash_adjustment_cr"]=component
+        out["working_capital_increase_arithmetic_candidate_cr"]=-component
+    return out if len(out)>2 else None
 
 
 def reported_balance_sheet(tables,start,end,audit_status):
@@ -294,6 +317,7 @@ def parse(payload,isin,expected,today,*,annual=False):
         "quarter_start":qstart.isoformat(),"year_to_date_start":fy.isoformat(),"quarter_audit_status":audit[0],"year_to_date_audit_status":audit[1],
         "quarter":amounts(0),"year_to_date":amounts(1),"audit_opinion":opinion,"cash_flow_ytd":cash,
         "reported_share_inputs":reported_share_inputs(table),
+        "reported_operating_candidates":reported_operating_candidates(table,data,cash) if annual else None,
         **({"annual_balance_sheet":annual_balance_sheet(parser.tables,fy,expected)} if annual else
            {"interim_balance_sheet":reported_balance_sheet(parser.tables,fy,expected,audit[1])})}
 

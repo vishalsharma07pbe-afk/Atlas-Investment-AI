@@ -779,11 +779,45 @@ def _fund_research_targets(current):
     return {fund:day for fund,day in targets.items() if fund not in conflicts}
 
 
+def _fund_fee_targets(current):
+    """Current exact public watch codes for acquisition order, never ranking."""
+    enabled,interval=config()
+    if not enabled:return ()
+    try:snapshot=_read_sections(CATEGORIES,enabled,interval,current)
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):return ()
+    today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    found=set()
+    for section in snapshot["sections"]:
+        if section.get("status")!="READY":continue
+        result=section.get("result") or {}
+        shortlist=result.get("historical_research_shortlist") or {}
+        if (result.get("category")!=section["section"] or shortlist.get("methodology")!="MF-MATCHED-PEER-1"
+                or shortlist.get("category")!=section["section"]):continue
+        for row in shortlist.get("items",[])[:10]:
+            if not isinstance(row,dict) or row.get("qualified") is not False:continue
+            code=row.get("identifier")
+            try:
+                day=date.fromisoformat(row["nav_date"])
+                if (isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5,8}",code)
+                        and row["nav_date"]==shortlist.get("last_date") and 0<=(today-day).days<=7):found.add(code)
+            except (TypeError,ValueError,KeyError):continue
+    return tuple(sorted(found))
+
+
+def _request_action_rescan(snapshot):
+    invalidated=[s["section"] for s in snapshot.get("sections",[])
+        if s.get("section") in ("NSE","BSE") and s.get("status")=="STALE"
+        and s.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED"]
+    if invalidated:
+        research_jobs.request_action_rescan(_connect,invalidated,now().timestamp())
+
+
 def _execute_job(job):
     """Dispatch existing bounded engines, with explicit evidence/config gates."""
     if job=="OFFICIAL_AMFI_TER":
         if not official_amfi_ter.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
-        return "PASS_COMPLETED" if official_amfi_ter.refresh(now()) else "WAITING_EVIDENCE"
+        current=now()
+        return "PASS_COMPLETED" if official_amfi_ter.refresh(current,preferred_codes=_fund_fee_targets(current)) else "WAITING_EVIDENCE"
     if job=="OFFICIAL_AMC_FACTSHEETS":
         if not official_amc_factsheet.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if official_amc_factsheet.refresh(now()) else "WAITING_EVIDENCE"
@@ -890,6 +924,10 @@ def _execute_job(job):
         if not ids:
             return "WAITING_EVIDENCE"
         outcome=automatic_company_evidence.refresh({"enabled":True,"sections":[]},_connect,explicit_isins=ids)
+        if outcome in ("AVAILABLE","PARTIAL"):
+            # The new report may invalidate a completed stock sweep. Schedule
+            # its local rebuild now, rather than waiting for another job's due time.
+            _request_action_rescan(read_market_snapshot())
         return "PASS_COMPLETED" if outcome in ("AVAILABLE","PARTIAL") else "WAITING_EVIDENCE"
     if job=="FUND_PORTFOLIOS":
         if not fund_portfolios.permitted():
@@ -970,11 +1008,7 @@ def _execute_job(job):
         return "DISABLED_OR_NOT_AUTHORIZED"
     # Only the worker can advance a local rescan. Read endpoints remain
     # non-mutating, and source/provider job cadences are not accelerated.
-    invalidated=[s["section"] for s in snapshot["sections"]
-        if s.get("section") in ("NSE","BSE") and s.get("status")=="STALE"
-        and s.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED"]
-    if invalidated:
-        research_jobs.request_action_rescan(_connect,invalidated,now().timestamp())
+    _request_action_rescan(snapshot)
     # Previously published mature watches still need outcome evaluation even
     # when today's discovery failed; new publication uses READY sections only.
     if job=="WATCH_OUTCOMES":
@@ -993,6 +1027,8 @@ def _execute_job(job):
         if not followups and not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
             return "WAITING_EVIDENCE"
         outcome=automatic_company_evidence.refresh(snapshot,_connect,followup_isins=followups) if followups else automatic_company_evidence.refresh(snapshot,_connect)
+        if outcome in ("AVAILABLE","PARTIAL"):
+            _request_action_rescan(read_market_snapshot())
         return "PASS_COMPLETED" if outcome in ("AVAILABLE","PARTIAL") else "WAITING_EVIDENCE"
     # Independent historical replay is not dependent on today's stock screen.
     if job=="STRATEGY_REPLAY":
@@ -1056,7 +1092,8 @@ class ResearchScheduler:
         enabled,interval=config()
         if enabled and self.task is None:
             self.stopping=asyncio.Event()
-            self.task=asyncio.gather(self._loop(interval, "LOCAL_SCANS"), self._loop(interval, "RESEARCH"))
+            self.task=asyncio.gather(self._loop(interval, "LOCAL_SCANS"),
+                self._loop(interval, "RESEARCH"), self._loop(interval, "PRIVATE_REVIEW"))
 
     async def _loop(self,interval,group):
         while not self.stopping.is_set():

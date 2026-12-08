@@ -17,11 +17,24 @@ class SourceDiscoveryTests(unittest.TestCase):
                          for i in range(3)]}]
         report={"status":"RESEARCH_AVAILABLE","stocks":stocks,"funds":funds}
         planned=d.targets(report)
-        self.assertEqual(len(planned),14)
+        self.assertEqual(len(planned),22)
         self.assertIn((stocks[-1]["isin"],"QUARTERLY_FILING"),planned)
+        self.assertIn((stocks[-1]["isin"],"ANNUAL_AUDITED"),planned)
         self.assertIn((funds[0]["items"][-1]["identifier"],"SCHEME_MANDATE"),planned)
         self.assertIn((funds[0]["items"][-1]["identifier"],"SCHEME_TER"),planned)
         self.assertEqual(d.targets({**report,"status":"NO_SUPPORTED_CANDIDATES"}),{})
+
+    def test_missing_annual_remains_planned_when_quarterly_is_also_missing(self):
+        isin="INE002A01018"
+        row={"isin":isin,"qualified":False,"filing_context":{}}
+        report={"status":"RESEARCH_AVAILABLE","stocks":[row],"funds":[]}
+        self.assertEqual(set(d.targets(report)),{(isin,"ANNUAL_AUDITED"),(isin,"QUARTERLY_FILING")})
+        row["filing_context"]={"status":"CORROBORATED_REPORTED_QUARTER"}
+        self.assertEqual(set(d.targets(report)),{(isin,"ANNUAL_AUDITED")})
+        row["filing_context"]["annual_valuation_inputs"]={"source":"audited"}
+        self.assertEqual(d.targets(report),{})
+        row["filing_context"]["status"]="CONFLICT_REVIEW"
+        self.assertEqual(set(d.targets(report)),{(isin,"PUBLISHER_CORRECTION")})
 
     def test_publisher_change_links_only_one_exact_direct_growth_scheme(self):
         url="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
@@ -29,7 +42,7 @@ class SourceDiscoveryTests(unittest.TestCase):
         with TemporaryDirectory() as tmp,patch("app.official_amc_factsheet.permitted",return_value=True):
             def connect():return sqlite3.connect(Path(tmp)/"research.sqlite")
             research_documents.remember(connect,["119250"],[url],instant)
-            change={"scheme_name":"DSP Large Cap Fund","source_url":url,"source_sha256":"a"*64,
+            change={"scheme_name":"DSP Large Cap Fund","published_on":"2026-05-06","source_url":url,"source_sha256":"a"*64,
                     "effective_on":"2026-05-16","old_benchmark":"BSE 100 TRI","new_benchmark":"NIFTY 100 TRI","qualified":False}
             receipt={"status":"PUBLISHER_REPORTED_MANDATE_CHANGE_UNLINKED","url":url,"sha256":"a"*64,"mandate_change":change}
             row={"identifier":"119250","name":"DSP Large Cap Fund - Direct Plan - Growth","isin_growth":"INF740K01PR3","qualified":False}
@@ -37,9 +50,27 @@ class SourceDiscoveryTests(unittest.TestCase):
             linked=d.linked_mandates([receipt],report,connect,instant)
             self.assertEqual((linked[0]["scheme_code"],linked[0]["isin_growth"],linked[0]["qualified"]),
                              ("119250","INF740K01PR3",False))
+            self.assertEqual(d.linked_mandates([],report,connect,instant),linked)
+            self.assertEqual(report["funds"][0]["items"][0]["fund_evidence"]["reported_mandate_changes"],linked)
             self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[{**row,"name":"DSP Value Fund - Direct Plan - Growth"}]}]},connect,instant),[])
             self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[{**row,"identifier":"119251"}]}]},connect,instant),[])
             self.assertEqual(d.linked_mandates([receipt],{"funds":[{"items":[row,row]}]},connect,instant),[])
+
+    def test_ppfas_notice_links_only_to_exact_public_watch(self):
+        url="https://amc.ppfas.com/downloads/notice/benchmark-change.pdf"
+        instant=datetime(2026,12,2,tzinfo=timezone.utc)
+        with TemporaryDirectory() as tmp,patch("app.official_amc_factsheet.permitted",return_value=True):
+            def connect():return sqlite3.connect(Path(tmp)/"research.sqlite")
+            research_documents.remember(connect,["120001"],[url],instant)
+            change={"scheme_name":"Parag Parikh Large Cap Fund","published_on":"2026-05-06","source_url":url,"source_sha256":"a"*64,
+                    "effective_on":"2026-05-16","old_benchmark":"NIFTY 50 TRI","new_benchmark":"NIFTY 100 TRI"}
+            receipt={"status":"PUBLISHER_REPORTED_MANDATE_CHANGE_UNLINKED","url":url,"sha256":"a"*64,"mandate_change":change}
+            row={"identifier":"120001","name":"Parag Parikh Large Cap Fund - Direct Plan - Growth",
+                 "isin_growth":"INF123456789","qualified":False}
+            linked=d.linked_mandates([receipt],{"funds":[{"items":[row]}]},connect,instant)
+            self.assertEqual(len(linked),1)
+            self.assertEqual(linked[0]["scheme_code"],"120001")
+            self.assertFalse(linked[0]["qualified"])
 
     def test_saved_public_document_resumes_without_chatgpt_allowance(self):
         now=datetime(2026,11,28,1,tzinfo=timezone.utc)
@@ -78,6 +109,19 @@ class SourceDiscoveryTests(unittest.TestCase):
         self.assertTrue(d.document_url(approved))
         self.assertFalse(d.document_url(approved.replace("nsearchives","private")))
         self.assertFalse(d.document_url(approved.replace(".in/",".in.evil.test/")))
+
+    def test_multi_amc_notice_domains_require_official_source_grant(self):
+        ppfas="https://amc.ppfas.com/downloads/notice/benchmark-change.pdf"
+        iti="https://www.itiamc.com/downloads/benchmark-change.pdf"
+        with patch("app.official_amc_factsheet.permitted",return_value=False):
+            self.assertFalse(d.document_url(ppfas))
+            self.assertFalse(d.document_url(iti))
+        with patch("app.official_amc_factsheet.permitted",return_value=True):
+            self.assertTrue(d.document_url(ppfas))
+            self.assertTrue(d.document_url(iti))
+            self.assertIn("amc.ppfas.com",d.source_domains("SCHEME_MANDATE"))
+            self.assertIn("itiamc.com",d.source_domains("SCHEME_MANDATE"))
+            self.assertFalse(d.document_url(ppfas.replace(".com/",".com.evil.test/")))
     def test_only_citations_from_complete_response(self):
         links=[]
         p.parse_stream(['data: {"type":"response.output_text.delta","delta":"ok"}',
@@ -211,6 +255,46 @@ class SourceDiscoveryTests(unittest.TestCase):
                 d.document_receipt(other,ids,start,lambda _: ("application/pdf",b"%PDF-other"))))
             self.assertIsNone(research_documents.claim(connect,ids,start+timedelta(minutes=2),d.generic_permitted))
             self.assertEqual(research_documents.claim(connect,ids,start+timedelta(hours=6),d.generic_permitted)[0],same)
+
+    def test_document_claim_reaches_permitted_lead_beyond_display_limit(self):
+        start=datetime(2026,11,28,23,tzinfo=timezone.utc)
+        identity="INE002A01018"
+        denied=[f"https://sebi.gov.in/denied-{i:03d}.pdf" for i in range(130)]
+        eligible="https://amfiindia.com/eligible.pdf"
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"queue.sqlite"
+            def connect():return sqlite3.connect(path)
+            research_documents.remember(connect,[identity],[*denied,eligible],start)
+            self.assertEqual(len(research_documents.current(connect,[identity],start)),120)
+            work=research_documents.claim(connect,[identity],start,lambda url:url==eligible)
+            self.assertIsNotNone(work)
+            self.assertEqual(work[0],eligible)
+            receipt=d.document_receipt(eligible,[identity],start,lambda _: ("text/html",f"<p>{identity}</p>".encode()))
+            self.assertTrue(research_documents.finish(connect,work,start,receipt))
+            report={"status":"NO_SUPPORTED_CANDIDATES","research_date":start.date().isoformat(),"stocks":[],"funds":[]}
+            with patch.object(d,"enabled",return_value=False),patch.object(d,"document_permitted",return_value=True):
+                d.attach(report,connect,start)
+            attached=report["source_discovery"]
+            self.assertIn(eligible,attached["links"])
+            self.assertEqual(attached["document_receipts"][0]["url"],eligible)
+
+    def test_saved_research_resumes_beyond_first_120_identities(self):
+        start=datetime(2026,11,28,23,tzinfo=timezone.utc)
+        older=[f"INE{i:09d}" for i in range(1000)]
+        last="INE999999999"
+        blocked="https://sebi.gov.in/api/delegated"
+        eligible="https://amfiindia.com/eligible.pdf"
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"queue.sqlite"
+            def connect():return sqlite3.connect(path)
+            research_documents.remember(connect,older,[blocked],start)
+            research_documents.remember(connect,[last],[eligible],start)
+            self.assertEqual(len(research_documents.pending_identities(connect,start)),1001)
+            report={"status":"NO_SUPPORTED_CANDIDATES","research_date":start.date().isoformat(),"stocks":[],"funds":[]}
+            with patch.object(d,"enabled",return_value=False),patch.object(d,"document_permitted",return_value=True):
+                self.assertTrue(d.refresh(report,connect,start,loader=lambda _: ("text/html",f"<p>{last}</p>".encode())))
+                d.attach(report,connect,start)
+            self.assertEqual(report["source_discovery"]["document_receipts"][0]["mentioned_identities"],[last])
 
     def test_search_batch_keeps_citations_with_one_exact_identity(self):
         now=datetime(2026,11,28,1,tzinfo=timezone.utc)

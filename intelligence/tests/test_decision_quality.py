@@ -40,6 +40,16 @@ class FinalDecisionQualityTest(unittest.TestCase):
         row["fund_evidence"]["ter_status"]="CONFLICTING_SAME_DATE_TER"
         self.assertEqual(q.fund(row,TODAY)["state"],"REVIEW_REQUIRED")
 
+    def test_reported_capital_conflict_withholds_even_with_valuation_and_ai_support(self):
+        row=stock()
+        row["automated_valuation"]={"reported_share_checkpoints":{"status":"CONFLICTING_REPORTED_PERIOD_CAPITAL","qualified":False}}
+        row["ai_review"]={"state":"PRIORITIZE_REVIEW"}
+        report={"status":"RESEARCH_AVAILABLE","stocks":[row],"funds":[]}
+        q.attach(report,TODAY)
+        self.assertEqual(row["decision_quality"]["state"],"REVIEW_REQUIRED")
+        self.assertIn("CONFLICTING_REPORTED_CAPITAL",row["decision_quality"]["adverse_findings"])
+        self.assertEqual(row["action"],"WATCH_FOR_CONFIRMATION")
+
     def test_final_action_and_observed_performance_hold(self):
         a=stock();b=stock();b["isin"]="INE467B01029";b["risk"]="HIGH"
         report={"status":"RESEARCH_AVAILABLE","stocks":[b,a],"funds":[],"next_steps":["Review"],
