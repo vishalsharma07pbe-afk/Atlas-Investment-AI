@@ -35,6 +35,27 @@ def _table(db):
         attempted REAL, due REAL NOT NULL, lease REAL, token TEXT,
         status TEXT NOT NULL, links TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY(identity,objective))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS public_research_search_rotation(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
+
+
+def _search_lead(db, due):
+    """Bound current-watch priority while retaining broad evidence progress.
+
+    Lower ranks are current watches/corrections; rank >=2 is background.
+    Count a model search claim, not each objective in the same scheme batch.
+    The rotation is durable and inside the existing lease transaction.
+    """
+    priority = [row for row in due if row[1] < 2]
+    broad = [row for row in due if row[1] >= 2]
+    saved = db.execute("SELECT priority_streak FROM public_research_search_rotation WHERE singleton=1").fetchone()
+    streak = saved[0] if saved else 0
+    pool = priority if priority and (not broad or streak < 2) else broad
+    # Within the priority lane retain oldest-first progress, then rank.
+    chosen = min(pool)
+    db.execute("INSERT OR REPLACE INTO public_research_search_rotation VALUES(1,?)",
+               (min(2, streak+1) if chosen[1] < 2 else 0,))
+    return chosen
 
 
 def _publisher(url):
@@ -216,7 +237,7 @@ def claim_search(connect, targets, instant):
                    FROM public_research_plans WHERE due<=?""", (stamp,)) if (identity, objective) in targets]
         if not due:
             return None
-        _, _, identity, objective = min(due)
+        _, _, identity, objective = _search_lead(db, due)
         token=uuid4().hex
         db.execute("""UPDATE public_research_plans SET status='RUNNING',attempted=?,lease=?,token=?
             WHERE identity=? AND objective=?""",(stamp,(instant+LEASE).timestamp(),token,identity,objective))
@@ -249,7 +270,7 @@ def claim_search_batch(connect, targets, instant, maximum=3):
                    FROM public_research_plans WHERE due<=?""", (stamp,)) if (identity, objective) in targets]
         if not due:
             return []
-        _, _, identity, lead_objective = min(due)
+        _, _, identity, lead_objective = _search_lead(db, due)
         selected = sorted(row for row in due if row[2] == identity and
                           (lead_objective.startswith("SCHEME_") and row[3].startswith("SCHEME_")
                            or row[3] == lead_objective))[:maximum]

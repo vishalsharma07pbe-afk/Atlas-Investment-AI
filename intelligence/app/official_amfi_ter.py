@@ -160,6 +160,8 @@ def _table(db):
         amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,next_due REAL NOT NULL,status TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_cooldown(
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),until REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_rotation(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),priority_streak INTEGER NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_diagnostics(
       amc_id INTEGER PRIMARY KEY,attempted_at REAL NOT NULL,reason TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_request_scope(
@@ -255,8 +257,20 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
         attempts={r["amc_id"]:r for r in db.execute("SELECT * FROM official_amfi_ter_attempt")}
         # A single AMC per scheduler pass; never retry before lease/cooldown.
         ids=sorted({k[0] for k in mapping},key=lambda a:(attempts[a]["attempted_at"] if a in attempts else 0,a))
-        amc=next((a for a in ids if a not in attempts or attempts[a]["next_due"]<=ts),None)
-        if amc is None:return 0
+        due=[a for a in ids if a not in attempts or attempts[a]["next_due"]<=ts]
+        if not due:return 0
+        # Prefer current exact watches only among authorized mapped AMCs.
+        # Two preferred turns at most before an older broad turn; persist the
+        # rotation with the claim so restart cannot starve the broad queue.
+        preferred={str(code) for code in preferred_codes if re.fullmatch(r"[1-9][0-9]{5,8}",str(code))}
+        preferred_amcs={a for (a,_),identity in mapping.items() if str(identity["scheme_code"]) in preferred}
+        priority=[a for a in due if a in preferred_amcs]
+        broad=[a for a in due if a not in preferred_amcs]
+        row=db.execute("SELECT priority_streak FROM official_amfi_ter_rotation WHERE singleton=1").fetchone()
+        streak=row[0] if row else 0
+        amc=(priority if priority and (not broad or streak<2) else broad)[0]
+        db.execute("INSERT OR REPLACE INTO official_amfi_ter_rotation VALUES(1,?)",
+                   (min(2,streak+1) if amc in preferred_amcs else 0,))
         month=today.strftime("%m-%Y")
         # During the first week, alternate to the prior period after a
         # complete response without current matches. Use the actual previous
