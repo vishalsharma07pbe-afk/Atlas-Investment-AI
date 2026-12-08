@@ -354,3 +354,30 @@ class IntegratedValuationTests(unittest.TestCase):
                 manifest.write_text(json.dumps(envelope()))
                 with patch.dict("os.environ",{a.PIN_ENV:""}):
                     self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
+
+    def test_recovered_archive_packet_does_not_clear_native_or_review_gate(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        from app import filing_recovery, analyst_source_discovery
+        _,annual,share,price=inputs()
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        annual.update(status=filing_recovery.STATUS,qualified=False,
+                      acquisition_method=filing_recovery.STATEMENT_VERSION,retrieved_at=instant.isoformat())
+        row={"isin":ISIN,"as_of":"2026-11-27"}
+        item={**row,"recovered_annual_financial_evidence":annual}
+        with patch.object(v.iv,"permitted",return_value=True), \
+             patch.object(v.filings,"permitted",return_value=True), \
+             patch.object(v.pledge,"permitted",return_value=False), \
+             patch.object(v,"reviews",return_value={}), \
+             patch.object(analyst_source_discovery,"enabled",return_value=True), \
+             patch.object(v.company_venues,"valuation_price",return_value=price):
+            v.attach([row],[(None,item)],{},instant)
+            result=row["automated_valuation"]
+            self.assertEqual(result["reason"],"ANNUAL_FILING_REQUIRED")
+            self.assertEqual(result["source_bound_input_packet"]["acquisition_basis"],filing_recovery.STATEMENT_VERSION)
+            self.assertFalse(result["source_bound_input_packet"]["qualified"])
+            self.assertNotIn("valuation_scenario",row)
+            item["recovered_filing_conflict"]=True
+            v.attach([row],[(None,item)],{},instant)
+            self.assertEqual(row["automated_valuation"]["reason"],"CONFLICTING_ARCHIVE_FILING_EVIDENCE")
+            self.assertNotIn("source_bound_input_packet",row["automated_valuation"])

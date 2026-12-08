@@ -14,6 +14,9 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
 
 BASIS = "MATCHED_MANDATE_TRI"
 SCOPE = "MANDATE_EFFECTIVE_HISTORY"
@@ -126,7 +129,7 @@ def _valid_observation(value, today):
 
 def record_observation(connect, value, instant):
     """Retain exact linked public notices beyond the short document-work queue."""
-    if not _valid_observation(value,instant.date()):return False
+    if instant.tzinfo is None or not _valid_observation(value,instant.astimezone(IST).date()):return False
     fields=("scheme_code","isin_growth","scheme_name","published_on","effective_on",
             "old_benchmark","new_benchmark","source_url","source_sha256","status","qualified")
     payload={key:value[key] for key in fields}
@@ -143,6 +146,7 @@ def record_observation(connect, value, instant):
 
 def retained_observations(connect, codes, instant):
     """Return current exact-identity observations; conflicting notices stay unqualified."""
+    if instant.tzinfo is None:return []
     selected=sorted(code for code in codes if isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5,8}",code))
     if not selected or len(selected)>1000:return []
     try:
@@ -152,14 +156,18 @@ def retained_observations(connect, codes, instant):
             for start in range(0,len(selected),400):
                 chunk=selected[start:start+400]
                 marks=",".join("?" for _ in chunk)
-                rows.extend(db.execute(f"""SELECT payload FROM fund_mandate_change_observations
+                batch=db.execute(f"""SELECT payload,observed_at FROM fund_mandate_change_observations
                     WHERE scheme_code IN ({marks})
-                    ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1000""",chunk).fetchall())
-            if len(rows)>2000:return []
+                    ORDER BY effective_on DESC,scheme_code,source_sha256 LIMIT 1001""",chunk).fetchall()
+                # Never silently truncate a notice history.
+                if len(batch)>1000 or len(rows)+len(batch)>2000:return []
+                rows.extend(batch)
         found=[];by_event={}
-        for (raw,) in rows:
+        for raw,observed_at in rows:
             value=json.loads(raw)
-            if value.get("scheme_code") not in codes or not _valid_observation(value,instant.date()):continue
+            observed=datetime.fromisoformat(observed_at)
+            if observed.tzinfo is None or observed>instant:continue
+            if value.get("scheme_code") not in codes or not _valid_observation(value,instant.astimezone(IST).date()):continue
             key=(value["scheme_code"],value["isin_growth"],value["effective_on"])
             by_event.setdefault(key,set()).add((value["old_benchmark"],value["new_benchmark"]))
             found.append(value)
@@ -167,6 +175,42 @@ def retained_observations(connect, codes, instant):
             (value["scheme_code"],value["isin_growth"],value["effective_on"])])>1 else value
             for value in found]
     except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):return []
+
+
+def reported_timeline(observations, today):
+    """Diagnose consistency of known notice transitions, not mandate coverage.
+
+    A sequence of notices cannot establish the original mandate, the exact
+    trading-session close, or that every intervening change is represented.
+    """
+    if not observations:return None
+    identities={(row["scheme_code"],row["isin_growth"]) for row in observations}
+    by_date={}
+    for row in observations:
+        by_date.setdefault(row["effective_on"],[]).append(row)
+    conflicts=[];gaps=[];transitions=[];upcoming=[]
+    previous=None
+    for effective, group in sorted(by_date.items()):
+        pairs={(row["old_benchmark"],row["new_benchmark"]) for row in group}
+        if len(pairs)!=1 or any(row["status"]=="MANDATE_CHANGE_CONFLICT_REVIEW" for row in group):
+            conflicts.append(effective);previous=None
+            continue
+        old,new=next(iter(pairs))
+        item={"effective_on":effective,"old_benchmark":old,"new_benchmark":new,
+              "source_hashes":sorted({row["source_sha256"] for row in group})}
+        if date.fromisoformat(effective)>today:
+            upcoming.append(item);continue
+        if previous and previous["new_benchmark"]!=old:
+            gaps.append({"after":previous["effective_on"],"before":effective})
+        transitions.append(item);previous=item
+    status=("CONFLICT_REVIEW_REQUIRED" if conflicts or len(identities)!=1 else
+            "INTERVENING_NOTICE_OR_REVIEW_REQUIRED" if gaps else
+            "REPORTED_TRANSITIONS_ONLY" if transitions else "UPCOMING_NOTICE_ONLY")
+    return {"status":status,"qualified":False,"transitions":transitions,"upcoming":upcoming,
+            "conflicting_dates":conflicts,"continuity_gaps":gaps,
+            "missing_evidence":["ORIGINAL_MANDATE_AND_COMPLETE_NOTICE_HISTORY_REQUIRED",
+                                "EXACT_TRANSITION_CLOSE_AND_GROSS_TRI_REQUIRED"],
+            "notice":"Observed notices only. Never a complete mandate history or benchmark qualification."}
 
 
 def attach_reported_changes(report,connect,instant):
@@ -177,7 +221,9 @@ def attach_reported_changes(report,connect,instant):
     linked=[]
     for row in funds:
         context=row.get("fund_evidence")
-        if isinstance(context,dict):context.pop("reported_mandate_changes",None)
+        if isinstance(context,dict):
+            context.pop("reported_mandate_changes",None)
+            context.pop("reported_mandate_timeline",None)
     for value in retained:
         matches=[r for r in funds if r.get("identifier")==value["scheme_code"]
                  and r.get("isin_growth")==value["isin_growth"] and r.get("qualified") is False
@@ -190,6 +236,11 @@ def attach_reported_changes(report,connect,instant):
         if not isinstance(context,dict):context={};row["fund_evidence"]=context
         context.setdefault("reported_mandate_changes",[]).append(value)
         linked.append(value)
+    for row in funds:
+        context=row.get("fund_evidence")
+        if isinstance(context,dict) and context.get("reported_mandate_changes"):
+            context["reported_mandate_timeline"]=reported_timeline(
+                context["reported_mandate_changes"],instant.astimezone(IST).date())
     return linked[:6]
 
 

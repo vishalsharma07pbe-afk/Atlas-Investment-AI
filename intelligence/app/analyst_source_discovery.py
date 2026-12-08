@@ -332,7 +332,7 @@ def attach(report,connect,instant,snapshot=None):
                 receipts.append(receipt)
         out["recovered_filings"]=recovered_filings(receipts,out.get("official_cross_checks",[]),ids=ids)
         out["mandate_observations"]=linked_mandates(receipts,report,connect,instant)
-        out["document_receipts"]=[{k:v for k,v in receipt.items() if k!="official_extraction"} for receipt in receipts[:3]]
+        out["document_receipts"]=[{k:v for k,v in receipt.items() if k not in ("official_extraction","normalized_statement")} for receipt in receipts[:3]]
         out["document_status"]="DOCUMENT_RETRIEVED_NOT_FACT_VERIFIED" if receipts else "AWAITING_DOCUMENT_RECEIPT"
         out["workflow"]={"pending":sum(r[2]=="PENDING" and not delegated(r[0]) for r in candidates),
                          "retrying":sum(r[2]=="RETRY_PENDING" for r in candidates),
