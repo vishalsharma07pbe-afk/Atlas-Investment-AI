@@ -181,6 +181,10 @@ class LiveFeedsDatabaseIntegrationTest {
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/afterCostComparisons/1/cashAtHigherCosts").asInt()).isEqualTo(79800);
     assertThat(mapper.valueToTree(service.current(owner)).at("/plan/manual_choices/choices/0/kind").asText())
         .isEqualTo("MAINTAIN_RECORDED_HOLDINGS");
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/contribution_funding/status").asText())
+        .isEqualTo("CONDITIONAL_CASH_RUNWAY_AVAILABLE");
+    assertThat(mapper.valueToTree(service.current(owner)).at("/plan/contribution_funding/scenarios/0/months").asInt())
+        .isEqualTo(6);
     service.refreshDue();
     assertThat(db.queryForObject("SELECT count(*) FROM portfolio_capital_plans WHERE user_id=?",Integer.class,owner)).isEqualTo(1);
     long expiredPlan=((Number)service.current(owner).get("planId")).longValue();

@@ -71,6 +71,21 @@ it("shows broker independent manual alternatives even when new allocation is hel
   expect(screen.queryByRole("button",{name:/Mark .* reviewed/})).toBeNull();
 });
 
+it("shows conditional monthly funding without creating an actionable allocation",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({revision:1,active:true,
+    expiresAt:new Date(Date.now()+60000).toISOString(),plan:{status:"PUBLIC_POLICY_UNAVAILABLE",reserved:10000,allocations:[],
+      contribution_funding:{status:"CONDITIONAL_CASH_RUNWAY_AVAILABLE",scope:"OWNER_LOCAL_RESEARCH_ONLY",
+        notice:"No future income assumed.",cashAfterReserve:8000,reserveShortfall:0,contributionCoverage:"MONTHLY_ILLUSTRATIONS_AVAILABLE",
+        scenarios:[{kind:"NEW_DISTINCT_IDENTITIES",months:6,hypotheticalNewIdentities:5,monthlyCashRequired:1505,
+          totalCashRequired:9030,additionalFundingRequired:1030,fullyFundedMonths:5}]}}})}));
+  render(<OwnerCapitalPlan/>);
+  fireEvent.click(await screen.findByText("Monthly contribution funding"));
+  expect(screen.getByText("No future income assumed.")).toBeTruthy();
+  expect(screen.getByText("₹1,030")).toBeTruthy();
+  expect(screen.getByText("5 of 6")).toBeTruthy();
+  expect(screen.queryByRole("button",{name:/Mark .* reviewed/})).toBeNull();
+});
+
 it("acknowledges a current item and links an existing owner journal entry", async () => {
   const plan = {
     revision:1, active:true, planId:15, expiresAt:new Date(Date.now()+60000).toISOString(),
