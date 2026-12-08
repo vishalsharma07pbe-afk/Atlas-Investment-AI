@@ -493,6 +493,24 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             if capital:balance["reported_share_checkpoints"]=capital
         packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),
             balances=checkpoints) if annual_allowed else None
+        # Recovery remains a distinct research source, not native provenance.
+        from . import filing_recovery, analyst_source_discovery
+        recovered=unique("recovered_annual_financial_evidence")
+        conflict=any(r.get("recovered_filing_conflict") is True for r in candidates)
+        if conflict:
+            row.pop("valuation_scenario",None)
+            row["automated_valuation"]={**blocked("CONFLICTING_ARCHIVE_FILING_EVIDENCE"),
+                                       "missing_dependencies":["CONFLICTING_ARCHIVE_FILING_EVIDENCE",*gaps]}
+            continue
+        if not packet and not annual_allowed and filings.permitted() and recovered and analyst_source_discovery.enabled():
+            if (recovered.get("acquisition_method")==filing_recovery.STATEMENT_VERSION
+                    and recovered.get("status")==filing_recovery.STATUS
+                    and recovered.get("qualified") is False and recovered.get("isin")==isin
+                    and current_source(recovered,1)):
+                packet=source_bound_input_packet(recovered,share,price,today)
+                if packet:
+                    packet["acquisition_basis"]=filing_recovery.STATEMENT_VERSION
+                    packet["missing_reviews"].append("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED")
         if packet:balance["source_bound_input_packet"]=packet
         if gaps:
             row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}
