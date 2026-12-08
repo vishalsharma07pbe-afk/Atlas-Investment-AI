@@ -102,6 +102,41 @@ class FinancialFilingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 filing_recovery._extract(html(),ISIN,"ANNUAL_AUDITED",URL,TODAY)
 
+    def test_recovered_annual_statement_reaches_exact_public_watch_without_native_provenance(self):
+        from pathlib import Path
+        annual=html()
+        for old,new in ((b"01-04-2026",b"01-04-2025"),(b"31-03-2027",b"31-03-2026"),
+                        (b"04-11-2026",b"02-05-2026"),(b"30-09-2026",b"31-03-2026"),
+                        (b"01-07-2026",b"01-01-2026"),(b"Second quarter",b"Fourth quarter")):
+            annual=annual.replace(old,new)
+        instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"recovery.sqlite");db.row_factory=sqlite3.Row;return db
+            item={"isin":ISIN,"exchange":"NSE","id":1,"symbol":"TEST","as_of":"2026-11-26"}
+            snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY","result":{
+                "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),"expected_session":item["as_of"]},
+                "venue_observations":[dict(item)],"horizons":{"SWING":{"candidates":[item]}}}}]}
+            manifest=Path(folder)/"missing.json"
+            plan=research_documents.claim_search(connect,{(ISIN,"ANNUAL_AUDITED"):1},instant)
+            self.assertTrue(research_documents.finish_search(connect,plan,instant,"LEADS_FOUND",[URL],[URL]))
+            with patch.object(f,"permitted",return_value=True), \
+                 patch.object(f,"index_permitted",return_value=False), \
+                 patch.object(analyst_source_discovery,"enabled",return_value=True), \
+                 patch("app.company_venues.collect",return_value={ISIN:[{"exchange":"NSE"}]}):
+                self.assertEqual(filing_recovery.refresh(snapshot,connect,instant,lambda _:annual),(True,True))
+                f.attach(snapshot,connect,instant,path=manifest)
+                record=item["recovered_annual_financial_evidence"]
+                self.assertEqual(record["period"],"2026-03-31")
+                self.assertEqual(record["cash_flow_ytd"]["period_basis"],"FULL_FISCAL_YEAR")
+                self.assertEqual(record["cash_flow_ytd"]["operating_cash_flow_cr"],-10)
+                self.assertFalse(record["qualified"])
+                self.assertNotIn("independent_annual_financial_evidence",item)
+                self.assertEqual(snapshot["independent_financial_filings"]["recovered_research_annual_companies"],1)
+                with patch.object(analyst_source_discovery,"enabled",return_value=False):
+                    f.attach(snapshot,connect,instant,path=manifest)
+                    self.assertNotIn("recovered_annual_financial_evidence",item)
+
     def test_annual_balance_sheet_reconciles_sections_and_preserves_absence(self):
         start=date(2025,4,1);end=date(2026,3,31)
         rows=[[f.PERIOD_START,"01-04-2025"],[f.PERIOD_END,"31-03-2026"],[f.SCOPE,"Consolidated"],
