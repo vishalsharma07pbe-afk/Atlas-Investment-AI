@@ -113,13 +113,15 @@ def market_snapshot(exchange):
         try:calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
         except Exception:calendar=None
         dates=fip_research.calendar_suffix(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
+        from . import official_equity_history
+        fallback_dates=official_equity_history.session_dates(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date()) if official_equity_history.permitted(exchange) else ()
         # Concurrent local ingestion may change a keyset page even with a cutoff.
         # Retry only a short, failed consistency scan with a new cutoff, never a
         # provider denial or a long/deadline failure. Publish complete sweeps only.
         from time import monotonic
         started=monotonic()
         try:
-            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
+            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates,fallback_dates=fallback_dates),now,include_mapped=bool(fallback_dates))
         except Exception as error:
             consistency=isinstance(error,ValueError) and str(error) in ("DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_INCOMPLETE","DISCOVERY_SCAN_BOUND_OR_COUNT")
             # Retry a transient internal feed transport failure once, on a
@@ -128,7 +130,7 @@ def market_snapshot(exchange):
             transient=getattr(error,"status_code",None) in (502,503)
             if not (consistency or transient) or monotonic()-started>30:
                 raise
-            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now)
+            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates,fallback_dates=fallback_dates),now,include_mapped=bool(fallback_dates))
     instruments = backend_json("/api/v1/market-data/discovery-universe?" + urlencode({"exchange": exchange}))
     dates=()
     if isinstance(instruments,list) and any(isinstance(r,dict) and r.get("expected_session") and exact_isin(r.get("isin")) for r in instruments):
@@ -138,7 +140,7 @@ def market_snapshot(exchange):
     return _market_page(exchange,instruments,fip_dates=dates)
 
 
-def _market_page(exchange,instruments,cutoff=None,*,fip_dates=()):
+def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=()):
     if not isinstance(instruments, list) or len(instruments)>200:
         raise ValueError("INVALID_REGISTRY")
     if any(not isinstance(row,dict) or row.get("exchange")!=exchange or row.get("active") is not True
@@ -183,6 +185,13 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=()):
         if any(len(histories[i])>history_limit for i in batch):
             raise ValueError("DISCOVERY_HISTORY_LIMIT_EXCEEDED")
     instant=now()
+    fallback_count=0
+    if fallback_dates and expected==fallback_dates[-1] and cutoff is not None:
+        from . import official_equity_history
+        candidates=[r for r in instruments if not histories[r["id"]] or len(histories[r["id"]])<253 or histories[r["id"]][-1].get("trade_date")!=expected]
+        for identifier,raw in official_equity_history.load(_connect,exchange,candidates,fallback_dates,datetime.fromisoformat(cutoff)).items():
+            if official_equity_history.prefer(raw,histories[identifier],expected):
+                histories[identifier]=raw;fallback_count+=1
     action_events=automatic_company_evidence.cached_action_events(_connect,[r.get("isin") for r in instruments],instant)
     result = screen(instruments, lambda identifier:{"candles":histories[identifier]}, as_of=today,
                     universe_limit=200, max_age_days=4, include_horizons=True, batch_loaded=True, expected_session=expected_session,
@@ -191,7 +200,7 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=()):
         "selection_limit":200,"selection_method":"EXPECTED_SESSION_THEN_DAILY_TRADED_VALUE",
         "expected_session_count":matching if expected_session else None,
         "history_batch_size":20,"history_limit":history_limit,"annual_depth_count":result.get("annual_depth_count",0),"calendar_status":"PUBLISHED_SESSION" if expected_session else "CALENDAR_UNVERIFIED",
-        "expected_session":expected,"calendar_checked_on":today.isoformat()}
+        "expected_session":expected,"calendar_checked_on":today.isoformat(),"official_raw_fallback_count":fallback_count}
     # Attach registry identity, not ticker-based guesses, for company evidence.
     registry = {row["id"]: row for row in instruments if row.get("active") is True
                 and row.get("listing_status") == "ACTIVE" and row.get("series") == "EQ"}
@@ -1020,6 +1029,12 @@ def _execute_job(job):
         attempted,available=shareholding_recovery.refresh(snapshot,_connect,instant)
         if not attempted:available=nse_pledge_filings.refresh(snapshot,_connect,instant)
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
+    if job in ("NSE_DAILY_FINAL","BSE_DAILY_FINAL"):
+        from . import official_equity_history
+        exchange=job.split("_",1)[0]
+        if not official_equity_history.permitted(exchange):return "DISABLED_OR_NOT_AUTHORIZED"
+        calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
+        return "PASS_COMPLETED" if official_equity_history.refresh(_connect,exchange,calendar,now()) else "WAITING_EVIDENCE"
     if job=="NSE_CORPORATE_ACTIONS":
         from . import nse_corporate_actions
         if not nse_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
@@ -1270,7 +1285,7 @@ def run_one_job(interval, group=None):
         outcome="WAITING_EVIDENCE"
     except Exception:
         outcome="FAILED"
-    research_jobs.finish(_connect,job,token,now().timestamp(),(company_success_interval(interval) if job in ("COMPANY_EVIDENCE","FUND_COMPANY_EVIDENCE") and outcome=="PASS_COMPLETED" else research_calendar.POLL_SECONDS if job=="CALENDAR_CONTEXT" else economic_calendar.INTERVAL if job=="ECONOMIC_CALENDAR" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_releases.INTERVAL if job in global_releases.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_markets.INTERVAL if job in global_markets.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_macro.INTERVAL if job in global_macro.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_fx.INTERVAL if job=="GLOBAL_FX" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else 3600 if job=="FORWARD_EARNINGS_BASELINE" else 900 if job in ("OFFICIAL_TRI_DOWNLOAD","OFFICIAL_AMFI_TER") else sector_benchmarks.INTERVAL if job=="SECTOR_BENCHMARKS" else nse_financial_filings.INTERVAL if job=="NSE_FINANCIAL_FILINGS" else nse_pledge_filings.INTERVAL if job=="NSE_PLEDGE_FILINGS" else 900 if job=="NSE_CORPORATE_ACTIONS" else nse_surveillance.INTERVAL if job=="NSE_SURVEILLANCE" else amfi_equity_caps.INTERVAL if job=="AMFI_EQUITY_CAP" else fund_disclosures.INTERVAL if job in ("FUND_DISCLOSURES","FUND_PORTFOLIOS") and outcome!="DISABLED_OR_NOT_AUTHORIZED" else interval),outcome)
+    research_jobs.finish(_connect,job,token,now().timestamp(),(company_success_interval(interval) if job in ("COMPANY_EVIDENCE","FUND_COMPANY_EVIDENCE") and outcome=="PASS_COMPLETED" else research_calendar.POLL_SECONDS if job=="CALENDAR_CONTEXT" else economic_calendar.INTERVAL if job=="ECONOMIC_CALENDAR" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_releases.INTERVAL if job in global_releases.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_markets.INTERVAL if job in global_markets.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_macro.INTERVAL if job in global_macro.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_fx.INTERVAL if job=="GLOBAL_FX" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else 3600 if job=="FORWARD_EARNINGS_BASELINE" else 900 if job in ("OFFICIAL_TRI_DOWNLOAD","OFFICIAL_AMFI_TER") else sector_benchmarks.INTERVAL if job=="SECTOR_BENCHMARKS" else nse_financial_filings.INTERVAL if job=="NSE_FINANCIAL_FILINGS" else nse_pledge_filings.INTERVAL if job=="NSE_PLEDGE_FILINGS" else 900 if job in ("NSE_CORPORATE_ACTIONS","NSE_DAILY_FINAL","BSE_DAILY_FINAL") else nse_surveillance.INTERVAL if job=="NSE_SURVEILLANCE" else amfi_equity_caps.INTERVAL if job=="AMFI_EQUITY_CAP" else fund_disclosures.INTERVAL if job in ("FUND_DISCLOSURES","FUND_PORTFOLIOS") and outcome!="DISABLED_OR_NOT_AUTHORIZED" else interval),outcome)
     return True
 
 

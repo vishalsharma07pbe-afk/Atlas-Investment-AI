@@ -31,6 +31,7 @@ def _trap(r): return (not any(e["status"]=="REENTRY_OBSERVED" for e in r["follow
 def merge(out,page):
     if out is None:
         return page
+    out["discovery_coverage"]["official_raw_fallback_count"]=out["discovery_coverage"].get("official_raw_fallback_count",0)+page["discovery_coverage"].get("official_raw_fallback_count",0)
     for k in ("universe_size","eligible_count","annual_depth_count"):
         out[k]+=page[k]
     for key,value in page["skipped"].items():
@@ -64,7 +65,7 @@ def merge(out,page):
     for k in ("downside_items","upside_items"):a[k]=_top(a[k]+b[k],_pressure)
     return out
 
-def scan(exchange,load,process,clock):
+def scan(exchange,load,process,clock,*,include_mapped=False):
     start=monotonic()
     instant=clock()
     cutoff=instant.isoformat()
@@ -76,7 +77,9 @@ def scan(exchange,load,process,clock):
     result=None
     while True:
         if monotonic()-start>DEADLINE_SECONDS:raise TimeoutError("DISCOVERY_SCAN_DEADLINE")
-        page=load("/api/v1/market-data/discovery-universe-page?"+urlencode({"exchange":exchange,"afterId":cursor,"cutoff":cutoff}))
+        params={"exchange":exchange,"afterId":cursor,"cutoff":cutoff}
+        if include_mapped:params["includeMapped"]="true"
+        page=load("/api/v1/market-data/discovery-universe-page?"+urlencode(params))
         if not isinstance(page,list) or len(page)>PAGE:raise ValueError("INVALID_DISCOVERY_PAGE")
         if not page:
             if observed is not None and seen!=observed[0]:raise ValueError("DISCOVERY_SCAN_INCOMPLETE")
@@ -102,10 +105,10 @@ def scan(exchange,load,process,clock):
     if result is None:result=process(exchange,[],cutoff)
     coverage=result["discovery_coverage"]
     coverage.update({"selected_count":seen,"recent_registry_count":seen,"selection_limit":None,
-        "selection_method":"ALL_LOCALLY_RECENT_HISTORIES_KEYSET_SCAN",
+        "selection_method":"MAPPED_AND_RECENT_HISTORIES_KEYSET_SCAN" if include_mapped else "ALL_LOCALLY_RECENT_HISTORIES_KEYSET_SCAN",
         "scan_complete":True,"page_size":PAGE,"safety_bound":MAX_LISTINGS,
-        "scan_scope":"LOCAL_RECENT_HISTORIES_ONLY","observation_cutoff":cutoff,
+        "scan_scope":"MAPPED_AND_LOCAL_RECENT_HISTORIES" if include_mapped else "LOCAL_RECENT_HISTORIES_ONLY","observation_cutoff":cutoff,
         "annual_depth_count":result["annual_depth_count"]})
-    result["notice"]="All locally recent active cash-equity histories observed in this completed paged sweep. Not all exchange listings have history; no live or qualified investment ranking is implied."
+    result["notice"]=("Mapped active cash equities and recent local histories evaluated with authorized independent raw fallback. " if include_mapped else "All locally recent active cash-equity histories observed in this completed paged sweep. ")+"Not all exchange listings have history; no live or qualified investment ranking is implied."
     result["sample_breadth"]["notice"]="Comparable adjusted histories in the completed local sweep; not official exchange breadth."
     return result

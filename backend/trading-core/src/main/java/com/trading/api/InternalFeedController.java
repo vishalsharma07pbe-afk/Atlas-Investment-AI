@@ -61,17 +61,22 @@ public class InternalFeedController {
   public List<Map<String,Object>> discoveryUniverse(HttpServletRequest request,@RequestParam String exchange) {
     requireServiceToken(request.getHeader("X-Atlas-Service-Token"));
     requireExchange(exchange);
-    return discoveryUniverseRows(exchange,null,null);
+    return discoveryUniverseRows(exchange,null,null,false);
   }
 
   /** Keyset pages over locally observed histories. Existing route remains compatible. */
+  public List<Map<String,Object>> discoveryUniversePage(HttpServletRequest request,String exchange,long afterId,String cutoff) {
+    return discoveryUniversePage(request,exchange,afterId,cutoff,false);
+  }
+
   @GetMapping("/discovery-universe-page")
   public List<Map<String,Object>> discoveryUniversePage(HttpServletRequest request,@RequestParam String exchange,
-      @RequestParam(defaultValue="0") long afterId,@RequestParam String cutoff) {
+      @RequestParam(defaultValue="0") long afterId,@RequestParam String cutoff,
+      @RequestParam(defaultValue="false") boolean includeMapped) {
     requireServiceToken(request.getHeader("X-Atlas-Service-Token"));
     requireExchange(exchange);
     if(afterId<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid discovery cursor");
-    return discoveryUniverseRows(exchange,afterId,discoveryCutoff(cutoff));
+    return discoveryUniverseRows(exchange,afterId,discoveryCutoff(cutoff),includeMapped);
   }
 
   private java.sql.Timestamp discoveryCutoff(String value) {
@@ -82,7 +87,7 @@ public class InternalFeedController {
     }catch(RuntimeException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid or expired discovery cutoff");}
   }
 
-  private List<Map<String,Object>> discoveryUniverseRows(String exchange,Long afterId,java.sql.Timestamp cutoff) {
+  private List<Map<String,Object>> discoveryUniverseRows(String exchange,Long afterId,java.sql.Timestamp cutoff,boolean includeMapped) {
     String query="""
       WITH days AS (
         SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date-g.n AS day
@@ -148,6 +153,9 @@ public class InternalFeedController {
       WHERE e.code=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
         AND i.instrument_type IN ('EQ','EQUITY','STOCK')
       """;
+    if(includeMapped)query=query.replace("JOIN LATERAL (\n        SELECT c.close","LEFT JOIN LATERAL (\n        SELECT c.close")
+        .replace("AND i.instrument_type IN ('EQ','EQUITY','STOCK')","AND i.instrument_type IN ('EQ','EQUITY','STOCK') AND (latest.candle_time IS NOT NULL OR mapped.instrument_id IS NOT NULL)")
+        .replace("a.ex_date <= (latest.candle_time AT TIME ZONE e.timezone)::date","a.ex_date <= calendar.expected_session");
     if(afterId!=null)return jdbc.queryForList("SELECT * FROM ("+query.replace("/* discovery-cutoff */","AND c.received_at<=?")+") universe WHERE id>? ORDER BY id LIMIT 200",exchange,cutoff,exchange,afterId);
     return jdbc.queryForList(query+"""
       ORDER BY CASE WHEN calendar.expected_session IS NOT NULL AND
