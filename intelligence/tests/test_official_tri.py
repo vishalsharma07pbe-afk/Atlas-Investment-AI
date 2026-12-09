@@ -25,6 +25,17 @@ class OfficialTRITest(unittest.TestCase):
         with self.assertRaises(ValueError):t.parse(csv_bytes().replace(b"Total Returns Index",b"Close"),NAME,NOW.date())
         self.assertFalse(t.valid_url("https://www.niftyindices.com.evil.test/a.csv"))
         self.assertFalse(t.valid_url("https://www.niftyindices.com/a.csv?token=secret"))
+    def test_discarded_transport_cannot_hide_conflicting_date(self):
+        first=NOW.date()-timedelta(days=4)
+        second=first+timedelta(days=1)
+        third=second+timedelta(days=1)
+        loaded={"indices":{NAME:{first:100,second:101}}}
+        operator={"indices":{NAME:{second:101,third:102}},"provenance":{NAME:{}}}
+        downloaded={"indices":{NAME:{first:110,third:102}},"provenance":{NAME:{}}}
+        combined=t.combine(loaded,downloaded,operator)
+        self.assertNotIn(NAME,combined["indices"])
+        self.assertEqual(combined["tri_conflicts"],[NAME])
+
     def test_permission_cache_identity_and_conflict(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"sources.json";db=Path(d)/"cache.sqlite"
