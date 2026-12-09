@@ -48,14 +48,18 @@ public class DataImportService {
       VALUES (?, ?, now(), 'RUNNING', ?, ?) RETURNING id
       """, UUID.class, sourceId, job, safeFilename(filename), hash);
     try {
-      ImportResult result = transactions.execute(status -> switch (job) {
-        case "instruments" -> importInstruments(runId, sourceId, bytes);
-        case "market-sessions" -> importSessions(runId, sourceId, bytes);
-        case "corporate-actions" -> importActions(runId, sourceId, bytes);
-        default -> importCandles(runId, sourceId, bytes);
+      ImportResult result = transactions.execute(status -> {
+        ImportResult imported = switch (job) {
+          case "instruments" -> importInstruments(runId, sourceId, bytes);
+          case "market-sessions" -> importSessions(runId, sourceId, bytes);
+          case "corporate-actions" -> importActions(runId, sourceId, bytes);
+          default -> importCandles(runId, sourceId, bytes);
+        };
+        // Commit artifact idempotency receipt and imported data together.
+        jdbc.update("UPDATE ingestion_runs SET finished_at=now(),status='SUCCESS',records_seen=?,records_written=?,failure_count=0,source_revision=?,quality_summary=?::jsonb WHERE id=?",
+          imported.seen, imported.written, imported.sourceRevision, toJson(Map.of("qualityEvents", imported.qualityEvents)), runId);
+        return imported;
       });
-      jdbc.update("UPDATE ingestion_runs SET finished_at=now(),status='SUCCESS',records_seen=?,records_written=?,failure_count=0,source_revision=?,quality_summary=?::jsonb WHERE id=?",
-        result.seen, result.written, result.sourceRevision, toJson(Map.of("qualityEvents", result.qualityEvents)), runId);
       return response(runId, "SUCCESS", result.seen, result.written, result.qualityEvents + " quality event(s) recorded");
     } catch (Exception raw) {
       String message = rootMessage(raw);
@@ -165,10 +169,29 @@ public class DataImportService {
       List<Map<String,Object>> session=jdbc.queryForList("""
         SELECT close_time FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
         WHERE e.code=? AND session_date=? AND is_trading_day AND session_type='REGULAR' AND close_time IS NOT NULL
+          AND close_time<=now()
+          AND (close_time AT TIME ZONE 'Asia/Kolkata')::date=session_date
+          AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=ms.session_date)
+          AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=ms.exchange_id
+            AND x.session_date=ms.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
         """,exchange,day);
       if(session.size()!=1) reject(line,"no single validated REGULAR trading session maps this candle date");
       OffsetDateTime candleTime=((java.sql.Timestamp)session.get(0).get("close_time")).toInstant().atOffset(ZoneOffset.UTC);
       String key=instrument+"|"+day; if(!keys.add(key)) reject(line,"duplicate instrument/date candle in file");
+      // A retired identity is still importable for its own historical lifetime.
+      // Never attach a new listing's candles to the prior incarnation.
+      var lifetime=jdbc.queryForMap("SELECT listed_on,delisted_on FROM instruments WHERE id=? FOR UPDATE",instrument);
+      Object listed=lifetime.get("listed_on"),delisted=lifetime.get("delisted_on");
+      LocalDate first=listed instanceof java.sql.Date d?d.toLocalDate():listed instanceof LocalDate d?d:null;
+      LocalDate last=delisted instanceof java.sql.Date d?d.toLocalDate():delisted instanceof LocalDate d?d:null;
+      if(first!=null&&day.isBefore(first)||last!=null&&!day.isBefore(last))
+        reject(line,"candle outside recorded listing lifetime");
+      if(Boolean.TRUE.equals(jdbc.queryForObject("""
+        SELECT EXISTS(SELECT 1 FROM market_candles WHERE instrument_id=? AND timeframe='1d'
+          AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+          AND candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata' AND candle_time<>?)
+        """,Boolean.class,instrument,day,day,candleTime)))
+        reject(line,"another daily timestamp already exists for this instrument/session");
       BigDecimal open=positive(row,"open",line),high=positive(row,"high",line),low=positive(row,"low",line),close=positive(row,"close",line);
       if(high.compareTo(open)<0||high.compareTo(close)<0||high.compareTo(low)<0||low.compareTo(open)>0||low.compareTo(close)>0) reject(line,"OHLC consistency failed");
       long volume=whole(row,"volume",line); if(volume<0) reject(line,"volume cannot be negative");
