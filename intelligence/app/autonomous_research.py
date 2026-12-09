@@ -750,7 +750,16 @@ def read_overview():
     try:
         if snapshot.get("enabled") is True:
             report=snapshot["investment_analyst"]
-            report["lifecycle_review"]=decision_lifecycle.attach(report,decision_lifecycle.original_stocks(_connect,instant),research_jobs.status(_connect,research_jobs.definitions(SECTIONS),instant.timestamp()))
+            job_ledger=research_jobs.status(_connect,research_jobs.definitions(SECTIONS),instant.timestamp())
+            # A missing local fund ledger must not erase the usable stock lifecycle.
+            from . import nav_catalog
+            try:
+                original_funds=decision_lifecycle.original_funds(nav_catalog._connect,instant)
+            except (sqlite3.Error,OSError,ValueError,TypeError,KeyError):
+                original_funds={}
+            report["lifecycle_review"]=decision_lifecycle.attach(report,decision_lifecycle.original_stocks(_connect,instant),
+                job_ledger,previous_funds=original_funds)
+            report["lifecycle_review"]["fund_publication_ledger_status"]="AVAILABLE" if original_funds else "NO_COMPARABLE_PUBLICATIONS_OR_UNAVAILABLE"
     except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
         snapshot["investment_analyst"]["lifecycle_review"]={"methodology":decision_lifecycle.VERSION,"status":"UNAVAILABLE","recovery":[],"changes":{},"notice":decision_lifecycle.NOTICE}
     from .capital_eligibility import evaluate
@@ -768,6 +777,8 @@ def read_overview():
             report["stock_shadow_study"] = {"version": stock_shadow_policy.VERSION, "release": "UNAVAILABLE"}
         for row in report.get("stocks", []):
             row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
+    from . import autonomous_workflow
+    report["autonomous_workflow"]=autonomous_workflow.assess(snapshot,report,instant)
     return snapshot
 
 
@@ -1145,7 +1156,14 @@ def _execute_job(job):
         decision_outcomes.publish(report,_connect,instant)
         from . import stock_shadow_policy
         stock_shadow_policy.publish(report, _connect, instant)
-        return "PASS_COMPLETED"
+        # Close the public evidence-to-decision loop using the same final
+        # report that fed immutable observations. UI reads never enqueue work.
+        if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
+            research_jobs.record_recovery(_connect,research_jobs.definitions(SECTIONS),
+                report.get("lifecycle_review") or {},instant.timestamp())
+            from . import public_alert_history
+            public_alert_history.record_lifecycle(_connect,snapshot,report,instant)
+        return "PASS_COMPLETED" if report.get("status") in ("RESEARCH_AVAILABLE","NO_SUPPORTED_CANDIDATES") else "WAITING_EVIDENCE"
     if job=="NSE_FINAL_CLOSE":
         from . import company_venues
         if not company_venues.final_close_permitted():return "DISABLED_OR_NOT_AUTHORIZED"

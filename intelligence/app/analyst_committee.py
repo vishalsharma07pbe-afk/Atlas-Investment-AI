@@ -229,7 +229,10 @@ def refresh(report,connect,instant,runner=None,*,parallel=False):
 def attach(report,connect,instant):
     providers=providers_for_analyst();evidence=pack(report)
     result={"methodology":VERSION,"status":"AWAITING_REVIEW" if providers and evidence else "DISABLED_OR_NO_EVIDENCE",
-        "reviewed_providers":0,"reviewed_provider_ids":[],"configured_reviewers":len(providers),"provider_diagnostics":{},"review_agreement":"NOT_REVIEWED","notice":NOTICE}
+        "reviewed_providers":0,"reviewed_provider_ids":[],"configured_reviewers":len(providers),"provider_diagnostics":{},
+        "coverage":{"packet_candidates":len(evidence),"reviewed_candidates":0,"all_configured_review_candidates":0,
+            "local_risk_review_candidates":0,"disagreement_candidates":0,"deferred_candidates":0,
+            "provider_candidate_counts":{}},"review_agreement":"NOT_REVIEWED","notice":NOTICE}
     report["committee"]=result
     if not providers or not evidence:return report
     cached=ai._read(connect,key(evidence,providers,report["research_date"]))
@@ -249,6 +252,20 @@ def attach(report,connect,instant):
         if v:accepted[p]=v
     result.update(status="REVIEW_AVAILABLE" if accepted else "AWAITING_REVIEW",reviewed_providers=len(accepted),reviewed_provider_ids=list(accepted),
         review_agreement="MULTI_PROVIDER_REVIEW" if len(accepted)>=2 else "SINGLE_PROVIDER_REVIEW" if accepted else "NOT_REVIEWED")
+    # Count actual candidate coverage rather than equating one accepted
+    # finding per provider with a complete independent review of every row.
+    coverage=result["coverage"]
+    coverage["provider_candidate_counts"]={p:len(v) for p,v in accepted.items()}
+    for k in evidence:
+        votes=[(p,v[k]) for p,v in accepted.items() if k in v]
+        if not votes:continue
+        decisions={v["decision"] for _,v in votes}
+        coverage["reviewed_candidates"]+=1
+        coverage["all_configured_review_candidates"]+=len(votes)==len(providers)
+        coverage["local_risk_review_candidates"]+=any(p=="OLLAMA" for p,_ in votes)
+        coverage["disagreement_candidates"]+=len(decisions)>1
+        coverage["deferred_candidates"]+="DEFER_REVIEW" in decisions
+    result["evidence_packet_sha256"]=key(evidence,providers,report["research_date"])
     def annotate(row,k):
         votes=[(p,v[k]) for p,v in accepted.items() if k in v]
         if not votes:return

@@ -117,3 +117,52 @@ def calendar_alerts(calendar,instant):
             "event_date":scheduled.astimezone(IST).date().isoformat(),"published_at":stamp.isoformat(),
             "source_name":"ATLAS reminder · US Bureau of Labor Statistics","source_url":economic_calendar.SOURCE_PAGE}
     return sorted(alerts.values(),key=lambda row:row["id"])[:20]
+
+def lifecycle_alerts(report,instant):
+    """Only exact public decisions compared to an immutable earlier publication.
+    Missing shortlist rows, unavailable policy and missing data alone never
+    become a claim of investment impairment. Alerts are historical reminders.
+    """
+    from . import decision_quality as q, decision_lifecycle as lifecycle
+    today=instant.astimezone(IST).date()
+    if (report.get("status")!="RESEARCH_AVAILABLE" or report.get("research_date")!=today.isoformat()
+        or q.obj(report.get("decision_quality")).get("methodology")!=q.VERSION
+        or q.obj(report.get("decision_quality")).get("status") is not None
+        or q.obj(report.get("lifecycle_review")).get("methodology")!=lifecycle.VERSION
+        or q.obj(report.get("lifecycle_review")).get("status")!="CURRENT_REVIEW"):return []
+    groups=[("STOCK",q.rows(report.get("stocks")))]
+    groups.extend((g.get("category"),q.rows(g.get("items"))) for g in q.rows(report.get("funds")) if isinstance(g,dict))
+    result={};seen=set();duplicates=set()
+    for scope,rows in groups:
+        for row in rows[:20]:
+            if not isinstance(row,dict) or row.get("qualified") is not False:continue
+            stock=scope=="STOCK"
+            code=row.get("isin" if stock else "identifier");isin=row.get("isin" if stock else "isin_growth")
+            if stock:
+                if not exact_isin(isin):continue
+            elif (scope not in ("LARGE_CAP","MID_CAP","SMALL_CAP") or not isinstance(code,str)
+                or not re.fullmatch(r"[1-9][0-9]{5,8}",code) or not isinstance(isin,str)
+                or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)):continue
+            key=(scope,code,isin)
+            if key in seen:duplicates.add(key)
+            seen.add(key)
+            prior=q.obj(row.get("lifecycle"));quality=q.obj(row.get("decision_quality"))
+            change=prior.get("status");published=_stamp(prior.get("published_at"))
+            if (change not in ("ADVERSE_CHANGE_REVIEW","EVIDENCE_LOST_REVIEW") or published is None
+                or not timedelta(0)<instant-published<=timedelta(days=120)
+                or quality.get("methodology")!=q.VERSION or quality.get("state")!=prior.get("current_state")):continue
+            if change=="ADVERSE_CHANGE_REVIEW":
+                if quality.get("state")!="REVIEW_REQUIRED" or prior.get("original_state") not in ("PRIORITY_RESEARCH","EVIDENCE_INCOMPLETE"):continue
+                description="Current public research has an adverse review finding relative to the original published watch. Reassess its evidence before new allocations."
+            else:
+                if quality.get("state")!="EVIDENCE_INCOMPLETE" or prior.get("original_state")!="PRIORITY_RESEARCH":continue
+                description="A previously complete public research case no longer meets its evidence checks. Missing evidence is not proof of business or fund impairment."
+            observation=row.get("as_of" if stock else "nav_date")
+            if not q.fresh(observation,today,1 if stock else 0,4 if stock else 7):continue
+            ident=_identity("decision-lifecycle",scope,code,isin,published.isoformat(),change)
+            result[key]={"id":ident,"category":"RISK_WARNING",
+                "title":str(code)+" · thesis evidence review",
+                "description":description+" Observation "+observation+". Research only; not a sell or buy signal.",
+                "event_date":today.isoformat(),"published_at":instant.isoformat(),
+                "source_name":"ATLAS local decision lifecycle","source_url":None}
+    return sorted((v for k,v in result.items() if k not in duplicates),key=lambda r:r["id"])[:30]

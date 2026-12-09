@@ -118,3 +118,18 @@ it("shows shared-capital chronological evaluation without certification",()=>{
  expect(screen.getByText("-1.00 pp")).toBeTruthy();
  expect(screen.getByText("No certification.")).toBeTruthy();
 });
+
+it("distinguishes packet-level candidate coverage and blocked recovery routes",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-09",
+ stocks:[],funds:[],next_steps:[],notice:"Research only",autonomous_workflow:{methodology:"AUTONOMOUS-WORKFLOW-1",
+ status:"CURRENT_RESEARCH",qualified:false,notice:"No investment certification.",
+ stages:[{name:"INDEPENDENT_MODEL_REVIEW",status:"PARTIAL_OR_UNAVAILABLE",observed:1,total:5},
+ {name:"CONDITIONAL_CAPITAL_RESEARCH",status:"NO_ELIGIBLE_CASES",observed:0}],
+ recovery:{scheduled_routes:2,waiting_or_failed_routes:1,manual_review_routes:1,disabled_routes:1}}};
+ render(<InvestmentAnalystPanel report={report} onOpenStock={()=>{}} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("Autonomous evidence-to-decision workflow")).toBeTruthy();
+ expect(screen.getByText("1 / 5")).toBeTruthy();
+ expect(screen.getByText("no eligible cases")).toBeTruthy();
+ expect(screen.getByText(/2 scheduled routes.*1 waiting or failed.*1 manual review.*1 disabled or unauthorized/)).toBeTruthy();
+ expect(screen.getByText("No investment certification.")).toBeTruthy();
+});
