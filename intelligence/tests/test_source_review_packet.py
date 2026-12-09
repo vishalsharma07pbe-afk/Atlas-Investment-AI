@@ -1,0 +1,63 @@
+import json,sys,unittest
+from pathlib import Path
+from datetime import date
+from app import publisher_formats as f,trusted_publisher_recovery as p
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/"scripts"))
+from source_review_packet import prepare,export_local
+from tempfile import TemporaryDirectory
+import stat
+
+class SourceReviewPacketTests(unittest.TestCase):
+    def test_candidate_catalog_never_authorizes_and_routes_are_compatible(self):
+        data=json.loads((ROOT/"docs"/"atlas-publisher-review-candidates.json").read_text())
+        self.assertFalse(data["authorization_attested"])
+        self.assertNotEqual(data["schema"],p.VERSION)
+        for r in data["sources"]:
+            self.assertIsNone(r["permission_reference"]);self.assertIsNone(r["valid_until"])
+            self.assertTrue(p.valid_url(r["url"],r["publisher"]),r)
+            self.assertTrue(p.compatible(r["publisher"],r["objective"],r["identity"]) or p.group_scope(r["publisher"],r["objective"],r["identity"],r["kind"]),r)
+
+    def test_unsigned_packet_excludes_owner_data_and_missing_inputs(self):
+        v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],
+           "missing_reviews":["EXACT_SHARE_FILING_REQUIRED"],"reported_annual_cash_inputs":{"operating_cash_cr":123,"unknown_field":"DO_NOT_OUTPUT","unexpected_number":999999}}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
+        r=prepare(overview)
+        self.assertFalse(r["signed"]);self.assertEqual(len(r["issuer_packets"]),1)
+        self.assertIsNone(r["issuer_packets"][0]["reported_inputs"]["raw_close"])
+        self.assertNotIn("DO_NOT_OUTPUT",json.dumps(r))
+        self.assertNotIn("unexpected_number",json.dumps(r))
+        self.assertEqual(r["issuer_packets"][0]["reported_inputs"]["reported_annual_cash_inputs"],{"operating_cash_cr":123})
+        v["sources"][0]["url"]="https://evil.example/a.pdf"
+        self.assertEqual(prepare(overview)["issuer_packets"],[])
+
+    def test_reliance_combined_capital_stays_research_only(self):
+        cover="L17110MH1973PLC019786 500325 RELIANCE Reliance Industries Limited Shareholding Pattern as on September 30, 2026"
+        identity="Regulation 31(1)(b) As on September 30, 2026"
+        header="RELIANCE INDUSTRIES LIMITED Table I - Summary Statement holding of specified securities fully paid up partly depository receipts outstanding convertible fully diluted"
+        table=header+"\nTotal  50 72 457  1331 27 48 854  0  21 97 89 868  1353 25 38 722  100.00  1353 25 38 722.00  0  1353 25 38 722.00  100.00  9 93 949  1353 35 32 671  100.00"
+        result=f.reliance_aggregate_capital([cover,identity,table],date(2026,12,9))
+        self.assertEqual(result["reported_capital"]["reported_fully_diluted_shares"],13533532671)
+        self.assertEqual(result["reported_capital"]["depositary_receipt_shares"],219789868)
+        self.assertFalse(result["qualified"])
+        self.assertNotIn("share_capital",result)
+        with self.assertRaises(ValueError):f.reliance_aggregate_capital([cover,identity,table.replace("1353 35 32 671","1353 35 32 670")],date(2026,12,9))
+
+    def test_export_never_returns_evidence_to_console_and_refuses_overwrite(self):
+        v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],
+           "missing_reviews":["EXACT_SHARE_FILING_REQUIRED"],"reported_annual_cash_inputs":{"operating_cash_cr":123}}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            result=export_local(overview,directory=root)
+            self.assertTrue(result["packet_written"])
+            self.assertNotIn("INE002A01018",json.dumps(result))
+            path=root/"unsigned-public-review-packet.json"
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
+            saved=path.read_bytes()
+            self.assertEqual(export_local(overview,directory=root)["status"],"REVIEW_PACKET_ALREADY_EXISTS")
+            self.assertEqual(path.read_bytes(),saved)
+        v["missing_reviews"]=["UNRECOGNIZED_CODE"]
+        self.assertEqual(prepare(overview)["issuer_packets"],[])

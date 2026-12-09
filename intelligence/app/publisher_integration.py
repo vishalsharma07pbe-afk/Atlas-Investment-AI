@@ -226,7 +226,16 @@ def apply(report,snapshot,instant):
         identity=row["isin"];findings=[v for v in reviews if v["identity"]==identity]
         annual,ac=latest_statement(select(data,identity,"ANNUAL_AUDITED",instant),today)
         quarter,qc=latest_statement(select(data,identity,"QUARTERLY_FILING",instant),today)
-        shares,sc=latest_share(select(data,identity,"SHARE_CAPITAL",instant),today)
+        share_receipts=select(data,identity,"SHARE_CAPITAL",instant)
+        shares,sc=latest_share(share_receipts,today)
+        aggregate=[r for r in share_receipts if r["status"]=="REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY" and r["observation"].get("isin")==identity]
+        if aggregate:
+            newest=max(r["observation"]["period"] for r in aggregate)
+            latest=[r for r in aggregate if r["observation"]["period"]==newest]
+            if any(r["observation"]["reported_capital"]!=latest[0]["observation"]["reported_capital"] for r in latest):sc=True
+            else:
+                r=latest[0]
+                row["reported_aggregate_capital"]={**r["observation"],"source_url":r["url"],"source_sha256":r["sha256"]}
         pdfs=[r for r in select(data,identity,"QUARTERLY_FILING",instant) if r["status"]=="ISSUER_PDF_QUARTER_RESEARCH_ONLY"]
         pdf,pdf_conflict=publisher_formats.latest_pdf_quarter(pdfs,identity,today)
         conflict=ac or qc or sc or pdf_conflict or any(v["status"]=="CONFLICT_REVIEW" for v in findings)

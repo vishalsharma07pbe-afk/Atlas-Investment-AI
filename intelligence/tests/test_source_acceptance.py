@@ -1,0 +1,86 @@
+import sys
+import unittest
+import json,stat
+from tempfile import TemporaryDirectory
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts"))
+from source_acceptance import assess_sources,collect_sources
+from public_source_acceptance import run,REPORT_NAME
+
+class IndependentSourceAcceptanceTests(unittest.TestCase):
+    def fixtures(self):
+        return ({"actionable_recommendations_enabled":False,"provider_mode":"MANUAL_CSV"},
+                {"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True,"investment_analyst":{
+                    "trusted_publisher_recovery":{"status":"RESEARCH_RECEIPTS_AVAILABLE","manifest_status":"ACTIVE_DECLARATIONS",
+                      "objective_coverage":{"SCHEME_TER":{"configured_roots":1,"receipt_only":1},
+                                            "QUARTERLY_FILING":{"configured_roots":1,"fresh_typed":1}}},
+                    "official_corporate_action_recovery":{"status":"OBSERVATIONS_AVAILABLE","windows":[{"status":"AVAILABLE","observations":0}]} }},
+                {"scope":"RAW_DAILY_RESEARCH_ONLY","live_market_data_connected":False,"exchanges":[
+                    {"exchange":"NSE","configured":True,"sessions":[{"status":"SUCCESS","sessions":1,"matched":5,"written":0}]},
+                    {"exchange":"BSE","configured":False,"sessions":[]}]})
+    def test_raw_is_not_adjusted_and_receipt_is_not_typed(self):
+        result=assess_sources(*self.fixtures())
+        self.assertEqual(result["runtime"],"PASS")
+        self.assertEqual(result["lanes"]["NSE_RAW_DAILY"]["state"],"RAW_SESSION_SAMPLE_OBSERVED")
+        self.assertEqual(result["lanes"]["SCHEME_TER"]["state"],"DOCUMENT_FORMAT_OR_IDENTITY_REVIEW")
+        self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["state"],"AWAITING_POSITIVE_EVIDENCE")
+        self.assertFalse(result["adjusted_history_verified"])
+        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+    def test_only_public_read_endpoints(self):
+        a,b,c=self.fixtures();calls=[]
+        payloads=iter((a,b,c))
+        def request(path):calls.append(path);return next(payloads)
+        collect_sources(request)
+        self.assertEqual(calls,["/intelligence/api/v1/intelligence/data-readiness",
+            "/intelligence/api/v1/intelligence/research/overview","/api/v1/data-health/exchange-archive"])
+    def test_disabled_and_failed_are_not_success(self):
+        a,b,c=self.fixtures();c["exchanges"][0]["blocked"]=True
+        result=assess_sources(a,b,c)
+        self.assertEqual(result["lanes"]["NSE_RAW_DAILY"]["state"],"ACCESS_OR_TRANSPORT_FAILURE")
+        self.assertEqual(result["lanes"]["BSE_RAW_DAILY"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
+
+    def test_partial_evidence_and_unavailable_action_not_success(self):
+        a,b,c=self.fixtures()
+        a1=b["investment_analyst"]
+        a1["trusted_publisher_recovery"]["objective_coverage"]["SHARE_CAPITAL"]={"configured_roots":1,"partial_typed":1}
+        a1["official_corporate_action_recovery"]["windows"]=[{"status":"UNAVAILABLE","observations":0}]
+        result=assess_sources(a,b,c)
+        self.assertEqual(result["lanes"]["SHARE_CAPITAL"]["state"],"PARTIAL_EVIDENCE_REVIEW_REQUIRED")
+        self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["state"],"ACQUISITION_FAILURE")
+
+    def test_credentials_and_untrusted_strings_never_reach_generated_report(self):
+        secret="CREDENTIAL_LIKE_VALUE_DO_NOT_EXPORT"
+        a,b,c=self.fixtures()
+        a["access_token"]=secret
+        b["password"]=secret
+        publisher=b["investment_analyst"]["trusted_publisher_recovery"]
+        publisher["manifest_status"]=secret
+        publisher["expired_declarations"]=secret
+        publisher["objective_coverage"]["SCHEME_TER"]["fresh_typed"]=secret
+        c["exchanges"][0]["sessions"][0]["written"]=secret
+        class Session:
+            token=secret
+            def request(self,path,method="GET"):
+                return {"/api/v1/auth/me":{"access_token":secret},
+                        "/api/v1/auth/logout":{"access_token":secret},
+                        "/intelligence/api/v1/intelligence/data-readiness":a,
+                        "/intelligence/api/v1/intelligence/research/overview":b,
+                        "/api/v1/data-health/exchange-archive":c}[path]
+        with TemporaryDirectory() as d:
+            session=Session()
+            passed,written=run(session,directory=Path(d))
+            self.assertFalse(passed);self.assertTrue(written)
+            self.assertIsNone(session.token)
+            path=Path(d)/REPORT_NAME
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
+            raw=path.read_text()
+            self.assertNotIn(secret,raw)
+            report=json.loads(raw)
+            self.assertEqual(report["manifest_status"],"UNKNOWN")
+            self.assertEqual(report["expired_declarations"],0)
+            self.assertEqual(report["lanes"]["SCHEME_TER"]["fresh_typed"],0)
+            self.assertEqual(report["lanes"]["NSE_RAW_DAILY"]["written_rows"],0)
+            # A subsequent diagnostic atomically replaces the generated report.
+            publisher["manifest_status"]="ACTIVE_DECLARATIONS"
+            self.assertEqual(run(Session(),directory=Path(d)),(False,True))
+            self.assertEqual(json.loads(path.read_text())["manifest_status"],"ACTIVE_DECLARATIONS")

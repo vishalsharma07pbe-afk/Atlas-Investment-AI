@@ -17,102 +17,20 @@ import httpx
 from . import fund_local_evidence as local,research_documents
 
 PATH=Path("/app/filing-reports/publisher-recovery.json")
-VERSION="TRUSTED-PUBLISHER-RECOVERY-1"
-IST=ZoneInfo("Asia/Kolkata")
-MAX_INDEX=2_000_000
-MAX_DOCUMENT=32_000_000
-OBJECTIVES={
- "ANNUAL_AUDITED":("annual report","integrated report","audited"),
- "QUARTERLY_FILING":("quarterly","financial results","integrated filing"),
- "VALUATION_CAPITAL":("annual report","integrated report"),
- "SHARE_CAPITAL":("shareholding pattern","share capital","regulation 31"),
- "CORPORATE_ACTION":("corporate action","dividend","bonus","split","rights"),
- "SCHEME_TER":("expense ratio","ter "),
- "SCHEME_HOLDINGS":("portfolio","holdings"),
- "SCHEME_MANDATE":("benchmark","addendum","scheme information document"),
- "BENCHMARK_TRI":("total return","tri "),
- "MARKET_CONTEXT":("release","circular","announcement"),
- "MACRO_NUMERIC":("monetary policy","consumer price index","cpi","inflation","gross domestic product","gdp"),
-}
-HOSTS={
- "RELIANCE":("ril.com","www.ril.com"),
- "TCS":("tcs.com","www.tcs.com"),
- "INFOSYS":("infosys.com","www.infosys.com"),
- "NSE":("nseindia.com","www.nseindia.com","nseindia.in","www.nseindia.in","nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com"),
- "BSE":("bseindia.com","www.bseindia.com"),
- "DSP":("dspim.com","www.dspim.com"),
- "ITI":("itiamc.com","www.itiamc.com"),
- "PPFAS":("amc.ppfas.com",),
- "HDFC_MF":("hdfcfund.com","www.hdfcfund.com","files.hdfcfund.com"),
- "AXIS_MF":("axisamc.com","www.axisamc.com"),
- "NIPPON_MF":("mf.nipponindiaim.com",),
- "AMFI":("amfiindia.com","www.amfiindia.com","portal.amfiindia.com"),
- "BSE_INDEX":("bseindices.com","www.bseindices.com"),
- "SEBI":("sebi.gov.in","www.sebi.gov.in"),
- "RBI":("rbi.org.in","www.rbi.org.in"),
- "MOSPI":("mospi.gov.in","www.mospi.gov.in"),
-}
-STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL"}
-ISSUERS={"RELIANCE":("INE002A01018","Reliance Industries Limited"),"TCS":("INE467B01029","Tata Consultancy Services Limited"),"INFOSYS":("INE009A01021","Infosys Limited")}
-AMCS={"DSP":"DSP","ITI":"ITI","PPFAS":"Parag Parikh","HDFC_MF":"HDFC","AXIS_MF":"Axis","NIPPON_MF":"Nippon India"}
-FUNDS={"SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"}
-WATCH_SCOPE="PUBLIC_WATCH"
-SUCCESS_PACE_SECONDS=300
-MAX_WATCH_LINKS=60
-
-def group_scope(p,o,i,k):
-    return i==WATCH_SCOPE and k=="INDEX" and (p in ("NSE","BSE") and o in STOCK or (p in AMCS or p=="AMFI") and o in FUNDS)
-
-def compatible(p,o,i):
-    if o in STOCK:
-        return bool(re.fullmatch(r"INE[A-Z0-9]{9}",i)) and (p in ("NSE","BSE") or p in ISSUERS and i==ISSUERS[p][0])
-    if o in FUNDS:
-        return (p in AMCS or p=="AMFI") and bool(re.fullmatch(r"[1-9][0-9]{5,8}",i))
-    if o=="BENCHMARK_TRI":return p=="BSE_INDEX" and i=="BSE 100 TRI"
-    return i==p and (o=="MARKET_CONTEXT" and p in ("BSE","NSE","SEBI","RBI","MOSPI") or o=="MACRO_NUMERIC" and p in ("RBI","MOSPI"))
+from .publisher_scope import (VERSION,IST,MAX_INDEX,MAX_DOCUMENT,OBJECTIVES,HOSTS,STOCK,ISSUERS,AMCS,FUNDS,
+    WATCH_SCOPE,SUCCESS_PACE_SECONDS,MAX_WATCH_LINKS,group_scope,compatible,valid_url,load_json,validate_manifest)
 
 def enabled():
     return os.getenv("ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
-def valid_url(url,publisher):
-    if not isinstance(url,str) or len(url)>1000 or re.search(r"[\s\\\x00-\x1f]",url):return False
-    try:
-        u=urlsplit(url)
-        # Only harmless encoded filename characters; never encoded separators,
-        # traversal, double decoding, or arbitrary query parameters.
-        if re.search(r"%(?!20|2[cC]|28|29|2[dD])",u.path):return False
-        path=unquote(u.path)
-        query_ok=not u.query or (publisher=="RBI" and u.path.casefold()=="/scripts/bs_pressreleasedisplay.aspx" and re.fullmatch(r"prid=[1-9][0-9]{0,9}",u.query))
-        return (u.scheme=="https" and u.netloc in HOSTS.get(publisher,()) and query_ok and not u.fragment
-                and path.startswith("/") and not {".",".."}.intersection(path.split("/")))
-    except ValueError:return False
+def _manifest_state(instant,path=None,*,inspect_disabled=False):
+    if not enabled() and not inspect_disabled:return [],"DISABLED_OR_RIGHTS_NOT_CONFIRMED",0
+    try:return validate_manifest(load_json(path or PATH),instant)
+    except FileNotFoundError:return [],"MANIFEST_MISSING",0
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return [],"MANIFEST_INVALID",0
 
 def manifest(instant,path=None):
-    if not enabled():return []
-    try:
-        fd=os.open(path or PATH,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        with os.fdopen(fd,"rb") as f:
-            before=os.fstat(f.fileno())
-            if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=128000:raise ValueError("MANIFEST_SIZE")
-            raw=f.read(128001);after=os.fstat(f.fileno())
-            if len(raw)!=before.st_size or before.st_mtime_ns!=after.st_mtime_ns:raise ValueError("MANIFEST_CHANGED")
-        obj=json.loads(raw,object_pairs_hook=local.unique)
-        if set(obj)!={"schema","sources"} or obj["schema"]!=VERSION or not isinstance(obj["sources"],list) or len(obj["sources"])>250:raise ValueError("MANIFEST_SCHEMA")
-        out=[];seen=set()
-        for row in obj["sources"]:
-            if not isinstance(row,dict) or set(row)!={"publisher","objective","identity","url","kind","valid_until","permission_reference"}:raise ValueError("MANIFEST_FIELDS")
-            p,o,i,u,k=(row[key] for key in ("publisher","objective","identity","url","kind"))
-            expiry=datetime.fromisoformat(row["valid_until"])
-            if (not all(isinstance(v,str) for v in (p,o,i,u,k)) or o not in OBJECTIVES or k not in ("INDEX","DOCUMENT")
-                or not (compatible(p,o,i) or group_scope(p,o,i,k)) or not valid_url(u,p) or expiry.tzinfo is None
-                or not isinstance(row["permission_reference"],str) or not 8<=len(row["permission_reference"])<=200):raise ValueError("MANIFEST_SCOPE")
-            key=(p,o,i,u)
-            if key in seen:raise ValueError("MANIFEST_DUPLICATE")
-            seen.add(key)
-            if expiry>instant:
-                out.append({"publisher":p,"objective":o,"identity":i,"url":u,"kind":k,"valid_until":expiry.isoformat()})
-        return out
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return []
+    return _manifest_state(instant,path)[0]
 
 class Links(HTMLParser):
     def __init__(self):
@@ -323,6 +241,9 @@ def receipt(raw,row,instant,report):
                 try:note=audited_capital.parse_pdf(raw,ISSUERS[p][1],period)
                 except ValueError:continue
                 out.update(status="AUDITED_CAPITAL_CANDIDATE",observation=note);break
+        elif o=="SHARE_CAPITAL" and p=="RELIANCE" and raw.startswith(b"%PDF-"):
+            from . import publisher_formats
+            out.update(status="REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"RELIANCE_SHARE_AGGREGATE",today))
         elif o=="SHARE_CAPITAL" and u.lower().endswith((".html",".htm")):
             from . import publisher_formats
             out.update(status="TYPED_SHARE_CAPITAL_CANDIDATE",observation=publisher_formats.share_html(raw,i,today))
@@ -410,8 +331,10 @@ def refresh(report,connect,instant,loader=fetch):
 def current(connect,instant,*,limit=30):
     grants=manifest(instant);out={"status":"DISABLED_OR_NOT_AUTHORIZED" if not grants else "AWAITING_EVIDENCE",
          "configured_sources":len(grants),"counts":{},"receipts":[],"qualified":False}
+    _,manifest_status,expired=_manifest_state(instant)
+    out.update(manifest_status=manifest_status,expired_declarations=expired)
     if not grants:return out
-    coverage={o:{"configured_roots":0,"fresh_typed":0,"receipt_only":0,"failed":0,"pending":0} for o in sorted(OBJECTIVES)}
+    coverage={o:{"configured_roots":0,"fresh_typed":0,"partial_typed":0,"receipt_only":0,"failed":0,"pending":0,"stale":0} for o in sorted(OBJECTIVES)}
     for g in grants:coverage[g["objective"]]["configured_roots"]+=1
     out["objective_coverage"]=coverage
     with closing(connect()) as db:
@@ -428,10 +351,20 @@ def current(connect,instant,*,limit=30):
             continue
         try:
             value=json.loads(row["receipt"]);captured=datetime.fromisoformat(value["retrieved_at"])
-            if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:continue
+            if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:
+                if row["kind"]=="DOCUMENT":coverage[row["objective"]]["stale"]+=1
+                continue
             if row["kind"]=="DOCUMENT" and value.get("identity")==row["identity"] and value.get("url")==row["url"]:
                 out["receipts"].append({**value,"root_url":row["root_url"]})
-                coverage[row["objective"]]["fresh_typed" if isinstance(value.get("observation"),dict) and value["status"]!="DOCUMENT_RECEIPT_ONLY" else "receipt_only"]+=1
+                accepted={"ANNUAL_AUDITED":{"TYPED_STATEMENT_RESEARCH_ONLY"},"QUARTERLY_FILING":{"TYPED_STATEMENT_RESEARCH_ONLY"},
+                    "VALUATION_CAPITAL":{"AUDITED_CAPITAL_CANDIDATE"},"SHARE_CAPITAL":{"TYPED_SHARE_CAPITAL_CANDIDATE"},
+                    "SCHEME_TER":{"TYPED_FUND_DISCLOSURE_CANDIDATE"},"SCHEME_HOLDINGS":{"TYPED_FUND_DISCLOSURE_CANDIDATE"},
+                    "SCHEME_MANDATE":{"MANDATE_CHANGE_CANDIDATE"},"BENCHMARK_TRI":{"GROSS_TRI_CANDIDATE"},
+                    "MARKET_CONTEXT":{"DATED_PUBLISHER_RELEASES"},"MACRO_NUMERIC":{"TYPED_MACRO_OBSERVATIONS"}}
+                kind="receipt_only"
+                if isinstance(value.get("observation"),dict):
+                    kind="fresh_typed" if value["status"] in accepted.get(row["objective"],set()) else "partial_typed"
+                coverage[row["objective"]][kind]+=1
         except (ValueError,TypeError,KeyError):continue
     if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
     if limit is not None:out["receipts"]=out["receipts"][:limit]

@@ -11,6 +11,8 @@ class PublisherFormatTests(unittest.TestCase):
         self.assertTrue(p.compatible("INFOSYS","QUARTERLY_FILING","INE009A01021"))
         self.assertFalse(p.compatible("INFOSYS","QUARTERLY_FILING","INE002A01018"))
         self.assertTrue(p.valid_url("https://rbi.org.in/scriptS/BS_PressReleaseDisplay.aspx?prid=64116","RBI"))
+        self.assertTrue(p.valid_url("https://www.rbi.org.in/scripts/bs_pressreleasedisplay.aspx/BS_PressReleaseDisplay.aspx?prid=64116","RBI"))
+        self.assertFalse(p.valid_url("https://www.rbi.org.in/scripts/bs_pressreleasedisplay.aspx/other.aspx?prid=64116","RBI"))
         self.assertTrue(p.valid_url("https://mospi.gov.in/uploads/Press%20Release%2C%202026.pdf","MOSPI"))
         for url in ("https://mospi.gov.in/%2e%2e/a.pdf","https://mospi.gov.in/a%2fb.pdf","https://mospi.gov.in/a.pdf?next=x"):
             self.assertFalse(p.valid_url(url,"MOSPI"))
@@ -64,6 +66,14 @@ class PublisherFormatTests(unittest.TestCase):
         self.assertEqual(rows[0]["basis"],"CONSTANT_2022-23")
         self.assertEqual(rows[0]["unit"],"INR_LAKH_CRORE")
         self.assertEqual(rows[1]["value"],6.7)
+        self.assertEqual(f.mospi_gdp([text.replace("30th","30ᵗʰ").replace("2026-27","2026–27")],TODAY),rows)
+        # Published 2026-11-30 levels and rates, exercised through the same reconciliation.
+        published=text.replace("80.00 lakh crore,\n        against ₹75.00","81.39 lakh crore,\n        against ₹75.41").replace("6.7%","7.9%")
+        published=published.replace("90.00 lakh crore,\n        against ₹80.00","89.84 lakh crore,\n        against ₹79.86")
+        published=published.replace("70.00 lakh crore,\n        against ₹65.00","74.03 lakh crore,\n        against ₹68.67").replace("7.7%","7.8%")
+        published=published.replace("80.00 lakh crore,\n        against ₹70.00","82.04 lakh crore,\n        against ₹72.64").replace("14.3%","12.9%")
+        observed=f.mospi_gdp([published],TODAY)
+        self.assertEqual([r["value"] for r in observed],[81.39,7.9,89.84,12.5,74.03,7.8,82.04,12.9])
         with self.assertRaises(ValueError):f.mospi_gdp([text.replace("6.7%","30.0%")],TODAY)
 
     def test_infosys_pdf_quarter_requires_reconciled_exact_columns(self):

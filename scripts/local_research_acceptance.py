@@ -1144,7 +1144,7 @@ def collect(request,include_qualification_audit=False,include_advanced_audit=Fal
     return result
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=argparse.ArgumentParser(description=__doc__,epilog="Separate public source modes: --source-acceptance or --review-packet (see source acceptance handoff).")
     parser.add_argument("--base-url",choices=BASES,default=BASES[0])
     parser.add_argument("--require-live",action="store_true",help="Require a fresh tick during an expected live trading session")
     parser.add_argument("--qualification-audit",action="store_true",help="Include redacted stock and fund evidence gap counts")
@@ -1199,4 +1199,8 @@ def main():
     return 0 if result["runtime"]==result["stored_provider_evidence"]=="PASS" and (not args.require_live or result["live_feed"]=="OBSERVED") and (not args.advanced_audit or result["advanced_audit"]["status"]=="PASS") and (not args.recovery_audit or result["recovery_audit"]["status"]=="PASS") and (not args.require_research_results or result["result_acceptance"]["status"]=="POPULATED_RESEARCH_OBSERVED") and (not args.investment_analyst_audit or result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED") and (not args.require_analyst_results or (result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["analyst_acceptance"]["populated_outputs_observed"] and (result["analyst_acceptance"]["model_reviews"] or 0)>0)) and (not args.require_multi_strategy_results or (result["multi_strategy_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["multi_strategy_acceptance"]["populated_results_observed"])) else 1
 
 if __name__=="__main__":
+    import sys
+    if "--source-acceptance" in sys.argv[1:] or "--review-packet" in sys.argv[1:]:
+        from public_source_acceptance import main as public_main
+        raise SystemExit(public_main())
     raise SystemExit(main())

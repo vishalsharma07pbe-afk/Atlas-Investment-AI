@@ -1,0 +1,118 @@
+"""Unsigned public-market review material; never accepted as signed approval."""
+import json,re,math,os
+from pathlib import Path
+from urllib.parse import urlsplit
+from datetime import date
+from hashlib import sha256
+REVIEW_DIR=Path(__file__).resolve().parents[1]/"data/filing-reports"
+GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLICTING_REPORTED_PERIOD_CAPITAL",
+    "COMPLETE_RECONCILED_ANNUAL_CASH_FLOW_REQUIRED","RECONCILED_AUDITED_INCOME_STATEMENT_REQUIRED",
+    "DATED_ANNUAL_AND_INTERIM_BALANCES_REQUIRED","CURRENT_RAW_PRICE_REQUIRED",
+    "CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED","PRICE_DATE_CASH_DEBT_MOVEMENT_REVIEW_REQUIRED",
+    "AUDITED_EBIT_WORKING_CAPITAL_TAX_REVIEW_REQUIRED","INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED",
+    "NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED","INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED",
+    "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED","EXACT_SHARE_FILING_REQUIRED"))
+FIELDS=("reported_share_checkpoints","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
+        "annual_fcfe_cash_flow_arithmetic_candidate_cr","reported_annual_income","reported_operating_candidates","raw_close")
+def obj(v):return v if isinstance(v,dict) else {}
+def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
+def public_url(v):
+    if not isinstance(v,str) or len(v)>1000:return False
+    try:u=urlsplit(v)
+    except ValueError:return False
+    return u.scheme=="https" and u.netloc in ("nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com",
+        "www.nseindia.com","www.nseindia.in","www.bseindia.com","bseindia.com","www.ril.com","ril.com","www.tcs.com","tcs.com","www.infosys.com","infosys.com") and not u.query and not u.fragment
+def iso(v):
+    try:return isinstance(v,str) and date.fromisoformat(v).isoformat()==v
+    except ValueError:return False
+# Explicit public financial field allowlist. No generic traversal of unknown
+# API response keys or free-text values into a console report.
+NUMERIC_FIELDS=frozenset(("audited_weighted_diluted_shares","audited_fiscal_close_shares","audited_parent_options",
+    "quarterly_outstanding_shares","quarterly_full_conversion_shares","debt_cr","cash_cr","net_debt_cr",
+    "capex_cr","net_borrowing_cr","operating_cash_cr","depreciation_cr","closing_cash_cr","cash_movement_cr",
+    "revenue","other_income","total_income","expenses","profit_before_tax","total_tax","continuing_profit","net_profit",
+    "finance_cost_cr","operating_ebit_arithmetic_candidate_cr","working_capital_cash_adjustment_cr",
+    "working_capital_increase_arithmetic_candidate_cr","price_inr"))
+DATE_FIELDS=frozenset(("date","period","audited_period","quarterly_period","reference_date"))
+STATUS_VALUES=frozenset(("CONFLICTING_REPORTED_PERIOD_CAPITAL","DATED_REPORTED_CAPITAL_CHECKPOINTS",
+    "RECONCILED_REPORTED_PERIOD_CHECKPOINTS","RECONCILED_ARCHIVE_PERIOD_CHECKPOINTS",
+    "PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","DESCRIPTIVE_SHARED_CASH_REPLAY",
+    "Audited","Unaudited","INR_CRORE","POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW"))
+def numeric(v):
+    return v if type(v) in (int,float) and abs(v)<=10**16 and math.isfinite(v) else None
+def project(v):
+    if type(v) in (int,float):return numeric(v)
+    if not isinstance(v,dict):return None
+    out={k:numeric(v[k]) for k in NUMERIC_FIELDS if k in v}
+    out.update({k:v[k] for k in DATE_FIELDS if iso(v.get(k))})
+    for k in ("status","audit_status","units","cash_sign_basis","balance_basis"):
+        value=v.get(k)
+        if isinstance(value,str) and value in STATUS_VALUES:out[k]=value
+    for k in ("source_sha256","source_url"):
+        value=v.get(k)
+        if (digest(value) if k=="source_sha256" else public_url(value)):out[k]=value
+    hashes=v.get("source_hashes")
+    if isinstance(hashes,list) and 1<=len(hashes)<=5 and all(digest(x) for x in hashes):out["source_hashes"]=hashes
+    for k in ("fiscal_close","latest_interim"):
+        child=v.get(k)
+        if isinstance(child,dict):
+            # Explicit two-level balance checkpoint projection; nested
+            # arbitrary response objects never enter the review artifact.
+            child_out={n:numeric(child[n]) for n in NUMERIC_FIELDS if n in child}
+            child_out.update({n:child[n] for n in DATE_FIELDS if iso(child.get(n))})
+            if digest(child.get("source_sha256")):child_out["source_sha256"]=child["source_sha256"]
+            if public_url(child.get("source_url")):child_out["source_url"]=child["source_url"]
+            if child.get("audit_status") in ("Audited","Unaudited"):child_out["audit_status"]=child["audit_status"]
+            out[k]=child_out
+    return out
+def prepare(overview):
+    result={"methodology":"UNSIGNED-PUBLIC-REVIEW-PACKET-1","runtime":"BLOCKED","status":"INDEPENDENT_REVIEW_REQUIRED",
+            "qualified":False,"signed":False,"issuer_packets":[],"historical_review":{},
+            "notice":"Unsigned review material only; not a valuation-basis or historical-review envelope. No independent approval is asserted."}
+    if overview.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or overview.get("enabled") is not True:return result
+    a=obj(overview.get("investment_analyst"))
+    if a.get("methodology")!="INVESTMENT-ANALYST-1":return result
+    result["runtime"]="PASS"
+    stocks=a.get("stocks",[])
+    if not isinstance(stocks,list):return result
+    seen=set()
+    for row in stocks[:100]:
+        if not isinstance(row,dict):continue
+        i=row.get("isin");p=obj(obj(row.get("automated_valuation")).get("source_bound_input_packet"))
+        if not isinstance(i,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",i) or i in seen or row.get("qualified") is not False:continue
+        if p.get("status")!="OFFICIAL_ISSUER_INPUT_PACKET" or p.get("qualified") is not False or p.get("isin")!=i or not iso(p.get("annual_period")):continue
+        sources=p.get("sources")
+        if not isinstance(sources,list) or not 1<=len(sources)<=5 or any(not isinstance(s,dict) or not digest(s.get("sha256")) or not public_url(s.get("url")) or not iso(s.get("period")) or s.get("role") not in ("AUDITED_ANNUAL","QUARTERLY_CAPITAL","INTERIM_BALANCE") for s in sources):continue
+        if sum(s["role"]=="AUDITED_ANNUAL" and s["period"]==p["annual_period"] for s in sources)!=1:continue
+        if len({s["role"] for s in sources})!=len(sources):continue
+        gaps=p.get("missing_reviews")
+        if not isinstance(gaps,list) or not gaps or any(not isinstance(g,str) or g not in GAP_CODES for g in gaps):continue
+        packet={"isin":i,"annual_period":p["annual_period"],"sources":[{k:s[k] for k in ("role","period","sha256","url")} for s in sources],
+                "reported_inputs":{k:project(p.get(k)) for k in FIELDS},"missing_reviews":gaps,"qualified":False}
+        # A review request cannot silently convert missing numeric evidence into zero.
+        packet["packet_sha256"]=sha256(json.dumps(packet,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        result["issuer_packets"].append(packet);seen.add(i)
+    history=obj(obj(a.get("multi_strategy")).get("historical_validation"))
+    result["historical_review"]={"turtle_channel_experiments":project(history.get("turtle_channel_experiments")),
+        "shared_cash_channel_replay":"DESCRIPTIVE_SHARED_CASH_REPLAY" if obj(history.get("shared_cash_channel_replay")).get("status")=="DESCRIPTIVE_SHARED_CASH_REPLAY" else None,
+        "required":["POINT_IN_TIME_UNIVERSE_AND_DELISTING_REVIEW","CORPORATE_ACTION_AND_ADJUSTMENT_REVIEW",
+                    "EXECUTION_COST_AND_LIQUIDITY_REVIEW","OUT_OF_SAMPLE_AND_LEAKAGE_REVIEW","INDEPENDENT_SIGNED_REVIEW_REQUIRED"]}
+    return result
+
+
+def export_local(overview,*,directory=REVIEW_DIR):
+    """Write allowlisted public evidence only; the terminal receives counts."""
+    packet=prepare(overview)
+    summary={"runtime":"BLOCKED","status":"AWAITING_PUBLIC_REVIEW_EVIDENCE",
+             "issuer_packet_count":len(packet["issuer_packets"]),"packet_written":False,"signed":False}
+    if packet["runtime"]!="PASS" or not packet["issuer_packets"]:return summary
+    try:
+        # File is local and excluded from version control. No overwrites or
+        # symlinks. A failed export must never be reported as a successful one.
+        if directory.is_symlink() or not directory.is_dir():return {**summary,"status":"LOCAL_REVIEW_DIRECTORY_UNAVAILABLE"}
+        fd=os.open(directory/"unsigned-public-review-packet.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"w") as out:
+            json.dump(packet,out,indent=2,allow_nan=False);out.write("\n")
+    except FileExistsError:return {**summary,"status":"REVIEW_PACKET_ALREADY_EXISTS"}
+    except (OSError,ValueError,TypeError):return {**summary,"status":"LOCAL_REVIEW_EXPORT_FAILED"}
+    return {**summary,"runtime":"PASS","status":"UNSIGNED_LOCAL_REVIEW_PACKET_WRITTEN","packet_written":True}

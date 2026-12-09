@@ -11,7 +11,7 @@ from decimal import Decimal,InvalidOperation
 from html.parser import HTMLParser
 from pathlib import Path
 from zipfile import ZipFile,BadZipFile
-import csv,io,json,re,sqlite3,subprocess,sys
+import csv,io,json,re,sqlite3,subprocess,sys,unicodedata
 from . import fund_local_evidence as local
 
 VERSION="PUBLISHER-FORMATS-1"
@@ -53,6 +53,60 @@ def share_html(raw,isin,today):
     result=p.parse(raw,isin,period,today)
     if not result.get("share_capital"):raise ValueError("CAPITAL_FULL_CONVERSION_REQUIRED")
     return result
+
+def reliance_aggregate_capital(pages,today):
+    """Reported Table I aggregate counts, never a full dilution attestation.
+
+    The issuer's September 2026 format combines potential securities and
+    includes depositary receipts. Preserve those distinctions.
+    """
+    from . import nse_pledge_filings as pledge
+    if not isinstance(pages,list) or len(pages)!=3 or any(not isinstance(t,str) or len(t)>200000 for t in pages):raise ValueError("CAPITAL_TEXT")
+    cover,identity,table=pages
+    cover=" ".join(cover.split());identity=" ".join(identity.split())
+    if not all(v in cover for v in ("L17110MH1973PLC019786","500325","RELIANCE","Reliance Industries Limited")):raise ValueError("CAPITAL_ISSUER")
+    period_text=single(re.findall(r"Shareholding Pattern as on ("+FULL_DATE+r")",cover,re.I),"CAPITAL_PERIOD")
+    period=datetime.strptime(period_text,"%B %d, %Y").date()
+    if pledge.quarter(period.strftime("%d-%b-%Y"),today)!=period or period_text not in identity or not re.search(r"Regulation\s*31\s*\(1\)\s*\(b\)",identity,re.I):raise ValueError("CAPITAL_SCOPE")
+    flat=" ".join(table.split()).casefold()
+    if "table i" not in flat or "summary statement holding of specified securities" not in flat or "reliance industries limited" not in flat:raise ValueError("CAPITAL_TABLE")
+    if not all(v in flat for v in ("fully paid up","partly","depository receipts","outstanding convertible","fully diluted")):raise ValueError("CAPITAL_HEADERS")
+    # Layout extraction preserves the large column separations, whereas the
+    # Indian number groups themselves are separated by single spaces.
+    def integer(v):
+        # Fixed-length ASCII digit groups, no backtracking on publisher text.
+        if not 1<=len(v)<=24:raise ValueError("CAPITAL_NUMBER")
+        groups=v.split(" ")
+        if any(not g or not g.isascii() or not g.isdecimal() for g in groups):raise ValueError("CAPITAL_NUMBER")
+        digits="".join(groups)
+        if len(digits)>15 or len(digits)>1 and digits[0]=="0":raise ValueError("CAPITAL_NUMBER")
+        if len(groups)>1 and (not 1<=len(groups[0])<=4 or len(groups[-1])!=3 or any(len(g)!=2 for g in groups[1:-1])):raise ValueError("CAPITAL_NUMBER")
+        return int(digits)
+    def aggregate():
+        row=single([line.strip() for line in table.splitlines() if line.strip().casefold().startswith("total ")],"CAPITAL_ROW")
+        if len(row)>2048:raise ValueError("CAPITAL_LAYOUT")
+        # Linear splitter for two or more spaces; retain Indian digit grouping.
+        cells=[];part=[];spaces=0
+        for ch in row:
+            if ch.isspace():
+                spaces+=1
+                continue
+            if spaces>=2:
+                cells.append("".join(part));part=[]
+            elif spaces==1:part.append(" ")
+            spaces=0;part.append(ch)
+        cells.append("".join(part))
+        # Total row: label, shareholders, IV, V, VI, VII, VIII, voting
+        # X class, Y class, voting total, voting %, X, XI, XII...
+        if len(cells)<14 or cells[0].casefold()!="total":raise ValueError("CAPITAL_LAYOUT")
+        a,b,c,d,x,y=[integer(cells[i]) for i in (2,3,4,5,11,12)]
+        if not 0<a<=d<=y<=10**15 or a+b+c!=d or d+x!=y:raise ValueError("CAPITAL_RECONCILIATION")
+        return {"fully_paid_shares":a,"partly_paid_shares":b,"depositary_receipt_shares":c,
+                "reported_total_shares":d,"combined_potential_conversion_shares":x,"reported_fully_diluted_shares":y}
+    value=aggregate()
+    return {"isin":"INE002A01018","period":period.isoformat(),"status":"REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",
+            "reported_capital":value,"qualified":False,"methodology":VERSION,
+            "missing_reviews":["EXACT_CONVERTIBLE_WARRANT_ESOP_BREAKDOWN_REQUIRED","DEPOSITARY_RECEIPT_TREATMENT_REVIEW_REQUIRED","PRICE_DATE_CAPITAL_MOVEMENT_REVIEW_REQUIRED"]}
 
 def number(text):
     if not isinstance(text,str) or not re.fullmatch(r"-?(?:[0-9]{1,15}|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,6})?|\([0-9,]+(?:\.[0-9]{1,6})?\)",text):
@@ -155,7 +209,7 @@ def rbi_policy(raw,instant):
             for k,v in (("IN_REPO",a),("IN_SDF",b),("IN_MSF",c),("IN_BANK_RATE",c))]
 
 def mospi_cpi(text,today):
-    flat=" ".join(text.split())
+    flat=" ".join(unicodedata.normalize("NFKC",text).split())
     if "NATIONAL STATISTICS OFFICE" not in flat.upper() or "MINISTRY OF STATISTICS AND PROGRAMME IMPLEMENTATION" not in flat.upper():raise ValueError("CPI_ISSUER")
     heading=single(re.findall(r"PRESS RELEASE OF CONSUMER PRICE INDEX ON BASE (2012|2024)\s*=\s*100 FOR ("+MONTHS+r"),?\s+(20[0-9]{2})",flat,re.I),"CPI_SCOPE")
     base,month,year=heading;period=datetime.strptime(month+" "+year,"%B %Y").date()
@@ -177,10 +231,10 @@ def mospi_cpi(text,today):
 def mospi_gdp(pages,today):
     """Reported quarterly GDP/GVA levels and growth, with unit and base checks."""
     if not isinstance(pages,list) or not pages or any(not isinstance(v,str) or len(v)>200000 for v in pages):raise ValueError("GDP_TEXT")
-    text=" ".join(" ".join(pages).replace("\x02","-").split())
+    text=" ".join(unicodedata.normalize("NFKC"," ".join(pages)).replace("\x02","-").replace("–","-").replace("−","-").split())
     if not re.search(r"MINISTRY OF STATISTICS (?:AND|&)\s+PROGRAMME IMPLEMENTATION",text,re.I) or "GOVERNMENT OF INDIA" not in text.upper():
         raise ValueError("GDP_ISSUER")
-    headers=set(re.findall(r"QUARTERLY ESTIMATES OF GROSS DOMESTIC PRODUCT FOR THE (FIRST|SECOND|THIRD|FOURTH) QUARTER\s*\([^)]{3,40}\)\s+OF (20[0-9]{2})-([0-9]{2})",text,re.I))
+    headers={(q.upper(),y,t) for q,y,t in re.findall(r"QUARTERLY ESTIMATES OF GROSS DOMESTIC PRODUCT FOR THE (FIRST|SECOND|THIRD|FOURTH) QUARTER\s*\([^)]{3,40}\)\s+OF (20[0-9]{2})-([0-9]{2})",text,re.I)}
     quarter,year,tail=single(list(headers),"GDP_HEADING")
     q=("FIRST","SECOND","THIRD","FOURTH").index(quarter.upper())+1
     y=int(year)
@@ -188,7 +242,7 @@ def mospi_gdp(pages,today):
     end=(date(y,6,30),date(y,9,30),date(y,12,31),date(y+1,3,31))[q-1]
     # All repeated official embargo dates must agree. Only published vintages
     # enter this lane, not preview numbers or figures extracted from charts.
-    dates=set(re.findall(r"embargoed against publication, telecast or circulation on internet till 4:00 PM of ([0-9]{1,2})(?:st|nd|rd|th)?\s+("+MONTHS+r"),?\s+(20[0-9]{2})",text,re.I))
+    dates={(d,m.title(),y) for d,m,y in re.findall(r"embargoed against publication, telecast or circulation on internet till 4:00 PM of ([0-9]{1,2})\s*(?:st|nd|rd|th)?\s+("+MONTHS+r"),?\s+(20[0-9]{2})",text,re.I)}
     published=datetime.strptime(" ".join(single(list(dates),"GDP_RELEASE_DATE")),"%d %B %Y").date()
     if not end<published<=today or (today-published).days>100:raise ValueError("GDP_RELEASE_DATE")
     bases=set(re.findall(r"Constant\s*\((20[0-9]{2}-[0-9]{2})\)\s+and Current prices",text,re.I))
@@ -313,6 +367,9 @@ def _worker(raw,kind,today,params):
     if not raw.startswith(b"%PDF-"):raise ValueError("PDF_SIGNATURE")
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=500:raise ValueError("PDF_PAGES")
+    if kind=="RELIANCE_SHARE_AGGREGATE":
+        if len(pdf.pages)<3:raise ValueError("PDF_PAGES")
+        return reliance_aggregate_capital([pdf.pages[0].extract_text() or "",pdf.pages[1].extract_text() or "",pdf.pages[2].extract_text(extraction_mode="layout") or ""],today)
     if kind=="MOSPI_CPI":return mospi_cpi(pdf.pages[0].extract_text() or "",today)
     if kind=="MOSPI_MACRO":
         first=pdf.pages[0].extract_text() or ""

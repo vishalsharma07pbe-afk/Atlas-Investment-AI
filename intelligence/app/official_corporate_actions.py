@@ -137,5 +137,6 @@ def diagnostics(connect,instant):
             return {"status":"AWAITING_EVIDENCE","windows":[],"qualified":False}
         rows=[dict(zip(("start","end","status","reason","observations"),row)) for row in db.execute(
             "SELECT start_day,end_day,status,reason,observations FROM official_action_windows ORDER BY start_day DESC LIMIT 6")]
-    return {"status":"OBSERVATIONS_AVAILABLE" if any(r["status"]=="AVAILABLE" for r in rows) else "AWAITING_EVIDENCE",
-            "windows":rows,"qualified":False,"notice":"Positive reported action observations only; absence is not clearance."}
+    positive=sum(r["observations"] for r in rows if r["status"]=="AVAILABLE" and type(r["observations"]) is int and r["observations"]>0)
+    return {"status":"OBSERVATIONS_AVAILABLE" if positive else "AWAITING_EVIDENCE",
+            "positive_observations":positive,"windows":rows,"qualified":False,"notice":"Positive reported action observations only; absence is not clearance."}
