@@ -9,7 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /** One owner-local view of existing hold, rebalancing and SIP comparisons. */
 final class PortfolioManualChoices {
   private PortfolioManualChoices(){}
-  static final String VERSION="MANUAL-PORTFOLIO-CHOICES-2";
+  static final String VERSION="MANUAL-PORTFOLIO-CHOICES-3";
 
   /** Check provisional alternatives against recorded spendable cash only.
    * Never assume hypothetical or unsettled sale proceeds are available. */
@@ -58,7 +58,9 @@ final class PortfolioManualChoices {
     }
     for(JsonNode choice:result.path("choices"))if(choice instanceof ObjectNode row){
       row.remove(List.of("fundingStatus","recordedCashBudget","conditionalCashRequired","conditionalCashHeadroom",
-          "combinedFundingStatus","cashAfterNextInstallmentsAndRebalance","conditionalAfterSettlementCashRequired"));
+          "combinedFundingStatus","cashAfterNextInstallmentsAndRebalance","conditionalAfterSettlementCashRequired",
+          "conditionalCashRequiredBeforeSaleSettlement","conditionalCashAfterNextInstallmentsWithoutSaleProceeds",
+          "conditionalCashAfterNextInstallmentsAfterFullSettlement"));
       if(!"REBALANCE_HYPOTHETICAL".equals(row.path("kind").asText()))continue;
       String state="CASH_EVIDENCE_REQUIRED";
       if(usable){
@@ -69,8 +71,21 @@ final class PortfolioManualChoices {
           state="SALE_SETTLEMENT_REQUIRED";
           // A net cash scenario is shown only as conditional on full future
           // settlement. It is never used as spendable cash or sizing authority.
-          BigDecimal required=conditionalCost(row,purchase.subtract(sale).max(BigDecimal.ZERO));
-          if(required!=null)row.put("conditionalAfterSettlementCashRequired",required);
+          // Source comparisons preserve target notionals and support purchases >= sales.
+          // Pre-fund all modeled charges (including provisional exit load and tax)
+          // without relying on any of the hypothetical sale credit.
+          BigDecimal net=purchase.subtract(sale);
+          BigDecimal required=net.signum()<0?null:conditionalCost(row,net);
+          if(required!=null){
+            BigDecimal beforeSettlement=required.add(sale);
+            row.put("conditionalAfterSettlementCashRequired",required);
+            row.put("conditionalCashRequiredBeforeSaleSettlement",beforeSettlement);
+            if(complete){
+              BigDecimal afterCommitments=budget.subtract(installmentTotal);
+              row.put("conditionalCashAfterNextInstallmentsWithoutSaleProceeds",afterCommitments.subtract(beforeSettlement));
+              row.put("conditionalCashAfterNextInstallmentsAfterFullSettlement",afterCommitments.subtract(required));
+            }else row.put("combinedFundingStatus","SIP_SCHEDULE_EVIDENCE_REQUIRED");
+          }
         }
         else{
           BigDecimal required=conditionalCost(row,purchase);

@@ -24,6 +24,8 @@ type ManualChoice = {kind:string;scope?:string;scenario?:string;status:string;qu
   purchaseNotional?:number;saleNotional?:number;conditionalTaxIfThresholdUsed?:number|null;
   fundingStatus?:string;recordedCashBudget?:number;conditionalCashRequired?:number;conditionalCashHeadroom?:number;
   combinedFundingStatus?:string;cashAfterNextInstallmentsAndRebalance?:number;conditionalAfterSettlementCashRequired?:number;
+  conditionalCashRequiredBeforeSaleSettlement?:number;conditionalCashAfterNextInstallmentsWithoutSaleProceeds?:number;
+  conditionalCashAfterNextInstallmentsAfterFullSettlement?:number;
   costSensitivity?:{basisPointsPerSide:number;additionalCashIncludingTransactionCost:number;
     conditionalCashIfThresholdUsed:number|null}[];
   schemeCode?:number;monthlyInstallment?:number;alternativeSchemeCode?:number;
@@ -234,6 +236,9 @@ export default function OwnerCapitalPlan() {
                 (choice.fundingStatus==="RECORDED_CASH_COVERS_CONDITIONAL_COST"||choice.fundingStatus==="RECORDED_CASH_SHORTFALL")&&
                 <p>Recorded cash after reserve {amount(choice.recordedCashBudget??0)} · conditional cash required {amount(choice.conditionalCashRequired??0)}. {choice.fundingStatus==="RECORDED_CASH_SHORTFALL"?"Recorded cash is insufficient.":"Recorded cash covers this hypothetical cost; research only."}</p>}
               {choice.conditionalAfterSettlementCashRequired!=null&&<p>Conditional extra cash after full hypothetical sale settlement: {amount(choice.conditionalAfterSettlementCashRequired)}. Not available cash.</p>}
+              {choice.conditionalCashRequiredBeforeSaleSettlement!=null&&<p>Conditional cash needed to pre-fund purchases and all modeled costs without sale proceeds: {amount(choice.conditionalCashRequiredBeforeSaleSettlement)}.</p>}
+              {choice.conditionalCashAfterNextInstallmentsWithoutSaleProceeds!=null&&<p>After reserve and next SIP installments, without sale proceeds: {amount(choice.conditionalCashAfterNextInstallmentsWithoutSaleProceeds)}. Negative means a cash shortfall.</p>}
+              {choice.conditionalCashAfterNextInstallmentsAfterFullSettlement!=null&&<p>After reserve and next SIP installments, only if all hypothetical sales settle: {amount(choice.conditionalCashAfterNextInstallmentsAfterFullSettlement)}. Not spendable cash or a trade instruction.</p>}
               {choice.cashAfterNextInstallmentsAndRebalance!=null&&<p>Cash after reserve, next installments and this hypothetical rebalance: {amount(choice.cashAfterNextInstallmentsAndRebalance)}.</p>}
               {choice.combinedFundingStatus==="SIP_SCHEDULE_EVIDENCE_REQUIRED"&&<p>Combined SIP and rebalance affordability cannot be assessed.</p>}
               {choice.costSensitivity?.map(cost=><p key={cost.basisPointsPerSide}>

@@ -171,12 +171,15 @@ public class OwnerCapitalService {
         String cashRevision = PortfolioCashReconciliation.revision(db, owner, mandate.cashDate());
         var cash = PortfolioCashReconciliation.collect(db, owner, mandate,
             now.atZone(MarketCalendarService.IST).toLocalDate(), (java.sql.Timestamp)row.get("updated_at"));
-        JsonNode manual=PortfolioManualChoices.withBudget(review.path("manual_choices"),mandate,cash,
-            now.atZone(MarketCalendarService.IST).toLocalDate());
+        Instant reviewStamp=OwnerCapitalSizing.timestamp(review.path("generated_at"));
+        boolean reviewCurrent=OwnerCapitalSizing.reviewCurrent(reviewStamp,now);
+        JsonNode manual=reviewCurrent?PortfolioManualChoices.withBudget(review.path("manual_choices"),mandate,cash,
+            now.atZone(MarketCalendarService.IST).toLocalDate()):json.createObjectNode();
         var installment=manual.path("nextInstallmentBudget");
         Map<String,Object> sizing;
         Long commitments=nextInstallmentReserve(installment);
         if(!cash.usable())sizing=OwnerCapitalSizing.held(cash.status(),0);
+        else if(!reviewCurrent)sizing=OwnerCapitalSizing.held("OWNER_EVIDENCE_INCOMPLETE",cash.availableCash());
         else if(commitments==null)sizing=OwnerCapitalSizing.held("SIP_SCHEDULE_EVIDENCE_REQUIRED",cash.availableCash());
         else sizing=OwnerCapitalSizing.compute(mandate,review,report,now,cash.availableCash(),commitments);
         var plan = new LinkedHashMap<>(sizing);
@@ -184,17 +187,21 @@ public class OwnerCapitalService {
         plan.put("manual_choices",manual);
         plan.put("contribution_funding",PortfolioContributionFunding.assess(
             review.path("diversification").path("monthly_contribution_research"),manual,mandate,cash,
-            OwnerCapitalSizing.timestamp(review.path("generated_at")),now));
+            reviewStamp,now));
         if(commitments!=null)plan.put("nextInstallmentsReserved",commitments);
         Instant expires=now.plusSeconds(180);
         Instant midnight=now.atZone(MarketCalendarService.IST).toLocalDate().plusDays(1)
             .atStartOfDay(MarketCalendarService.IST).toInstant();
         if(midnight.isBefore(expires))expires=midnight;
+        // Manual choices and contribution runway depend on the same owner review
+        // even when the new-capital allocation is empty.
+        if(reviewCurrent){
+          Instant reviewExpiry=reviewStamp.plusSeconds(600);
+          if(reviewExpiry.isBefore(expires))expires=reviewExpiry;
+        }
         if(((Number)plan.get("planned")).longValue()>0){
           Instant gateExpiry=OwnerCapitalSizing.timestamp(report.path("capital_eligibility").path("expires_at"));
-          Instant reviewExpiry=OwnerCapitalSizing.timestamp(review.path("generated_at")).plusSeconds(600);
           if(gateExpiry.isBefore(expires))expires=gateExpiry;
-          if(reviewExpiry.isBefore(expires))expires=reviewExpiry;
         }
         var queue = new ArrayList<Map<String,Object>>();
         var allocations = (List<?>) plan.get("allocations");
