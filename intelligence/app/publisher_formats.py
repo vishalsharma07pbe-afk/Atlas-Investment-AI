@@ -74,19 +74,36 @@ def reliance_aggregate_capital(pages,today):
     # Layout extraction preserves the large column separations, whereas the
     # Indian number groups themselves are separated by single spaces.
     def integer(v):
-        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,14}|[1-9][0-9]{0,3}(?: [0-9]{2})* [0-9]{3})",v):raise ValueError("CAPITAL_NUMBER")
-        return int(v.replace(" ",""))
-    def aggregate(label):
-        row=single([line.strip() for line in table.splitlines() if re.match(label,line.strip(),re.I)],"CAPITAL_ROW")
-        cells=re.split(r"\s{2,}",row)
+        # Fixed-length ASCII digit groups, no backtracking on publisher text.
+        if not 1<=len(v)<=24:raise ValueError("CAPITAL_NUMBER")
+        groups=v.split(" ")
+        if any(not g or not g.isascii() or not g.isdecimal() for g in groups):raise ValueError("CAPITAL_NUMBER")
+        digits="".join(groups)
+        if len(digits)>15 or len(digits)>1 and digits[0]=="0":raise ValueError("CAPITAL_NUMBER")
+        if len(groups)>1 and (not 1<=len(groups[0])<=4 or len(groups[-1])!=3 or any(len(g)!=2 for g in groups[1:-1])):raise ValueError("CAPITAL_NUMBER")
+        return int(digits)
+    def aggregate():
+        row=single([line.strip() for line in table.splitlines() if line.strip().casefold().startswith("total ")],"CAPITAL_ROW")
+        if len(row)>2048:raise ValueError("CAPITAL_LAYOUT")
+        # Linear splitter for two or more spaces; retain Indian digit grouping.
+        cells=[];part=[];spaces=0
+        for ch in row:
+            if ch.isspace():
+                spaces+=1
+                continue
+            if spaces>=2:
+                cells.append("".join(part));part=[]
+            elif spaces==1:part.append(" ")
+            spaces=0;part.append(ch)
+        cells.append("".join(part))
         # Total row: label, shareholders, IV, V, VI, VII, VIII, voting
         # X class, Y class, voting total, voting %, X, XI, XII...
-        if len(cells)<14 or not re.fullmatch(label,cells[0],re.I):raise ValueError("CAPITAL_LAYOUT")
+        if len(cells)<14 or cells[0].casefold()!="total":raise ValueError("CAPITAL_LAYOUT")
         a,b,c,d,x,y=[integer(cells[i]) for i in (2,3,4,5,11,12)]
         if not 0<a<=d<=y<=10**15 or a+b+c!=d or d+x!=y:raise ValueError("CAPITAL_RECONCILIATION")
         return {"fully_paid_shares":a,"partly_paid_shares":b,"depositary_receipt_shares":c,
                 "reported_total_shares":d,"combined_potential_conversion_shares":x,"reported_fully_diluted_shares":y}
-    value=aggregate(r"Total")
+    value=aggregate()
     return {"isin":"INE002A01018","period":period.isoformat(),"status":"REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",
             "reported_capital":value,"qualified":False,"methodology":VERSION,
             "missing_reviews":["EXACT_CONVERTIBLE_WARRANT_ESOP_BREAKDOWN_REQUIRED","DEPOSITARY_RECEIPT_TREATMENT_REVIEW_REQUIRED","PRICE_DATE_CAPITAL_MOVEMENT_REVIEW_REQUIRED"]}

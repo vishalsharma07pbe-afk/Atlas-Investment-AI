@@ -9,25 +9,53 @@ def obj(v):return v if isinstance(v,dict) else {}
 def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
 def public_url(v):
     if not isinstance(v,str) or len(v)>1000:return False
-    u=urlsplit(v)
+    try:u=urlsplit(v)
+    except ValueError:return False
     return u.scheme=="https" and u.netloc in ("nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com",
         "www.nseindia.com","www.nseindia.in","www.bseindia.com","bseindia.com","www.ril.com","ril.com","www.tcs.com","tcs.com","www.infosys.com","infosys.com") and not u.query and not u.fragment
 def iso(v):
     try:return isinstance(v,str) and date.fromisoformat(v).isoformat()==v
     except ValueError:return False
-def project(v,depth=0):
-    # Public packet has nested financial components, statuses and source links.
-    # Drop unknown free text, private/account fields and any unapproved URLs.
-    if depth>8:return None
-    if v is None or type(v) is bool:return v
-    if type(v) in (int,float):return v if math.isfinite(v) and abs(v)<=10**16 else None
-    if isinstance(v,str):
-        return v if digest(v) or iso(v) or re.fullmatch(r"[A-Z][A-Z0-9_:-]{0,100}",v) or public_url(v) else None
-    if isinstance(v,list):return [project(x,depth+1) for x in v[:64]]
-    if isinstance(v,dict):
-        return {k:project(x,depth+1) for k,x in v.items() if isinstance(k,str) and re.fullmatch(r"[a-z][a-z0-9_]{0,100}",k)
-                and not any(t in k for t in ("account","token","secret","email","password","owner_id","holding_id","permission_reference","private_key"))}
-    return None
+# Explicit public financial field allowlist. No generic traversal of unknown
+# API response keys or free-text values into a console report.
+NUMERIC_FIELDS=frozenset(("audited_weighted_diluted_shares","audited_fiscal_close_shares","audited_parent_options",
+    "quarterly_outstanding_shares","quarterly_full_conversion_shares","debt_cr","cash_cr","net_debt_cr",
+    "capex_cr","net_borrowing_cr","operating_cash_cr","depreciation_cr","closing_cash_cr","cash_movement_cr",
+    "revenue","other_income","total_income","expenses","profit_before_tax","total_tax","continuing_profit","net_profit",
+    "finance_cost_cr","operating_ebit_arithmetic_candidate_cr","working_capital_cash_adjustment_cr",
+    "working_capital_increase_arithmetic_candidate_cr","price_inr"))
+DATE_FIELDS=frozenset(("date","period","audited_period","quarterly_period","reference_date"))
+STATUS_VALUES=frozenset(("CONFLICTING_REPORTED_PERIOD_CAPITAL","DATED_REPORTED_CAPITAL_CHECKPOINTS",
+    "RECONCILED_REPORTED_PERIOD_CHECKPOINTS","RECONCILED_ARCHIVE_PERIOD_CHECKPOINTS",
+    "PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","DESCRIPTIVE_SHARED_CASH_REPLAY",
+    "Audited","Unaudited","INR_CRORE","POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW"))
+def numeric(v):
+    return v if type(v) in (int,float) and abs(v)<=10**16 and math.isfinite(v) else None
+def project(v):
+    if type(v) in (int,float):return numeric(v)
+    if not isinstance(v,dict):return None
+    out={k:numeric(v[k]) for k in NUMERIC_FIELDS if k in v}
+    out.update({k:v[k] for k in DATE_FIELDS if iso(v.get(k))})
+    for k in ("status","audit_status","units","cash_sign_basis","balance_basis"):
+        value=v.get(k)
+        if isinstance(value,str) and value in STATUS_VALUES:out[k]=value
+    for k in ("source_sha256","source_url"):
+        value=v.get(k)
+        if (digest(value) if k=="source_sha256" else public_url(value)):out[k]=value
+    hashes=v.get("source_hashes")
+    if isinstance(hashes,list) and 1<=len(hashes)<=5 and all(digest(x) for x in hashes):out["source_hashes"]=hashes
+    for k in ("fiscal_close","latest_interim"):
+        child=v.get(k)
+        if isinstance(child,dict):
+            # Explicit two-level balance checkpoint projection; nested
+            # arbitrary response objects never enter the review artifact.
+            child_out={n:numeric(child[n]) for n in NUMERIC_FIELDS if n in child}
+            child_out.update({n:child[n] for n in DATE_FIELDS if iso(child.get(n))})
+            if digest(child.get("source_sha256")):child_out["source_sha256"]=child["source_sha256"]
+            if public_url(child.get("source_url")):child_out["source_url"]=child["source_url"]
+            if child.get("audit_status") in ("Audited","Unaudited"):child_out["audit_status"]=child["audit_status"]
+            out[k]=child_out
+    return out
 def prepare(overview):
     result={"methodology":"UNSIGNED-PUBLIC-REVIEW-PACKET-1","runtime":"BLOCKED","status":"INDEPENDENT_REVIEW_REQUIRED",
             "qualified":False,"signed":False,"issuer_packets":[],"historical_review":{},
@@ -57,7 +85,7 @@ def prepare(overview):
         result["issuer_packets"].append(packet);seen.add(i)
     history=obj(obj(a.get("multi_strategy")).get("historical_validation"))
     result["historical_review"]={"turtle_channel_experiments":project(history.get("turtle_channel_experiments")),
-        "shared_cash_channel_replay":project(obj(history.get("shared_cash_channel_replay")).get("status")),
+        "shared_cash_channel_replay":"DESCRIPTIVE_SHARED_CASH_REPLAY" if obj(history.get("shared_cash_channel_replay")).get("status")=="DESCRIPTIVE_SHARED_CASH_REPLAY" else None,
         "required":["POINT_IN_TIME_UNIVERSE_AND_DELISTING_REVIEW","CORPORATE_ACTION_AND_ADJUSTMENT_REVIEW",
                     "EXECUTION_COST_AND_LIQUIDITY_REVIEW","OUT_OF_SAMPLE_AND_LEAKAGE_REVIEW","INDEPENDENT_SIGNED_REVIEW_REQUIRED"]}
     return result

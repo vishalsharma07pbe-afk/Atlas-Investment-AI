@@ -84,3 +84,22 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
 
+      - name: Report CodeQL finding locations
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("results")
+          for path in root.glob("*.sarif"):
+              for run in json.loads(path.read_text()).get("runs", []):
+                  for result in run.get("results", []):
+                      for location in result.get("locations", [])[:1]:
+                          physical = location.get("physicalLocation", {})
+                          uri = physical.get("artifactLocation", {}).get("uri", "")
+                          line = physical.get("region", {}).get("startLine", 0)
+                          # Only rule and source location, never result message,
+                          # snippets, environment values, or SARIF contents.
+                          print(json.dumps({"rule": result.get("ruleId", ""), "file": uri, "line": line}))
+          PY

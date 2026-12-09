@@ -19,12 +19,14 @@ class SourceReviewPacketTests(unittest.TestCase):
     def test_unsigned_packet_excludes_owner_data_and_missing_inputs(self):
         v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
            "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],
-           "missing_reviews":["EXACT_SHARE_FILING_REQUIRED"],"reported_annual_cash_inputs":{"operating_cash_cr":123,"private_key":"DO_NOT_OUTPUT"}}
+           "missing_reviews":["EXACT_SHARE_FILING_REQUIRED"],"reported_annual_cash_inputs":{"operating_cash_cr":123,"unknown_field":"DO_NOT_OUTPUT","unexpected_number":999999}}
         overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
         r=prepare(overview)
         self.assertFalse(r["signed"]);self.assertEqual(len(r["issuer_packets"]),1)
         self.assertIsNone(r["issuer_packets"][0]["reported_inputs"]["raw_close"])
         self.assertNotIn("DO_NOT_OUTPUT",json.dumps(r))
+        self.assertNotIn("unexpected_number",json.dumps(r))
+        self.assertEqual(r["issuer_packets"][0]["reported_inputs"]["reported_annual_cash_inputs"],{"operating_cash_cr":123})
         v["sources"][0]["url"]="https://evil.example/a.pdf"
         self.assertEqual(prepare(overview)["issuer_packets"],[])
 
