@@ -1057,6 +1057,8 @@ def _execute_job(job):
         if not attempted:
             attempted,available=filing_recovery.refresh(snapshot,_connect,instant)
         if not attempted:
+            attempted,available=nse_financial_filings.refresh_historical(snapshot,_connect,instant)
+        if not attempted:
             available=nse_financial_filings.refresh(snapshot,_connect,instant)
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="NSE_PLEDGE_FILINGS":
