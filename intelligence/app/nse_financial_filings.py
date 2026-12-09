@@ -555,7 +555,7 @@ def _targets(snapshot,instant,links):
         if row.get("as_of")!=as_of or not isinstance(symbol,str) or not re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):return None
         return symbol
     automatic=index_permitted() and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY"
-    for item,isin in identify_priority(snapshot):
+    for item,isin in identify_priority(snapshot,instant):
         observed=observations.get(isin,[])
         if not any(r.get("as_of")==item.get("as_of") and r.get("id")==item.get("id") and r["exchange"]==item["exchange"] for r in observed):continue
         if isin in links:targets[isin]=None
