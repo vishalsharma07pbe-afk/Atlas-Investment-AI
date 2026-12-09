@@ -64,12 +64,14 @@ def parse(raw, day, targets):
         if len(data)>CSV_LIMIT:
             raise ValueError("LEGACY_ARCHIVE_SIZE")
     reader=csv.reader(StringIO(data.decode("utf-8-sig"),newline=""),strict=True)
-    headers=[v.strip() for v in next(reader)]
+    headers=[v.strip() for v in next(reader, [])]
     nonempty=[v for v in headers if v]
     if len(nonempty)!=len(set(nonempty)) or not REQUIRED<=set(nonempty):
         raise ValueError("LEGACY_SCHEMA")
     idx={h:i for i,h in enumerate(headers) if h}
     rows={}
+    seen_isins=set()
+    digest=sha256(raw).hexdigest()
     date_text=f"{day.day:02d}-{MONTHS[day.month-1]}-{day.year:04d}"
     for n,cells in enumerate(reader):
         if n>=50000:raise ValueError("LEGACY_ROW_LIMIT")
@@ -79,7 +81,8 @@ def parse(raw, day, targets):
         if get("TIMESTAMP").upper()!=date_text:raise ValueError("LEGACY_WRONG_SESSION")
         isin=get("ISIN")
         if isin not in targets or get("SERIES") not in ("EQ","BE","BZ"):continue
-        if isin in rows:raise ValueError("LEGACY_AMBIGUOUS_SERIES")
+        if isin in seen_isins:raise ValueError("LEGACY_AMBIGUOUS_SERIES")
+        seen_isins.add(isin)
         symbol=get("SYMBOL")
         volume=get("TOTTRDQTY")
         if not re.fullmatch(r"[A-Z0-9&._-]{1,50}",symbol) or not re.fullmatch(r"[0-9]{1,15}",volume):
@@ -90,7 +93,7 @@ def parse(raw, day, targets):
         if not l<=min(o,c)<=max(o,c)<=h:raise ValueError("LEGACY_OHLC")
         rows[isin]={"isin":isin,"symbol":symbol,"series":get("SERIES"),"date":day.isoformat(),
                     "open":str(o),"high":str(h),"low":str(l),"close":str(c),"volume":int(volume),
-                    "basis":"RAW_UNADJUSTED","archive_sha256":sha256(raw).hexdigest()}
+                    "basis":"RAW_UNADJUSTED","archive_sha256":digest}
     return rows
 
 
@@ -107,6 +110,7 @@ def read_bundle(folder=ROOT):
     if not isinstance(archives,list) or not 1<=len(archives)<=3000:raise ValueError("LEGACY_ARCHIVE_COUNT")
     result={s:[] for s in targets}
     seen=set()
+    total_observations=0
     for receipt in archives:
         day=date.fromisoformat(receipt["date"])
         _,filename=names(day)
@@ -115,7 +119,10 @@ def read_bundle(folder=ROOT):
         seen.add(day)
         raw=bounded_read(folder/filename,LIMIT)
         if sha256(raw).hexdigest()!=receipt["sha256"]:raise ValueError("LEGACY_RECEIPT_MISMATCH")
-        for isin,row in parse(raw,day,set(targets)).items():
+        parsed=parse(raw,day,set(targets))
+        total_observations+=len(parsed)
+        if total_observations>250_000:raise ValueError("LEGACY_OBSERVATION_LIMIT")
+        for isin,row in parsed.items():
             result[isin].append(row)
     return {isin:sorted(rows,key=lambda r:r["date"]) for isin,rows in result.items()}
 
