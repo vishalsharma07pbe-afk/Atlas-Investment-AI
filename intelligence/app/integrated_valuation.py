@@ -762,6 +762,52 @@ def primary_scenario(result):
     except (ValueError,TypeError,KeyError,AttributeError):return None
 
 
+def personal_cash_scenarios(packet,annual,today):
+    """Historical-input sensitivity, not an approved issuer valuation.
+
+    No synthetic reviewed flags, current dilution bridge, forward discount
+    rate estimate or recommendation. Source cash candidates retain their
+    original accounting limitations. Display a discounted cash stream only,
+    not a price target or a market-comparable fair value.
+    """
+    try:
+        if (packet.get("status")!="OFFICIAL_ISSUER_INPUT_PACKET" or packet.get("qualified") is not False
+                or annual.get("isin")!=packet.get("isin") or annual.get("period")!=packet.get("annual_period")
+                or annual.get("year_to_date_audit_status")!="Audited"
+                or annual.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION")):
+            return None
+        period=date.fromisoformat(packet["annual_period"])
+        if not 0<=(today-period).days<=550:return None
+        sources=[s for s in packet["sources"] if s["role"]=="AUDITED_ANNUAL"]
+        if len(sources)!=1 or not digest(sources[0]["sha256"]) or sources[0]["sha256"]!=annual.get("source_sha256"):return None
+        cash=reported_cash_inputs(annual)
+        if cash is None or cash!=packet.get("reported_annual_cash_inputs"):return None
+        models={}
+        fcfe=cash["operating_cash_cr"]-cash["capex_cr"]+cash["net_borrowing_cr"]
+        fcff=obj(packet.get("annual_fcff_arithmetic_candidate"))
+        inputs=[("FCFE",fcfe,"Reported operating cash less gross capex plus net borrowing; financing-classified interest and debt scope remain unreviewed.")]
+        if amount(fcff.get("cash_flow_cr")) and fcff.get("qualified") is False:
+            inputs.append(("FCFF",fcff["cash_flow_cr"],"Reported EBIT, historical effective tax and working capital arithmetic; sector suitability and forward tax remain unreviewed."))
+        for model,base,notice in inputs:
+            if not iv.num(base,.000001,1e12):continue
+            # Fixed illustrative assumptions, NOT forecast probabilities,
+            # issuer-specific estimates or an independently selected WACC.
+            scenarios=[]
+            for name,g,d,t in (("LOW",-5,16,2),("MIDDLE",0,13,3),("HIGH",5,10,4)):
+                pv=iv.discounted_equity(base,g,d,t,0)
+                if not iv.num(pv,0,1e15):break
+                scenarios.append({"case":name,"growth_percent":g,"discount_percent":d,
+                    "terminal_growth_percent":t,"discounted_cash_stream_cr":round(pv,4)})
+            if len(scenarios)==3:
+                models[model]={"cash_base_cr":round(base,4),"scenarios":scenarios,"notice":notice}
+        if not models:return None
+        return {"methodology":"PERSONAL-CASH-SENSITIVITY-1","status":"HISTORICAL_CASH_INPUT_SENSITIVITY",
+                "fiscal_period":period.isoformat(),"source_sha256":sources[0]["sha256"],
+                "models":models,"qualified":False,"independently_reviewed":False,
+                "notice":"Illustrative five-year discounted cash streams plus terminal value using fixed assumptions, anchored to audited reported fiscal inputs. No debt-to-equity or diluted-share bridge, no price comparison, no target, no investment qualification."}
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):return None
+
+
 def attach(stocks,evidence,snapshot,instant,path=PATH):
     if not iv.permitted():return
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
@@ -996,6 +1042,17 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             row["automated_valuation"]={**blocked("CONFLICTING_REPORTED_CAPITAL_ACTIONS"),
                 "missing_dependencies":["CONFLICTING_REPORTED_CAPITAL_ACTIONS",*gaps],**balance}
             continue
+        # Separate research output from the signed valuation decision lane.
+        # Match the selected packet to the same current authorized annual
+        # receipt, rather than mixing inputs from another source or period.
+        if packet:
+            source_hash=packet["sources"][0]["sha256"]
+            for candidate in (annual,recovered,alt_annual):
+                if candidate and candidate.get("source_sha256")==source_hash and current_source(candidate,30):
+                    sensitivity=personal_cash_scenarios(packet,candidate,today)
+                    if sensitivity:
+                        row["personal_cash_scenarios"]=sensitivity
+                        break
         if gaps:
             row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}
             continue
