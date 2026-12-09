@@ -34,9 +34,10 @@ OPEN_MACRO_DOCUMENTS=(
 )
 OPEN_POLICY="https://www.mospi.gov.in/CopyrightPolicy"
 
-def published_terms_sources(instant):
-    if (os.getenv("ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED","true").lower()!="true"
-            or os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()!="true"):
+def published_terms_sources(instant,env=None):
+    env=os.environ if env is None else env
+    if (env.get("ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED","true").lower()!="true"
+            or env.get("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()!="true"):
         return []
     # Dated seed documents cease acquisition when they age out of the existing
     # macro-context observation horizon. No repeated stale document retrieval.
