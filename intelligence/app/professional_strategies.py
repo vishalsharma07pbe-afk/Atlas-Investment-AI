@@ -199,7 +199,10 @@ def financial_matches(report,today):
     return out,facts
 
 def quality_components(report,today):
-    a=annual_inputs(report,today);keys=("profit","revenue","cash","assets","long_debt","dividends","repurchases","issuance")
+    return quality_components_from_inputs(annual_inputs(report,today),today)
+
+def quality_components_from_inputs(a,today):
+    keys=("profit","revenue","cash","assets","long_debt","dividends","repurchases","issuance")
     common=_recent_common([a[k] for k in keys],today)
     if len(common)<2:return None
     x,y=common[-2:]
