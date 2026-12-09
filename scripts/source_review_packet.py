@@ -1,8 +1,17 @@
 """Unsigned public-market review material; never accepted as signed approval."""
-import json,re,math
+import json,re,math,os
+from pathlib import Path
 from urllib.parse import urlsplit
 from datetime import date
 from hashlib import sha256
+REVIEW_DIR=Path(__file__).resolve().parents[1]/"data/filing-reports"
+GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLICTING_REPORTED_PERIOD_CAPITAL",
+    "COMPLETE_RECONCILED_ANNUAL_CASH_FLOW_REQUIRED","RECONCILED_AUDITED_INCOME_STATEMENT_REQUIRED",
+    "DATED_ANNUAL_AND_INTERIM_BALANCES_REQUIRED","CURRENT_RAW_PRICE_REQUIRED",
+    "CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED","PRICE_DATE_CASH_DEBT_MOVEMENT_REVIEW_REQUIRED",
+    "AUDITED_EBIT_WORKING_CAPITAL_TAX_REVIEW_REQUIRED","INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED",
+    "NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED","INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED",
+    "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED","EXACT_SHARE_FILING_REQUIRED"))
 FIELDS=("reported_share_checkpoints","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
         "annual_fcfe_cash_flow_arithmetic_candidate_cr","reported_annual_income","reported_operating_candidates","raw_close")
 def obj(v):return v if isinstance(v,dict) else {}
@@ -77,7 +86,7 @@ def prepare(overview):
         if sum(s["role"]=="AUDITED_ANNUAL" and s["period"]==p["annual_period"] for s in sources)!=1:continue
         if len({s["role"] for s in sources})!=len(sources):continue
         gaps=p.get("missing_reviews")
-        if not isinstance(gaps,list) or not gaps or any(not isinstance(g,str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,120}",g) for g in gaps):continue
+        if not isinstance(gaps,list) or not gaps or any(not isinstance(g,str) or g not in GAP_CODES for g in gaps):continue
         packet={"isin":i,"annual_period":p["annual_period"],"sources":[{k:s[k] for k in ("role","period","sha256","url")} for s in sources],
                 "reported_inputs":{k:project(p.get(k)) for k in FIELDS},"missing_reviews":gaps,"qualified":False}
         # A review request cannot silently convert missing numeric evidence into zero.
@@ -89,3 +98,21 @@ def prepare(overview):
         "required":["POINT_IN_TIME_UNIVERSE_AND_DELISTING_REVIEW","CORPORATE_ACTION_AND_ADJUSTMENT_REVIEW",
                     "EXECUTION_COST_AND_LIQUIDITY_REVIEW","OUT_OF_SAMPLE_AND_LEAKAGE_REVIEW","INDEPENDENT_SIGNED_REVIEW_REQUIRED"]}
     return result
+
+
+def export_local(overview,*,directory=REVIEW_DIR):
+    """Write allowlisted public evidence only; the terminal receives counts."""
+    packet=prepare(overview)
+    summary={"runtime":"BLOCKED","status":"AWAITING_PUBLIC_REVIEW_EVIDENCE",
+             "issuer_packet_count":len(packet["issuer_packets"]),"packet_written":False,"signed":False}
+    if packet["runtime"]!="PASS" or not packet["issuer_packets"]:return summary
+    try:
+        # File is local and excluded from version control. No overwrites or
+        # symlinks. A failed export must never be reported as a successful one.
+        if directory.is_symlink() or not directory.is_dir():return {**summary,"status":"LOCAL_REVIEW_DIRECTORY_UNAVAILABLE"}
+        fd=os.open(directory/"unsigned-public-review-packet.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"w") as out:
+            json.dump(packet,out,indent=2,allow_nan=False);out.write("\n")
+    except FileExistsError:return {**summary,"status":"REVIEW_PACKET_ALREADY_EXISTS"}
+    except (OSError,ValueError,TypeError):return {**summary,"status":"LOCAL_REVIEW_EXPORT_FAILED"}
+    return {**summary,"runtime":"PASS","status":"UNSIGNED_LOCAL_REVIEW_PACKET_WRITTEN","packet_written":True}

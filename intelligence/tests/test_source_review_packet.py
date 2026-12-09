@@ -4,7 +4,9 @@ from datetime import date
 from app import publisher_formats as f,trusted_publisher_recovery as p
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"scripts"))
-from source_review_packet import prepare
+from source_review_packet import prepare,export_local
+from tempfile import TemporaryDirectory
+import stat
 
 class SourceReviewPacketTests(unittest.TestCase):
     def test_candidate_catalog_never_authorizes_and_routes_are_compatible(self):
@@ -41,3 +43,21 @@ class SourceReviewPacketTests(unittest.TestCase):
         self.assertFalse(result["qualified"])
         self.assertNotIn("share_capital",result)
         with self.assertRaises(ValueError):f.reliance_aggregate_capital([cover,identity,table.replace("1353 35 32 671","1353 35 32 670")],date(2026,12,9))
+
+    def test_export_never_returns_evidence_to_console_and_refuses_overwrite(self):
+        v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],
+           "missing_reviews":["EXACT_SHARE_FILING_REQUIRED"],"reported_annual_cash_inputs":{"operating_cash_cr":123}}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            result=export_local(overview,directory=root)
+            self.assertTrue(result["packet_written"])
+            self.assertNotIn("INE002A01018",json.dumps(result))
+            path=root/"unsigned-public-review-packet.json"
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
+            saved=path.read_bytes()
+            self.assertEqual(export_local(overview,directory=root)["status"],"REVIEW_PACKET_ALREADY_EXISTS")
+            self.assertEqual(path.read_bytes(),saved)
+        v["missing_reviews"]=["UNRECOGNIZED_CODE"]
+        self.assertEqual(prepare(overview)["issuer_packets"],[])
