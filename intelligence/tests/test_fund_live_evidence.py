@@ -54,6 +54,25 @@ class FundLiveEvidenceTests(unittest.TestCase):
         with patch.object(source,"local",return_value=loaded),patch.object(source,"indices",return_value=loaded),patch.object(mandates,"verify_document",return_value=False):
             self.assertNotIn("benchmark_context",live.revalidate({"benchmark_context":b},ITEM,source))
 
+    def test_current_exact_fee_projects_without_rescan_and_preserves_conflicts(self):
+        source=live.CurrentSources(NOW)
+        candidates=[("2026-12-06",FEE["ter_basis"],.8)]
+        with patch.object(source,"fee_candidates",return_value=candidates) as read:
+            self.assertEqual(live.project_current_fee({},ITEM,source),FEE)
+            read.assert_called_once_with(CODE,ISIN)
+            self.assertEqual(live.project_current_fee({},dict(ITEM,isin_growth="invalid"),source),{})
+            self.assertEqual(live.project_current_fee({},dict(ITEM,nav_date="2026-11-01"),source),{})
+            self.assertEqual(read.call_count,1)
+        with patch.object(source,"fee_candidates",return_value=candidates+[
+                ("2026-12-06","OPERATOR_OFFICIAL_EXPORT",.7)]):
+            conflict=live.project_current_fee(FEE,ITEM,source)
+            self.assertEqual(conflict["ter_status"],"CONFLICTING_SAME_DATE_TER")
+            self.assertNotIn("ter_percent",conflict)
+        with patch.object(source,"fee_candidates",return_value=candidates):
+            self.assertEqual(live.project_current_fee(conflict,ITEM,source),conflict)
+        with patch.object(source,"fee_candidates",side_effect=OSError):
+            self.assertEqual(live.project_current_fee({},ITEM,source),{})
+
     def test_no_source_io_for_empty_cached_context(self):
         source=live.CurrentSources(NOW)
         with patch.object(live.local,"load") as loader,patch.object(live.ter,"read") as fee,patch.object(live.tri,"read") as tri:
