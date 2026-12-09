@@ -293,6 +293,19 @@ def analyze(snapshot,today,instant=None):
         if row["tier"]=="ADJUSTED_JOINT" and regime.get("as_of")==row["as_of"] and regime.get("calendar_checked_on")==today.isoformat() and adaptive.get("regime")==regime.get("trend"):
             from . import strategy_adaptation
             row["regime_priority"]=strategy_adaptation.priority(["FIP"],adaptive)
+        # Exact same-session issuer events from the accepted native receipts.
+        # Headline topic matches remain unverified and are never treated as a
+        # confirmed catalyst or automatic positive signal.
+        events={}
+        for _,candidate in evidence:
+            if candidate.get("isin")!=row["isin"] or candidate.get("as_of")!=row["as_of"]:continue
+            for event in rows(candidate.get("issuer_filing_events")):
+                if (event.get("isin")==row["isin"] and event.get("qualified") is False
+                    and event.get("methodology")=="ISSUER-FILING-LIFECYCLE-1"
+                    and named(event.get("event_id"))):
+                    events[event["event_id"]]=event
+        if events:
+            row["issuer_filing_events"]=sorted(events.values(),key=lambda e:e["observed_at"],reverse=True)[:4]
         row["research_thesis"]=research_synthesis.thesis(row,False)
     for group in funds:
         for row in group["items"]:row["research_thesis"]=research_synthesis.thesis(row,True)
