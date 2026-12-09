@@ -371,7 +371,7 @@ def refresh(snapshot, connect, instant, loader=download):
         nse=[r for r in rows if r.get("exchange")=="NSE" and r.get("as_of")]
         if len(nse)==1 and re.fullmatch(r"[A-Z0-9._&-]{1,40}",nse[0].get("symbol","")):
             eligible[isin]=nse[0]["symbol"]
-    priority={isin for _,isin in f.identify_priority({**snapshot,"sections":snapshot.get("sections",[])})} & set(eligible)
+    priority={isin for _,isin in f.identify_priority({**snapshot,"sections":snapshot.get("sections",[])},instant)} & set(eligible)
     stamp=instant.isoformat();cut=(instant-timedelta(seconds=f.INTERVAL)).isoformat()
     with closing(connect()) as db,db:
         f._table(db)
