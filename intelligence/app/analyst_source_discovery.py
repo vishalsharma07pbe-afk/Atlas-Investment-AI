@@ -340,6 +340,43 @@ def native_document_receipts(report,snapshot,connect,instant):
     return [records[key] for key in sorted(records) if key not in conflicts][:20]
 
 
+def alternate_document_receipts(report,snapshot,instant):
+    """Project actual current authorized alternate receipts, never search leads.
+
+    Receipt-only documents do not establish issuer facts or valuation inputs.
+    Limit to exact current public watch identities and explicit document lanes.
+    """
+    from . import publisher_integration as publisher
+    from zoneinfo import ZoneInfo
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    if (snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
+            or snapshot.get("research_date")!=today or report.get("research_date")!=today
+            or report.get("status")!="RESEARCH_AVAILABLE"):return []
+    data=snapshot.get("_trusted_publisher_evidence") or {}
+    if not data.get("receipts"):return []
+    stock_ids={r["isin"] for r in rows(report.get("stocks")) if isinstance(r,dict)
+        and r.get("qualified") is False and re.fullmatch(r"INE[A-Z0-9]{9}",str(r.get("isin")))}
+    fund_ids={r["identifier"] for g in rows(report.get("funds")) if isinstance(g,dict)
+        for r in rows(g.get("items")) if isinstance(r,dict) and r.get("qualified") is False
+        and re.fullmatch(r"[1-9][0-9]{5,8}",str(r.get("identifier")))}
+    targets=[(i,o) for i in stock_ids for o in ("ANNUAL_AUDITED","QUARTERLY_FILING","SHARE_CAPITAL","VALUATION_CAPITAL")]
+    targets.extend((i,o) for i in fund_ids for o in ("SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"))
+    found={}
+    for identity,objective in sorted(targets):
+        # select rechecks the active manifest, exact root and freshness.
+        # Receipt-only rows have no typed observation, so validate their
+        # transport binding separately rather than pretending they are typed.
+        for r in publisher.select(data,identity,objective,instant,allow_receipt_only=True):
+            try:
+                if r.get("financial_facts_verified") is not False or type(r.get("bytes")) is not int or not 0<r["bytes"]<=16_000_000:continue
+                key=(identity,objective,r["url"],r["sha256"])
+                found[key]={"identity":identity,"role":objective,"url":r["url"],"sha256":r["sha256"],
+                    "retrieved_at":r["retrieved_at"],"bytes":r["bytes"],"status":"ALTERNATE_DOCUMENT_RECEIPT",
+                    "origin":"TRUSTED_PUBLISHER_ADAPTER","financial_facts_verified":False,"qualified":False}
+            except (KeyError,ValueError,TypeError):continue
+    return sorted(found.values(),key=lambda r:(r["retrieved_at"],r["identity"],r["role"],r["sha256"]),reverse=True)[:20]
+
+
 def recovered_filings(receipts,official,ids):
     from . import filing_recovery,nse_financial_filings
     if not nse_financial_filings.permitted():
@@ -401,10 +438,17 @@ def attach(report,connect,instant,snapshot=None):
     if snapshot is not None:
         out["official_cross_checks"]=official_cross_checks(report,snapshot,instant)
         native=native_document_receipts(report,snapshot,connect,instant)
-    if native:
-        out["native_document_receipts"]=native
-        out["document_receipts"]=list(native)
-        out["document_status"]="NATIVE_DOCUMENT_RETRIEVED_NOT_INDEPENDENTLY_VERIFIED"
+    alternate=alternate_document_receipts(report,snapshot,instant) if snapshot is not None else []
+    if native:out["native_document_receipts"]=native
+    if alternate:out["alternate_document_receipts"]=alternate
+    actual=list(native)
+    seen={(r["url"],r["sha256"]) for r in actual}
+    for r in alternate:
+        if (r["url"],r["sha256"]) not in seen:
+            actual.append(r);seen.add((r["url"],r["sha256"]))
+    if actual:
+        out["document_receipts"]=actual
+        out["document_status"]="NATIVE_DOCUMENT_RETRIEVED_NOT_INDEPENDENTLY_VERIFIED" if native else "DOCUMENT_RETRIEVED_NOT_FACT_VERIFIED"
     if out["status"]!="AWAITING_SEARCH":return
     searches=research_documents.search_status(connect,plan,instant)
     out["search_objectives"]=[{"identity":i,"objective":o,"status":s,
@@ -436,8 +480,8 @@ def attach(report,connect,instant,snapshot=None):
         out["mandate_observations"]=linked_mandates(receipts,report,connect,instant)
         generic=[{k:v for k,v in receipt.items() if k not in ("official_extraction","normalized_statement")} for receipt in receipts[:3]]
         seen={(r.get("url"),r.get("sha256")) for r in generic}
-        out["document_receipts"]=generic+[r for r in native if (r["url"],r["sha256"]) not in seen]
-        out["document_status"]="DOCUMENT_RETRIEVED_NOT_FACT_VERIFIED" if receipts else "NATIVE_DOCUMENT_RETRIEVED_NOT_INDEPENDENTLY_VERIFIED" if native else "AWAITING_DOCUMENT_RECEIPT"
+        out["document_receipts"]=generic+[r for r in actual if (r["url"],r["sha256"]) not in seen]
+        out["document_status"]="DOCUMENT_RETRIEVED_NOT_FACT_VERIFIED" if receipts or alternate else "NATIVE_DOCUMENT_RETRIEVED_NOT_INDEPENDENTLY_VERIFIED" if native else "AWAITING_DOCUMENT_RECEIPT"
         out["workflow"]={"pending":sum(r[2]=="PENDING" and not delegated(r[0]) for r in candidates),
                          "retrying":sum(r[2]=="RETRY_PENDING" for r in candidates),
                          "publisher_blocked":sum(r[7]>instant.timestamp() for r in candidates),
