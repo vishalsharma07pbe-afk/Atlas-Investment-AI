@@ -110,9 +110,7 @@ def audit(root,env,ambiguous,instant,existing,*,key_dir=LOCAL):
     open_flag=env.get("ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED","true").lower()
     open_config=(open_flag=="true" and flags["MARKET_DATA_USAGE_RIGHTS_CONFIRMED"]=="ENABLED"
                  and "ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED" not in ambiguous)
-    today=instant.astimezone(recovery.IST).date()
-    open_count=sum(0<=(today-date).days<=100 for date in (
-        datetime(2026,11,12).date(),datetime(2026,11,30).date())) if open_config else 0
+    open_count=len(recovery.published_terms_sources(instant,env)) if open_config else 0
     return {"methodology":"SOURCE-CONFIGURATION-PREFLIGHT-1","source_candidates":len(entries),
             "published_terms_document_count":open_count,
             "published_terms_access":"CONFIGURED_OPEN_PUBLICATIONS" if open_count else "NOT_CONFIGURED_OR_NO_CURRENT_SEED",
