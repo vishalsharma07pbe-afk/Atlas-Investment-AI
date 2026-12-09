@@ -261,6 +261,20 @@ class AutonomousResearchTests(unittest.TestCase):
              patch.object(research.automatic_strategy_validation,"refresh",return_value=False):
             self.assertEqual(research._execute_job("STRATEGY_REPLAY"),"WAITING_EVIDENCE")
 
+    def test_current_ex_date_invalidates_previous_completed_session_snapshot(self):
+        instant=datetime(2026,12,9,3,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        sections=[{"section":"NSE","status":"READY","result":{"company_research_universe":[
+            {"exchange":"NSE","isin":isin,"as_of":"2026-12-08","first_date":"2026-10-01"}]}},
+            {"section":"BSE","status":"READY","result":{"company_research_universe":[
+            {"exchange":"BSE","isin":"INE467B01029","as_of":"2026-12-08","first_date":"2026-10-01"}]}}]
+        with patch.object(research.automatic_company_evidence,"cached_action_events",
+                          return_value={isin:[{"date":"2026-12-09","action_type":"OTHER"}]}):
+            research._revalidate_reported_actions(sections,instant)
+        self.assertEqual(sections[0]["status"],"STALE")
+        self.assertEqual(sections[0]["error_code"],"NEW_REPORTED_ACTION_RESCAN_REQUIRED")
+        self.assertEqual(sections[1]["status"],"READY")
+
     def test_action_invalidated_market_requests_rescan_and_independent_replay(self):
         from app import long_history_validation
         snapshot={"enabled":True,"sections":[{"section":"NSE","status":"STALE","error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"}]}
