@@ -33,6 +33,21 @@ class FinalEngineAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["product_acceptance"],"NOT_CERTIFIED")
         self.assertIn("COMPLETE_FOUR_PROVIDER_PACKET_REVIEW_REQUIRED",result["blockers"])
 
+    def test_personal_sensitivity_is_not_reviewed_valuation_evidence(self):
+        args=fixture()
+        a0=args[1]["investment_analyst"]
+        model={"scenarios":[{"case":name,"discounted_cash_stream_cr":value}
+            for name,value in (("LOW",100),("MIDDLE",200),("HIGH",300))]}
+        cash={"methodology":"PERSONAL-CASH-SENSITIVITY-1","status":"HISTORICAL_CASH_INPUT_SENSITIVITY",
+              "qualified":False,"independently_reviewed":False,"source_sha256":"a"*64,"models":{"FCFE":model}}
+        a0["stocks"]=[{"isin":"INE002A01018","qualified":False,"personal_cash_scenarios":cash}]
+        out=a.final_engine_audit(*args,instant=NOW)
+        self.assertEqual(out["personal_research_readiness"]["reported_cash_sensitivity_models"],{"FCFF":0,"FCFE":1})
+        self.assertEqual(out["observations"]["source_bound_fcff_and_fcfe"],"NOT_OBSERVED")
+        self.assertIn("SOURCE_RECONCILED_VALUATIONS_REQUIRED",out["blockers"])
+        self.assertEqual(out["product_acceptance"],"NOT_CERTIFIED")
+        self.assertNotIn("INE002A01018",json.dumps(out))
+
     def test_unsupported_eligibility_stale_owner_and_incomplete_workflow_are_blocked(self):
         args=fixture();analyst=args[1]["investment_analyst"];owner=args[4]
         analyst["capital_eligibility"]["eligible"]=["S:INE002A01018"]
