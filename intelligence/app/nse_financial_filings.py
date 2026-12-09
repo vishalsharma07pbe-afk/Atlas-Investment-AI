@@ -279,8 +279,15 @@ def annual_period(day,today):
     return day==date(today.year if today.month>3 else today.year-1,3,31) and 0<=(today-day).days<=366
 
 
-def parse(payload,isin,expected,today,*,annual=False):
-    if not exact_isin(isin) or not (annual_period(expected,today) if annual else fresh_period(expected,today)) or not 0<len(payload)<=MAX_BYTES:raise ValueError("FINANCIAL_IDENTITY")
+def historical_period(day,today):
+    return (day.month in (3,6,9,12) and day.day==monthrange(day.year,day.month)[1]
+            and 0<(today-day).days<=650)
+
+
+def parse(payload,isin,expected,today,*,annual=False,historical=False):
+    if annual and historical:raise ValueError("FINANCIAL_IDENTITY")
+    valid_period=annual_period(expected,today) if annual else historical_period(expected,today) if historical else fresh_period(expected,today)
+    if not exact_isin(isin) or not valid_period or not 0<len(payload)<=MAX_BYTES:raise ValueError("FINANCIAL_IDENTITY")
     parser=Tables();parser.feed(payload.decode("utf-8-sig"));parser.close()
     if parser.stack:raise ValueError("FINANCIAL_UNCLOSED_TABLE")
     meta_tables=[t for t in parser.tables if ("ISIN",isin) in pairs(t)]
@@ -356,10 +363,10 @@ def parse(payload,isin,expected,today,*,annual=False):
         **({"annual_balance_sheet":annual_balance_sheet(parser.tables,fy,expected)} if annual else
            {"interim_balance_sheet":reported_balance_sheet(parser.tables,fy,expected,audit[1])})}
 
-def load(isin,period,url,today,*,annual=False):
+def load(isin,period,url,today,*,annual=False,historical=False):
     if not valid_url(url):raise ValueError("FINANCIAL_URL")
     with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:raw=fetch(client,url)
-    return {**parse(raw,isin,period,today,annual=annual),"source_url":url,"source_sha256":sha256(raw).hexdigest()}
+    return {**parse(raw,isin,period,today,annual=annual,historical=historical),"source_url":url,"source_sha256":sha256(raw).hexdigest()}
 
 def select_index(obj,symbol,today,*,annual=False):
     """Bounded complete response only; no inferred revision precedence."""
@@ -402,6 +409,7 @@ def complete_index(client,symbol):
     if len(rows)!=INDEX_PAGE_SIZE or total<=INDEX_PAGE_SIZE:
         raise ValueError("INDEX_INCOMPLETE")
     collected=list(rows);seen={json.dumps(r,sort_keys=True,separators=(",",":"),allow_nan=False) for r in rows}
+    if len(seen)!=len(rows):raise ValueError("INDEX_INCOMPLETE")
     digests=[sha256(raw).hexdigest()]
     first_page=root["page"]
     for offset in range(1,(total+INDEX_PAGE_SIZE-1)//INDEX_PAGE_SIZE):
@@ -413,10 +421,26 @@ def complete_index(client,symbol):
                 or len(page["data"])!=min(INDEX_PAGE_SIZE,total-len(collected))):
             raise ValueError("INDEX_INCOMPLETE")
         current={json.dumps(r,sort_keys=True,separators=(",",":"),allow_nan=False) for r in page["data"]}
-        if current & seen:raise ValueError("INDEX_INCOMPLETE")
+        if len(current)!=len(page["data"]) or current & seen:raise ValueError("INDEX_INCOMPLETE")
         seen.update(current);collected.extend(page["data"]);digests.append(sha256(raw).hexdigest())
     if len(collected)!=total:raise ValueError("INDEX_INCOMPLETE")
     return {**root,"data":collected},sha256(json.dumps(digests,separators=(",",":")).encode()).hexdigest()
+
+
+def historical_index_leads(index,symbol,today,latest):
+    """Only complete exact-issuer index rows for predeclared seasonal anchors."""
+    from .quarterly_financials import shift
+    if select_index(index,symbol,today)[0]!=latest:return {}
+    periods={shift(latest,n) for n in (-3,-9,-12,-15)}
+    leads={}
+    for period in sorted(periods):
+        if not historical_period(period,today):continue
+        matching=[r for r in index["data"] if r["consolidated"]=="Consolidated"
+                  and datetime.strptime(r["qe_Date"],"%d-%b-%Y").date()==period]
+        if not matching or any(not valid_url(r.get("ixbrl")) for r in matching):continue
+        urls={r["ixbrl"] for r in matching}
+        if len(urls)==1:leads[period.isoformat()]=next(iter(urls))
+    return leads
 
 
 class AnnualIndexLeadOnly(ValueError):
@@ -450,7 +474,9 @@ def discover(symbol,isin,today,document_loader=load):
             raise
         raise AnnualIndexLeadOnly(error, {**lead, "isin": isin, "acquisition_method": ANNUAL_LEAD_METHOD,
                                          "index_source": INDEX, "index_sha256": index_digest}) from None
-    return {**statement, **lead, "acquisition_method": INDEX_METHOD, "index_source": INDEX, "index_sha256": index_digest}
+    historical_leads=historical_index_leads(index,symbol,today,period)
+    return {**statement, **lead, "historical_document_leads":historical_leads,
+            "acquisition_method": INDEX_METHOD, "index_source": INDEX, "index_sha256": index_digest}
 
 
 def _table(db):
