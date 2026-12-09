@@ -245,6 +245,21 @@ def fund_projection(snapshot,today):
         result.append({"category":category,"items":items})
     return result
 
+def withdraw_revised_valuation(row):
+    """Do not display a value estimate that omits an observed changed filing."""
+    value=row.get("valuation_scenario")
+    if not isinstance(value,dict):return False
+    from . import issuer_filing_lifecycle
+    for event in rows(row.get("issuer_filing_events")):
+        if (isinstance(event,dict) and event.get("methodology")==issuer_filing_lifecycle.VERSION
+                and event.get("qualified") is False and event.get("isin")==row.get("isin")
+                and event.get("status")=="CHANGED_FILING_DOCUMENT"
+                and event.get("source_sha256") not in rows(value.get("source_hashes"))):
+            row.pop("valuation_scenario",None)
+            row["valuation_reference_status"]="CHANGED_FILING_REVIEW_REQUIRED"
+            return True
+    return False
+
 def analyze(snapshot,today,instant=None):
     out={"methodology":VERSION,"status":"DISABLED","research_date":today.isoformat(),"stocks":[],"funds":[],"next_steps":[],"notice":NOTICE}
     if snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return out
@@ -308,6 +323,7 @@ def analyze(snapshot,today,instant=None):
                     events[event["event_id"]]=event
         if events:
             row["issuer_filing_events"]=sorted(events.values(),key=lambda e:e["observed_at"],reverse=True)[:4]
+        withdraw_revised_valuation(row)
         row["research_thesis"]=research_synthesis.thesis(row,False)
     for group in funds:
         for row in group["items"]:row["research_thesis"]=research_synthesis.thesis(row,True)

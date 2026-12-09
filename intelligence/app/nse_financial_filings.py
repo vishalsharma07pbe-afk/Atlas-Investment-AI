@@ -17,7 +17,7 @@ import os
 import re
 import stat
 import httpx
-from .nse_pledge_filings import ARCHIVE_HOSTS, Tables, fetch, complementary_available, filing_failure, record_filing_attempt
+from .nse_pledge_filings import ARCHIVE_HOSTS, Tables, fetch, complementary_available, filing_failure, record_filing_attempt, issuer_queue_key
 from . import audited_capital
 from .replay_evidence import exact_isin
 from .automatic_company_evidence import identify_priority, identify_sample
@@ -613,13 +613,17 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             watch=[i for i in annual_targets if i in priority]
             background=[i for i in annual_targets if i not in priority]
             annual_pool=watch if watch and (not background or streak<2) else background
-            isin=min(annual_pool,key=lambda i:(annual_old[i]["attempted_at"] if i in annual_old else "",i not in shares,i))
+            quarters=complementary_available(db,"nse_financial_filings",instant,timedelta(days=1))
+            isin=min(annual_pool,key=lambda i:issuer_queue_key(i,annual_old[i]["attempted_at"] if i in annual_old else "",
+                priority,streak,shares,quarters))
             db.execute("INSERT OR REPLACE INTO nse_annual_financial_filing_rotation VALUES(1,?)",
                 (min(2,streak+1) if isin in priority else 0,))
             period,url,index_hash=annual_targets[isin];manual=False
             table="nse_annual_financial_filings"
         else:
-            isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in shares,i));manual=isin in links
+            annual_receipts=complementary_available(db,"nse_annual_financial_filings",instant,timedelta(days=30))
+            isin=min(pool,key=lambda i:issuer_queue_key(i,old[i]["attempted_at"] if i in old else "",
+                priority,streak,shares,annual_receipts));manual=isin in links
             db.execute("INSERT OR REPLACE INTO nse_financial_filing_rotation VALUES(1,?)",
                 (min(2,streak+1) if isin in priority else 0,))
             period,url=links[isin] if manual else (None,INDEX)

@@ -59,6 +59,22 @@ class AnalystTest(unittest.TestCase):
         self.assertEqual(a.analyze(s,TODAY)["funds"][0]["items"][0]["tier"],"DRIVER_REVIEW")
         d["nav_date"]="2026-11-26"
         self.assertEqual(a.analyze(s,TODAY)["funds"][0]["items"][0]["tier"],"HISTORICAL_ONLY")
+    def test_changed_filing_withdraws_old_value_but_keeps_exact_updated_basis(self):
+        from app import issuer_filing_lifecycle as life
+        isin="INE002A01018";new="b"*64
+        event={"methodology":life.VERSION,"qualified":False,"isin":isin,
+               "status":"CHANGED_FILING_DOCUMENT","source_sha256":new}
+        row={"isin":isin,"issuer_filing_events":[event],"valuation_scenario":{"source_hashes":["a"*64]}}
+        self.assertTrue(a.withdraw_revised_valuation(row))
+        self.assertNotIn("valuation_scenario",row)
+        self.assertEqual(row["valuation_reference_status"],"CHANGED_FILING_REVIEW_REQUIRED")
+        row={"isin":isin,"issuer_filing_events":[event],"valuation_scenario":{"source_hashes":[new]}}
+        self.assertFalse(a.withdraw_revised_valuation(row))
+        self.assertIn("valuation_scenario",row)
+        row={"isin":isin,"issuer_filing_events":[{**event,"isin":"INE009A01021"}],
+             "valuation_scenario":{"source_hashes":["a"*64]}}
+        self.assertFalse(a.withdraw_revised_valuation(row))
+
     def test_stale_and_disabled_not_reused(self):
         s=snapshot();s["sections"].append(fund());s["research_date"]="2026-11-27"
         self.assertEqual(a.analyze(s,TODAY)["stocks"],[])

@@ -309,6 +309,19 @@ def complementary_available(db,table,instant,max_age):
         ((instant-max_age).isoformat(),instant.isoformat())) if exact_isin(r["isin"])}
 
 
+def issuer_queue_key(identity,attempted_at,priority,streak,*complementary):
+    """Complete existing packets on one reserved watch turn, not every turn.
+
+    The first watch turn and every broad turn remain oldest-first. On the
+    second watch turn only, favor a due issuer with more complementary fresh
+    receipts. This is a scheduling hint; it neither admits a filing nor
+    changes source permissions, retry times, or the publisher-wide budget.
+    """
+    missing=tuple(identity not in available for available in complementary)
+    completion_turn=identity in priority and streak==1
+    return ((sum(missing) if completion_turn else 0),attempted_at,*missing,identity)
+
+
 FILING_TABLES=("nse_pledge_filings","nse_financial_filings","nse_annual_financial_filings")
 FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID","FILING_REQUIRED_FIELDS_MASKED")
 
@@ -389,10 +402,9 @@ def refresh(snapshot,connect,instant,loader=load):
         streak=rotation[0] if rotation else 0
         preferred=[i for i in due if i in priority];broad=[i for i in due if i not in priority]
         pool=preferred if preferred and (not broad or streak<2) else broad
-        # Preserve the priority/broad and oldest-first rotation; among equally
-        # old candidates prefer those with complementary annual evidence.
         quarterly=complementary_available(db,"nse_financial_filings",instant,timedelta(days=1))
-        isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in annual,i not in quarterly,i))
+        isin=min(pool,key=lambda i:issuer_queue_key(i,old[i]["attempted_at"] if i in old else "",
+            priority,streak,annual,quarterly))
         db.execute("INSERT OR REPLACE INTO nse_pledge_filing_rotation VALUES(1,?)",(min(2,streak+1) if isin in priority else 0,))
         if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and isin in old and old[isin]["status"]=="AVAILABLE":
             try:

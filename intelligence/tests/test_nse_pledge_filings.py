@@ -113,6 +113,17 @@ class PledgeFilingTests(unittest.TestCase):
                 snap["scope"]="PRIVATE"
                 self.assertEqual(p.targets_for(snap,now),({},set()))
 
+    def test_complementary_turn_preserves_oldest_watch_and_broad_slots(self):
+        old="INE009A01021";ready=ISIN
+        dates={old:"2026-11-20",ready:"2026-11-25"}
+        priority={old,ready}
+        def pick(streak,watch=priority):
+            return min(dates,key=lambda i:p.issuer_queue_key(i,dates[i],watch,streak,{ready},{ready}))
+        self.assertEqual(pick(0),old)
+        self.assertEqual(pick(1),ready)
+        self.assertEqual(pick(2),old)
+        self.assertEqual(pick(1,set()),old)
+
     def test_complementary_hint_uses_only_current_available_cache(self):
         import sqlite3
         from datetime import datetime,timezone,timedelta
