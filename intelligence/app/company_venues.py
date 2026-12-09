@@ -32,6 +32,9 @@ def observation(instrument,candles=None):
     row={"id":instrument["id"],"exchange":instrument["exchange"],"isin":instrument["isin"],
          "symbol":instrument["symbol"],"security_state":state,"as_of":None,"close":None,"adjustment_status":None,
          "turnover_proxy_cr":None,"turnover_first_date":None,"turnover_dates_digest":None,"quote":None}
+    from . import capital_reconciliation
+    recorded=capital_reconciliation.local_events(instrument)
+    if recorded:row["recorded_capital_actions"]=recorded
     if candles and len(candles)>=21:
         row.update(as_of=candles[-1].date,close=candles[-1].close,adjustment_status=candles[-1].adjustment_status,
                    turnover_proxy_cr=round(median(c.close*c.volume for c in candles[-20:])/1e7,6),

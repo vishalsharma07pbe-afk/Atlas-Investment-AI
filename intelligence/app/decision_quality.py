@@ -64,6 +64,10 @@ def stock(row,today):
                 adverse.append("CHANGED_FILING_REVIEW_REQUIRED")
                 checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
                 break
+    dated=obj(automated.get("capital_reconciliation"))
+    if dated.get("same_period_conflicts") or automated.get("reason")=="CONFLICTING_REPORTED_CAPITAL_ACTIONS":
+        adverse.append("CONFLICTING_REPORTED_CAPITAL")
+        checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
     capital=obj(automated.get("reported_share_checkpoints"))
     if (capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL"
             or automated.get("reason")=="CONFLICTING_DILUTED_SHARE_EVIDENCE"):
