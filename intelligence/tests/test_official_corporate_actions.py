@@ -69,3 +69,13 @@ class OfficialCorporateActionTests(unittest.TestCase):
             self.assertFalse(group["adjustment_eligible"])
             with patch.object(a,"permitted",return_value=False):
                 self.assertEqual(a.term_candidates(connect,[ISIN],later),{})
+
+    def test_current_ex_date_not_delayed_until_next_calendar_day(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(a,"permitted",return_value=True):
+            connect=lambda:sqlite3.connect(Path(tmp)/"today.db")
+            row={**ROW,"exDate":"09-Dec-2026","subject":"Bonus 1:1"}
+            self.assertTrue(a.refresh(connect,NOW,loader=lambda start,end:
+                                      json.dumps([row]).encode()))
+            self.assertEqual(a.events(connect,[ISIN],NOW)[ISIN],
+                             [{"date":"2026-12-09","action_type":"BONUS"}])
+            self.assertEqual(a.windows(NOW.date())[-1][1],NOW.date())
