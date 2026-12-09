@@ -672,9 +672,13 @@ def read_snapshot(include_ai=True):
         try:
             from . import official_earnings_validation
             snapshot["official_earnings_validation"]=official_earnings_validation.summary(_connect,current) if enabled else {"status":"DISABLED"}
-            snapshot["_official_earnings_baselines"]=official_earnings_validation.current_baselines(snapshot,_connect,current)
         except (ValueError,TypeError,OSError,sqlite3.Error):
             snapshot["official_earnings_validation"]={"status":"UNAVAILABLE","qualified":False}
+        # Historical experiment summary availability must not suppress current
+        # authorized issuer evidence. The two projections are independent.
+        try:
+            snapshot["_official_earnings_baselines"]=official_earnings_validation.current_baselines(snapshot,_connect,current)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError,sqlite3.Error):
             snapshot["_official_earnings_baselines"]={}
         try:
             snapshot["unified_decision"]=unified_decision.summarize(snapshot,current.astimezone(ZoneInfo("Asia/Kolkata")).date())
