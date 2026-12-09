@@ -105,10 +105,15 @@ def project_current_fee(context,item,sources):
             or not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)):
         return c
     if c.get("ter_status")=="CONFLICTING_SAME_DATE_TER":return c
+    def withhold():
+        if c.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED":
+            for k in ("ter_percent","ter_date","ter_basis","ter_source_sha256","ter_status"):c.pop(k,None)
+            c["ter_status"]="CURRENT_TER_COMPARISON_UNAVAILABLE"
+        return c
     try:
-        if not 0<=(sources.today-local.day(item["nav_date"])).days<=7:return c
+        if not 0<=(sources.today-local.day(item["nav_date"])).days<=7:return withhold()
         candidates=sources.fee_candidates(code,isin)
-        if not candidates:return c
+        if not candidates:return withhold()
         latest=max(v[0] for v in candidates)
         same=[v for v in candidates if v[0]==latest]
         if max(v[2] for v in same)-min(v[2] for v in same)>.0002:
@@ -123,7 +128,7 @@ def project_current_fee(context,item,sources):
                      ter_date=day,ter_basis=basis,ter_percent=fee)
     except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):
         # Do not manufacture a positive result on a failed source read.
-        return dict(context)
+        return withhold()
     return c
 
 
