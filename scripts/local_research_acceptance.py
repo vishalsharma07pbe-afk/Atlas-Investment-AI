@@ -1173,7 +1173,11 @@ def stock_batch_one_audit(overview,instant=None,*,data_health=None,history=None)
                  and worksheet.get("reference_date")==row.get("as_of") and digest(worksheet.get("worksheet_sha256"))
                  and [s.get("sha256") for s in _list(worksheet.get("sources")) if isinstance(s,dict)]
                     ==[annual.get("sha256"),interim.get("sha256")]
-                 and worksheet.get("status")=="REPORTED_PERIOD_ARITHMETIC_MATCHED")
+                 and (worksheet.get("status")=="REPORTED_PERIOD_ARITHMETIC_MATCHED"
+                      or (worksheet.get("status")=="REVIEW_REQUIRED"
+                          and worksheet.get("review_findings")==["INTERIM_DEBT_CHANGE_REQUIRES_MOVEMENT_REVIEW"]
+                          and worksheet.get("missing_components")==[]
+                          and _obj(v.get("price_date_document_reconciliation")).get("status")=="DOCUMENT_BOUND_PRICE_DATE_RECONCILED")))
         if cash_ok:counts["cash_debt_worksheet"]+=1
         hashes=[annual.get("sha256"),share.get("sha256"),interim.get("sha256")]
         quote=_obj(packet.get("raw_close"))
@@ -1195,7 +1199,7 @@ def stock_batch_one_audit(overview,instant=None,*,data_health=None,history=None)
         signed=(packet_ok and v.get("methodology")=="RECONCILED-VALUATION-3" and v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS"
                 and v.get("price_date")==row.get("as_of") and digest(v.get("signed_issuer_review_sha256"))
                 and digest(_obj(v.get("assumption_policy")).get("sha256")) and all(h in source_hashes for h in hashes)
-                and row.get("valuation_reference_status") not in ("CHANGED_FILING_REVIEW_REQUIRED","CONFLICTING_REVIEWED_PRICE")
+                and row.get("valuation_reference_status") not in ("CHANGED_FILING_REVIEW_REQUIRED","CONFLICTING_REVIEWED_PRICE","CONFLICTING_RAW_CLOSE_EVIDENCE")
                 and all(model_observed(k) for k in ("FCFF","FCFE")))
         if signed:
             counts["signed_fcff_fcfe"]+=1

@@ -44,3 +44,36 @@ def test_no_inferred_membership_or_missing_mark():
         lambda x:x["sessions"][3]["observations"][ISIN].update(turnover_cr=1)):
         root=fixture();mutation(root)
         with pytest.raises(ValueError):h.materialize(root,SOURCES,TODAY)
+
+
+def test_signed_manifest_verifies_bytes_and_revocation(tmp_path,monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+    from hashlib import sha256
+    from base64 import b64encode
+    import json
+    key=Ed25519PrivateKey.generate()
+    public=key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
+    (tmp_path/h.KEY).write_bytes(public)
+    monkeypatch.setenv(h.PIN,sha256(public).hexdigest())
+    root=fixture();sources=[]
+    mapping={}
+    for n,source in enumerate(SOURCES):
+        file=f"source-{n}.json";raw=f"test fixture {n}".encode()
+        (tmp_path/file).write_bytes(raw)
+        pin=sha256(raw).hexdigest();mapping[source["sha256"]]=pin
+        sources.append({**source,"sha256":pin,"file":file})
+    # Replace fixture receipt digests in the extracted corpus with the
+    # exact supporting file hashes, never with a fabricated live source.
+    raw=json.dumps(root)
+    for old,new in mapping.items():raw=raw.replace(old,new)
+    payload=raw.encode();(tmp_path/"corpus.json").write_bytes(payload)
+    body={"schema":h.VERSION,"reviewed_on":"2026-12-08","expires_on":"2027-01-01","scope":"DECLARED_HISTORICAL_UNIVERSE",
+        "authorization_attested":True,"coverage_reviewed":True,"corpus":{"file":"corpus.json","sha256":sha256(payload).hexdigest()},"sources":sources}
+    (tmp_path/h.MANIFEST).write_text(json.dumps({"payload":body,"signature":b64encode(key.sign(h.canonical(body))).decode()}))
+    _,fingerprint=h.manifest(tmp_path,TODAY)
+    assert h.load(tmp_path,TODAY,fingerprint)["_verified_history"]["qualified"] is False
+    (tmp_path/sources[0]["file"]).write_bytes(b"changed")
+    with pytest.raises(ValueError):h.load(tmp_path,TODAY,fingerprint)
+    monkeypatch.setenv(h.PIN,"")
+    with pytest.raises(ValueError):h.manifest(tmp_path,TODAY)

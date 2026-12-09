@@ -48,6 +48,12 @@ class AdvancedAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["status"],"SINGLE_STOCK_PATH_OBSERVED")
         self.assertEqual(result["runtime"],"PASS")
         self.assertNotIn(isin,json.dumps(result))
+        self.assertEqual(result["issuer_stage_counts"]["document_bound_price_date"],0)
+        value["price_date_document_reconciliation"]={"methodology":"DOCUMENT-BOUND-PRICE-DATE-1",
+            "status":"DOCUMENT_BOUND_PRICE_DATE_RECONCILED","qualified":False,"isin":isin,"price_date":day,"source_hashes":hashes,
+            "signed_issuer_review_sha256":"e"*64,"reconciliation_sha256":"8"*64,"movement_document_hashes":["9"*64],
+            "fully_diluted_shares":100,"reference_cash_cr":10,"reference_debt_cr":5}
+        self.assertEqual(a.stock_batch_one_audit(overview,now)["issuer_stage_counts"]["document_bound_price_date"],1)
         for field in ("signed_issuer_review_sha256","source_hashes"):
             changed=deepcopy(overview)
             del changed["investment_analyst"]["stocks"][0]["automated_valuation"][field]

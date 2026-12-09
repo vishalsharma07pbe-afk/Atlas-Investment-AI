@@ -186,5 +186,22 @@ def diagnostics(connect,instant):
         out.update(status="POSITIVE_EVENTS_OBSERVED" if events else "AWAITING_POSITIVE_EVENTS",
                    available_windows=rows.get("AVAILABLE",0),failed_windows=rows.get("UNAVAILABLE",0),
                    observed_events=events,publisher_cooldown_active=bool(blocked and blocked[0]>instant.isoformat()))
+        # A directory observation without exact dated identity remains
+        # unresolved, not clearance or a false matched-coverage count.
+        from . import official_equity_history
+        out["identity_binding_status"]="AWAITING_AUTHORIZED_DATED_IDENTITY"
+        if official_equity_history.permitted("BSE"):
+            with closing(connect()) as db:
+                tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if {"official_bse_daily_identity","official_daily_receipts"}<=tables:
+                    matched=db.execute("""SELECT count(*) FROM (
+                        SELECT DISTINCT a.scrip_code,a.event_date,a.kind FROM bse_corporate_action_events a
+                        JOIN official_bse_daily_identity i ON i.day=a.event_date AND i.scrip_code=a.scrip_code
+                        JOIN official_daily_receipts r ON r.exchange='BSE' AND r.day=i.day AND r.digest=i.digest
+                        WHERE a.observed_at<=? AND a.event_date<=? AND r.attempted_at<=? AND r.status='AVAILABLE'
+                        AND json_extract(a.payload,'$.symbol')=i.symbol)""",
+                        (instant.isoformat(),instant.astimezone(IST).date().isoformat(),instant.isoformat())).fetchone()[0]
+                    out.update(identity_binding_status="DATED_IDENTITY_OBSERVATIONS",matched_events=matched,
+                               unresolved_events=max(0,events-matched))
     except (sqlite3.Error,OSError,ValueError,TypeError):out["status"]="UNAVAILABLE"
     return out
