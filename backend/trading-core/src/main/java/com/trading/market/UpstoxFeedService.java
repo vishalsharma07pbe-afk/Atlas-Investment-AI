@@ -325,10 +325,17 @@ import org.springframework.transaction.annotation.Transactional;
   if(from.isAfter(to)||from.isBefore(LocalDate.now().minusDays(30)))throw new IllegalArgumentException("Invalid intraday range");
   return ingestCandles(marketToken(),key,from,to,timeframe);
  }
+ // A fully rejected response must retain its audit receipt; unexpected
+ // exceptions still roll back the transaction and release the identity lock.
+ private static final class NoValidCandlesException extends IllegalStateException {
+  NoValidCandlesException(){super("Provider returned no valid candles");}
+ }
+ @Transactional(rollbackFor=Exception.class,noRollbackFor=NoValidCandlesException.class)
  public int dailyCandles(UUID user,String key,LocalDate from,LocalDate to)throws Exception{
   return ingestCandles(marketToken(),key,from,to,"1d");
  }
  /** Operator-configured market-data credential only; never exposed through an HTTP endpoint. */
+ @Transactional(rollbackFor=Exception.class,noRollbackFor=NoValidCandlesException.class)
  int discoveryDailyCandles(String accessToken,String key,LocalDate from,LocalDate to)throws Exception{
   if(accessToken==null||accessToken.isBlank())throw new IllegalStateException("Discovery credential unavailable");
   if(!to.isBefore(LocalDate.now(MarketCalendarService.IST)))throw new IllegalArgumentException("Only completed prior dates are allowed");
@@ -399,14 +406,19 @@ import org.springframework.transaction.annotation.Transactional;
     SELECT EXISTS(SELECT 1 FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND adjustment_status='ADJUSTED')
     """,Boolean.class,instrument)))throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
   var existing=jdbc.queryForList("""
-    SELECT candle_time,source_id,quality_status,adjustment_status
-    FROM market_candles WHERE instrument_id=? AND timeframe='1d'
+    SELECT candle_time,source_id,quality_status,adjustment_status,open,high,low,close,volume,
+      EXISTS(SELECT 1 FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
+       WHERE obs.instrument_id=c.instrument_id AND obs.session_date=(c.candle_time AT TIME ZONE 'Asia/Kolkata')::date
+         AND obs.source_id=c.source_id AND obs.ingestion_run_id=c.ingestion_run_id
+         AND ds.source_code=? AND c.source_revision=?
+         AND (obs.open,obs.high,obs.low,obs.close,obs.volume)=(c.open,c.high,c.low,c.close,c.volume)) AS retained_archive
+    FROM market_candles c WHERE instrument_id=? AND timeframe='1d'
       AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
       AND candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-    FOR UPDATE
-    """,instrument,from,to);
+    FOR UPDATE OF c
+    """,exchange+"_BHAVCOPY",exchange+"_UDIFF_RAW_V1",instrument,from,to);
   var byDate=new HashMap<LocalDate,PriceBar>();for(var b:bars)byDate.put(b.date(),b);
-  Set<LocalDate> existingDates=new HashSet<>();
+  Set<LocalDate> existingDates=new HashSet<>(),retainedDates=new HashSet<>();
   for(var old:existing){
     Object t=old.get("candle_time");
     Instant at=t instanceof java.sql.Timestamp ts?ts.toInstant():t instanceof OffsetDateTime dt?dt.toInstant():null;
@@ -414,11 +426,19 @@ import org.springframework.transaction.annotation.Transactional;
     LocalDate date=at.atZone(MarketCalendarService.IST).toLocalDate();
     if(!existingDates.add(date))throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
     var incoming=byDate.get(date);
+    // Independent archive dates remain untouched. An exact match can be
+    // skipped; divergent raw observations must not silently coexist.
+    if(incoming!=null&&Boolean.TRUE.equals(old.get("retained_archive"))){
+      if(!archiveMatchesRaw(old,incoming))throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+      retainedDates.add(date);continue;
+    }
     // Partial responses may omit older stored days; never replace their basis.
     if(incoming!=null&&(!incoming.time().equals(at)||((Number)old.get("source_id")).longValue()!=source
         ||!"PROVIDER_VALIDATED".equals(old.get("quality_status"))||!"RAW_UNADJUSTED".equals(old.get("adjustment_status"))))
       throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
   }
+  bars=bars.stream().filter(b->!retainedDates.contains(b.date())).toList();
+  if(bars.isEmpty())return 0;
   UUID run=jdbc.queryForObject("""
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision)
     VALUES (?,'upstox-v3-raw-discovery-window','RUNNING',now(),'UPSTOX_V3_RAW_DISCOVERY_V1') RETURNING id
@@ -446,6 +466,15 @@ import org.springframework.transaction.annotation.Transactional;
   jdbc.update("INSERT INTO instrument_source_freshness(instrument_id,source_id,last_synced_at,latest_candle_at) VALUES (?,?,now(),(SELECT max(candle_time) FROM market_candles WHERE instrument_id=? AND timeframe='1d')) ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at",instrument,source,instrument);
   return count;
  }
+ static boolean archiveMatchesRaw(Map<String,Object> old,PriceBar incoming){
+   return Boolean.TRUE.equals(old.get("retained_archive"))
+      &&"RAW_UNADJUSTED".equals(old.get("adjustment_status"))&&"PROVIDER_VALIDATED".equals(old.get("quality_status"))
+      &&old.get("open") instanceof BigDecimal o&&o.compareTo(incoming.open())==0
+      &&old.get("high") instanceof BigDecimal h&&h.compareTo(incoming.high())==0
+      &&old.get("low") instanceof BigDecimal l&&l.compareTo(incoming.low())==0
+      &&old.get("close") instanceof BigDecimal c&&c.compareTo(incoming.close())==0
+      &&old.get("volume") instanceof Number v&&v.longValue()==incoming.volume();
+ }
  private static LocalDate asLocalDate(Object value){
    return value instanceof java.sql.Date d?d.toLocalDate():value instanceof LocalDate d?d:null;
  }
@@ -472,20 +501,46 @@ import org.springframework.transaction.annotation.Transactional;
   if(mapped.size()!=1)throw new IllegalStateException("ADJUSTED_WINDOW_CLAIM_LOST");
   long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='UPSTOX'",Long.class);
   var existing=jdbc.queryForList("""
-    SELECT candle_time,source_id,quality_status,adjustment_status,source_revision
-    FROM market_candles WHERE instrument_id=? AND timeframe='1d'
+    SELECT candle_time,source_id,quality_status,adjustment_status,source_revision,
+      EXISTS(SELECT 1 FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
+       WHERE obs.instrument_id=c.instrument_id AND obs.session_date=(c.candle_time AT TIME ZONE 'Asia/Kolkata')::date
+         AND obs.source_id=c.source_id AND obs.ingestion_run_id=c.ingestion_run_id
+         AND ds.source_code=? AND c.source_revision=?
+         AND (obs.open,obs.high,obs.low,obs.close,obs.volume)=(c.open,c.high,c.low,c.close,c.volume)) AS retained_archive
+    FROM market_candles c WHERE instrument_id=? AND timeframe='1d'
       AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
       AND candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-    FOR UPDATE
-    """,instrument,from,to);
-  Set<Instant> times=new HashSet<>();for(var b:bars)times.add(b.time());
+    FOR UPDATE OF c
+    """,exchange+"_BHAVCOPY",exchange+"_UDIFF_RAW_V1",instrument,from,to);
+  Set<Instant> times=new HashSet<>();Set<LocalDate> dates=new HashSet<>(),seenDates=new HashSet<>();
+  for(var b:bars){times.add(b.time());dates.add(b.date());}
+  List<Instant> archiveProjections=new ArrayList<>();
   for(var old:existing){
    Object t=old.get("candle_time");
    Instant instant=t instanceof java.sql.Timestamp ts?ts.toInstant():t instanceof OffsetDateTime dt?dt.toInstant():null;
-   if(instant==null||!times.contains(instant)||((Number)old.get("source_id")).longValue()!=source||
+   if(instant==null||!seenDates.add(instant.atZone(MarketCalendarService.IST).toLocalDate()))
+     throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
+   if(Boolean.TRUE.equals(old.get("retained_archive"))){
+     // An explicit adjusted-basis acquisition may replace only the chart
+     // projection, never the independently retained raw archive evidence.
+     if(!"RAW_UNADJUSTED".equals(old.get("adjustment_status"))||
+        !"PROVIDER_VALIDATED".equals(old.get("quality_status"))||
+        !dates.contains(instant.atZone(MarketCalendarService.IST).toLocalDate()))
+       throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
+     archiveProjections.add(instant);continue;
+   }
+   if(!times.contains(instant)||((Number)old.get("source_id")).longValue()!=source||
        !"PROVIDER_VALIDATED".equals(old.get("quality_status"))||
        ("ADJUSTED".equals(old.get("adjustment_status"))&&!PRICE_BASIS.equals(old.get("source_revision"))))
      throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
+  }
+  for(Instant projection:archiveProjections){
+    if(jdbc.update("""
+      DELETE FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?
+        AND adjustment_status='RAW_UNADJUSTED' AND quality_status='PROVIDER_VALIDATED'
+        AND source_revision=? AND source_id=(SELECT id FROM data_sources WHERE source_code=?)
+      """,instrument,java.sql.Timestamp.from(projection),exchange+"_UDIFF_RAW_V1",exchange+"_BHAVCOPY")!=1)
+      throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
   }
   UUID run=jdbc.queryForObject("""
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision)
@@ -541,6 +596,7 @@ import org.springframework.transaction.annotation.Transactional;
   String url="https://api.upstox.com/v3/historical-candle/"+(cutoff==null?"":"intraday/")+URLEncoder.encode(key,StandardCharsets.UTF_8)+"/"+interval+(cutoff==null?"/"+to+"/"+from:"");
   JsonNode body=json.readTree(http.text(url,accessToken,8_000_000));JsonNode candles=body.path("data").path("candles");
   if(!candles.isArray()||!"success".equals(body.path("status").asText()))throw new IllegalStateException("Invalid candle response");
+  if(timeframe.equals("1d"))jdbc.queryForObject("SELECT id FROM instruments WHERE id=? FOR UPDATE",Long.class,instrument);
   long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='UPSTOX'",Long.class);
   UUID run=jdbc.queryForObject("""
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision)
@@ -571,6 +627,14 @@ import org.springframework.transaction.annotation.Transactional;
     long volume=row.get(5).asLong();if(volume<0)throw new IllegalArgumentException("INVALID_VOLUME");
     LocalDate tradeDate=timestamp.atZoneSameInstant(MarketCalendarService.IST).toLocalDate();
     if(tradeDate.isBefore(from)||tradeDate.isAfter(to))throw new IllegalArgumentException("CANDLE_OUTSIDE_REQUESTED_RANGE");
+    // Do not create a second daily timestamp or replace an independently
+    // sourced raw observation through the legacy unclaimed history path.
+    if(timeframe.equals("1d")&&Boolean.TRUE.equals(jdbc.queryForObject("""
+      SELECT EXISTS(SELECT 1 FROM market_candles WHERE instrument_id=? AND timeframe='1d'
+        AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+        AND candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+        AND (source_id IS DISTINCT FROM ? OR candle_time<>? OR adjustment_status<>'RAW_UNADJUSTED'))
+      """,Boolean.class,instrument,tradeDate,tradeDate,source,java.sql.Timestamp.from(timestamp.toInstant()))))continue;
     int written=jdbc.update("""
       INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
       VALUES (?,?,?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
@@ -594,7 +658,7 @@ import org.springframework.transaction.annotation.Transactional;
   }
   jdbc.update("UPDATE ingestion_runs SET status=?,finished_at=now(),records_seen=?,records_written=?,failure_count=? WHERE id=?",
     count>0?"SUCCESS":"FAILED",candles.size(),count,rejected,run);
-  if(count==0)throw new IllegalStateException("Provider returned no valid candles");
+  if(count==0)throw new NoValidCandlesException();
   jdbc.update("INSERT INTO instrument_source_freshness(instrument_id,source_id,last_synced_at,latest_candle_at) VALUES (?,?,now(),(SELECT max(candle_time) FROM market_candles WHERE instrument_id=? AND timeframe=?)) ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at",instrument,source,instrument,timeframe);
   return count;
  }

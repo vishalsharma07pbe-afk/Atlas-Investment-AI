@@ -752,7 +752,10 @@ def cached_action_events(connect,identities,instant):
     Old archive rows cannot provide current company evidence or adjustment
     authorization. Retain crossings across report failures and expiry.
     """
-    if not permitted():return {}
+    from . import official_corporate_actions
+    if not permitted():
+        try:return official_corporate_actions.events(connect,identities,instant)
+        except (OSError,ValueError,TypeError,KeyError,__import__("sqlite3").Error):return {}
     wanted={i for i in identities if isinstance(i,str) and re.fullmatch(r"INE[A-Z0-9]{9}",i)}
     if not wanted or len(wanted)>40000:return {}
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
@@ -775,6 +778,10 @@ def cached_action_events(connect,identities,instant):
                         except (TypeError,ValueError):continue
                         found.setdefault(row["isin"],set()).add((row["event_date"],row["action_type"]))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,__import__("sqlite3").Error):pass
+    try:
+        for isin,rows in official_corporate_actions.events(connect,wanted,instant).items():
+            for row in rows:found.setdefault(isin,set()).add((row["date"],row["action_type"]))
+    except (OSError,ValueError,TypeError,KeyError,__import__("sqlite3").Error):pass
     return {isin:[{"date":day,"action_type":kind} for day,kind in sorted(events)] for isin,events in found.items()}
 
 

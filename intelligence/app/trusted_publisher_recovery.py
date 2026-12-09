@@ -1,0 +1,556 @@
+"""Publisher-index discovery and typed alternate-source observations.
+
+No broker or AI dependency. Source-specific expiring local declarations are
+not independent verification. Alternate observations do not confer eligibility.
+"""
+from contextlib import closing
+from datetime import date,datetime,timedelta
+from hashlib import sha256
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urljoin,urlsplit,unquote
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+from decimal import Decimal
+import csv,io,json,os,re,stat,time
+import httpx
+from . import fund_local_evidence as local,research_documents
+
+PATH=Path("/app/filing-reports/publisher-recovery.json")
+VERSION="TRUSTED-PUBLISHER-RECOVERY-1"
+IST=ZoneInfo("Asia/Kolkata")
+MAX_INDEX=2_000_000
+MAX_DOCUMENT=32_000_000
+OBJECTIVES={
+ "ANNUAL_AUDITED":("annual report","integrated report","audited"),
+ "QUARTERLY_FILING":("quarterly","financial results","integrated filing"),
+ "VALUATION_CAPITAL":("annual report","integrated report"),
+ "SHARE_CAPITAL":("shareholding pattern","share capital","regulation 31"),
+ "CORPORATE_ACTION":("corporate action","dividend","bonus","split","rights"),
+ "SCHEME_TER":("expense ratio","ter "),
+ "SCHEME_HOLDINGS":("portfolio","holdings"),
+ "SCHEME_MANDATE":("benchmark","addendum","scheme information document"),
+ "BENCHMARK_TRI":("total return","tri "),
+ "MARKET_CONTEXT":("release","circular","announcement"),
+ "MACRO_NUMERIC":("monetary policy","consumer price index","cpi","inflation","gross domestic product","gdp"),
+}
+HOSTS={
+ "RELIANCE":("ril.com","www.ril.com"),
+ "TCS":("tcs.com","www.tcs.com"),
+ "INFOSYS":("infosys.com","www.infosys.com"),
+ "NSE":("nseindia.com","www.nseindia.com","nseindia.in","www.nseindia.in","nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com"),
+ "BSE":("bseindia.com","www.bseindia.com"),
+ "DSP":("dspim.com","www.dspim.com"),
+ "ITI":("itiamc.com","www.itiamc.com"),
+ "PPFAS":("amc.ppfas.com",),
+ "HDFC_MF":("hdfcfund.com","www.hdfcfund.com","files.hdfcfund.com"),
+ "AXIS_MF":("axisamc.com","www.axisamc.com"),
+ "NIPPON_MF":("mf.nipponindiaim.com",),
+ "AMFI":("amfiindia.com","www.amfiindia.com","portal.amfiindia.com"),
+ "BSE_INDEX":("bseindices.com","www.bseindices.com"),
+ "SEBI":("sebi.gov.in","www.sebi.gov.in"),
+ "RBI":("rbi.org.in","www.rbi.org.in"),
+ "MOSPI":("mospi.gov.in","www.mospi.gov.in"),
+}
+STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL"}
+ISSUERS={"RELIANCE":("INE002A01018","Reliance Industries Limited"),"TCS":("INE467B01029","Tata Consultancy Services Limited"),"INFOSYS":("INE009A01021","Infosys Limited")}
+AMCS={"DSP":"DSP","ITI":"ITI","PPFAS":"Parag Parikh","HDFC_MF":"HDFC","AXIS_MF":"Axis","NIPPON_MF":"Nippon India"}
+FUNDS={"SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"}
+WATCH_SCOPE="PUBLIC_WATCH"
+SUCCESS_PACE_SECONDS=300
+MAX_WATCH_LINKS=60
+
+def group_scope(p,o,i,k):
+    return i==WATCH_SCOPE and k=="INDEX" and (p in ("NSE","BSE") and o in STOCK or (p in AMCS or p=="AMFI") and o in FUNDS)
+
+def compatible(p,o,i):
+    if o in STOCK:
+        return bool(re.fullmatch(r"INE[A-Z0-9]{9}",i)) and (p in ("NSE","BSE") or p in ISSUERS and i==ISSUERS[p][0])
+    if o in FUNDS:
+        return (p in AMCS or p=="AMFI") and bool(re.fullmatch(r"[1-9][0-9]{5,8}",i))
+    if o=="BENCHMARK_TRI":return p=="BSE_INDEX" and i=="BSE 100 TRI"
+    return i==p and (o=="MARKET_CONTEXT" and p in ("BSE","NSE","SEBI","RBI","MOSPI") or o=="MACRO_NUMERIC" and p in ("RBI","MOSPI"))
+
+def enabled():
+    return os.getenv("ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
+
+def valid_url(url,publisher):
+    if not isinstance(url,str) or len(url)>1000 or re.search(r"[\s\\\x00-\x1f]",url):return False
+    try:
+        u=urlsplit(url)
+        # Only harmless encoded filename characters; never encoded separators,
+        # traversal, double decoding, or arbitrary query parameters.
+        if re.search(r"%(?!20|2[cC]|28|29|2[dD])",u.path):return False
+        path=unquote(u.path)
+        query_ok=not u.query or (publisher=="RBI" and u.path.casefold()=="/scripts/bs_pressreleasedisplay.aspx" and re.fullmatch(r"prid=[1-9][0-9]{0,9}",u.query))
+        return (u.scheme=="https" and u.netloc in HOSTS.get(publisher,()) and query_ok and not u.fragment
+                and path.startswith("/") and not {".",".."}.intersection(path.split("/")))
+    except ValueError:return False
+
+def manifest(instant,path=None):
+    if not enabled():return []
+    try:
+        fd=os.open(path or PATH,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,"rb") as f:
+            before=os.fstat(f.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=128000:raise ValueError("MANIFEST_SIZE")
+            raw=f.read(128001);after=os.fstat(f.fileno())
+            if len(raw)!=before.st_size or before.st_mtime_ns!=after.st_mtime_ns:raise ValueError("MANIFEST_CHANGED")
+        obj=json.loads(raw,object_pairs_hook=local.unique)
+        if set(obj)!={"schema","sources"} or obj["schema"]!=VERSION or not isinstance(obj["sources"],list) or len(obj["sources"])>250:raise ValueError("MANIFEST_SCHEMA")
+        out=[];seen=set()
+        for row in obj["sources"]:
+            if not isinstance(row,dict) or set(row)!={"publisher","objective","identity","url","kind","valid_until","permission_reference"}:raise ValueError("MANIFEST_FIELDS")
+            p,o,i,u,k=(row[key] for key in ("publisher","objective","identity","url","kind"))
+            expiry=datetime.fromisoformat(row["valid_until"])
+            if (not all(isinstance(v,str) for v in (p,o,i,u,k)) or o not in OBJECTIVES or k not in ("INDEX","DOCUMENT")
+                or not (compatible(p,o,i) or group_scope(p,o,i,k)) or not valid_url(u,p) or expiry.tzinfo is None
+                or not isinstance(row["permission_reference"],str) or not 8<=len(row["permission_reference"])<=200):raise ValueError("MANIFEST_SCOPE")
+            key=(p,o,i,u)
+            if key in seen:raise ValueError("MANIFEST_DUPLICATE")
+            seen.add(key)
+            if expiry>instant:
+                out.append({"publisher":p,"objective":o,"identity":i,"url":u,"kind":k,"valid_until":expiry.isoformat()})
+        return out
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return []
+
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True);self.active=None;self.links=[]
+    def handle_starttag(self,tag,attrs):
+        if tag=="a":self.active=(dict(attrs).get("href"),[])
+    def handle_data(self,text):
+        if self.active:self.active[1].append(text)
+    def handle_endtag(self,tag):
+        if tag=="a" and self.active:
+            self.links.append((self.active[0]," ".join(self.active[1])));self.active=None
+
+def link_candidates(raw,row):
+    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_INDEX:raise ValueError("INDEX_LIMIT")
+    parser=Links();parser.feed(raw.decode("utf-8"));parser.close()
+    out=[]
+    for href,label in parser.links:
+        if not isinstance(href,str) or len(href)>1000:continue
+        url=urljoin(row["url"],href.replace(" ","%20"))
+        if not valid_url(url,row["publisher"]):continue
+        path=unquote(urlsplit(url).path).lower()
+        if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".rss",".aspx")):continue
+        if not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
+        if url!=row["url"]:out.append((url,label,path))
+    return out
+
+def discover(raw,row):
+    return list(dict.fromkeys(url for url,_,_ in link_candidates(raw,row)))[:12]
+
+def group_targets(report,grant,today):
+    """Expand only current public research identities; no guessed URLs or symbols."""
+    from . import publisher_formats
+    out={}
+    if grant["objective"] in STOCK:
+        for r in report.get("stocks",[])[:100]:
+            if not isinstance(r,dict) or r.get("qualified") is not False:continue
+            i=r.get("isin");symbol=r.get("symbol")
+            if isinstance(i,str) and compatible(grant["publisher"],grant["objective"],i):
+                tokens=[i]
+                if isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{4,50}",symbol):tokens.append(symbol)
+                out[i]=tokens
+    elif grant["objective"] in FUNDS:
+        for group in report.get("funds",[])[:20]:
+            if not isinstance(group,dict):continue
+            for row in group.get("items",[])[:10]:
+                if not isinstance(row,dict) or row.get("qualified") is not False:continue
+                i=row.get("identifier")
+                if not isinstance(i,str) or not compatible(grant["publisher"],grant["objective"],i):continue
+                if target:=publisher_formats.scheme_identity(i,grant["publisher"],today):
+                    out[i]=[i,target["isin_growth"],target["base_name"],target["scheme_name"]]
+    return out
+
+def discover_group(raw,row,targets):
+    """A shared index may seed multiple exact targets, never assign a generic link."""
+    out=[];seen=set()
+    for url,label,path in link_candidates(raw,row):
+        text=" ".join((label+" "+path.replace("_"," ").replace("-"," ")).casefold().split())
+        matches=[]
+        for identity,tokens in targets.items():
+            if any(re.search(r"(?<![a-z0-9])"+re.escape(" ".join(t.casefold().split()))+r"(?![a-z0-9])",text) for t in tokens):
+                matches.append(identity)
+        # Multiple matches are ambiguous, even if one name is longer.
+        if len(matches)==1 and (matches[0],url) not in seen:
+            seen.add((matches[0],url));out.append((matches[0],url))
+        if len(out)>=MAX_WATCH_LINKS:break
+    return out
+
+def fetch(url,publisher,limit):
+    if not valid_url(url,publisher):raise ValueError("PUBLISHER_URL")
+    deadline=time.monotonic()+30;body=bytearray()
+    with httpx.Client(timeout=10,follow_redirects=False,trust_env=False,
+                      headers={"User-Agent":"ATLAS-Research/2.0","Accept-Encoding":"identity","Accept":"*/*"}) as client:
+        with client.stream("GET",url) as response:
+            response.raise_for_status()
+            if response.headers.get("Content-Encoding","identity").lower()!="identity":raise ValueError("PUBLISHER_ENCODING")
+            for part in response.iter_raw(chunk_size=65536):
+                if time.monotonic()>deadline or len(body)+len(part)>limit:raise ValueError("PUBLISHER_LIMIT")
+                body.extend(part)
+    return bytes(body)
+
+def table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS trusted_publisher_work(
+       publisher TEXT,objective TEXT,identity TEXT,url TEXT,root_url TEXT,kind TEXT,
+       due REAL NOT NULL,attempted REAL,token TEXT,status TEXT NOT NULL,receipt TEXT,reason TEXT,
+       PRIMARY KEY(publisher,objective,identity,url,root_url))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS trusted_publisher_cooldown(
+       publisher TEXT PRIMARY KEY,until_at REAL NOT NULL)""")
+
+def key(row):return tuple(row[k] for k in ("publisher","objective","identity","url","root_url"))
+
+def active(row,grants):
+    for g in grants:
+        if (row["publisher"]!=g["publisher"] or row["objective"]!=g["objective"] or row["root_url"]!=g["url"]
+                or not valid_url(row["url"],g["publisher"])):continue
+        if group_scope(g["publisher"],g["objective"],g["identity"],g["kind"]):
+            if row["kind"]=="INDEX" and row["identity"]==WATCH_SCOPE and row["url"]==g["url"]:return True
+            if row["kind"]=="DOCUMENT" and row["url"]!=g["url"] and compatible(g["publisher"],g["objective"],row["identity"]):return True
+        elif row["identity"]==g["identity"] and (row["url"]==g["url"] or g["kind"]=="INDEX"):return True
+    return False
+
+def eligible(report,grants,today=None):
+    from . import analyst_source_discovery
+    wanted=set(analyst_source_discovery.targets(report))
+    for r in report.get("stocks",[]):
+        if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("isin"),str):
+            wanted.add((r["isin"],"CORPORATE_ACTION"))
+            wanted.add((r["isin"],"VALUATION_CAPITAL"))
+            wanted.add((r["isin"],"SHARE_CAPITAL"))
+    for group in report.get("funds",[]):
+        for r in group.get("items",[]):
+            if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("identifier"),str):
+                wanted.add((r["identifier"],"SCHEME_HOLDINGS"))
+    # Explicitly authorized work continues even without a market shortlist.
+    chosen=[g for g in grants if g["identity"]!=WATCH_SCOPE or group_targets(report,g,today or datetime.now(IST).date())]
+    return sorted(chosen,key=lambda g:((g["identity"],g["objective"]) not in wanted and g["identity"]!=WATCH_SCOPE,g["publisher"],g["identity"],g["objective"]))
+
+def claim(connect,grants,instant):
+    stamp=instant.timestamp()
+    with closing(connect()) as db,db:
+        table(db);db.execute("BEGIN IMMEDIATE")
+        db.executemany("""INSERT OR IGNORE INTO trusted_publisher_work
+          (publisher,objective,identity,url,root_url,kind,due,status) VALUES(?,?,?,?,?,?,?,'PENDING')""",
+          ((g["publisher"],g["objective"],g["identity"],g["url"],g["url"],g["kind"],stamp) for g in grants))
+        if db.execute("SELECT 1 FROM trusted_publisher_work WHERE status='RUNNING' AND due>? LIMIT 1",(stamp,)).fetchone():return None
+        keys=("publisher","objective","identity","url","root_url","kind")
+        rows=[dict(zip(keys,r)) for r in db.execute("""SELECT w.publisher,w.objective,w.identity,w.url,w.root_url,w.kind
+           FROM trusted_publisher_work w LEFT JOIN trusted_publisher_cooldown c ON c.publisher=w.publisher
+           WHERE w.due<=? AND coalesce(c.until_at,0)<=?
+           ORDER BY coalesce(w.attempted,0),CASE w.kind WHEN 'DOCUMENT' THEN 0 ELSE 1 END,w.url LIMIT 4000""",(stamp,stamp))]
+        chosen=next((row for row in rows if active(row,grants)),None)
+        if not chosen:return None
+        token=uuid4().hex
+        db.execute("""UPDATE trusted_publisher_work SET status='RUNNING',attempted=?,due=?,token=?
+          WHERE publisher=? AND objective=? AND identity=? AND url=? AND root_url=?""",
+          (stamp,stamp+300,token,*key(chosen)))
+        db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(chosen["publisher"],stamp+300))
+        return {**chosen,"token":token}
+
+def statement(raw,identity,objective,today):
+    from . import nse_financial_filings as f
+    if len(raw)>f.MAX_BYTES:raise ValueError("STATEMENT_SIZE")
+    parser=f.Tables();parser.feed(raw.decode("utf-8-sig"));parser.close()
+    tables=[t for t in parser.tables if any(f.METRICS["revenue"] in r for r in t) and any(f.METRICS["net_profit"] in r for r in t)]
+    if len(tables)!=1:raise ValueError("STATEMENT_AMBIGUITY")
+    periods=f.field(tables[0],f.PERIOD_END,2)
+    if periods[0]!=periods[1]:raise ValueError("STATEMENT_PERIOD")
+    annual=objective=="ANNUAL_AUDITED"
+    result=f.parse(raw,identity,f.day(periods[0]),today,annual=annual)
+    if annual and (result["year_to_date_audit_status"]!="Audited" or (result.get("cash_flow_ytd") or {}).get("period_basis")!="FULL_FISCAL_YEAR"):
+        raise ValueError("ANNUAL_SCOPE")
+    return result
+
+def parse_tri(raw,today):
+    if len(raw)>2_000_000:raise ValueError("TRI_SIZE")
+    reader=csv.DictReader(io.StringIO(raw.decode("utf-8-sig"),newline=""),strict=True)
+    if reader.fieldnames!=["IndexName","Date","Total Returns Index"]:raise ValueError("GROSS_TRI_SCHEMA")
+    points={}
+    for row in reader:
+        if None in row or any(v is None for v in row.values()) or row["IndexName"] not in ("BSE 100 TRI","BSE100T"):raise ValueError("TRI_IDENTITY")
+        d=local.day(row["Date"]);text=row["Total Returns Index"]
+        if d in points or not today-timedelta(days=2000)<=d<=today or not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,8})?",text):raise ValueError("TRI_ROW")
+        value=float(text)
+        if not local.num(value,.000001,1e12):raise ValueError("TRI_VALUE")
+        points[d]=value
+        if len(points)>2000:raise ValueError("TRI_LIMIT")
+    if len(points)<157 or (max(points)-min(points)).days<1092 or (today-max(points)).days>7:raise ValueError("TRI_HISTORY")
+    return [{"date":d.isoformat(),"tri":points[d]} for d in sorted(points)]
+
+def fund_csv(raw,objective,code,isin,today):
+    if not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin) or len(raw)>4_000_000:raise ValueError("FUND_IDENTITY")
+    if objective=="SCHEME_TER":
+        row=local.parse_ter(raw,today)["items"].get(code)
+        if not row or row["isin_growth"]!=isin or (today-local.day(row["ter_date"])).days>7:raise ValueError("TER_IDENTITY")
+        return row
+    if objective!="SCHEME_HOLDINGS":raise ValueError("FUND_OBJECTIVE")
+    reader=csv.DictReader(io.StringIO(raw.decode("utf-8-sig"),newline=""),strict=True)
+    if reader.fieldnames!=["scheme_code","isin_growth","portfolio_date","security_isin","weight_percent"]:raise ValueError("HOLDINGS_SCHEMA")
+    weights={};period=None
+    for row in reader:
+        if None in row or any(v is None for v in row.values()):raise ValueError("HOLDINGS_ROW")
+        if row["scheme_code"]!=code or row["isin_growth"]!=isin:continue
+        d=local.day(row["portfolio_date"])
+        if not 0<=(today-d).days<=60 or period is not None and d!=period:raise ValueError("HOLDINGS_PERIOD")
+        period=d;security=row["security_isin"];text=row["weight_percent"]
+        if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]",security) or security in weights or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,6})?",text):raise ValueError("HOLDINGS_IDENTITY")
+        weight=Decimal(text)
+        if not Decimal(0)<weight<=Decimal(100):raise ValueError("HOLDINGS_WEIGHT")
+        weights[security]=weight
+        if len(weights)>1000:raise ValueError("HOLDINGS_LIMIT")
+    if not weights or sum(weights.values())>Decimal("100.05"):raise ValueError("HOLDINGS_TOTAL")
+    return {"scheme_code":code,"isin_growth":isin,"portfolio_date":period.isoformat(),
+            "reported_weight_percent":float(sum(weights.values())),"holdings":[{"isin":s,"weight_percent":float(w)} for s,w in sorted(weights.items())],
+            "complete_portfolio_verified":False}
+
+def receipt(raw,row,instant,report):
+    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_DOCUMENT:raise ValueError("DOCUMENT_SIZE")
+    o=row["objective"];i=row["identity"];u=row["url"];p=row["publisher"]
+    today=instant.astimezone(IST).date();digest=sha256(raw).hexdigest()
+    out={"sha256":digest,"bytes":len(raw),"url":u,"publisher":p,"objective":o,"identity":i,
+         "retrieved_at":instant.isoformat(),"status":"DOCUMENT_RECEIPT_ONLY","qualified":False,"financial_facts_verified":False}
+    try:
+        if o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and u.lower().endswith((".html",".htm")):
+            out.update(status="TYPED_STATEMENT_RESEARCH_ONLY",observation=statement(raw,i,o,today))
+        elif o=="VALUATION_CAPITAL" and p in ISSUERS and raw.startswith(b"%PDF-"):
+            from . import audited_capital,nse_financial_filings
+            periods=[d for d in (date(today.year,3,31),date(today.year-1,3,31)) if nse_financial_filings.annual_period(d,today)]
+            for period in periods:
+                try:note=audited_capital.parse_pdf(raw,ISSUERS[p][1],period)
+                except ValueError:continue
+                out.update(status="AUDITED_CAPITAL_CANDIDATE",observation=note);break
+        elif o=="SHARE_CAPITAL" and u.lower().endswith((".html",".htm")):
+            from . import publisher_formats
+            out.update(status="TYPED_SHARE_CAPITAL_CANDIDATE",observation=publisher_formats.share_html(raw,i,today))
+        elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
+            from . import publisher_formats
+            out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
+        elif o=="MACRO_NUMERIC":
+            from . import publisher_formats
+            if p=="RBI" and not raw.startswith(b"%PDF-"):
+                values=publisher_formats.rbi_policy(raw,instant)
+            elif p=="MOSPI" and raw.startswith(b"%PDF-"):
+                values=publisher_formats.extract_document(raw,"MOSPI_MACRO",today)
+                # Respect published 16:00 IST embargo; exact date is in the PDF.
+                if any(v["published_on"]==today.isoformat() for v in values) and instant.astimezone(IST).hour<16:raise ValueError("RELEASE_EMBARGO")
+            else:raise ValueError("MACRO_FORMAT")
+            out.update(status="TYPED_MACRO_OBSERVATIONS",observation={"events":values})
+        elif o=="MARKET_CONTEXT" and (u.lower().endswith((".xml",".rss")) or raw.lstrip().startswith(b"<?xml")):
+            from . import publisher_integration
+            out.update(status="DATED_PUBLISHER_RELEASES",observation={"events":publisher_integration.parse_rss(raw,p,instant)})
+        elif o=="BENCHMARK_TRI" and u.lower().endswith(".csv"):
+            out.update(status="GROSS_TRI_CANDIDATE",observation={"benchmark":i,"points":parse_tri(raw,today)})
+        elif o in ("SCHEME_TER","SCHEME_HOLDINGS") and (u.lower().endswith((".csv",".xlsx")) or raw.startswith(b"PK\x03\x04")):
+            from . import publisher_formats
+            target=publisher_formats.scheme_identity(i,p,today)
+            if target:
+                if raw.startswith(b"PK\x03\x04"):
+                    value=publisher_formats.extract_document(raw,"FUND_XLSX",today,objective=o,target=target)
+                else:value=fund_csv(raw,o,i,target["isin_growth"],today)
+                out.update(status="TYPED_FUND_DISCLOSURE_CANDIDATE",observation=value)
+        elif o=="SCHEME_MANDATE" and raw.startswith(b"%PDF-") and len(raw)<=2_000_000:
+            from . import analyst_source_discovery as discovery
+            if discovery.document_url(u):
+                value=discovery._receipt(u,[i],instant,lambda _:("application/pdf",raw))
+                if value.get("mandate_change"):
+                    out.update(status="MANDATE_CHANGE_CANDIDATE",observation=value["mandate_change"])
+    except (ValueError,TypeError,KeyError,ArithmeticError,OSError,csv.Error,UnicodeError):pass
+    return out
+
+def refresh(report,connect,instant,loader=fetch):
+    grants=eligible(report,manifest(instant),instant.astimezone(IST).date())
+    if not grants:return False
+    row=claim(connect,grants,instant)
+    if not row:return False
+    stamp=instant.timestamp();result=None;leads=[];reason=None;delay=timedelta(hours=6)
+    shared=row["identity"]==WATCH_SCOPE and row["kind"]=="INDEX"
+    try:
+        if not active(row,manifest(instant)):raise ValueError("GRANT_EXPIRED")
+        raw=loader(row["url"],row["publisher"],MAX_INDEX if row["kind"]=="INDEX" else MAX_DOCUMENT)
+        if row["kind"]=="INDEX":
+            leads=discover_group(raw,row,group_targets(report,row,instant.astimezone(IST).date())) if shared else [(row["identity"],u) for u in discover(raw,row)]
+            result={"sha256":sha256(raw).hexdigest(),"bytes":len(raw),"status":"INDEX_LEADS_ONLY" if leads else "INDEX_NO_EXACT_LEADS","links":[u for _,u in leads],
+                     "qualified":False,"retrieved_at":instant.isoformat()}
+        else:result=receipt(raw,row,instant,report)
+    except httpx.HTTPStatusError as ex:
+        _,reason,block=research_documents.retry(ex,instant,0)
+        if block:delay=max(delay,block-instant)
+    except (httpx.HTTPError,OSError):reason="TRANSPORT_FAILED"
+    except (ValueError,TypeError,KeyError,UnicodeError):reason="DOCUMENT_REJECTED"
+    with closing(connect()) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        if not active(row,manifest(instant)):result=None;leads=[];reason="GRANT_EXPIRED"
+        changed=db.execute("""UPDATE trusted_publisher_work SET status=?,receipt=?,reason=?,due=?,token=NULL
+           WHERE publisher=? AND objective=? AND identity=? AND url=? AND root_url=? AND token=?""",
+           ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,reason,
+            stamp+(timedelta(hours=6 if row["kind"]=="INDEX" else 12) if result else delay).total_seconds(),*key(row),row["token"])).rowcount
+        if changed!=1:return False
+        # A successful response needs ordinary request pacing, not a failure cooldown.
+        db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(row["publisher"],stamp+(SUCCESS_PACE_SECONDS if result else delay.total_seconds())))
+        if result and row["kind"]=="INDEX":
+            db.executemany("""INSERT OR IGNORE INTO trusted_publisher_work
+               (publisher,objective,identity,url,root_url,kind,due,status) VALUES(?,?,?,?,?,'DOCUMENT',?,'PENDING')""",
+               ((row["publisher"],row["objective"],identity,u,row["root_url"],stamp) for identity,u in leads))
+            # Shared indexes route only exact links. Retain previously observed
+            # children until they expire naturally; do not erase a different
+            # explicit source grant that happens to use the same root URL.
+            if shared:
+                return result is not None
+            stale=[r[0] for r in db.execute("""SELECT url FROM trusted_publisher_work WHERE publisher=? AND objective=?
+                 AND identity=? AND root_url=? AND kind='DOCUMENT' AND status<>'RUNNING'""",
+                 (row["publisher"],row["objective"],row["identity"],row["root_url"])) if r[0] not in {u for _,u in leads}]
+            db.executemany("""DELETE FROM trusted_publisher_work WHERE publisher=? AND objective=? AND identity=? AND root_url=? AND url=?""",
+                           ((row["publisher"],row["objective"],row["identity"],row["root_url"],u) for u in stale))
+    return result is not None
+
+def current(connect,instant,*,limit=30):
+    grants=manifest(instant);out={"status":"DISABLED_OR_NOT_AUTHORIZED" if not grants else "AWAITING_EVIDENCE",
+         "configured_sources":len(grants),"counts":{},"receipts":[],"qualified":False}
+    if not grants:return out
+    coverage={o:{"configured_roots":0,"fresh_typed":0,"receipt_only":0,"failed":0,"pending":0} for o in sorted(OBJECTIVES)}
+    for g in grants:coverage[g["objective"]]["configured_roots"]+=1
+    out["objective_coverage"]=coverage
+    with closing(connect()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trusted_publisher_work' AND type='table'").fetchone():return out
+        keys=("publisher","objective","identity","url","root_url","kind","status","receipt","reason")
+        rows=[dict(zip(keys,r)) for r in db.execute("""SELECT publisher,objective,identity,url,root_url,kind,status,receipt,reason
+           FROM trusted_publisher_work ORDER BY attempted DESC LIMIT 4000""")]
+    for row in rows:
+        if not active(row,grants):continue
+        state=row["reason"] or row["status"]
+        out["counts"][state]=out["counts"].get(state,0)+1
+        if row["status"]!="AVAILABLE" or not row["receipt"]:
+            coverage[row["objective"]]["failed" if row["status"]=="UNAVAILABLE" else "pending"]+=1
+            continue
+        try:
+            value=json.loads(row["receipt"]);captured=datetime.fromisoformat(value["retrieved_at"])
+            if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:continue
+            if row["kind"]=="DOCUMENT" and value.get("identity")==row["identity"] and value.get("url")==row["url"]:
+                out["receipts"].append({**value,"root_url":row["root_url"]})
+                coverage[row["objective"]]["fresh_typed" if isinstance(value.get("observation"),dict) and value["status"]!="DOCUMENT_RECEIPT_ONLY" else "receipt_only"]+=1
+        except (ValueError,TypeError,KeyError):continue
+    if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
+    if limit is not None:out["receipts"]=out["receipts"][:limit]
+    return out
+
+
+def comparable(receipt):
+    """Compare identical economic fields, not byte hashes across publishers."""
+    from math import isfinite
+    def number(v):
+        return type(v) in (int,float) and isfinite(v) and abs(v)<=1e15
+    try:
+        v=receipt["observation"];o=receipt["objective"];i=receipt["identity"]
+        if receipt.get("qualified") is not False or not isinstance(v,dict):return None
+        if o in ("ANNUAL_AUDITED","QUARTERLY_FILING"):
+            if v["isin"]!=i or v["scope"]!="CONSOLIDATED" or v["units"]!="INR_CRORE":return None
+            block=v["year_to_date" if o=="ANNUAL_AUDITED" else "quarter"]
+            fields={k:block[k] for k in ("revenue","total_income","profit_before_tax","total_tax","net_profit","owners_profit") if number(block.get(k))}
+            tolerance=1.0 if receipt.get("status")=="ISSUER_PDF_QUARTER_RESEARCH_ONLY" else .02
+            return (i,o,local.day(v["period"]).isoformat()),fields,tolerance
+        if o=="SHARE_CAPITAL":
+            from .integrated_valuation import capital_counts
+            if v["isin"]!=i:return None
+            fields=capital_counts(v["share_capital"])
+            return (i,o,local.day(v["period"]).isoformat()),fields,0.0
+        if o=="SCHEME_TER":
+            if str(v["scheme_code"])!=i or not re.fullmatch(r"INF[A-Z0-9]{9}",v["isin_growth"]) or not number(v["ter_percent"]):return None
+            return (i,o,local.day(v["ter_date"]).isoformat(),v["isin_growth"]),{"ter_percent":v["ter_percent"]},.0002
+        if o=="SCHEME_HOLDINGS":
+            if str(v["scheme_code"])!=i:return None
+            fields={r["isin"]:r["weight_percent"] for r in v["holdings"] if number(r["weight_percent"])}
+            return (i,o,local.day(v["portfolio_date"]).isoformat(),v["isin_growth"]),fields,.0002
+        if o=="BENCHMARK_TRI" and v["benchmark"]==i:
+            fields={r["date"]:r["tri"] for r in v["points"] if number(r["tri"])}
+            return (i,o,"GROSS_TRI"),fields,.000001
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+    return None
+
+def reconcile(receipts,native=()):
+    """Only matched identity, basis and dated fields are comparable.
+
+    A matching subset is not a statement or portfolio completeness claim.
+    Identical document hashes never count as independent corroboration.
+    """
+    groups={}
+    for row in [*receipts,*native]:
+        item=comparable(row)
+        if item:
+            key,fields,tolerance=item
+            if fields:groups.setdefault(key,[]).append((row,fields,tolerance))
+    out=[]
+    for key,group in sorted(groups.items()):
+        # At least one alternate receipt must be present; native-only groups
+        # are already handled by the existing qualification pipeline.
+        if not any(row.get("publisher")!="NATIVE" for row,_,_ in group):continue
+        matched=set();conflicts=set();independent=set()
+        for index,(a,first,tolerance) in enumerate(group):
+            for b,second,other_tolerance in group[index+1:]:
+                if a.get("sha256")==b.get("sha256"):continue
+                for field in first.keys() & second.keys():
+                    allowed=max(tolerance,max(abs(first[field]),abs(second[field]))*1e-8) if key[1]=="BENCHMARK_TRI" else max(tolerance,other_tolerance)
+                    if abs(first[field]-second[field])>allowed:conflicts.add(field)
+                    else:matched.add(field)
+                    independent.update((a["sha256"],b["sha256"]))
+        status="CONFLICT_REVIEW" if conflicts else "MATCHED_REPORTED_FIELDS" if matched else "AWAITING_COMPARABLE_SOURCE"
+        out.append({"identity":key[0],"objective":key[1],"period":key[2],
+                    "status":status,"matched_fields":len(matched-conflicts),
+                    "conflicting_fields":sorted(conflicts)[:30],"distinct_comparable_document_hashes":len(independent),
+                    "qualified":False,"notice":"Reported-field comparison only; not independent audit, complete coverage or approval."})
+    return out
+
+def native_observations(report,snapshot,instant):
+    """Read existing already-authorized evidence, never initiate another fetch."""
+    from . import company_reports,nse_financial_filings
+    native=[]
+    if nse_financial_filings.permitted():
+        seen=set()
+        for _,row in company_reports.entries(snapshot):
+            for field,objective,age in (("independent_annual_financial_evidence","ANNUAL_AUDITED",30),
+                                        ("independent_financial_evidence","QUARTERLY_FILING",7)):
+                try:
+                    v=row[field];digest=v["source_sha256"];stamp=datetime.fromisoformat(v["retrieved_at"])
+                    if (v["isin"]!=row["isin"] or not re.fullmatch(r"[a-f0-9]{64}",digest)
+                        or stamp.tzinfo is None or not instant-timedelta(days=age)<=stamp<=instant
+                        or not nse_financial_filings.valid_url(v["source_url"])):continue
+                    key=(v["isin"],objective,digest)
+                    if key in seen:continue
+                    seen.add(key);native.append({"publisher":"NATIVE","identity":v["isin"],"objective":objective,
+                                              "sha256":digest,"qualified":False,"observation":v})
+                except (KeyError,ValueError,TypeError,AttributeError):continue
+    # Native fee evidence must retain an actual document hash before it can
+    # participate in this document-level comparison.
+    return native
+
+def attach(report,snapshot,connect,instant):
+    data=current(connect,instant,limit=None)
+    observations=data["receipts"]
+    data["reconciliation"]=reconcile(observations,native_observations(report,snapshot,instant)) if observations else []
+    # Keep complete payloads in the evidence ledger. Expose bounded review
+    # summaries rather than thousands of historical points or holdings rows.
+    for value in observations:
+        value.pop("root_url",None)
+        v=value.get("observation")
+        if not isinstance(v,dict):continue
+        if "points" in v:
+            points=v["points"];value["observation"]={"benchmark":v["benchmark"],"point_count":len(points),
+                "first_date":points[0]["date"],"last_date":points[-1]["date"]}
+        elif "holdings" in v:
+            value["observation"]={k:item for k,item in v.items() if k!="holdings"}
+            value["observation"]["holding_count"]=len(v["holdings"])
+    data["receipts"]=observations[:30]
+    report["trusted_publisher_recovery"]=data
+    for row in [*report.get("stocks",[]),*[r for g in report.get("funds",[]) for r in g.get("items",[])]]:
+        if not isinstance(row,dict):continue
+        identity=row.get("isin") or row.get("identifier")
+        if not identity:continue
+        rows=[v for v in data["reconciliation"] if v["identity"]==identity]
+        if rows:
+            prior=row.get("alternate_source_review") or {}
+            conflict=prior.get("status")=="CONFLICT_REVIEW" or any(v["status"]=="CONFLICT_REVIEW" for v in rows)
+            row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if conflict else "RESEARCH_ONLY","findings":rows,"qualified":False}
+    return data

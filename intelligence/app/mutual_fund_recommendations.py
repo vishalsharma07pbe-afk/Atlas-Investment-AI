@@ -615,7 +615,8 @@ def dashboard(category:str="LARGE_CAP",horizon_months:int=60,risk_tolerance:str=
     quality_watch=fund_peer_shortlist.quality_watch(official,portfolios,category,fit,today)
     downloaded_tri=official_tri.read(datetime.now(timezone.utc))
     operator_tri=official_tri.local_csv_exports(today)
-    local_export=official_tri.combine(fund_local_evidence.load(today),downloaded_tri,operator_tri)
+    from . import publisher_integration
+    local_export=publisher_integration.combine_tri(fund_local_evidence.load(today),downloaded_tri,operator_tri,datetime.now(timezone.utc))
     local_ter=fund_local_evidence.load_ter(today)
     website_ter=official_amfi_ter.read(today)
     local_reports=fund_local_evidence.reports(official,source_rows,local_export,today,ter=local_ter)

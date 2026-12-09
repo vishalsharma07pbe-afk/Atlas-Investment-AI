@@ -47,6 +47,19 @@ class UpstoxAdjustedWindowTest {
     verifyNoInteractions(db,http);
   }
 
+  @Test void rawArchiveOverlapNeedsRetainedExactEvidence(){
+    var price=new java.math.BigDecimal("100");
+    var bar=new UpstoxFeedService.PriceBar(java.time.Instant.EPOCH,first,price,price,price,price,10);
+    var old=new java.util.HashMap<String,Object>();
+    old.put("retained_archive",true);old.put("quality_status","PROVIDER_VALIDATED");
+    old.put("adjustment_status","RAW_UNADJUSTED");
+    for(String field:java.util.List.of("open","high","low","close"))old.put(field,new java.math.BigDecimal("100.00"));
+    old.put("volume",10L);assertTrue(UpstoxFeedService.archiveMatchesRaw(old,bar));
+    old.put("volume",11L);assertFalse(UpstoxFeedService.archiveMatchesRaw(old,bar));
+    old.put("volume",10L);old.put("retained_archive",false);
+    assertFalse(UpstoxFeedService.archiveMatchesRaw(old,bar));
+  }
+
   @Test void requiresVenueSpecificPermissionAndUsageRights(){
     var service=new UpstoxFeedService(null,null,null);
     service.adjustedNse=true;

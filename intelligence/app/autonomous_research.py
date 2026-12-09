@@ -510,6 +510,13 @@ def read_snapshot(include_ai=True):
     enabled,interval=config()
     current=now()
     snapshot=_read_sections(SECTIONS,enabled,interval,current)
+    if include_ai and enabled:
+        from . import publisher_integration
+        alternate=publisher_integration.ledger(current,connect=_connect)
+        if alternate.get("receipts"):
+            snapshot["_trusted_publisher_evidence"]=alternate
+            from . import publisher_formats
+            snapshot["indian_macro"]=publisher_formats.macro_context(alternate,current)
     if include_ai:
         try:
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}
@@ -696,6 +703,12 @@ def read_overview():
         from . import fund_mandates,official_amc_factsheet
         if official_amc_factsheet.permitted():
             fund_mandates.mark_unavailable(snapshot["investment_analyst"])
+    from . import trusted_publisher_recovery,official_corporate_actions
+    try:
+        trusted_publisher_recovery.attach(snapshot["investment_analyst"],snapshot,_connect,instant)
+        snapshot["investment_analyst"]["official_corporate_action_recovery"]=official_corporate_actions.diagnostics(_connect,instant)
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
+        snapshot["investment_analyst"]["trusted_publisher_recovery"]={"status":"UNAVAILABLE","qualified":False}
     from . import decision_quality,decision_outcomes
     try:
         snapshot["investment_analyst"]["decision_outcomes"]=decision_outcomes.summary(_connect,instant)
@@ -779,6 +792,7 @@ def read_overview():
             row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
     from . import autonomous_workflow
     report["autonomous_workflow"]=autonomous_workflow.assess(snapshot,report,instant)
+    snapshot.pop("_trusted_publisher_evidence",None)
     return snapshot
 
 
@@ -1002,6 +1016,24 @@ def _execute_job(job):
     if job=="SECTOR_BENCHMARKS":
         if not sector_benchmarks.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if sector_benchmarks.refresh(_connect,now()) else "WAITING_EVIDENCE"
+    if job=="TRUSTED_PUBLISHER_RECOVERY":
+        from . import trusted_publisher_recovery,investment_analyst
+        instant=now()
+        if not trusted_publisher_recovery.manifest(instant):return "DISABLED_OR_NOT_AUTHORIZED"
+        snapshot=read_snapshot()
+        if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return "DISABLED_OR_NOT_AUTHORIZED"
+        report=investment_analyst.analyze(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
+        if trusted_publisher_recovery.refresh(report,_connect,instant):
+            research_jobs.request_fund_rescan(_connect,CATEGORIES,CATEGORIES,now().timestamp())
+            return "PASS_COMPLETED"
+        return "WAITING_EVIDENCE"
+    if job=="OFFICIAL_CORPORATE_ACTIONS":
+        from . import official_corporate_actions
+        if not official_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
+        if official_corporate_actions.refresh(_connect,now()):
+            _request_action_rescan(read_market_snapshot())
+            return "PASS_COMPLETED"
+        return "WAITING_EVIDENCE"
     if job=="NSE_FINANCIAL_FILINGS":
         if not nse_financial_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         from . import audited_capital,filing_recovery

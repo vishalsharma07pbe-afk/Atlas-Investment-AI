@@ -25,7 +25,7 @@ def marks_digest(segments,loaded):
             values=loaded["indices"][name]
             if a>=b or a not in values or b not in values:return None
             provenance=loaded.get("downloaded_tri_provenance",{}).get(name)
-            transport=("WEBSITE_JSON" if provenance.get("status")=="AUTHORIZED_WEBSITE_JSON" else "DIRECT_CSV") if provenance else "LOCAL_EXPORT"
+            transport=("TRUSTED_PUBLISHER_CSV" if provenance.get("status")=="AUTHORIZED_TRUSTED_PUBLISHER_CSV" else "WEBSITE_JSON" if provenance.get("status")=="AUTHORIZED_WEBSITE_JSON" else "DIRECT_CSV") if provenance else "LOCAL_EXPORT"
             if segment["transport"]!=transport:return None
             points=[(d.isoformat(),float(v)) for d,v in sorted(values.items()) if a<=d<=b]
             if len(points)<2 or len(points)>2000 or not all(local.num(v,.000001,1e12) for _,v in points):return None
@@ -50,7 +50,8 @@ class CurrentSources:
         return self._website
     def indices(self):
         if self._tri is None:
-            self._tri=tri.combine(self.local(),tri.read(self.instant),tri.local_csv_exports(self.today))
+            from . import publisher_integration
+            self._tri=publisher_integration.combine_tri(self.local(),tri.read(self.instant),tri.local_csv_exports(self.today),self.instant)
         return self._tri
     def scheme(self,code,isin):
         s=self.local().get("schemes",{}).get(int(code))
