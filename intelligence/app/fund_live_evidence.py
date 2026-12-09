@@ -92,6 +92,41 @@ class CurrentSources:
         saved=[tuple(row[k] for k in ("from_close","through_close","benchmark","published_on","source_sha256")) for row in b["mandate_segments"]]
         return expected==saved and marks_digest(b["mandate_segments"],self.indices())==digest
 
+def project_current_fee(context,item,sources):
+    """Attach a current exact fee observation to an existing research watch.
+
+    This changes neither historical ranking nor fund qualification. It uses
+    the same authorized local source reader as cached-evidence revalidation,
+    and deliberately leaves an existing dated conflict unresolved.
+    """
+    c=dict(context)
+    code=item.get("identifier");isin=item.get("isin_growth")
+    if (not isinstance(code,str) or not re.fullmatch(r"[1-9][0-9]{5,8}",code)
+            or not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)):
+        return c
+    if c.get("ter_status")=="CONFLICTING_SAME_DATE_TER":return c
+    try:
+        if not 0<=(sources.today-local.day(item["nav_date"])).days<=7:return c
+        candidates=sources.fee_candidates(code,isin)
+        if not candidates:return c
+        latest=max(v[0] for v in candidates)
+        same=[v for v in candidates if v[0]==latest]
+        if max(v[2] for v in same)-min(v[2] for v in same)>.0002:
+            for k in ("ter_percent","ter_date","ter_basis","ter_source_sha256"):c.pop(k,None)
+            c.update(ter_status="CONFLICTING_SAME_DATE_TER",ter_conflict_date=latest)
+        else:
+            day,basis,fee=same[0]
+            # Do not mix this directly observed research value with a
+            # different stored source digest or an older conflict date.
+            for k in ("ter_conflict_date","ter_source_sha256"):c.pop(k,None)
+            c.update(ter_status="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED",
+                     ter_date=day,ter_basis=basis,ter_percent=fee)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):
+        # Do not manufacture a positive result on a failed source read.
+        return dict(context)
+    return c
+
+
 def revalidate(context,item,sources):
     """Remove superseded positive evidence; do not automatically upgrade a row."""
     c=dict(context)
