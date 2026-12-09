@@ -1,0 +1,46 @@
+# Trusted publisher recovery (source-independent batch)
+
+The existing stock, fund and market intelligence pipelines remain authoritative.
+A new independently scheduled research lane uses explicitly authorized official publisher
+index pages or direct documents, discovers matching same-publisher links, collects bounded
+document receipts and routes compatible documents through typed parsers. It does not use an
+AI allowance or broker credentials. The official NSE corporate-action lane additionally feeds
+the existing positive historical-crossing caution logic.
+
+Enable only with independently established automated collection and local research/retention
+rights. The declaration is not proof of authorization. Set ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED=true
+and MARKET_DATA_USAGE_RIGHTS_CONFIRMED=true only when permitted. Use the already mounted local
+data/filing-reports/publisher-recovery.json; its exact schema is:
+
+```json
+{"schema":"TRUSTED-PUBLISHER-RECOVERY-1","sources":[]}
+```
+
+A source row contains publisher, objective, identity, url, kind (INDEX or DOCUMENT),
+valid_until (actual offset-aware expiry), and permission_reference (local contractual reference).
+An example index for Reliance (INE002A01018) is https://www.ril.com/investors/financial-reporting.
+Do not activate or fabricate authorization. A row can bind that index to ANNUAL_AUDITED,
+QUARTERLY_FILING or VALUATION_CAPITAL. Other reviewed hosts include BSE, DSP, ITI, PPFAS,
+AMFI, BSE_INDEX, SEBI, RBI and MOSPI. Supported objective names are in the adapter.
+No arbitrary host, redirects, credential forwarding, browser impersonation or login bypass.
+
+The stock statement parser accepts only the existing exact consolidated Ind-AS HTML contract
+(identity, quarter, INR units, accounting reconciliation). Reliance annual PDF capital-note
+extraction reuses the bounded audited-capital parser; its output is a candidate, not a signed
+price-date diluted-capital determination. TER and holdings CSV parsers support explicitly
+specified exact identity and field contracts; publisher spreadsheet formats outside those
+contracts remain document receipts. BSE 100 gross TRI accepts only the explicit gross series
+CSV contract, not a price index. The existing AMC mandate notice parser is reused where applicable.
+No alternate candidate is yet admitted automatically into qualified valuation or fund rankings.
+Market context and corporate-action PDF leads remain receipt-only.
+
+ATLAS_NSE_CORPORATE_ACTIONS_ENABLED separately permits the official NSE corporate actions
+website transport (not a guaranteed API); existing scoped entitlements apply if configured.
+It stores dated, exact-ISIN positive events without deriving split ratios or claiming absence
+of events as clearance. No automatic adjusted-history promotion.
+
+Read the investment analyst overview's trusted_publisher_recovery and
+official_corporate_action_recovery diagnostics. A document receipt is not a verified financial
+statement; typed candidates require native source reconciliation and independent review before
+qualification. Real publisher schemas, access permissions, live-source acceptance and
+coverage across issuer/AMC registries remain release gates.

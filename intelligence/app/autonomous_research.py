@@ -696,6 +696,12 @@ def read_overview():
         from . import fund_mandates,official_amc_factsheet
         if official_amc_factsheet.permitted():
             fund_mandates.mark_unavailable(snapshot["investment_analyst"])
+    from . import trusted_publisher_recovery,official_corporate_actions
+    try:
+        snapshot["investment_analyst"]["trusted_publisher_recovery"]=trusted_publisher_recovery.current(_connect,instant)
+        snapshot["investment_analyst"]["official_corporate_action_recovery"]=official_corporate_actions.diagnostics(_connect,instant)
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
+        snapshot["investment_analyst"]["trusted_publisher_recovery"]={"status":"UNAVAILABLE","qualified":False}
     from . import decision_quality,decision_outcomes
     try:
         snapshot["investment_analyst"]["decision_outcomes"]=decision_outcomes.summary(_connect,instant)
@@ -1002,6 +1008,14 @@ def _execute_job(job):
     if job=="SECTOR_BENCHMARKS":
         if not sector_benchmarks.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if sector_benchmarks.refresh(_connect,now()) else "WAITING_EVIDENCE"
+    if job=="TRUSTED_PUBLISHER_RECOVERY":
+        from . import trusted_publisher_recovery,investment_analyst
+        instant=now()
+        if not trusted_publisher_recovery.manifest(instant):return "DISABLED_OR_NOT_AUTHORIZED"
+        snapshot=read_snapshot()
+        if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return "DISABLED_OR_NOT_AUTHORIZED"
+        report=investment_analyst.analyze(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
+        return "PASS_COMPLETED" if trusted_publisher_recovery.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
     if job=="OFFICIAL_CORPORATE_ACTIONS":
         from . import official_corporate_actions
         if not official_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
