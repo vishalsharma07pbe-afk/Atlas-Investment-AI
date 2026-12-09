@@ -142,12 +142,16 @@ def readiness(category,reports,portfolios,today):
             a=b.get("covered_subset_revenue_persistence_percent");v=b.get("covered_subset_profit_persistence_percent")
             if all(num(x) for x in (weight,positive,a,v)) and 0<=positive<=weight<=100.5 and weight>=70 and -50<=a<=100 and -50<=v<=100:
                 baselines.append({k:b[k] for k in ("observed_quarter","target_quarter","covered_weight_percent","positive_joint_growth_weight_percent","covered_subset_revenue_persistence_percent","covered_subset_profit_persistence_percent","status","qualified")})
+        from .fund_holdings_binding import valid_pin
+        binding=p.get("holdings_binding")
         seen.add(code)
         out["items"].append({"identifier":code,"name":r[0].get("name"),"portfolio_date":p["portfolio_date"],
             "quarter":c["period"],"nav_date":r[0]["nav_date"],"joint_coverage_weight_percent":coverage,"joint_growth_weight_percent":growth,
             "review_weight_percent":review,"state":"DRIVER_REVIEW_REQUIRED" if review>20 or growth<50 else "POSITIVE_HISTORICAL_DRIVERS_ONLY",
             "qualified":False,"forecast_return_percent":None,"experimental_forward":baselines[0] if len(baselines)==1 else None,"blockers":["INDEPENDENT_OFFICIAL_HOLDINGS_REQUIRED",
               "DATED_FORWARD_EARNINGS_ESTIMATES_REQUIRED","DATED_INTRINSIC_VALUATION_REQUIRED","PROSPECTIVE_GROWTH_VALIDATION_REQUIRED"]})
+        if valid_pin(binding) and binding["portfolio_date"]==p["portfolio_date"]:
+            out["items"][-1]["holdings_binding"]=binding
     # Positive reported drivers first, then largest original-weight coverage.
     # This prioritizes investigation; it is not a forward-performance rank.
     out["items"].sort(key=lambda r:(r["state"]!="POSITIVE_HISTORICAL_DRIVERS_ONLY",

@@ -223,6 +223,8 @@ def fund_projection(snapshot,today):
             reasons=[f"Matched historical peer score {r['score']:.1f}/100; three-year weekly-sampled CAGR {r['weekly_cagr_percent']:.1f}%."]
             if positive:reasons.append(f"Reported holdings with positive joint growth represent {d['joint_growth_weight_percent']:.1f}% of original fund weight.")
             if adverse:reasons.append("Underlying reported business trends require review.")
+            if code in rows(obj(report.get("holdings_source_revalidation")).get("identifiers")):
+                reasons.append("Holdings or quarterly source evidence changed or expired; await a fresh category review.")
             growth=fund_growth(d,today) if matched else None
             facts={"historical_cagr_percent":r["weekly_cagr_percent"]}
             if matched:
