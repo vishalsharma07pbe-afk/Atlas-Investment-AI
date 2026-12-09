@@ -271,6 +271,9 @@ def fund_snapshot(category):
         today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
         for compact,original in zip(snapshot["growth_driver_review"]["items"],
                 (row for row in drivers.get("items",[])[:5] if isinstance(row,dict) and row.get("qualified") is False)):
+            from .fund_holdings_binding import valid_pin
+            if valid_pin(original.get("holdings_binding")):
+                compact["holdings_binding"]=dict(original["holdings_binding"])
             growth=fund_growth(original,today)
             if growth:
                 compact["experimental_forward"]={
@@ -422,6 +425,8 @@ def _read_sections(section_names,enabled,interval,current):
     today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
     from . import fund_live_evidence
     current_fund_sources=fund_live_evidence.CurrentSources(current)
+    from . import fund_holdings_binding
+    current_holdings=fund_holdings_binding.CurrentHoldings(current)
     for section in section_names:
         row = records.get(section)
         if row is None:
@@ -450,6 +455,7 @@ def _read_sections(section_names,enabled,interval,current):
             result.pop("growth_driver_review",None)
             result.pop("portfolio_research_targets",None)
         if section in CATEGORIES and isinstance(result,dict):
+            fund_holdings_binding.revalidate(section,result,current_holdings)
             if not official_tri.permitted():result.pop("official_tri_coverage",None)
             if not official_amc_factsheet.permitted():result.pop("official_amc_coverage",None)
             # Only retain source-specific context while the respective permissions remain enabled.
@@ -929,6 +935,13 @@ def _fee_watch_facts(watches,current):
     return result
 
 
+def _fund_holdings_rescan(watches,before,current,*,include_company=False):
+    from .fund_holdings_binding import watch_facts
+    if not watches:return
+    after=watch_facts(watches,current,include_company=include_company)
+    changed={key[0] for key in before.keys() | after.keys() if before.get(key)!=after.get(key)}
+    if changed:research_jobs.request_fund_rescan(_connect,changed,CATEGORIES,current.timestamp())
+
 def _request_action_rescan(snapshot):
     invalidated=[s["section"] for s in snapshot.get("sections",[])
         if s.get("section") in ("NSE","BSE") and s.get("status")=="STALE"
@@ -1069,20 +1082,26 @@ def _execute_job(job):
         ids=fund_portfolios.research_identities(current,preferred_funds=_fund_research_targets(current))
         if not ids:
             return "WAITING_EVIDENCE"
+        from .fund_holdings_binding import watch_facts
+        watches=_fund_watch_rows(current)
+        before=watch_facts(watches,current,include_company=True)
         outcome=automatic_company_evidence.refresh({"enabled":True,"sections":[]},_connect,explicit_isins=ids)
+        _fund_holdings_rescan(watches,before,now(),include_company=True)
         if outcome in ("AVAILABLE","PARTIAL"):
             # The new report may invalidate a completed stock sweep. Schedule
             # its local rebuild now, rather than waiting for another job's due time.
             _request_action_rescan(read_market_snapshot())
         return "PASS_COMPLETED" if outcome in ("AVAILABLE","PARTIAL") else "WAITING_EVIDENCE"
-    if job=="FUND_PORTFOLIOS":
-        if not fund_portfolios.permitted():
+    if job in ("FUND_PORTFOLIOS","FUND_DISCLOSURES"):
+        adapter=fund_portfolios if job=="FUND_PORTFOLIOS" else fund_disclosures
+        if not adapter.permitted():
             return "DISABLED_OR_NOT_AUTHORIZED"
-        return "PASS_COMPLETED" if fund_portfolios.refresh()>0 else "WAITING_EVIDENCE"
-    if job=="FUND_DISCLOSURES":
-        if not fund_disclosures.permitted():
-            return "DISABLED_OR_NOT_AUTHORIZED"
-        return "PASS_COMPLETED" if fund_disclosures.refresh()>0 else "WAITING_EVIDENCE"
+        from .fund_holdings_binding import watch_facts
+        current=now();watches=_fund_watch_rows(current)
+        before=watch_facts(watches,current)
+        count=adapter.refresh()
+        _fund_holdings_rescan(watches,before,now())
+        return "PASS_COMPLETED" if count>0 else "WAITING_EVIDENCE"
     if job=="CALENDAR_CONTEXT":
         research_calendar.refresh(_connect)
         return "PASS_COMPLETED"

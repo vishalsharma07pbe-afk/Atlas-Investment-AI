@@ -1,5 +1,10 @@
 # ATLAS acceptance matrix
 
+## Current fund holdings and quarterly business-driver binding — 9 December 2026 IST
+
+F04/F05/A02: exact Direct Growth secondary composition and fresh dated quarterly company inputs bind the existing holdings-weighted driver assessment to its original scheme, source date and content hashes. Current read-time local projections withhold revised, expired, missing or ambiguous sources and preserve the historical NAV-only shortlist. Changed authorized portfolio/disclosure and underlying company observations trigger affected-category rescans. Do not persist raw holdings or full financial reports in the autonomous decision record; do not infer official holdings authentication or qualified growth. Synthetic regression coverage added; exact-head CI and actual local source coverage/latency remain pending. Full official holdings, historical mandate, gross TRI, earnings expectations and independent qualification still require evidence.
+
+
 ## Prospective fund mandate outcome integration — 9 December 2026 IST
 
 F03/F04/V03: freeze exact source-bound benchmark mandate anchors on original public watch publication; mature NAV observations can be compared to independently documented continuation across benchmark changes, using exact common transition-close gross marks and positive notice conflict checks. Late source availability can complete the separate descriptive comparison without rewriting the frozen NAV outcome or mixing category proxies into mandate cohorts. Publish coverage and median NAV-minus-mandate TRI separately by original decision state, and prioritize exact frozen public identities for authorized index acquisition. No extra TER deduction, implied mandate history, new grants or qualification promotion. Synthetic regressions added; exact-head CI, original historical mandates, authorized gross TRI coverage and matured real cases remain pending.

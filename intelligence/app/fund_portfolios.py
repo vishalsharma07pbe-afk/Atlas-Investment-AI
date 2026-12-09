@@ -392,6 +392,13 @@ def matched(disclosures,instant=None,*,include_exact_weights=False):
                     "scheme_code":item["scheme_code"],"scheme_name":item["scheme_name"],
                     "collected_at":found["collected_at"],"top_holdings":equities[:10],
                     "status":"SECONDARY_COMPOSITION_ONLY"}
+                # Bind actual dated inputs without retaining raw public weights
+                # in the autonomous decision snapshot.
+                from .fund_holdings_binding import pin
+                category=next((k for k,v in LABELS.items() if v==str(item.get("category","")).strip().lower()),None)
+                if category:
+                    binding=pin(item,report,equities,reports,instant,category)
+                    if binding:item_report["holdings_binding"]=binding
                 # Private service only: compact full exact weights, no top-ten truncation.
                 # Do not silently truncate large portfolios or normalize reported weights.
                 if include_exact_weights and len(equities)<=500:

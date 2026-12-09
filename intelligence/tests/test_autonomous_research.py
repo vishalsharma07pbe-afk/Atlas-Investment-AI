@@ -279,6 +279,16 @@ class AutonomousResearchTests(unittest.TestCase):
             self.assertEqual(research._execute_job("OFFICIAL_AMFI_TER"),"WAITING_EVIDENCE")
             rescan.assert_called_once_with(research._connect,{"LARGE_CAP"},research.CATEGORIES,instant.timestamp())
 
+    def test_holdings_changes_rescan_exact_affected_categories(self):
+        from app import fund_holdings_binding
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        watches=(("LARGE_CAP","119250","INF123456789"),("MID_CAP","119251","INF123456780"))
+        before={watches[0]:("a",None),watches[1]:("b",None)}
+        with patch.object(fund_holdings_binding,"watch_facts",return_value={watches[0]:("c",None),watches[1]:("b",None)}), \
+             patch.object(research.research_jobs,"request_fund_rescan") as rescan:
+            research._fund_holdings_rescan(watches,before,instant)
+            rescan.assert_called_once_with(research._connect,{"LARGE_CAP"},research.CATEGORIES,instant.timestamp())
+
     def test_fund_company_action_also_schedules_affected_stock_rescan(self):
         invalidated={"enabled":True,"sections":[{"section":"BSE","status":"STALE",
             "error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"}]}
