@@ -409,7 +409,8 @@ def _revalidate_reported_actions(sections,current):
     if not identities:return
     events=automatic_company_evidence.cached_action_events(_connect,identities,current)
     for section,rows in work:
-        if any(archived_crossings(events.get(isin),first,last) for isin,first,last in rows if isin in events):
+        today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        if any(archived_crossings(events.get(isin),first,max(last,today)) for isin,first,last in rows if isin in events):
             section["status"]="STALE"
             section["error_code"]="NEW_REPORTED_ACTION_RESCAN_REQUIRED"
 
