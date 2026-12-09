@@ -528,6 +528,8 @@ def read_snapshot(include_ai=True):
         # replace the authorized point-in-time corpus or its replay result.
         snapshot["derived_historical_membership"]=historical_membership.research_report() if enabled else {"status":"DISABLED","qualified":False}
         snapshot["historical_security_events"]=historical_security_events.research_report() if enabled else {"status":"DISABLED","qualified":False}
+        from . import complex_action_entitlements
+        snapshot["complex_corporate_action_review"]=complex_action_entitlements.research_report() if enabled else {"status":"DISABLED","qualified":False}
         try:
             snapshot["long_history_validation"]=long_history_validation.read(_connect) if enabled else {"status":"DISABLED"}
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
