@@ -10,6 +10,28 @@ ROOT={"publisher":"RELIANCE","objective":"ANNUAL_AUDITED","identity":ISIN,
       "url":"https://www.ril.com/investors/financial-reporting","kind":"INDEX","valid_until":"2027-01-01T00:00:00Z"}
 
 class TrustedPublisherRecoveryTests(unittest.TestCase):
+    def test_exact_open_macro_publications_do_not_require_a_manifest(self):
+        import os
+        with patch.dict(os.environ,{"MARKET_DATA_USAGE_RIGHTS_CONFIRMED":"true",
+                "ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED":"true"},clear=False),patch.object(p,"enabled",return_value=False):
+            grants,state,expired=p._manifest_state(NOW)
+            self.assertEqual(state,"PUBLISHED_TERMS_SOURCES")
+            self.assertEqual(len(grants),2)
+            self.assertEqual(expired,0)
+            for g in grants:
+                self.assertNotIn("valid_until",g)
+                self.assertEqual(g["publisher"],"MOSPI")
+                self.assertEqual(g["policy_url"],p.OPEN_POLICY)
+                row={**g,"root_url":g["url"]}
+                self.assertTrue(p.active(row,grants))
+                self.assertFalse(p.active({**row,"url":"https://mospi.gov.in/other.pdf"},grants))
+                self.assertFalse(p.active({**row,"kind":"INDEX"},grants))
+            self.assertEqual(p.manifest(NOW+timedelta(days=101)),[])
+            with patch.dict(os.environ,{"ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED":"false"}):
+                self.assertEqual(p.manifest(NOW),[])
+            with patch.dict(os.environ,{"MARKET_DATA_USAGE_RIGHTS_CONFIRMED":"false"}):
+                self.assertEqual(p.manifest(NOW),[])
+
     def test_expiry_scope_and_domain(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(p,"enabled",return_value=True):
             path=Path(tmp)/"sources.json"
