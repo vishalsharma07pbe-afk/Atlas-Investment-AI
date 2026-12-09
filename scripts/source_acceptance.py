@@ -1,0 +1,82 @@
+"""Aggregate-only audit of the independent acquisition lanes.
+
+No external traffic, no raw records, source URLs, credentials or owner data.
+A source observation is not adjusted history, coverage or a qualified decision.
+"""
+OBJECTIVES=("ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","SHARE_CAPITAL",
+            "CORPORATE_ACTION","SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE","BENCHMARK_TRI",
+            "MARKET_CONTEXT","MACRO_NUMERIC")
+CORE=("LARGE_CAP","MID_CAP","SMALL_CAP")
+MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLARATIONS_EXPIRED",
+                 "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID"}
+def obj(v):return v if isinstance(v,dict) else {}
+def rows(v):return [r for r in v if isinstance(r,dict)] if isinstance(v,list) else []
+def count(v):return v if type(v) is int and 0<=v<=10**12 else 0
+def assess_sources(readiness,overview,archive):
+    analyst=obj(overview.get("investment_analyst"))
+    publisher=obj(analyst.get("trusted_publisher_recovery"))
+    actions=obj(analyst.get("official_corporate_action_recovery"))
+    macro=obj(obj(analyst.get("market_context")).get("indian_macro"))
+    valid=(overview.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and overview.get("enabled") is True
+           and readiness.get("actionable_recommendations_enabled") is False
+           and archive.get("scope")=="RAW_DAILY_RESEARCH_ONLY" and archive.get("live_market_data_connected") is False
+           and isinstance(publisher.get("status"),str) and isinstance(actions.get("status"),str))
+    lanes={}
+    for venue in ("NSE","BSE"):
+        matches=[r for r in rows(archive.get("exchanges")) if r.get("exchange")==venue]
+        r=matches[0] if len(matches)==1 else {}
+        totals={"successful_sessions":0,"matched_rows":0,"written_rows":0,"failed_sessions":0}
+        for item in rows(r.get("sessions")):
+            if item.get("status")=="SUCCESS":
+                totals["successful_sessions"]+=count(item.get("sessions"))
+                totals["matched_rows"]+=count(item.get("matched"))
+                totals["written_rows"]+=count(item.get("written"))
+            elif item.get("status")=="FAILED":totals["failed_sessions"]+=count(item.get("sessions"))
+        state=("DIAGNOSTIC_UNAVAILABLE" if not r else "AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if r.get("configured") is not True
+               else "ACCESS_OR_TRANSPORT_FAILURE" if r.get("blocked") is True
+               else "RAW_SESSION_SAMPLE_OBSERVED" if totals["successful_sessions"] and totals["matched_rows"]
+               else "ACQUISITION_FAILURE" if totals["failed_sessions"] else "AWAITING_ACQUISITION")
+        lanes[venue+"_RAW_DAILY"]={"state":state,**totals}
+    coverage=obj(publisher.get("objective_coverage"))
+    manifest=publisher.get("manifest_status")
+    if manifest not in MANIFEST_STATES:manifest="UNKNOWN"
+    for objective in OBJECTIVES:
+        r=obj(coverage.get(objective))
+        metrics={k:count(r.get(k)) for k in ("configured_roots","fresh_typed","receipt_only","failed","pending","stale")}
+        state=("AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if not metrics["configured_roots"]
+               else "TYPED_SAMPLE_OBSERVED" if metrics["fresh_typed"]
+               else "DOCUMENT_FORMAT_OR_IDENTITY_REVIEW" if metrics["receipt_only"]
+               else "ACQUISITION_FAILURE" if metrics["failed"]
+               else "STALE_EVIDENCE" if metrics["stale"] else "AWAITING_ACQUISITION")
+        if publisher.get("status")=="UNAVAILABLE":state="DIAGNOSTIC_UNAVAILABLE"
+        lanes[objective]={"state":state,**metrics}
+    positive=sum(count(r.get("observations")) for r in rows(actions.get("windows")) if r.get("status")=="AVAILABLE")
+    lanes["NSE_CORPORATE_ACTIONS"]={"state":"POSITIVE_SAMPLE_OBSERVED" if positive else
+        "AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if actions.get("status")=="DISABLED_OR_NOT_AUTHORIZED" else
+        "ACQUISITION_FAILURE" if any(r.get("status")=="FAILED" for r in rows(actions.get("windows"))) else "AWAITING_POSITIVE_EVIDENCE",
+        "positive_observations":positive}
+    macro_count=sum(r.get("status")=="REPORTED_OFFICIAL_OBSERVATION" and r.get("qualified") is False for r in rows(macro.get("items")))
+    # Use exact existing analyst evidence gates instead of accepting a receipt.
+    from local_research_acceptance import advanced_engine_acceptance
+    advanced=advanced_engine_acceptance(overview,{})
+    decisions={"macro_observations":macro_count,
+               "fcff_fcfe":advanced.get("automated_valuation_acceptance")=="OBSERVED",
+               "matched_ter":{k:count(obj(advanced.get("fund_matched_ter_counts")).get(k)) for k in CORE},
+               "matched_mandate_tri":{k:count(obj(advanced.get("fund_matched_tri_counts")).get(k)) for k in CORE}}
+    # No blanket pass from one lane. Corporate action documents are optional
+    # alternatives to the independent positive NSE event lane.
+    needed=("NSE_RAW_DAILY","BSE_RAW_DAILY","ANNUAL_AUDITED","QUARTERLY_FILING","SHARE_CAPITAL",
+            "SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE","BENCHMARK_TRI","MACRO_NUMERIC")
+    observed={"TYPED_SAMPLE_OBSERVED","RAW_SESSION_SAMPLE_OBSERVED","POSITIVE_SAMPLE_OBSERVED"}
+    sample=valid and all(lanes[k]["state"] in observed for k in needed) and positive>0 and macro_count>0
+    return {"methodology":"SOURCE-ACCEPTANCE-1","runtime":"PASS" if valid else "BLOCKED",
+            "status":"SOURCE_SAMPLE_OBSERVED" if sample else "SOURCE_EVIDENCE_INCOMPLETE",
+            "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
+            "lanes":lanes,"decision_outputs":decisions,
+            "adjusted_history_verified":False,"investment_qualification_verified":False,
+            "notice":"Aggregate sample observations only. Permissions, complete coverage, adjustment basis, signed reviews and qualification remain separate."}
+
+def collect_sources(request):
+    return assess_sources(request("/intelligence/api/v1/intelligence/data-readiness"),
+                          request("/intelligence/api/v1/intelligence/research/overview"),
+                          request("/api/v1/data-health/exchange-archive"))

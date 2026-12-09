@@ -87,8 +87,8 @@ def valid_url(url,publisher):
                 and path.startswith("/") and not {".",".."}.intersection(path.split("/")))
     except ValueError:return False
 
-def manifest(instant,path=None):
-    if not enabled():return []
+def _manifest_state(instant,path=None):
+    if not enabled():return [],"DISABLED_OR_RIGHTS_NOT_CONFIRMED",0
     try:
         fd=os.open(path or PATH,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"rb") as f:
@@ -98,7 +98,7 @@ def manifest(instant,path=None):
             if len(raw)!=before.st_size or before.st_mtime_ns!=after.st_mtime_ns:raise ValueError("MANIFEST_CHANGED")
         obj=json.loads(raw,object_pairs_hook=local.unique)
         if set(obj)!={"schema","sources"} or obj["schema"]!=VERSION or not isinstance(obj["sources"],list) or len(obj["sources"])>250:raise ValueError("MANIFEST_SCHEMA")
-        out=[];seen=set()
+        out=[];seen=set();expired=0
         for row in obj["sources"]:
             if not isinstance(row,dict) or set(row)!={"publisher","objective","identity","url","kind","valid_until","permission_reference"}:raise ValueError("MANIFEST_FIELDS")
             p,o,i,u,k=(row[key] for key in ("publisher","objective","identity","url","kind"))
@@ -111,8 +111,13 @@ def manifest(instant,path=None):
             seen.add(key)
             if expiry>instant:
                 out.append({"publisher":p,"objective":o,"identity":i,"url":u,"kind":k,"valid_until":expiry.isoformat()})
-        return out
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return []
+            else:expired+=1
+        return out,"ACTIVE_DECLARATIONS" if out else "DECLARATIONS_EXPIRED" if expired else "NO_DECLARATIONS",expired
+    except FileNotFoundError:return [],"MANIFEST_MISSING",0
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return [],"MANIFEST_INVALID",0
+
+def manifest(instant,path=None):
+    return _manifest_state(instant,path)[0]
 
 class Links(HTMLParser):
     def __init__(self):
@@ -410,8 +415,10 @@ def refresh(report,connect,instant,loader=fetch):
 def current(connect,instant,*,limit=30):
     grants=manifest(instant);out={"status":"DISABLED_OR_NOT_AUTHORIZED" if not grants else "AWAITING_EVIDENCE",
          "configured_sources":len(grants),"counts":{},"receipts":[],"qualified":False}
+    _,manifest_status,expired=_manifest_state(instant)
+    out.update(manifest_status=manifest_status,expired_declarations=expired)
     if not grants:return out
-    coverage={o:{"configured_roots":0,"fresh_typed":0,"receipt_only":0,"failed":0,"pending":0} for o in sorted(OBJECTIVES)}
+    coverage={o:{"configured_roots":0,"fresh_typed":0,"receipt_only":0,"failed":0,"pending":0,"stale":0} for o in sorted(OBJECTIVES)}
     for g in grants:coverage[g["objective"]]["configured_roots"]+=1
     out["objective_coverage"]=coverage
     with closing(connect()) as db:
@@ -428,7 +435,9 @@ def current(connect,instant,*,limit=30):
             continue
         try:
             value=json.loads(row["receipt"]);captured=datetime.fromisoformat(value["retrieved_at"])
-            if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:continue
+            if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:
+                if row["kind"]=="DOCUMENT":coverage[row["objective"]]["stale"]+=1
+                continue
             if row["kind"]=="DOCUMENT" and value.get("identity")==row["identity"] and value.get("url")==row["url"]:
                 out["receipts"].append({**value,"root_url":row["root_url"]})
                 coverage[row["objective"]]["fresh_typed" if isinstance(value.get("observation"),dict) and value["status"]!="DOCUMENT_RECEIPT_ONLY" else "receipt_only"]+=1

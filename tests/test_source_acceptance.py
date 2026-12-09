@@ -1,0 +1,37 @@
+import sys
+import unittest
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from source_acceptance import assess_sources,collect_sources
+
+class IndependentSourceAcceptanceTests(unittest.TestCase):
+    def fixtures(self):
+        return ({"actionable_recommendations_enabled":False,"provider_mode":"MANUAL_CSV"},
+                {"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True,"investment_analyst":{
+                    "trusted_publisher_recovery":{"status":"RESEARCH_RECEIPTS_AVAILABLE","manifest_status":"ACTIVE_DECLARATIONS",
+                      "objective_coverage":{"SCHEME_TER":{"configured_roots":1,"receipt_only":1},
+                                            "QUARTERLY_FILING":{"configured_roots":1,"fresh_typed":1}}},
+                    "official_corporate_action_recovery":{"status":"OBSERVATIONS_AVAILABLE","windows":[{"status":"AVAILABLE","observations":0}]} }},
+                {"scope":"RAW_DAILY_RESEARCH_ONLY","live_market_data_connected":False,"exchanges":[
+                    {"exchange":"NSE","configured":True,"sessions":[{"status":"SUCCESS","sessions":1,"matched":5,"written":0}]},
+                    {"exchange":"BSE","configured":False,"sessions":[]}]})
+    def test_raw_is_not_adjusted_and_receipt_is_not_typed(self):
+        result=assess_sources(*self.fixtures())
+        self.assertEqual(result["runtime"],"PASS")
+        self.assertEqual(result["lanes"]["NSE_RAW_DAILY"]["state"],"RAW_SESSION_SAMPLE_OBSERVED")
+        self.assertEqual(result["lanes"]["SCHEME_TER"]["state"],"DOCUMENT_FORMAT_OR_IDENTITY_REVIEW")
+        self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["state"],"AWAITING_POSITIVE_EVIDENCE")
+        self.assertFalse(result["adjusted_history_verified"])
+        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+    def test_only_public_read_endpoints(self):
+        a,b,c=self.fixtures();calls=[]
+        payloads=iter((a,b,c))
+        def request(path):calls.append(path);return next(payloads)
+        collect_sources(request)
+        self.assertEqual(calls,["/intelligence/api/v1/intelligence/data-readiness",
+            "/intelligence/api/v1/intelligence/research/overview","/api/v1/data-health/exchange-archive"])
+    def test_disabled_and_failed_are_not_success(self):
+        a,b,c=self.fixtures();c["exchanges"][0]["blocked"]=True
+        result=assess_sources(a,b,c)
+        self.assertEqual(result["lanes"]["NSE_RAW_DAILY"]["state"],"ACCESS_OR_TRANSPORT_FAILURE")
+        self.assertEqual(result["lanes"]["BSE_RAW_DAILY"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
