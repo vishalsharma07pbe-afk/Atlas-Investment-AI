@@ -408,6 +408,38 @@ class SourceDiscoveryTests(unittest.TestCase):
                 self.assertEqual(d.native_document_receipts(report,snapshot,connect,instant),[])
                 self.assertEqual(d.native_document_receipts(report,{**snapshot,"scope":"PRIVATE"},connect,instant),[])
 
+    def test_native_annual_receipt_not_dependent_on_projected_watch_objects(self):
+        from app import nse_financial_filings as filings,company_reports,automatic_company_evidence as company
+        instant=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        url="https://nsearchives.nseindia.in/corporate/ixbrl/INTEGRATED_FILING_INDAS_1_01012026101010_iXBRL_WEB.html"
+        annual={"isin":isin,"period":"2026-03-31","source_url":url,"source_sha256":"a"*64,
+                "scope":"CONSOLIDATED","units":"INR_CRORE","year_to_date_start":"2025-04-01",
+                "year_to_date_audit_status":"Audited","cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR",
+                    "component_sign_basis":"AS_REPORTED","operating_cash_flow_cr":100},
+                "retrieved_at":instant.isoformat(),"status":"REPORTED_ANNUAL_FILING","qualified":False,
+                "acquisition_method":filings.ANNUAL_ARCHIVE_METHOD}
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+                "stocks":[{"isin":isin,"as_of":"2026-11-27","qualified":False}]}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":"2026-11-28","sections":[]}
+        with TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"receipt.sqlite")
+            with (patch.object(filings,"permitted",return_value=True),
+                  patch.object(filings,"annual_manifest",return_value={isin:(datetime(2026,3,31).date(),url)}),
+                  patch.object(filings,"cached_current_quarters",return_value={}),
+                  patch.object(filings,"cached_current_annuals",return_value={isin:annual}) as cached,
+                  patch.object(company_reports,"entries",return_value=[]),
+                  patch.object(company,"identify_priority",return_value=[]),
+                  patch.object(d,"enabled",return_value=False)):
+                d.attach(report,connect,instant,snapshot)
+                cached.assert_called_once_with(connect,instant,{isin})
+                receipt=report["source_discovery"]["document_receipts"][0]
+                self.assertEqual(receipt["role"],"ANNUAL_AUDITED")
+                self.assertFalse(receipt["financial_facts_verified"])
+                self.assertFalse(receipt["qualified"])
+                with patch.object(filings,"annual_manifest",return_value={}):
+                    self.assertEqual(d.native_document_receipts(report,snapshot,connect,instant),[])
+
     def test_official_cross_check_withholds_same_period_document_variants(self):
         from app import company_reports,nse_financial_filings
         instant=datetime(2026,11,28,1,tzinfo=timezone.utc)
