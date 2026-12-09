@@ -486,14 +486,14 @@ def read_market_snapshot():
     return _read_sections(("NSE","BSE"),enabled,interval,now())
 
 
-def _filing_priority_snapshot(instant):
+def _filing_priority_snapshot(instant, snapshot=None):
     """Reuse current public strategy research to order official-source work.
 
     Strategy selection reads the local cache only. A failed or stale ranking
     leaves the existing filing queue unchanged; no source permission, provider
     cadence, financial qualification or analyst publication is altered.
     """
-    snapshot=read_market_snapshot()
+    if snapshot is None:snapshot=read_market_snapshot()
     if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":
         return snapshot
     try:
@@ -1111,14 +1111,16 @@ def _execute_job(job):
             return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if automatic_deals.refresh(_connect) else "WAITING_EVIDENCE"
     if job=="FORWARD_EARNINGS_BASELINE":
-        if not automatic_company_evidence.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
+        from . import official_earnings_validation
+        provider=automatic_company_evidence.permitted()
+        official=official_earnings_validation.permitted()
+        if not (provider or official):return "DISABLED_OR_NOT_AUTHORIZED"
         enabled,interval=config()
         if not enabled:return "DISABLED_OR_NOT_AUTHORIZED"
         current=now()
-        snapshot=_read_sections(("NSE","BSE"),enabled,interval,current)
-        forward_earnings.refresh(snapshot,_connect,current)
-        from . import official_earnings_validation
-        official_earnings_validation.refresh(snapshot,_connect,current)
+        snapshot=_filing_priority_snapshot(current,_read_sections(("NSE","BSE"),enabled,interval,current))
+        if provider:forward_earnings.refresh(snapshot,_connect,current)
+        if official:official_earnings_validation.refresh(snapshot,_connect,current)
         return "PASS_COMPLETED"
     if job=="FUND_WATCH_OUTCOMES":
         enabled,interval=config()
@@ -1249,6 +1251,9 @@ def _execute_job(job):
         watch_outcomes.refresh(snapshot,_connect)
         return "PASS_COMPLETED"
     if job=="COMPANY_EVIDENCE":
+        # Use the same current public strategy selection as the official
+        # source worker, not only the lightweight horizon candidates.
+        snapshot=_filing_priority_snapshot(now(),snapshot)
         followups=forward_earnings.due_identities(_connect,now())
         if not followups and not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
             return "WAITING_EVIDENCE"
