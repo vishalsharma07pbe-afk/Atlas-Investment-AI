@@ -35,7 +35,9 @@ public class OwnerAcceptanceService {
   }
 
   public Map<String,Object> summarize(Map<String,Object> review,Map<String,Object> capital){
-    JsonNode r=json.valueToTree(review),p=json.valueToTree(capital).path("plan");
+    // The capital envelope contains native Instant timestamps. Read those
+    // directly via instant(), and only convert the nested plan to JSON.
+    JsonNode r=json.valueToTree(review),p=json.valueToTree(capital.get("plan"));
     var checks=new LinkedHashMap<String,String>();
     Instant now=Instant.now();
     int holdings=r.path("holding_count").asInt(-1);
