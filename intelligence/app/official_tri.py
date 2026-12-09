@@ -260,15 +260,21 @@ def read(instant,*,path=PATH,connect=None):
         for row in rows:
             name=row["benchmark"]
             if links.get(name)!=row["url"]:continue
-            stamp=datetime.fromisoformat(row["attempted_at"])
-            if stamp.tzinfo is None or not timedelta(0)<=instant-stamp<=timedelta(hours=48) or not re.fullmatch(r"[a-f0-9]{64}",row["source_hash"] or ""):continue
-            points=json.loads(row["observations"])
-            # Revalidate every cached observation under the current date.
-            data={"schema":local.VERSION,"authorization_attested":True,"indices":[{"benchmark":name,"source_url":local.TRI_SOURCE,"series_type":"GROSS_TOTAL_RETURN_INDEX","observations":points}],"schemes":[]}
-            values=local.parse(json.dumps(data,allow_nan=False).encode(),today)["indices"][name]
-            if today-max(values)>timedelta(days=7):continue
-            out["indices"][name]=values
-            out["provenance"][name]={"source_url":row["url"],"source_sha256":row["source_hash"],"retrieved_at":row["attempted_at"],"status":"AUTHORIZED_DIRECT_CSV"}
+            try:
+                stamp=datetime.fromisoformat(row["attempted_at"])
+                if stamp.tzinfo is None or not timedelta(0)<=instant-stamp<=timedelta(hours=48) or not re.fullmatch(r"[a-f0-9]{64}",row["source_hash"] or ""):continue
+                points=json.loads(row["observations"])
+                # Revalidate every cached observation under the current date.
+                data={"schema":local.VERSION,"authorization_attested":True,"indices":[{"benchmark":name,"source_url":local.TRI_SOURCE,"series_type":"GROSS_TOTAL_RETURN_INDEX","observations":points}],"schemes":[]}
+                values=local.parse(json.dumps(data,allow_nan=False).encode(),today)["indices"][name]
+                if today-max(values)>timedelta(days=7):continue
+                out["indices"][name]=values
+                out["provenance"][name]={"source_url":row["url"],"source_sha256":row["source_hash"],"retrieved_at":row["attempted_at"],"status":"AUTHORIZED_DIRECT_CSV"}
+            except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+                # A corrupted cached benchmark must not suppress unrelated
+                # validated gross-return series. Withhold this benchmark only.
+                out["invalid_cached_count"]=out.get("invalid_cached_count",0)+1
+                continue
         if website_permitted():
             website=read_website(instant,connect=connect)
             out["configured_count"]=len(set(links) | set(WEBSITE_NAMES))
