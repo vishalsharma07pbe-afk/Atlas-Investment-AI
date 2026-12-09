@@ -230,6 +230,17 @@ def corrected(loaded):
         changes.append({"index_id": index, "symbol": symbol, "field": field,
                         "original": old.isoformat(), "corrected": new.isoformat(),
                         "source_url": ACCELERATION, "release_date": "2020-03-16"})
+    # This exact short-lived interval originated solely in the February 18
+    # March 27 proposal. The May 13 notice expressly voided that review.
+    # No other interval is deleted or guessed merely to fix cardinality.
+    phantom = ("FSC", date(2020, 3, 27), date(2020, 3, 31), "press_release",
+               "https://niftyindices.com/Press_Release/ind_prs18022020.pdf")
+    if indices[221].count(phantom) != 1:
+        raise ValueError("CANCELED_INTERVAL_SOURCE_CHANGED")
+    indices[221].remove(phantom)
+    changes.append({"index_id": 221, "symbol": "FSC", "field": "canceled_interval",
+                    "original": "2020-03-27/2020-03-31", "corrected": None,
+                    "source_url": CANCELLATION, "release_date": "2020-05-13"})
     return {**loaded, "indices": indices, "corrections": changes}
 
 
@@ -269,6 +280,7 @@ def reconcile(loaded, documents):
     for index in TARGETS:
         matching = interval_only = event_only = 0
         discrepancy_dates = set()
+        discrepancies = []
         observed_dates = set()
         for key in sorted(actual.keys() | expected.keys()):
             if key[0] != index:
@@ -280,19 +292,25 @@ def reconcile(loaded, documents):
             observed_dates.add(key[1])
             if a != b:
                 discrepancy_dates.add(key[1])
+                discrepancies.append({"date": key[1], "side": key[2],
+                                      "interval_only_symbols": sorted(a - b),
+                                      "announcement_only_symbols": sorted(b - a)})
         result[index] = {"matching_symbol_transitions": matching,
                          "interval_only_transitions": interval_only,
                          "announcement_only_transitions": event_only,
                          "transition_dates": len(observed_dates),
                          "matching_transition_dates": len(observed_dates - discrepancy_dates),
                          "discrepancy_dates": sorted(discrepancy_dates),
+                         "discrepancies": discrepancies,
                          "status": "DERIVED_TRANSITIONS_RECONCILED" if not discrepancy_dates else "UNRESOLVED_TRANSITIONS",
                          "qualified": False}
     return {"methodology": "ATLAS-MEMBERSHIP-RECONCILIATION-1", "qualified": False,
             "source_document_count": len(documents),
             "official_printed_date_review_count": sum(d["release_date_basis"] == "OFFICIAL_PRINTED_DATE_REVIEWED" for d in documents),
             "derived_date_count": sum(d["release_date_basis"] == "DERIVED_PARSED_DATE" for d in documents),
-            "boundary_corrections": len(loaded.get("corrections", [])),
+            "boundary_corrections": sum(r["field"] in ("start", "end") for r in loaded.get("corrections", [])),
+            "canceled_intervals": sum(r["field"] == "canceled_interval" for r in loaded.get("corrections", [])),
+            "corrections": loaded.get("corrections", []),
             "canceled_review_source": CANCELLATION,
             "indices": result,
             "notice": "Transition agreement with derived records and three reviewed exchange rename circulars is not complete point-in-time membership, baseline verification, ISIN continuity or an official index backtest."}
@@ -305,6 +323,10 @@ def research_report():
         updated = corrected(source)
         result = audit(source)
         result["reconciliation"] = reconcile(updated, load_events())
+        result["replay_readiness"] = {"status": "AWAITING_HISTORICAL_SECURITY_IDENTITIES_AND_COMPLETE_CORPUS",
+                                      "qualified": False, "membership_attested": False,
+                                      "narrow_transition_status": result["reconciliation"]["indices"][217]["status"],
+                                      "broad_transition_status": result["reconciliation"]["indices"][221]["status"]}
         return result
     except (OSError, ValueError, TypeError, KeyError, OverflowError, AttributeError):
         return {"methodology": VERSION, "status": "INVALID_OR_MISSING_DERIVED_MEMBERSHIP",
