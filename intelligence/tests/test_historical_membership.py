@@ -72,6 +72,16 @@ class HistoricalMembershipTests(unittest.TestCase):
         self.assertEqual(len(review["alias_conflicts"]), 11)
         self.assertFalse(review["qualified"])
         self.assertEqual({x["symbol"] for x in review["confirmed_missing_events"]}, {"MSUMI", "PRSMJOHNSN"})
+        reconstruction = membership.reconstruct_alias_candidates(updated, documents, result)
+        self.assertEqual(reconstruction["candidate_count"], 11)
+        self.assertEqual(reconstruction["remaining_discrepancy_dates"],
+                         ["2022-09-30", "2022-11-14", "2023-02-06", "2024-09-30"])
+        self.assertFalse(reconstruction["independently_verified"])
+        angel = next(r for r in reconstruction["candidates"] if r["old_symbol"] == "ANGELBRKG")
+        self.assertEqual(angel["interval_candidates"][0]["from"], "2021-03-31")
+        self.assertEqual(angel["interval_candidates"][0]["start_basis"], "DATED_DERIVED_ANNOUNCEMENT")
+        self.assertFalse(angel["qualified"])
+        self.assertEqual(len(result["indices"][221]["discrepancy_dates"]), 12)
         self.assertFalse(membership.research_report()["replay_readiness"]["membership_attested"])
 
     def test_correction_requires_original_source_boundary(self):
