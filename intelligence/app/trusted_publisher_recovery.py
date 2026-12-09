@@ -82,7 +82,7 @@ def valid_url(url,publisher):
         # traversal, double decoding, or arbitrary query parameters.
         if re.search(r"%(?!20|2[cC]|28|29|2[dD])",u.path):return False
         path=unquote(u.path)
-        query_ok=not u.query or (publisher=="RBI" and u.path.casefold()=="/scripts/bs_pressreleasedisplay.aspx" and re.fullmatch(r"prid=[1-9][0-9]{0,9}",u.query))
+        query_ok=not u.query or (publisher=="RBI" and u.path.casefold() in ("/scripts/bs_pressreleasedisplay.aspx","/scripts/bs_pressreleasedisplay.aspx/bs_pressreleasedisplay.aspx") and re.fullmatch(r"prid=[1-9][0-9]{0,9}",u.query))
         return (u.scheme=="https" and u.netloc in HOSTS.get(publisher,()) and query_ok and not u.fragment
                 and path.startswith("/") and not {".",".."}.intersection(path.split("/")))
     except ValueError:return False

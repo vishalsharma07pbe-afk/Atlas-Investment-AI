@@ -11,7 +11,7 @@ from decimal import Decimal,InvalidOperation
 from html.parser import HTMLParser
 from pathlib import Path
 from zipfile import ZipFile,BadZipFile
-import csv,io,json,re,sqlite3,subprocess,sys
+import csv,io,json,re,sqlite3,subprocess,sys,unicodedata
 from . import fund_local_evidence as local
 
 VERSION="PUBLISHER-FORMATS-1"
@@ -155,7 +155,7 @@ def rbi_policy(raw,instant):
             for k,v in (("IN_REPO",a),("IN_SDF",b),("IN_MSF",c),("IN_BANK_RATE",c))]
 
 def mospi_cpi(text,today):
-    flat=" ".join(text.split())
+    flat=" ".join(unicodedata.normalize("NFKC",text).split())
     if "NATIONAL STATISTICS OFFICE" not in flat.upper() or "MINISTRY OF STATISTICS AND PROGRAMME IMPLEMENTATION" not in flat.upper():raise ValueError("CPI_ISSUER")
     heading=single(re.findall(r"PRESS RELEASE OF CONSUMER PRICE INDEX ON BASE (2012|2024)\s*=\s*100 FOR ("+MONTHS+r"),?\s+(20[0-9]{2})",flat,re.I),"CPI_SCOPE")
     base,month,year=heading;period=datetime.strptime(month+" "+year,"%B %Y").date()
@@ -177,10 +177,10 @@ def mospi_cpi(text,today):
 def mospi_gdp(pages,today):
     """Reported quarterly GDP/GVA levels and growth, with unit and base checks."""
     if not isinstance(pages,list) or not pages or any(not isinstance(v,str) or len(v)>200000 for v in pages):raise ValueError("GDP_TEXT")
-    text=" ".join(" ".join(pages).replace("\x02","-").split())
+    text=" ".join(unicodedata.normalize("NFKC"," ".join(pages)).replace("\x02","-").replace("–","-").replace("−","-").split())
     if not re.search(r"MINISTRY OF STATISTICS (?:AND|&)\s+PROGRAMME IMPLEMENTATION",text,re.I) or "GOVERNMENT OF INDIA" not in text.upper():
         raise ValueError("GDP_ISSUER")
-    headers=set(re.findall(r"QUARTERLY ESTIMATES OF GROSS DOMESTIC PRODUCT FOR THE (FIRST|SECOND|THIRD|FOURTH) QUARTER\s*\([^)]{3,40}\)\s+OF (20[0-9]{2})-([0-9]{2})",text,re.I))
+    headers={(q.upper(),y,t) for q,y,t in re.findall(r"QUARTERLY ESTIMATES OF GROSS DOMESTIC PRODUCT FOR THE (FIRST|SECOND|THIRD|FOURTH) QUARTER\s*\([^)]{3,40}\)\s+OF (20[0-9]{2})-([0-9]{2})",text,re.I)}
     quarter,year,tail=single(list(headers),"GDP_HEADING")
     q=("FIRST","SECOND","THIRD","FOURTH").index(quarter.upper())+1
     y=int(year)
@@ -188,7 +188,7 @@ def mospi_gdp(pages,today):
     end=(date(y,6,30),date(y,9,30),date(y,12,31),date(y+1,3,31))[q-1]
     # All repeated official embargo dates must agree. Only published vintages
     # enter this lane, not preview numbers or figures extracted from charts.
-    dates=set(re.findall(r"embargoed against publication, telecast or circulation on internet till 4:00 PM of ([0-9]{1,2})(?:st|nd|rd|th)?\s+("+MONTHS+r"),?\s+(20[0-9]{2})",text,re.I))
+    dates={(d,m.title(),y) for d,m,y in re.findall(r"embargoed against publication, telecast or circulation on internet till 4:00 PM of ([0-9]{1,2})\s*(?:st|nd|rd|th)?\s+("+MONTHS+r"),?\s+(20[0-9]{2})",text,re.I)}
     published=datetime.strptime(" ".join(single(list(dates),"GDP_RELEASE_DATE")),"%d %B %Y").date()
     if not end<published<=today or (today-published).days>100:raise ValueError("GDP_RELEASE_DATE")
     bases=set(re.findall(r"Constant\s*\((20[0-9]{2}-[0-9]{2})\)\s+and Current prices",text,re.I))

@@ -1,7 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts"))
 from source_acceptance import assess_sources,collect_sources
 
 class IndependentSourceAcceptanceTests(unittest.TestCase):

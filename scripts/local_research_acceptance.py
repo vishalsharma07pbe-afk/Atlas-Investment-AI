@@ -1160,6 +1160,8 @@ def main():
     parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
     parser.add_argument("--source-acceptance",action="store_true",help="Read only public source diagnostics; no portfolio or broker request")
     args=parser.parse_args()
+    if args.source_acceptance and any(getattr(args,k) for k in ("full_acceptance","require_live","qualification_audit","advanced_audit","recovery_audit","require_research_results","investment_analyst_audit","require_analyst_results","require_multi_strategy_results","require_advanced_engine_results","require_automated_valuations","final_engine_audit")):
+        parser.error("--source-acceptance is a standalone read-only public source audit")
     if args.full_acceptance:
         for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
                      "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
