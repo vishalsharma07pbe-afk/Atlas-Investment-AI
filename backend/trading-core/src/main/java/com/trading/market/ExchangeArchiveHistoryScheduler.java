@@ -133,6 +133,18 @@ public class ExchangeArchiveHistoryScheduler {
     WHERE exchange_code=? AND session_date=? AND claim_token=? AND status='RUNNING'
     """,code,block,delay,work.venue(),work.day(),work.token());
  }
+ static Map<String,Map<String,Object>> unambiguousRegistry(List<Map<String,Object>> identities){
+  Map<String,Map<String,Object>> registry=new HashMap<>();
+  Set<String> ambiguous=new HashSet<>();
+  for(var row:identities){
+   String isin=(String)row.get("isin");
+   if(isin==null||ambiguous.contains(isin))continue;
+   if(registry.putIfAbsent(isin,row)!=null){
+    registry.remove(isin);ambiguous.add(isin);
+   }
+  }
+  return registry;
+ }
  private void persist(Work work,Artifact artifact,List<ExchangeDailyArchive.Bar> bars){
   if(!authorized(work.venue(),Instant.now()))throw new IllegalStateException("SOURCE_GRANT_EXPIRED");
   var claims=jdbc.queryForList("""
@@ -166,9 +178,9 @@ public class ExchangeArchiveHistoryScheduler {
       AND (i.listed_on IS NULL OR i.listed_on<=?) AND (i.delisted_on IS NULL OR i.delisted_on>?)
     ORDER BY i.id FOR UPDATE OF i
     """,work.venue(),work.day(),work.day());
-  Map<String,Map<String,Object>> registry=new HashMap<>();
-  for(var row:identities)if(registry.put((String)row.get("isin"),row)!=null)
-    throw new IllegalStateException("ARCHIVE_IDENTITY_AMBIGUOUS");
+  // A disputed issuer identity cannot invalidate thousands of unrelated
+  // exact registry matches in the same authorized market archive.
+  var registry=unambiguousRegistry(identities);
   String revision=work.venue()+"_UDIFF_RAW_V1";
   UUID run=jdbc.queryForObject("""
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,artifact_name,artifact_sha256,source_revision)
