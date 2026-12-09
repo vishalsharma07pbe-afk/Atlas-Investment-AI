@@ -71,6 +71,21 @@ class PortfolioCrossAssetAllocationTest {
       PortfolioCrossAssetAllocation.collect(jdbc,List.of(equity),Map.of(),TODAY).get("status"));
     verifyNoInteractions(jdbc);
   }
+  @Test void fundOnlyPortfolioUsesTheSameExactNavComparison(){
+    JdbcTemplate jdbc=mock(JdbcTemplate.class);
+    var navRows=history("AMFI",51);
+    when(jdbc.queryForList(anyString(),eq(123456L),eq(TODAY),eq(TODAY),eq(TODAY),eq(TODAY))).thenReturn(navRows);
+    when(jdbc.queryForList(anyString(),eq(234567L),eq(TODAY),eq(TODAY),eq(TODAY),eq(TODAY))).thenReturn(navRows);
+    var one=Map.<String,Object>of("asset_type","MUTUAL_FUND","market_value",new BigDecimal("800"),
+      "recorded_valuation_recent",true,"symbol","123456","exact_scheme_code",123456L);
+    var two=Map.<String,Object>of("asset_type","MUTUAL_FUND","market_value",new BigDecimal("200"),
+      "recorded_valuation_recent",true,"symbol","234567","exact_scheme_code",234567L);
+    var report=PortfolioCrossAssetAllocation.collect(jdbc,List.of(one,two),Map.of(),TODAY);
+    assertEquals("HISTORICAL_COMPARISON_AVAILABLE",report.get("status"));
+    assertEquals("FUNDS_ONLY",report.get("composition"));
+    assertEquals(0,report.get("equity_identity_count"));
+    assertEquals(2,report.get("fund_identity_count"));
+  }
   @Test void collectorCombinesOneEquityAndDuplicateExactFundHoldings(){
     JdbcTemplate jdbc=mock(JdbcTemplate.class);
     var navRows=history("AMFI",41);

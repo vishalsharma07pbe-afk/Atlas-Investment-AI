@@ -56,6 +56,17 @@ class PortfolioAllocationValidationTest {
     assertNull(PortfolioAllocationValidation.optimized(initial,observations(44,false)));
   }
 
+  @Test void oneTimeStressCostReducesHoldoutReturnWithoutChangingSelection(){
+    var result=PortfolioAllocationValidation.assess(new double[]{.8,.2},observations(60,false),dates(60));
+    var metrics=(List<?>)result.get("metrics");
+    var baseline=(PortfolioAllocationValidation.Metric)metrics.get(0);
+    var equal=(PortfolioAllocationValidation.Metric)metrics.get(2);
+    assertEquals(baseline.holdoutGrossReturnPercent(),baseline.holdoutAfterStressTurnoverPercent(),1e-9);
+    assertEquals(30,equal.oneWayTurnoverPercent(),1e-9);
+    assertEquals(0,equal.holdoutGrossReturnPercent(),1e-9);
+    assertEquals(-.6,equal.holdoutAfterStressTurnoverPercent(),1e-9);
+    assertEquals("EQUAL_WEIGHTS",result.get("selected_kind"));
+  }
   @Test void shortHistoryWithholdsValidation(){
     var report=PortfolioAllocationValidation.assess(new double[]{0.8,0.2},observations(44,false),dates(44));
     assertEquals("INSUFFICIENT_HOLDOUT_HISTORY",report.get("status"));

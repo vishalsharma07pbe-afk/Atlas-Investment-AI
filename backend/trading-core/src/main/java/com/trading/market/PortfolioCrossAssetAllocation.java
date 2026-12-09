@@ -16,8 +16,9 @@ final class PortfolioCrossAssetAllocation {
   }
   static Map<String,Object> collect(JdbcTemplate jdbc,List<Map<String,Object>> rows,
       Map<String,Map<PortfolioEquityCorrelation.Interval,Double>> equitySeries,LocalDate today){
-    if(rows.stream().noneMatch(row->"EQUITY".equals(row.get("asset_type")))||
-        rows.stream().noneMatch(row->"MUTUAL_FUND".equals(row.get("asset_type"))))
+    // The existing exact-scheme NAV pipeline also supports fund-only portfolios.
+    // Direct-equity-only portfolios retain their separate adjusted-close pipeline.
+    if(rows.stream().noneMatch(row->"MUTUAL_FUND".equals(row.get("asset_type"))))
       return unavailable("NO_MIXED_POSITIVE_HOLDINGS");
     Map<String,BigDecimal> values=new TreeMap<>();
     Map<String,String> symbols=new TreeMap<>();
@@ -45,7 +46,7 @@ final class PortfolioCrossAssetAllocation {
       symbols.putIfAbsent(key,String.valueOf(row.get("symbol")));
     }
     if(!complete)return unavailable("INSUFFICIENT_RECENT_EXACT_MIXED_COVERAGE");
-    if(!hasEquity||!hasFund)return unavailable("NO_MIXED_POSITIVE_HOLDINGS");
+    if(!hasFund||values.size()<2)return unavailable("NO_MIXED_POSITIVE_HOLDINGS");
     if(values.size()>12)return unavailable("INSUFFICIENT_RECENT_EXACT_MIXED_COVERAGE");
     var series=new HashMap<>(equitySeries);
     Map<String,String> navSources=new TreeMap<>();
@@ -64,6 +65,7 @@ final class PortfolioCrossAssetAllocation {
       if(nav!=null){series.put(entry.getKey(),nav.returns());navSources.put(entry.getKey(),nav.source());}
     }
     var report=PortfolioHistoricalAllocation.assessMixed(values,symbols,series,today,true);
+    report.put("composition",hasEquity?"MIXED_EQUITY_AND_FUNDS":"FUNDS_ONLY");
     report.put("nav_sources",navSources);
     report.put("equity_identity_count",values.size()-fundCodes.size());
     report.put("fund_identity_count",fundCodes.size());

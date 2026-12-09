@@ -45,7 +45,8 @@ public class PortfolioReviewService {
     if(!cached.isEmpty()){
       try{
         Map<String,Object> saved=json.readValue(cached.get(0),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
-        return PortfolioInvestmentAnalyst.attach(saved,json,LocalDate.now(MarketCalendarService.IST));
+        if("PORTFOLIO-INTEGRATED-1".equals(saved.get("allocation_review_version")))
+          return PortfolioInvestmentAnalyst.attach(saved,json,LocalDate.now(MarketCalendarService.IST));
       }
       catch(com.fasterxml.jackson.core.JsonProcessingException ignored){/* Rebuild corrupted cache. */}
     }
@@ -186,6 +187,7 @@ public class PortfolioReviewService {
     report.put("sip_comparison",PortfolioSipComparison.collect(jdbc,owner,today,report,json));
     report.put("manual_choices",PortfolioManualChoices.assess(report));
     report.put("sip_revision",sipRevision);
+    report.put("allocation_review_version","PORTFOLIO-INTEGRATED-1");
     report.put("thesis_monitor_version","ANNUAL_DIRECTION_V1");
     try{
       jdbc.update("""

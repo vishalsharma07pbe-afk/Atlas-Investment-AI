@@ -5,7 +5,7 @@ import java.time.*;
 import java.util.*;
 
 final class OwnerCapitalSizing {
-  static final String VERSION = "OWNER-CAPITAL-5";
+  static final String VERSION = "OWNER-CAPITAL-6";
   private static final Set<String> CORE = Set.of("LARGE_CAP","MID_CAP","SMALL_CAP");
   private static final Set<String> CALM = Set.of("HOLD_MONITOR","COMPARE_FOR_ACCUMULATION");
   private static final Set<String> STOCK_RISK = Set.of("LOW","MEDIUM");

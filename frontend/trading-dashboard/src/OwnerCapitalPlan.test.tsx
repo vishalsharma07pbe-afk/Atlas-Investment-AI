@@ -71,6 +71,22 @@ it("shows broker independent manual alternatives even when new allocation is hel
   expect(screen.queryByRole("button",{name:/Mark .* reviewed/})).toBeNull();
 });
 
+it("shows prioritized portfolio review without creating new actionable allocations",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({revision:1,active:true,
+    expiresAt:new Date(Date.now()+60000).toISOString(),plan:{status:"PUBLIC_POLICY_UNAVAILABLE",
+      reserved:10000,allocations:[],portfolio_decision_review:{scope:"OWNER_LOCAL_RESEARCH_ONLY",
+        status:"REVIEW_AVAILABLE",notice:"Independent research alternatives.",
+        queue:[{rank:1,kind:"HOLDING",label:"Review holding TEST",state:"REVIEW_REDUCTION"},
+          {rank:2,kind:"REBALANCE",label:"Review whole-portfolio rebalance",state:"CONDITIONAL_EVIDENCE_REQUIRED"}],
+        rebalancing:{status:"CONDITIONAL_EVIDENCE_REQUIRED",selectedKind:"EQUAL_WEIGHTS",
+          blockers:["Actual settlement and statutory tax lots are unverified."]}}}})}));
+  render(<OwnerCapitalPlan/>);
+  fireEvent.click(await screen.findByText("Integrated portfolio review"));
+  expect(screen.getByText("Review holding TEST")).toBeTruthy();
+  expect(screen.getByText(/Actual settlement and statutory tax lots are unverified/)).toBeTruthy();
+  expect(screen.queryByRole("button",{name:/Mark .* reviewed/})).toBeNull();
+});
+
 it("shows conditional monthly funding without creating an actionable allocation",async()=>{
   vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({revision:1,active:true,
     expiresAt:new Date(Date.now()+60000).toISOString(),plan:{status:"PUBLIC_POLICY_UNAVAILABLE",reserved:10000,allocations:[],
