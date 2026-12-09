@@ -23,7 +23,7 @@ SCOPE = "MANDATE_EFFECTIVE_HISTORY"
 CONTEXT_FIELDS = ("mandate_isin", "mandate_scheme_code", "mandate_series_id", "mandate_segments")
 NOTICE = "Exact NAV dates and gross TRI returns under the dated scheme mandate. Source mappings use operator-attested publisher documents."
 MAX_INTERVALS = 32
-TRANSPORTS = {"LOCAL_EXPORT", "DIRECT_CSV", "WEBSITE_JSON"}
+TRANSPORTS = {"LOCAL_EXPORT", "DIRECT_CSV", "WEBSITE_JSON", "TRUSTED_PUBLISHER_CSV"}
 PUBLISHER_SCHEMES = {
     "dspim.com": "DSP",
     "amc.ppfas.com": "Parag Parikh",
@@ -340,7 +340,7 @@ def comparison(row, scheme, loaded, verified, compare):
             origin = loaded.get("downloaded_tri_provenance", {}).get(name)
             transport = "LOCAL_EXPORT"
             if origin:
-                transport = "WEBSITE_JSON" if origin.get("status") == "AUTHORIZED_WEBSITE_JSON" else "DIRECT_CSV"
+                transport = "TRUSTED_PUBLISHER_CSV" if origin.get("status") == "AUTHORIZED_TRUSTED_PUBLISHER_CSV" else "WEBSITE_JSON" if origin.get("status") == "AUTHORIZED_WEBSITE_JSON" else "DIRECT_CSV"
             segments.append({"benchmark": name, "from_close": start.isoformat(), "through_close": end.isoformat(),
                              "transport": transport, "published_on": interval["published_on"], "source_sha256": interval["source_sha256"]})
         if cursor != last or not segments or segments[-1]["benchmark"] != scheme["benchmark"]:

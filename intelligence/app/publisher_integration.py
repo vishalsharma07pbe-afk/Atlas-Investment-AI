@@ -1,0 +1,271 @@
+"""Typed alternate publisher observations consumed by existing public research.
+
+No change to signed valuation, complete composition or mandate review gates.
+"""
+from datetime import datetime,timedelta,date
+from pathlib import Path
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
+from math import isfinite
+import os,re,sqlite3
+from . import trusted_publisher_recovery as p, fund_local_evidence as local
+
+VERSION="PUBLISHER-DECISION-INTEGRATION-1"
+FEE_BASIS="TRUSTED_PUBLISHER_DIRECT"
+
+def _connect():
+    path=Path(os.getenv("ATLAS_RESEARCH_SNAPSHOT_DB","/app/ingestion-data/research_snapshots.sqlite3"))
+    db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)
+    db.row_factory=sqlite3.Row
+    return db
+
+def ledger(instant,connect=_connect):
+    try:return p.current(connect,instant,limit=None)
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError):return {"status":"UNAVAILABLE","receipts":[]}
+
+def obj(v):return v if isinstance(v,dict) else {}
+def number(v):return type(v) in (int,float) and isfinite(v) and abs(v)<=1e15
+def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
+
+def select(data,identity,objective,instant):
+    grants=p.manifest(instant)
+    result=[]
+    for r in data.get("receipts",[]):
+        try:
+            if (r["identity"]!=identity or r["objective"]!=objective or r["qualified"] is not False
+                or not digest(r["sha256"]) or not p.valid_url(r["url"],r["publisher"])
+                or not any(g["identity"]==identity and g["objective"]==objective and g["publisher"]==r["publisher"]
+                           and (g["kind"]=="INDEX" or g["url"]==r["url"]) for g in grants)
+                or not isinstance(r.get("observation"),dict)):continue
+            stamp=datetime.fromisoformat(r["retrieved_at"])
+            if stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant:result.append(r)
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    return result
+
+def statement(r,today):
+    from . import nse_financial_filings as f
+    try:
+        v=dict(r["observation"]);annual=r["objective"]=="ANNUAL_AUDITED";period=local.day(v["period"])
+        if (r["status"]!="TYPED_STATEMENT_RESEARCH_ONLY" or r["objective"] not in ("ANNUAL_AUDITED","QUARTERLY_FILING")
+            or v["isin"]!=r["identity"] or v["scope"]!="CONSOLIDATED" or v["units"]!="INR_CRORE"
+            or v["parser_revision"]!=f.PARSER_REVISION or not digest(r["sha256"])
+            or not p.compatible(r["publisher"],r["objective"],r["identity"]) or not p.valid_url(r["url"],r["publisher"])
+            or not (f.annual_period(period,today) if annual else f.fresh_period(period,today))
+            or not period<=local.day(v["board_approval_date"])<=today):return None
+        return {**v,"source_url":r["url"],"source_sha256":r["sha256"],"publisher":r["publisher"],
+                "retrieved_at":r["retrieved_at"],"status":"TRUSTED_PUBLISHER_STATEMENT_RESEARCH_ONLY",
+                "acquisition_method":VERSION,"qualified":False}
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+
+def valid_annual(v,today):
+    from . import nse_financial_filings as f
+    try:
+        period=local.day(v["period"]);cash=v["cash_flow_ytd"]
+        return (v["acquisition_method"]==VERSION and v["status"]=="TRUSTED_PUBLISHER_STATEMENT_RESEARCH_ONLY"
+            and v["qualified"] is False and v["parser_revision"]==f.PARSER_REVISION
+            and p.compatible(v["publisher"],"ANNUAL_AUDITED",v["isin"])
+            and p.valid_url(v["source_url"],v["publisher"]) and digest(v["source_sha256"])
+            and f.annual_period(period,today) and v["scope"]=="CONSOLIDATED" and v["units"]=="INR_CRORE"
+            and v["year_to_date_start"]==date(period.year-1,4,1).isoformat()
+            and v["year_to_date_audit_status"]=="Audited"
+            and cash["period_basis"]=="FULL_FISCAL_YEAR" and cash["component_sign_basis"]=="AS_REPORTED"
+            and number(cash["operating_cash_flow_cr"]))
+    except (ValueError,TypeError,KeyError,AttributeError):return False
+
+def latest_statement(rows,today):
+    values=[v for r in rows if (v:=statement(r,today))]
+    if not values:return None,False
+    period=max(v["period"] for v in values);values=[v for v in values if v["period"]==period]
+    def economic(v):return {k:x for k,x in v.items() if k not in ("source_url","source_sha256","retrieved_at","publisher")}
+    if any(economic(v)!=economic(values[0]) for v in values[1:]):return None,True
+    return max(values,key=lambda v:v["retrieved_at"]),False
+
+def parse_rss(raw,publisher,instant):
+    from xml.etree import ElementTree as ET
+    if not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000 or b"<!doctype" in raw.lower() or b"<!entity" in raw.lower():raise ValueError("RSS_SIZE_OR_DTD")
+    try:root=ET.fromstring(raw)
+    except ET.ParseError:raise ValueError("RSS_XML") from None
+    if root.tag!="rss" or len(root.findall("channel"))!=1:raise ValueError("RSS_SCHEMA")
+    rows=root.findall("channel/item")
+    if not 1<=len(rows)<=500:raise ValueError("RSS_ROWS")
+    found={}
+    for row in rows:
+        try:
+            fields={k:row.findall(k) for k in ("title","link","pubDate")}
+            if any(len(v)!=1 for v in fields.values()):continue
+            title=" ".join((fields["title"][0].text or "").split());link=fields["link"][0].text
+            stamp=parsedate_to_datetime(fields["pubDate"][0].text)
+            if not 1<=len(title)<=300 or stamp.tzinfo is None or not instant-timedelta(days=30)<=stamp<=instant:continue
+            # Query-bearing item links are display-only; never fetched.
+            u=urlsplit(link)
+            if u.scheme!="https" or u.netloc not in p.HOSTS[publisher] or u.fragment or not u.path or len(link)>1000:continue
+            found[link]={"title":title,"url":link,"published_at":stamp.isoformat(),"publisher":publisher,
+                         "status":"DATED_OFFICIAL_HEADLINE_ONLY","qualified":False}
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
+    return sorted(found.values(),key=lambda r:r["published_at"],reverse=True)[:50]
+
+def combine_tri(loaded,downloaded,operator_csv,instant,*,data=None):
+    """Separate publisher transport; never splice or revive a conflict."""
+    from . import official_tri
+    base=official_tri.combine(loaded,downloaded,operator_csv)
+    data=ledger(instant) if data is None else data
+    name="BSE 100 TRI";series={};origin=None;conflicts=set(base.get("tri_conflicts",[]))
+    today=instant.astimezone(p.IST).date()
+    for r in select(data,name,"BENCHMARK_TRI",instant):
+        try:
+            if r["status"]!="GROSS_TRI_CANDIDATE" or r["observation"]["benchmark"]!=name:continue
+            import csv,io
+            out=io.StringIO();w=csv.writer(out);w.writerow(["IndexName","Date","Total Returns Index"])
+            for v in r["observation"]["points"]:w.writerow([name,v["date"],format(v["tri"],".8f").rstrip("0").rstrip(".")])
+            values={local.day(v["date"]):v["tri"] for v in p.parse_tri(out.getvalue().encode(),today)}
+            if any(abs(series[d]-values[d])>max(.000001,abs(values[d])*1e-8) for d in series.keys()&values.keys()):
+                conflicts.add(name);continue
+            if not series or series.keys()<=values.keys():
+                series=values;origin={"status":"AUTHORIZED_TRUSTED_PUBLISHER_CSV","source_url":r["url"],
+                    "source_sha256":r["sha256"],"retrieved_at":r["retrieved_at"]}
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
+    if series:
+        old=base["indices"].get(name,{})
+        if any(abs(old[d]-series[d])>max(.000001,abs(series[d])*1e-8) for d in old.keys()&series.keys()):conflicts.add(name)
+        if name not in conflicts and (not old or old.keys()<=series.keys()):
+            base["indices"][name]=series;base["downloaded_tri_provenance"][name]=origin
+            base["operator_tri_provenance"].pop(name,None)
+    for n in conflicts:
+        base["indices"].pop(n,None);base["downloaded_tri_provenance"].pop(n,None);base["operator_tri_provenance"].pop(n,None)
+    base["tri_conflicts"]=sorted(conflicts)
+    return base
+
+def fee(row,receipts,instant):
+    context=row.setdefault("fund_evidence",{});code=row["identifier"];isin=row.get("isin_growth")
+    today=instant.astimezone(p.IST).date();candidates=[]
+    for r in receipts:
+        try:
+            v=r["observation"];day=local.day(v["ter_date"])
+            if (r["status"]!="TYPED_FUND_DISCLOSURE_CANDIDATE" or str(v["scheme_code"])!=code
+                or v["isin_growth"]!=isin or v["plan"]!="DIRECT" or v["option"]!="GROWTH"
+                or not 0<=(today-day).days<=7 or not local.num(v["ter_percent"],0,100)):continue
+            candidates.append((day,v["ter_percent"],r))
+        except (ValueError,KeyError,TypeError):continue
+    if not candidates:return False
+    if context.get("ter_status")=="CONFLICTING_SAME_DATE_TER":return True
+    if context.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED":
+        try:
+            if local.num(context["ter_percent"],0,100):candidates.append((local.day(context["ter_date"]),context["ter_percent"],None))
+        except (ValueError,TypeError,KeyError):pass
+    latest=max(v[0] for v in candidates);same=[v for v in candidates if v[0]==latest]
+    if max(v[1] for v in same)-min(v[1] for v in same)>.0002:
+        for k in ("ter_percent","ter_basis","ter_date","ter_source_sha256"):context.pop(k,None)
+        context.update(ter_status="CONFLICTING_SAME_DATE_TER",ter_conflict_date=latest.isoformat())
+        return True
+    if any(v[2] is None for v in same):return False
+    day,value,r=min(same,key=lambda v:v[2]["sha256"])
+    context.update(ter_status="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED",ter_percent=value,
+                   ter_date=day.isoformat(),ter_basis=FEE_BASIS,ter_source_sha256=r["sha256"])
+    return False
+
+def holding_review(row,category,receipts,instant):
+    from .fund_holdings_binding import CurrentHoldings
+    code=row["identifier"];isin=row.get("isin_growth");today=instant.astimezone(p.IST).date();candidates=[]
+    for r in receipts:
+        try:
+            v=r["observation"];day=local.day(v["portfolio_date"])
+            if (str(v["scheme_code"])!=code or v["isin_growth"]!=isin or not 0<=(today-day).days<=60
+                or r["status"]!="TYPED_FUND_DISCLOSURE_CANDIDATE"):continue
+            weights={h["isin"]:h["weight_percent"] for h in v["holdings"]}
+            if len(weights)!=len(v["holdings"]) or not weights or any(not local.num(w,.000001,100) for w in weights.values()) or sum(weights.values())>100.05:continue
+            candidates.append((day,r,weights))
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    if not candidates:return False
+    latest=max(v[0] for v in candidates);chosen=[v for v in candidates if v[0]==latest]
+    reference=CurrentHoldings(instant).lookup(category,code,isin);conflict=False;matched=0
+    for n,(_,_,a) in enumerate(chosen):
+        others=[b for _,_,b in chosen[n+1:]]
+        if reference and reference[1]==latest.isoformat():others.append({h["isin"]:h["weight_percent"] for h in reference[2]})
+        for b in others:
+            shared=a.keys()&b.keys();matched=max(matched,len(shared))
+            if any(abs(a[k]-b[k])>.0002 for k in shared):conflict=True
+    row.setdefault("fund_evidence",{})["publisher_holdings_review"]={"status":"CONFLICT_REVIEW" if conflict else "REPORTED_HOLDINGS_RESEARCH_ONLY",
+        "portfolio_date":latest.isoformat(),"source_hashes":sorted({r["sha256"] for _,r,_ in chosen}),
+        "reported_weight_percent":round(sum(chosen[0][2].values()),6),"matched_securities":matched,
+        "complete_portfolio_verified":False,"qualified":False}
+    if conflict:
+        row["growth_outlook"]=None;row["tier"]="DRIVER_REVIEW";row["action"]="REVIEW_BEFORE_NEW_SIP"
+    return conflict
+
+def mandates(row,receipts,instant):
+    from . import fund_mandates
+    context=row.setdefault("fund_evidence",{});code=row["identifier"];isin=row.get("isin_growth")
+    if not isinstance(isin,str):return False
+    notices=[]
+    for r in receipts:
+        try:
+            v=r["observation"]
+            if r["status"]!="MANDATE_CHANGE_CANDIDATE" or v["source_sha256"]!=r["sha256"] or v["source_url"]!=r["url"]:continue
+            if not re.fullmatch(re.escape(v["scheme_name"])+r"\s*[-–:]\s*Direct(?: Plan)?\s*[-–:]\s*Growth(?: Option)?",row["name"],re.I):continue
+            value={**v,"scheme_code":code,"isin_growth":isin,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+            if fund_mandates._valid_observation(value,instant.astimezone(p.IST).date()):notices.append(value)
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    if not notices:return False
+    previous=context.get("reported_mandate_changes",[])
+    context["reported_mandate_changes"]=(previous if isinstance(previous,list) else [])+notices
+    return bool(fund_mandates.notice_conflicts(obj(context.get("benchmark_context")),notices,code,isin,row["nav_date"]))
+
+def apply(report,snapshot,instant):
+    data=snapshot.get("_trusted_publisher_evidence") or {};today=instant.astimezone(p.IST).date()
+    if not data.get("receipts"):return report
+    native=p.native_observations(report,snapshot,instant)
+    reviews=p.reconcile(data["receipts"],native)
+    for row in report.get("stocks",[]):
+        identity=row["isin"];findings=[v for v in reviews if v["identity"]==identity]
+        annual,ac=latest_statement(select(data,identity,"ANNUAL_AUDITED",instant),today)
+        quarter,qc=latest_statement(select(data,identity,"QUARTERLY_FILING",instant),today)
+        conflict=ac or qc or any(v["status"]=="CONFLICT_REVIEW" for v in findings)
+        if not (annual or quarter or conflict or findings):continue
+        row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if conflict else "RESEARCH_ONLY","findings":findings,"qualified":False}
+        if conflict:
+            row.pop("valuation_scenario",None);row["action"]="WATCH_FOR_CONFIRMATION"
+            row["automated_valuation"]={"status":"AWAITING_EVIDENCE","reason":"CONFLICTING_ARCHIVE_FILING_EVIDENCE","qualified":False,
+                                        "missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"]}
+            continue
+        if quarter:
+            from . import research_synthesis
+            row["alternate_quarterly_statement"]={"status":"REPORTED_CONSOLIDATED_QUARTER_RESEARCH_ONLY",
+                "period":quarter["period"],"income":quarter["quarter"],
+                "valuation_inputs":research_synthesis.filing_valuation_inputs(quarter,local.day(quarter["period"])),
+                "source_url":quarter["source_url"],"source_sha256":quarter["source_sha256"],"qualified":False}
+        if annual:
+            from . import integrated_valuation,audited_capital
+            av=row.setdefault("automated_valuation",{"status":"AWAITING_EVIDENCE","qualified":False});notes=[]
+            for r in select(data,identity,"VALUATION_CAPITAL",instant):
+                v=r["observation"]
+                if r["status"]=="AUDITED_CAPITAL_CANDIDATE" and audited_capital.agrees_with_annual(v,annual):
+                    notes.append({**v,"source_url":r["url"],"source_sha256":r["sha256"]})
+            if notes:
+                economic=lambda v:{k:x for k,x in v.items() if k not in ("source_url","source_sha256")}
+                if all(economic(v)==economic(notes[0]) for v in notes):av["alternate_audited_capital"]=notes[0]
+                else:
+                    row["alternate_source_review"]["status"]="CONFLICT_REVIEW"
+                    row.pop("valuation_scenario",None);row["action"]="WATCH_FOR_CONFIRMATION";continue
+            if not av.get("source_bound_input_packet"):
+                packet=integrated_valuation.source_bound_input_packet(annual,{},row.get("valuation_reference_price"),today,alternate=True)
+                if packet:
+                    packet["acquisition_basis"]=VERSION;packet["annual_retrieved_at"]=annual["retrieved_at"]
+                    packet["missing_reviews"].append("INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED")
+                    av["source_bound_input_packet"]=packet
+    for group in report.get("funds",[]):
+        for row in group["items"]:
+            code=row["identifier"];findings=[v for v in reviews if v["identity"]==code]
+            fc=fee(row,select(data,code,"SCHEME_TER",instant),instant)
+            hc=holding_review(row,group["category"],select(data,code,"SCHEME_HOLDINGS",instant),instant)
+            mc=mandates(row,select(data,code,"SCHEME_MANDATE",instant),instant)
+            conflict=fc or hc or mc or any(v["status"]=="CONFLICT_REVIEW" for v in findings)
+            if conflict:row["action"]="REVIEW_BEFORE_NEW_SIP"
+            if findings or conflict:row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if conflict else "RESEARCH_ONLY","findings":findings,"qualified":False}
+    market=[]
+    for publisher in ("RBI","SEBI","MOSPI","BSE"):
+        for r in select(data,publisher,"MARKET_CONTEXT",instant):
+            if r["status"]=="DATED_PUBLISHER_RELEASES":
+                market.extend({**v,"source_sha256":r["sha256"]} for v in r["observation"].get("events",[])[:50]
+                              if isinstance(v,dict) and v.get("qualified") is False and isinstance(v.get("published_at"),str))
+    report.setdefault("market_context",{})["publisher_releases"]=sorted(market,key=lambda v:v["published_at"],reverse=True)[:30]
+    return report

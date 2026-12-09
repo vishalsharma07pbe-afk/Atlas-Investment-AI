@@ -258,7 +258,7 @@ def reports(candidates,source_rows,loaded,today,ter=None):
         index=loaded.get("indices",{}).get(benchmark,{})
         comparison=compare(r,index) if benchmark else None
         provenance=(loaded.get("downloaded_tri_provenance") or {}).get(benchmark)
-        if comparison and provenance:comparison={**comparison,"status":"MATCHED_AUTHORIZED_WEBSITE_TRI" if provenance.get("status")=="AUTHORIZED_WEBSITE_JSON" else "MATCHED_AUTHORIZED_DIRECT_TRI_CSV","source_provenance":provenance}
+        if comparison and provenance:comparison={**comparison,"status":"MATCHED_AUTHORIZED_TRUSTED_PUBLISHER_TRI" if provenance.get("status")=="AUTHORIZED_TRUSTED_PUBLISHER_CSV" else "MATCHED_AUTHORIZED_WEBSITE_TRI" if provenance.get("status")=="AUTHORIZED_WEBSITE_JSON" else "MATCHED_AUTHORIZED_DIRECT_TRI_CSV","source_provenance":provenance}
         elif comparison and (loaded.get("operator_tri_provenance") or {}).get(benchmark):
             comparison={**comparison,"source_provenance":loaded["operator_tri_provenance"][benchmark]}
         if comparison:comparison.update(benchmark=benchmark,benchmark_scope="DISCLOSED_BENCHMARK" if disclosure["benchmark"] else "CATEGORY_PROXY_NOT_FUND_MANDATE")

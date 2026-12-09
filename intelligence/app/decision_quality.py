@@ -49,6 +49,9 @@ def stock(row,today):
         "CURRENT_QUARTER_SCENARIO":growth,
         "SOURCE_BOUND_VALUE_SCENARIO":valuation}
     adverse=[]
+    if obj(row.get("alternate_source_review")).get("status")=="CONFLICT_REVIEW":
+        adverse.append("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE")
+        checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
     filing=obj(row.get("filing_context"))
     if filing.get("status")=="CONFLICT_REVIEW":adverse.append("INDEPENDENT_FILING_CONFLICT")
     automated=obj(row.get("automated_valuation"))
@@ -83,7 +86,7 @@ def stock(row,today):
 
 def fund(row,today):
     f=obj(row.get("fund_evidence"));g=obj(row.get("growth_outlook"));b=obj(f.get("benchmark_context"));facts=obj(row.get("observed_facts"))
-    ter=f.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED" and num(f.get("ter_percent"),0,100) and fresh(f.get("ter_date"),today,0,7 if f.get("ter_basis")=="AMFI_WEBSITE_OPERATOR_CROSSWALK" else 90)
+    ter=f.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED" and num(f.get("ter_percent"),0,100) and fresh(f.get("ter_date"),today,0,7 if f.get("ter_basis") in ("AMFI_WEBSITE_OPERATOR_CROSSWALK","TRUSTED_PUBLISHER_DIRECT") else 90)
     tri = (bool(row.get("isin_growth")) and b.get("basis") == fund_mandates.BASIS
            and fund_mandates.valid_context(b, row.get("identifier"), row.get("nav_date"), row.get("isin_growth"))
            and num(b.get("three_year_difference_pp"), -1e6, 1e6) and num(b.get("rolling_outperformance_percent"), 0, 100))
@@ -98,6 +101,8 @@ def fund(row,today):
         "SUPPORTED_UNDERLYING_DRIVERS":row.get("tier")=="DRIVER_SUPPORTED",
         "CURRENT_UNDERLYING_SCENARIO":growth,"MATCHED_DATED_TER":ter,"MATCHED_TRI_HISTORY":tri}
     adverse=[]
+    if obj(row.get("alternate_source_review")).get("status")=="CONFLICT_REVIEW":
+        adverse.append("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE")
     if row.get("tier")=="DRIVER_REVIEW":adverse.append("UNDERLYING_BUSINESS_REVIEW")
     if f.get("ter_status")=="CONFLICTING_SAME_DATE_TER":adverse.append("CONFLICTING_FUND_EXPENSE_EVIDENCE")
     if notice_conflicts:adverse.append("CONFLICTING_DATED_BENCHMARK_MANDATE")

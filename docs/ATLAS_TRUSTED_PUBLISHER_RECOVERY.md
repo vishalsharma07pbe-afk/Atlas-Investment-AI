@@ -46,3 +46,9 @@ qualification. Real publisher schemas, access permissions, live-source acceptanc
 coverage across issuer/AMC registries remain release gates.
 
 Current compatible typed candidates are compared on the exact identity, date and accounting/series basis. Identical bytes are not independent evidence; disagreements are displayed as conflict reviews, never silently averaged. Native filing observations participate only when current, authorized and provenance-bearing. This is a read-only analyst review; qualification gates and native decision paths remain unchanged.
+
+## Decision integration
+
+Current alternate receipts enter the public analyst before model review and decision quality. Exact reported quarters and audited annual cash-flow packets are research inputs. Reconciled historical share notes remain distinct from price-date dilution. Same-period conflicts withdraw the valuation projection and prevent priority research. Direct Growth TER can fill a missing or older reported fee; same-date disagreement withholds it. Holdings comparisons can veto existing growth-driver evidence; partial portfolios cannot replace complete composition. Publisher benchmark notices can veto contradictory mandate intervals. BSE gross TRI participates in existing exact-date mandate computation and read-time mark checks; no substitute benchmark is admitted. Official RSS feeds contribute dated release headlines, not inferred economic values. Native signed valuation, portfolio completeness, historical mandate and independent review gates remain intact.
+
+Configured manifest work advances even when current market screening has no candidates. Real publisher transport/schema acceptance, PDF/XLSX contracts outside existing parsers, broad issuer/AMC mappings and independently reviewed alternate-source native valuation admission remain open. No production readiness claim.

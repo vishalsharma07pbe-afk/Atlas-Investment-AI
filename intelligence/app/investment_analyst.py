@@ -325,6 +325,12 @@ def analyze(snapshot,today,instant=None):
         out["market_context"]={k:regime.get(k) for k in ("trend","as_of","volatility_regime","status")}
     else:out["market_context"]={"status":"AWAITING_CURRENT_MARKET_CONTEXT"}
     out.update(stocks=stocks,funds=funds,status="RESEARCH_AVAILABLE" if stocks or any(f["items"] for f in funds) else "NO_SUPPORTED_CANDIDATES")
+    if instant is not None and snapshot.get("_trusted_publisher_evidence"):
+        from . import publisher_integration
+        publisher_integration.apply(out,snapshot,instant)
+        for row in stocks:row["research_thesis"]=research_synthesis.thesis(row,False)
+        for group in funds:
+            for row in group["items"]:row["research_thesis"]=research_synthesis.thesis(row,True)
     if stocks:out["next_steps"].append("Review the highest evidence-tier stock first; confirm current price and independent business evidence before allocating cash.")
     else:out["next_steps"].append("Do not force a new equity position from the current sample.")
     if any(r["tier"]=="DRIVER_SUPPORTED" for f in funds for r in f["items"]):out["next_steps"].append("Compare driver-supported funds within their own category and match risk and holding horizon before starting a SIP.")

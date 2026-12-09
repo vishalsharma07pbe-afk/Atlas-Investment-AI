@@ -113,7 +113,7 @@ def discover(raw,row):
         url=urljoin(row["url"],href)
         if not valid_url(url,row["publisher"]):continue
         path=urlsplit(url).path.lower()
-        if not path.endswith((".pdf",".csv",".xlsx",".html")):continue
+        if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".rss",".aspx")):continue
         if not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
         if url!=row["url"] and url not in out:out.append(url)
     return out[:12]
@@ -158,7 +158,8 @@ def eligible(report,grants):
         for r in group.get("items",[]):
             if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("identifier"),str):
                 wanted.add((r["identifier"],"SCHEME_HOLDINGS"))
-    return [g for g in grants if (g["identity"],g["objective"]) in wanted or g["objective"] in ("MARKET_CONTEXT","BENCHMARK_TRI")]
+    # Explicitly authorized work continues even without a market shortlist.
+    return sorted(grants,key=lambda g:((g["identity"],g["objective"]) not in wanted,g["publisher"],g["identity"],g["objective"]))
 
 def claim(connect,grants,instant):
     stamp=instant.timestamp()
@@ -245,13 +246,16 @@ def receipt(raw,row,instant,report):
     out={"sha256":digest,"bytes":len(raw),"url":u,"publisher":p,"objective":o,"identity":i,
          "retrieved_at":instant.isoformat(),"status":"DOCUMENT_RECEIPT_ONLY","qualified":False,"financial_facts_verified":False}
     try:
-        if o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and u.lower().endswith(".html"):
+        if o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and u.lower().endswith((".html",".htm")):
             out.update(status="TYPED_STATEMENT_RESEARCH_ONLY",observation=statement(raw,i,o,today))
         elif o=="VALUATION_CAPITAL" and p=="RELIANCE" and raw.startswith(b"%PDF-"):
             from . import audited_capital
             period=date(today.year if today.month>=7 else today.year-1,3,31)
             note=audited_capital.parse_pdf(raw,"Reliance Industries Limited",period)
             out.update(status="AUDITED_CAPITAL_CANDIDATE",observation=note)
+        elif o=="MARKET_CONTEXT" and (u.lower().endswith((".xml",".rss")) or raw.lstrip().startswith(b"<?xml")):
+            from . import publisher_integration
+            out.update(status="DATED_PUBLISHER_RELEASES",observation={"events":publisher_integration.parse_rss(raw,p,instant)})
         elif o=="BENCHMARK_TRI" and u.lower().endswith(".csv"):
             out.update(status="GROSS_TRI_CANDIDATE",observation={"benchmark":i,"points":parse_tri(raw,today)})
         elif o in ("SCHEME_TER","SCHEME_HOLDINGS") and u.lower().endswith(".csv"):
@@ -307,7 +311,7 @@ def refresh(report,connect,instant,loader=fetch):
                            ((row["publisher"],row["objective"],row["identity"],row["root_url"],u) for u in stale))
     return result is not None
 
-def current(connect,instant):
+def current(connect,instant,*,limit=30):
     grants=manifest(instant);out={"status":"DISABLED_OR_NOT_AUTHORIZED" if not grants else "AWAITING_EVIDENCE",
          "configured_sources":len(grants),"counts":{},"receipts":[],"qualified":False}
     if not grants:return out
@@ -328,7 +332,7 @@ def current(connect,instant):
                 out["receipts"].append(value)
         except (ValueError,TypeError,KeyError):continue
     if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
-    out["receipts"]=out["receipts"][:30]
+    if limit is not None:out["receipts"]=out["receipts"][:limit]
     return out
 
 
@@ -415,7 +419,7 @@ def native_observations(report,snapshot,instant):
     return native
 
 def attach(report,snapshot,connect,instant):
-    data=current(connect,instant)
+    data=current(connect,instant,limit=None)
     observations=data["receipts"]
     data["reconciliation"]=reconcile(observations,native_observations(report,snapshot,instant)) if observations else []
     # Keep complete payloads in the evidence ledger. Expose bounded review
@@ -429,6 +433,7 @@ def attach(report,snapshot,connect,instant):
         elif "holdings" in v:
             value["observation"]={k:item for k,item in v.items() if k!="holdings"}
             value["observation"]["holding_count"]=len(v["holdings"])
+    data["receipts"]=observations[:30]
     report["trusted_publisher_recovery"]=data
     for row in [*report.get("stocks",[]),*[r for g in report.get("funds",[]) for r in g.get("items",[])]]:
         if not isinstance(row,dict):continue

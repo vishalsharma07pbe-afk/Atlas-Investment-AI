@@ -510,6 +510,9 @@ def read_snapshot(include_ai=True):
     enabled,interval=config()
     current=now()
     snapshot=_read_sections(SECTIONS,enabled,interval,current)
+    if enabled:
+        from . import publisher_integration
+        snapshot["_trusted_publisher_evidence"]=publisher_integration.ledger(current,connect=_connect)
     if include_ai:
         try:
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}
@@ -1015,7 +1018,10 @@ def _execute_job(job):
         snapshot=read_snapshot()
         if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return "DISABLED_OR_NOT_AUTHORIZED"
         report=investment_analyst.analyze(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
-        return "PASS_COMPLETED" if trusted_publisher_recovery.refresh(report,_connect,instant) else "WAITING_EVIDENCE"
+        if trusted_publisher_recovery.refresh(report,_connect,instant):
+            research_jobs.request_fund_rescan(_connect,CATEGORIES,CATEGORIES,now().timestamp())
+            return "PASS_COMPLETED"
+        return "WAITING_EVIDENCE"
     if job=="OFFICIAL_CORPORATE_ACTIONS":
         from . import official_corporate_actions
         if not official_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"

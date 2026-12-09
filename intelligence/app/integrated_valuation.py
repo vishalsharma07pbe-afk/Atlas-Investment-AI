@@ -373,7 +373,7 @@ def reported_share_checkpoints(annual,share,today):
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
 
-def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=None):
+def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=None,alternate=False):
     """Assemble reusable official issuer inputs; explicitly leave review gaps open.
 
     This packet is deterministic public evidence for a later independent review.
@@ -381,7 +381,10 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
     """
     try:
         isin=annual["isin"];period=date.fromisoformat(annual["period"])
-        if (not exact_isin(isin) or not filings.annual_document_valid(annual,isin,period,annual["source_url"],today)
+        from . import publisher_integration
+        source_valid=(publisher_integration.valid_annual(annual,today) if alternate else
+                      filings.annual_document_valid(annual,isin,period,annual["source_url"],today))
+        if (not exact_isin(isin) or not source_valid
                 or not digest(annual.get("source_sha256")) or annual.get("scope")!="CONSOLIDATED"
                 or annual.get("units")!="INR_CRORE" or annual.get("year_to_date_audit_status")!="Audited"):
             return None
