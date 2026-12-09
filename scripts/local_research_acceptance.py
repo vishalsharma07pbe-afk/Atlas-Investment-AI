@@ -848,7 +848,7 @@ def advanced_engine_acceptance(overview,review):
     required={"CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"}
     providers=sorted({v for v in _list(_obj(a.get("committee")).get("reviewed_provider_ids")) if isinstance(v,str) and v in required})
     # Fixed status vocabulary only; never include raw prompts, exceptions or tokens.
-    diagnostic_codes={"REVIEW_VALIDATED","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE",
+    diagnostic_codes={"REVIEW_VALIDATED","REVIEW_PARTIAL","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE",
         "PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED","BUDGET_EXHAUSTED","DISABLED",
         "AUTHENTICATION_FAILED","ACCESS_DENIED","PAYMENT_REQUIRED","RATE_LIMITED","MODEL_NOT_FOUND",
         "INVALID_PROVIDER_REQUEST","PROVIDER_TIMEOUT","PROVIDER_BUSY","PROVIDER_UNAVAILABLE",
