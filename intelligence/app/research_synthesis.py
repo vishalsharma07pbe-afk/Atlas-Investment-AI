@@ -92,6 +92,8 @@ def fund_context(shortlist,detail,today):
         identity = shortlist.get("isin_growth")
         if identity and fund_mandates.valid_context(comparison, shortlist["identifier"], shortlist["nav_date"], identity):
             result["benchmark_context"].update({k: comparison[k] for k in fund_mandates.CONTEXT_FIELDS})
+            if isinstance(comparison.get("mandate_marks_sha256"),str):
+                result["benchmark_context"]["mandate_marks_sha256"]=comparison["mandate_marks_sha256"]
             result["benchmark_context"]["notice"] = fund_mandates.NOTICE
         else:
             del result["benchmark_context"]
@@ -208,6 +210,8 @@ def saved_fund_context(shortlist,records,category,today,*,website,local,tri,seco
             keys = ("basis", "benchmark_scope", "benchmark", "three_year_difference_pp",
                     "rolling_outperformance_percent", "active_volatility_percent", *fund_mandates.CONTEXT_FIELDS)
             result["benchmark_context"] = {**{k: b[k] for k in keys}, "notice": fund_mandates.NOTICE}
+            if isinstance(b.get("mandate_marks_sha256"),str):
+                result["benchmark_context"]["mandate_marks_sha256"]=b["mandate_marks_sha256"]
     m=obj(c.get("reported_metadata"))
     if secondary and m.get("basis")=="SECONDARY_REPORTED":
         try:

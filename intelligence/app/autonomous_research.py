@@ -420,6 +420,8 @@ def _read_sections(section_names,enabled,interval,current):
             "SELECT * FROM research_sections WHERE section IN ("+placeholders+")",section_names)}
     sections = []
     today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    from . import fund_live_evidence
+    current_fund_sources=fund_live_evidence.CurrentSources(current)
     for section in section_names:
         row = records.get(section)
         if row is None:
@@ -458,6 +460,7 @@ def _read_sections(section_names,enabled,interval,current):
             for item in (result.get("historical_research_shortlist") or {}).get("items",[])[:5]:
                 if not isinstance(item,dict):continue
                 context=research_synthesis.saved_fund_context(item,fund_records,section,today,website=official_amfi_ter.permitted(),local=fund_local_evidence.permitted(),tri=official_tri.permitted(),secondary=fund_disclosures.permitted())
+                context=fund_live_evidence.revalidate(context,item,current_fund_sources)
                 kept.append({k:item.get(k) for k in ("identifier","isin_growth","nav_date")} | {"category":section,"context":context})
             if kept:result["fund_decision_evidence"]=kept
         sections.append({"section": section, "status": status,
@@ -940,9 +943,9 @@ def _execute_job(job):
         watches=_fund_watch_rows(current)
         before=_fee_watch_facts(watches,current)
         collected=official_amfi_ter.refresh(current,preferred_codes=tuple(sorted({code for _,code,_ in watches})))
-        if collected:
+        if watches:
             after=_fee_watch_facts(watches,current)
-            categories={key[0] for key,value in after.items() if before.get(key)!=value}
+            categories={key[0] for key in before.keys() | after.keys() if before.get(key)!=after.get(key)}
             if categories:
                 research_jobs.request_fund_rescan(_connect,categories,CATEGORIES,now().timestamp())
         return "PASS_COMPLETED" if collected else "WAITING_EVIDENCE"
