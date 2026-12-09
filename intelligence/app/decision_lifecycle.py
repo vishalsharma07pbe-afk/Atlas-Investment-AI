@@ -39,6 +39,22 @@ ROUTES={
  "NONPOSITIVE_UNDERLYING_SCENARIO":"THESIS_REVIEW_REQUIRED",
  "PERSISTENT_MATCHED_BENCHMARK_LAG":"THESIS_REVIEW_REQUIRED",
 }
+# Separate recoverable input gaps from genuine independent-review gates.
+VALUATION_ROUTES={
+ "ANNUAL_FILING_REQUIRED":("NSE_FINANCIAL_FILINGS","TRUSTED_PUBLISHER_RECOVERY"),
+ "EXACT_SHARE_FILING_REQUIRED":("NSE_PLEDGE_FILINGS","TRUSTED_PUBLISHER_RECOVERY"),
+ "CURRENT_RAW_PRICE_REQUIRED":("NSE_FINAL_CLOSE","SECTION:MARKET"),
+ "SHARE_ACTION_RECONCILIATION_REQUIRED":("OFFICIAL_CORPORATE_ACTIONS","NSE_PLEDGE_FILINGS"),
+ "CASH_DEBT_RECONCILIATION_REQUIRED":("NSE_FINANCIAL_FILINGS","TRUSTED_PUBLISHER_RECOVERY"),
+ "CONFLICTING_EXACT_ISSUER_EVIDENCE":("NSE_FINANCIAL_FILINGS",),
+ "CONFLICTING_ARCHIVE_FILING_EVIDENCE":("NSE_FINANCIAL_FILINGS","TRUSTED_PUBLISHER_RECOVERY"),
+ "CONFLICTING_DILUTED_SHARE_EVIDENCE":("NSE_PLEDGE_FILINGS","TRUSTED_PUBLISHER_RECOVERY"),
+ "CONFLICTING_REPORTED_CAPITAL_ACTIONS":("OFFICIAL_CORPORATE_ACTIONS","NSE_PLEDGE_FILINGS"),
+ "CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE":("TRUSTED_PUBLISHER_RECOVERY",),
+ "REVIEWED_SOURCE_BASIS_REQUIRED":("OPERATOR_REVIEW_REQUIRED",),
+ "REVIEWED_ASSUMPTIONS_REQUIRED":("OPERATOR_REVIEW_REQUIRED",),
+ "INDEPENDENT_ISSUER_REVIEW_REQUIRED":("OPERATOR_REVIEW_REQUIRED",),
+}
 STATES=("PRIORITY_RESEARCH","EVIDENCE_INCOMPLETE","REVIEW_REQUIRED")
 
 def original_stocks(connect,instant):
@@ -102,9 +118,15 @@ def attach(report,previous,job_status,*,previous_funds=None):
         codes=q.rows(quality.get("missing_checks"))+q.rows(quality.get("adverse_findings"))
         if row.get("allocation_evidence_hold")=="CURRENT_FORECAST_ANCHOR_FILING_REQUIRED":
             codes=[*codes,row["allocation_evidence_hold"]]
-        for code in {v for v in codes if isinstance(v,str)}:
-            if not isinstance(code,str) or code not in ROUTES:continue
-            route=ROUTES[code]
+        routed=[(code,ROUTES[code]) for code in set(v for v in codes if isinstance(v,str)) if code in ROUTES]
+        if kind=="STOCK":
+            valuation=q.obj(row.get("automated_valuation"))
+            gaps={v for v in [valuation.get("reason"),*q.rows(valuation.get("missing_dependencies"))] if isinstance(v,str)}
+            for code in sorted(gaps):
+                routed.extend((code,route) for route in VALUATION_ROUTES.get(code,()))
+            # Manual review is still mandatory, but acquiring missing inputs
+            # should not wait for the human to request the corresponding job.
+        for code,route in routed:
             if route=="SECTION:MARKET":
                 if row.get("exchange") not in ("NSE","BSE"):continue
                 route="SECTION:"+row["exchange"]
