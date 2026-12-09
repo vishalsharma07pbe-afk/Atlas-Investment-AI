@@ -59,10 +59,11 @@ final class PortfolioAllocationValidation {
     return w;
   }
   record Metric(String kind,double selectionVolatilityPercent,double holdoutVolatilityPercent,
-      double holdoutMeanPercent){}
+      double holdoutMeanPercent,double holdoutGrossReturnPercent,
+      double holdoutAfterStressTurnoverPercent,double oneWayTurnoverPercent){}
   static Map<String,Object> assess(double[] current,double[][] observations,List<PortfolioEquityCorrelation.Interval> dates){
     var out=new LinkedHashMap<String,Object>();
-    out.put("notice","Chronological holdout conditional on today's recorded holdings and weights, not a point-in-time backtest. Candidate selected only by earlier sample volatility and frozen for later observations. The bounded search uses earlier covariance, at most 25% one-way turnover and no increase in the largest current weight. Per-interval statistics, no annualization, execution costs, or future performance claim.");
+    out.put("notice","Chronological holdout conditional on today's recorded holdings and weights, not a point-in-time backtest. Candidate selected only by earlier sample volatility and frozen for later observations. The bounded search uses earlier covariance, at most 25% one-way turnover and no increase in the largest current weight. Per-interval statistics and compounded holdout paths. Stress return deducts a one-time illustrative 100 bps per side on initial turnover; ongoing rebalancing friction, actual charges and taxes are excluded. No annualization or future performance claim.");
     out.put("metrics",List.of());
     // Fixed split, no tuning on the holdout. At least 30 selection and 15 later observations.
     int n=observations.length,split=(int)Math.floor(n*2.0/3.0);
@@ -74,15 +75,28 @@ final class PortfolioAllocationValidation {
     for(int i=0;i<KINDS.size()+(candidate==null?0:1);i++){
       double blend=i/2.0;
       double[] returns=new double[n];
-      for(int k=0;k<n;k++)for(int j=0;j<current.length;j++)
-        returns[k]+=(i==KINDS.size()?candidate[j]:current[j]*(1-blend)+blend/current.length)*observations[k][j];
+      double turnover=0;
+      for(int j=0;j<current.length;j++){
+        double weight=i==KINDS.size()?candidate[j]:current[j]*(1-blend)+blend/current.length;
+        turnover+=Math.abs(weight-current[j])/2;
+        for(int k=0;k<n;k++)returns[k]+=weight*observations[k][j];
+      }
+      double growth=1;
+      for(int k=split;k<n;k++)growth*=1+returns[k];
+      // Illustrative one-time 100 bps on both sale and purchase notionals.
+      // Constant weights still assume frictionless subsequent maintenance.
+      double stressed=growth*(1-.02*turnover);
+      if(!Double.isFinite(growth)||growth<=0||!Double.isFinite(stressed)||stressed<=0){
+        out.put("status","INVALID_HOLDOUT_STATISTICS");return out;
+      }
       double selection=volatility(returns,0,split);
       double holdout=volatility(returns,split,n);
       double mean=mean(returns,split,n)*100;
       if(!Double.isFinite(selection)||!Double.isFinite(holdout)||!Double.isFinite(mean)){
         out.put("status","INVALID_HOLDOUT_STATISTICS");return out;
       }
-      metrics.add(new Metric(i==KINDS.size()?OPTIMIZED:KINDS.get(i),selection,holdout,mean));
+      metrics.add(new Metric(i==KINDS.size()?OPTIMIZED:KINDS.get(i),selection,holdout,mean,
+        100*(growth-1),100*(stressed-1),100*turnover));
     }
     // Deterministic conservative tie handling: current, partial, equal.
     Metric selected=metrics.getFirst();

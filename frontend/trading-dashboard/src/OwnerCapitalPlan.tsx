@@ -13,8 +13,15 @@ type Saved = {
   plan: {status: string; reserved: number; allocations: {identity: string; label: string; amount: number}[];
     remainingCashAfterCharges?:number; afterCostComparisons?:CapitalComparison[];nextInstallmentsReserved?:number;
     manual_choices?:ManualChoices;contribution_funding?:ContributionFunding;
+    portfolio_decision_review?:PortfolioDecisionReview;
     research_actions?: {rank:number; identity:string; label:string; amount:number}[]};
 };
+type PortfolioDecisionReview = {scope:string;status:string;notice:string;
+  queue:{rank:number;kind:string;label:string;state:string}[];
+  rebalancing:{status:string;scope?:string;selectedKind?:string;holdoutVolatilityPercent?:number;
+    baselineHoldoutVolatilityPercent?:number;holdoutGrossReturnPercent?:number;
+    holdoutAfterConditionalCostsPercent?:number;baselineHoldoutGrossReturnPercent?:number;
+    blockers?:string[]}};
 type ContributionFunding = {status:string;scope:string;notice:string;cashAfterReserve?:number;reserveShortfall?:number;
   contributionCoverage?:string;scenarios:{kind:string;months:number;hypotheticalNewIdentities:number;
     monthlySipCommitment:number;monthlyAdditionalContribution:number;monthlyStressCharge:number;
@@ -189,6 +196,20 @@ export default function OwnerCapitalPlan() {
       {!currentPlan.afterCostComparisons?.length&&<p>Compare with leaving the cash unallocated.</p>}
       <small>{currentPlan.remainingCashAfterCharges===undefined?"Unallocated":"Cash after modeled charges"} {amount(currentPlan.remainingCashAfterCharges??currentPlan.reserved)} · Refresh by {new Date(expiresAt!).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata"})} IST</small>
     </>}
+    {current&&currentPlan?.portfolio_decision_review?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
+      <details><summary>Integrated portfolio review</summary>
+        <p>{currentPlan.portfolio_decision_review.notice}</p>
+        <ol>{currentPlan.portfolio_decision_review.queue.map(row=><li key={row.rank}>
+          <strong>{row.label}</strong> · {row.state.replace(/_/g," ").toLowerCase()}
+        </li>)}</ol>
+        <p>Whole-portfolio rebalance: {currentPlan.portfolio_decision_review.rebalancing.status.replace(/_/g," ").toLowerCase()}.</p>
+        {currentPlan.portfolio_decision_review.rebalancing.selectedKind&&<p>Earlier-sample selection: {currentPlan.portfolio_decision_review.rebalancing.selectedKind.replace(/_/g," ").toLowerCase()}.</p>}
+        {currentPlan.portfolio_decision_review.rebalancing.holdoutVolatilityPercent!=null&&
+          <p>Later sample volatility per interval: {currentPlan.portfolio_decision_review.rebalancing.holdoutVolatilityPercent.toFixed(2)}% · Current weights {currentPlan.portfolio_decision_review.rebalancing.baselineHoldoutVolatilityPercent?.toFixed(2)}%.</p>}
+        {currentPlan.portfolio_decision_review.rebalancing.holdoutAfterConditionalCostsPercent!=null&&
+          <p>Illustrative later-sample return after current conditional costs: {currentPlan.portfolio_decision_review.rebalancing.holdoutAfterConditionalCostsPercent.toFixed(2)}% · Current weights {currentPlan.portfolio_decision_review.rebalancing.baselineHoldoutGrossReturnPercent?.toFixed(2)}%. Not a forecast or statutory tax calculation.</p>}
+        {currentPlan.portfolio_decision_review.rebalancing.blockers?.map(reason=><p key={reason}>{reason}</p>)}
+      </details>}
     {current&&!!currentPlan?.afterCostComparisons?.length&&<details>
       <summary>Compare costs, reserves and downside</summary>
       <p>Purchase costs are modeled at 30 and 100 basis points. The downside assumes a 20% decline in direct equities and a 10% decline in mutual fund NAVs. Existing positions are retained in each scenario.</p>
