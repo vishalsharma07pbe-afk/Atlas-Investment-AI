@@ -532,6 +532,28 @@ def annual_provenance_matches(evidence, index_hash):
             and evidence.get("index_source") == INDEX and evidence.get("index_sha256") == index_hash)
 
 
+def annual_income_valid(e,isin,period,url,today):
+    """Strict annual income-only receipt, not a cash-flow valuation input."""
+    try:
+        if (not exact_isin(isin) or e["isin"]!=isin or e["period"]!=period.isoformat()
+                or not annual_period(period,today) or e["source_url"]!=url or not valid_url(url)
+                or not re.fullmatch(r"[a-f0-9]{64}",e["source_sha256"])
+                or e["parser_revision"]!=PARSER_REVISION or e["scope"]!="CONSOLIDATED"
+                or e["units"]!="INR_CRORE" or e["year_to_date_audit_status"]!="Audited"
+                or e["year_to_date_start"]!=date(period.year-1,4,1).isoformat()
+                or not period<=date.fromisoformat(e["board_approval_date"])<=today):
+            return False
+        from math import isfinite
+        values=e["year_to_date"]
+        required=("revenue","other_income","total_income","expenses","profit_before_tax","total_tax","continuing_profit","net_profit")
+        if not all(type(values.get(k)) in (int,float) and isfinite(values[k]) and abs(values[k])<=1e13 for k in required):
+            return False
+        return (values["revenue"]>=0
+                and abs(values["revenue"]+values["other_income"]-values["total_income"])<=.020001
+                and abs(values["profit_before_tax"]-values["total_tax"]-values["continuing_profit"])<=.020001)
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return False
+
+
 def annual_document_valid(e,isin,period,url,today):
     try:
         cash=e["cash_flow_ytd"]
@@ -704,13 +726,17 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         db.execute(f"""INSERT INTO {table} VALUES(?,?,?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET period=excluded.period,source_url=excluded.source_url,attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,period.isoformat() if period else "",url,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None;publisher_block=None;reason=None; lead_only=None
+    result=None;publisher_block=None;reason=None; lead_only=None;partial_annual=None
     try:
         if annual:
             result=(annual_loader or (lambda i,p,u,t:load(i,p,u,t,annual=True)))(isin,period,url,today)
-            if not annual_document_valid(result,isin,period,url,today):raise ValueError("ANNUAL_DOCUMENT_INCOMPLETE")
             provenance = {"acquisition_method": ANNUAL_ARCHIVE_METHOD} if index_hash is None else {
                 "acquisition_method": ANNUAL_INDEX_METHOD, "index_source": INDEX, "index_sha256": index_hash}
+            if not annual_document_valid(result,isin,period,url,today):
+                if annual_income_valid(result,isin,period,url,today):
+                    partial_annual={**result,**provenance,"status":"REPORTED_AUDITED_INCOME_ONLY",
+                                    "qualified":False,"cash_flow_valuation_eligible":False}
+                raise ValueError("ANNUAL_DOCUMENT_INCOMPLETE")
             result = {**result, **provenance}
         else:
             result=loader(isin,period,url,today) if manual else index_loader(targets[isin],isin,today)
@@ -741,7 +767,7 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
     with closing(connect()) as db,db:
         _table(db)
         updated=db.execute(f"UPDATE {table} SET status=?,payload=?,next_due=?,period=?,source_url=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
-           ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result or lead_only,allow_nan=False) if result or lead_only else None,
+           ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result or partial_annual or lead_only,allow_nan=False) if result or partial_annual or lead_only else None,
             (instant+timedelta(days=7 if annual else 1) if result else instant+timedelta(hours=6)).isoformat(),period.isoformat() if period else "",url,isin,stamp)).rowcount
         if updated:
             record_filing_attempt(db,table,isin,stamp,reason)
@@ -956,6 +982,41 @@ def approved_annual_rows(db,instant,today,links,annual_manifest_links,allow_inde
     return approved
 
 
+def partial_annual_rows(db,instant,today,links,annual_manifest_links,allow_index,*,identities):
+    """Recover only currently authorized, exact, audited income-only facts."""
+    if not identities or not allow_index and annual_manifest_links is None:return {}
+    params=((instant-timedelta(days=7)).isoformat(),instant.isoformat())
+    leads={}
+    if allow_index:
+        leads={r["isin"]:r for r in db.execute("""SELECT * FROM nse_financial_filings
+            WHERE status IN ('AVAILABLE','UNAVAILABLE') AND payload IS NOT NULL
+            AND attempted_at BETWEEN ? AND ?""",((instant-timedelta(days=30)).isoformat(),instant.isoformat()))}
+    found={}
+    for row in db.execute("""SELECT * FROM nse_annual_financial_filings
+            WHERE status='UNAVAILABLE' AND payload IS NOT NULL AND attempted_at BETWEEN ? AND ?""",params):
+        isin=row["isin"]
+        if isin not in identities:continue
+        lead=annual_source(isin,annual_manifest_links or {},None if isin in links else leads.get(isin),today,instant,allow_index)
+        if not lead:continue
+        period,url,index_hash=lead
+        try:
+            value=json.loads(row["payload"])
+            if (value.get("status")=="REPORTED_AUDITED_INCOME_ONLY" and value.get("qualified") is False
+                    and value.get("cash_flow_valuation_eligible") is False
+                    and annual_provenance_matches(value,index_hash)
+                    and annual_income_valid(value,isin,period,url,today)
+                    and not annual_document_valid(value,isin,period,url,today)):
+                # No partial cash leaves or share counts can be consumed as a
+                # completed annual filing via this distinct display contract.
+                found[isin]={k:value[k] for k in ("isin","period","board_approval_date","scope","units",
+                    "year_to_date","audit_opinion","source_url","source_sha256","parser_revision","acquisition_method",
+                    "status","qualified","cash_flow_valuation_eligible")}
+                found[isin]["retrieved_at"]=row["attempted_at"]
+                found[isin]["missing_evidence"]=["COMPLETE_AUDITED_CASH_FLOW_REQUIRED"]
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    return found
+
+
 def cached_current_annuals(connect,instant,identities,path=PATH):
     """Read exact currently authorized annual receipts independently of ranking."""
     if not identities or not permitted():return {}
@@ -988,12 +1049,17 @@ def attach(snapshot,connect,instant,path=PATH):
             summary["reported_cash_flow_research"]=valuation_scenarios.reported_coverage(approved_annual.values(),instant)
     matched=set();annual_matched=set();audited_matched=set()
     priority_items=list(identify_priority(snapshot))
-    recovered={};recovery_conflicts=set();recovered_matches=set()
+    recovered={};recovery_conflicts=set();recovered_matches=set();partial={}
+    with closing(connect()) as db:
+        partial=partial_annual_rows(db,instant,today,links,annual_manifest_links,allow_index,identities={i for _,i in priority_items})
     if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
         from . import filing_recovery
         recovered,recovery_conflicts=filing_recovery.current_statements(connect,{i for _,i in priority_items},instant)
     for item,isin in priority_items:
         item.pop("issuer_filing_events",None)
+        item.pop("partial_annual_income_evidence",None)
+        if isin in partial and isin not in approved_annual:
+            item["partial_annual_income_evidence"]=dict(partial[isin])
         item.pop("recovered_annual_financial_evidence",None)
         item.pop("recovered_quarterly_financial_evidence",None)
         item.pop("recovered_filing_conflict",None)
@@ -1054,6 +1120,7 @@ def attach(snapshot,connect,instant,path=PATH):
     summary.update(status="REPORTED_FILINGS_AVAILABLE" if matched or annual_matched else
                    "AWAITING_EVIDENCE" if links or annual_links or allow_index else "AWAITING_OFFICIAL_LINKS",
                    matched_companies=len(matched), annual_matched_companies=len(annual_matched),
+                   audited_income_only_companies=len(partial),
                    audited_share_matched_companies=len(audited_matched),
                    recovered_research_annual_companies=sum(annual for _,annual in recovered_matches),
                    recovered_research_quarterly_companies=sum(not annual for _,annual in recovered_matches),
