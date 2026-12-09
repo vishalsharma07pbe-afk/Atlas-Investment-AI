@@ -94,3 +94,28 @@ class OfficialCloseTests(__import__("unittest").TestCase):
         self.assertEqual(cv.parse_final_close(archive(line),day),{("INE002A01018","RELIANCE"):120.15})
         for bad in (line.replace("2026-11-27","2026-11-26"),line.replace(",EQ,",",BE,"),line+line,line.replace(",120.15,",",NaN,")):
             with self.assertRaises(ValueError):cv.parse_final_close(archive(bad),day)
+
+
+    def test_official_close_reconciles_raw_price_instead_of_replacing_conflict(self):
+        from unittest.mock import patch
+        rows,_=fixture();row=rows[0]
+        raw={"status":"PROVIDER_VALIDATED_RAW_CLOSE","source":"UPSTOX","revision":1,
+             "id":row["id"],"isin":ISIN,"exchange":"NSE","price_date":row["as_of"],
+             "price_inr":100.0,"qualified":False}
+        official={**raw,"status":"OFFICIAL_NSE_FINAL_CLOSE","source":"NSE_UDIFF_FINAL",
+                  "source_sha256":"a"*64,"price_inr":110.0}
+        row["valuation_reference_price"]=raw
+        snap={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"NSE","status":"READY",
+            "result":{"venue_observations":[row],"discovery_coverage":{"calendar_status":"PUBLISHED_SESSION",
+                "calendar_checked_on":"2026-11-27","expected_session":row["as_of"]}}}]}
+        cv.reconcile_final_close(row,official)
+        self.assertEqual(row["valuation_reference_price"],raw)
+        self.assertTrue(cv.valuation_price_conflict(snap,row,NOW))
+        self.assertIsNone(cv.valuation_price(snap,row,NOW))
+        cv.reconcile_final_close(row,{**official,"price_inr":100.0})
+        self.assertFalse(cv.valuation_price_conflict(snap,row,NOW))
+        self.assertEqual(cv.valuation_price(snap,row,NOW),raw)
+        row.pop("valuation_reference_price")
+        cv.reconcile_final_close(row,official)
+        with patch.object(cv,"final_close_permitted",return_value=True):
+            self.assertEqual(cv.valuation_price(snap,row,NOW)["price_inr"],110.0)

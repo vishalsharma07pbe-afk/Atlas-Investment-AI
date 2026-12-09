@@ -258,6 +258,19 @@ class IntegratedValuationTests(unittest.TestCase):
         self.assertFalse(result["reported_share_checkpoints"]["qualified"])
         self.assertNotIn("valuation_scenario",row)
 
+    def test_conflicting_raw_closes_withdraw_existing_valuation(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        row={"isin":ISIN,"as_of":"2026-11-27","valuation_scenario":{"status":"old"}}
+        with (patch.object(v.iv,"permitted",return_value=True),
+              patch.object(v,"reviews",return_value={}),
+              patch.object(v.company_venues,"valuation_price_conflict",return_value=True)):
+            v.attach([row],[],{},instant)
+        self.assertNotIn("valuation_scenario",row)
+        self.assertEqual(row["automated_valuation"]["reason"],"CONFLICTING_RAW_CLOSE_EVIDENCE")
+        self.assertFalse(row["automated_valuation"]["qualified"])
+
     def test_conflicting_exact_issuer_packets_withdraw_an_existing_valuation(self):
         from datetime import datetime,timezone
         from unittest.mock import patch

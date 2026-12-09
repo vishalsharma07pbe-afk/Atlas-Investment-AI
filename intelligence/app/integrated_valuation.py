@@ -736,6 +736,12 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
     for row in stocks:
         isin=row["isin"]
         review=saved.get(isin)
+        if company_venues.valuation_price_conflict(snapshot,row,instant):
+            row.pop("valuation_scenario",None)
+            row["valuation_reference_status"]="CONFLICTING_RAW_CLOSE_EVIDENCE"
+            row["automated_valuation"]={**blocked("CONFLICTING_RAW_CLOSE_EVIDENCE"),
+                "missing_dependencies":["CONFLICTING_RAW_CLOSE_EVIDENCE"]}
+            continue
         price=company_venues.valuation_price(snapshot,row,instant)
         candidates=[r for _,r in evidence if r.get("isin")==isin and r.get("as_of")==row["as_of"]]
         conflicting=[]

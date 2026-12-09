@@ -65,11 +65,18 @@ def raw_price_observation(instrument,raw,expected_session):
     except (ValueError,TypeError,KeyError,AttributeError):return None
 
 
+def valuation_price_conflict(snapshot,row,instant):
+    if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return False
+    exact=[r for r in collect(snapshot,instant).get(row.get("isin"),[])
+           if r.get("id")==row.get("id") and r.get("exchange")==row.get("exchange") and r.get("as_of")==row.get("as_of")]
+    return len(exact)==1 and exact[0].get("valuation_reference_conflict")=="CONFLICTING_RAW_CLOSE_EVIDENCE"
+
 def valuation_price(snapshot,row,instant):
     if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return None
     observations=collect(snapshot,instant).get(row.get("isin"),[])
     exact=[r for r in observations if r.get("id")==row.get("id") and r.get("exchange")==row.get("exchange") and r.get("as_of")==row.get("as_of")]
-    if len(exact)!=1 or exact[0].get("security_state") in SPECIAL:return None
+    if (len(exact)!=1 or exact[0].get("security_state") in SPECIAL
+            or exact[0].get("valuation_reference_conflict")=="CONFLICTING_RAW_CLOSE_EVIDENCE"):return None
     p=exact[0].get("valuation_reference_price")
     if not isinstance(p,dict) or p.get("qualified") is not False:return None
     if (any(p.get(k)!=row.get(k) for k in ("id","exchange","isin"))
@@ -287,6 +294,31 @@ def refresh_final_close(snapshot,connect,instant,loader=fetch_final_close):
     return True,bool(items)
 
 
+def reconcile_final_close(row,official):
+    """Never replace a conflicting same-listing raw provider close.
+
+    Keep the raw observation when it agrees, and use the official final
+    close only as a fallback where no exact provider raw close exists.
+    An adjusted historical close is never compared as a raw price.
+    """
+    raw=row.get("valuation_reference_price")
+    if (isinstance(raw,dict) and raw.get("status")=="PROVIDER_VALIDATED_RAW_CLOSE"
+            and raw.get("source")=="UPSTOX" and raw.get("qualified") is False
+            and type(raw.get("revision")) is int and raw["revision"]>=1
+            and all(raw.get(k)==official.get(k) for k in ("id","isin","exchange","price_date"))
+            and type(raw.get("price_inr")) in (int,float) and number(raw["price_inr"]) is not None
+            and raw["price_inr"]>0):
+        if abs(raw["price_inr"]-official["price_inr"])>.0051:
+            row["valuation_reference_conflict"]="CONFLICTING_RAW_CLOSE_EVIDENCE"
+            row.pop("official_close_corroboration_sha256",None)
+            return
+        row.pop("valuation_reference_conflict",None)
+        row["official_close_corroboration_sha256"]=official["source_sha256"]
+        return
+    row.pop("valuation_reference_conflict",None)
+    row.pop("official_close_corroboration_sha256",None)
+    row["valuation_reference_price"]=official
+
 def attach_final_close(snapshot,connect,instant):
     from contextlib import closing
     import json,re,sqlite3
@@ -312,7 +344,7 @@ def attach_final_close(snapshot,connect,instant):
                 if row.get("exchange")!="NSE" or row.get("as_of")!=day.isoformat() or row.get("security_state") in SPECIAL:continue
                 p=values.get((row.get("isin"),row.get("symbol")))
                 if p is None:continue
-                row["valuation_reference_price"]={"status":"OFFICIAL_NSE_FINAL_CLOSE","source":"NSE_UDIFF_FINAL",
+                reconcile_final_close(row,{"status":"OFFICIAL_NSE_FINAL_CLOSE","source":"NSE_UDIFF_FINAL",
                     "source_sha256":saved["source_hash"],"price_inr":p,"price_date":day.isoformat(),
-                    "id":row["id"],"exchange":"NSE","isin":row["isin"],"qualified":False}
+                    "id":row["id"],"exchange":"NSE","isin":row["isin"],"qualified":False})
     except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error):return
