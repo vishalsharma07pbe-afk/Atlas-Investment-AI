@@ -72,6 +72,9 @@ class FundLiveEvidenceTests(unittest.TestCase):
             self.assertEqual(live.project_current_fee(conflict,ITEM,source),conflict)
         with patch.object(source,"fee_candidates",side_effect=OSError):
             self.assertEqual(live.project_current_fee({},ITEM,source),{})
+            self.assertNotIn("ter_percent",live.project_current_fee(FEE,ITEM,source))
+        with patch.object(source,"fee_candidates",return_value=[]):
+            self.assertNotIn("ter_percent",live.project_current_fee(FEE,ITEM,source))
 
     def test_no_source_io_for_empty_cached_context(self):
         source=live.CurrentSources(NOW)
