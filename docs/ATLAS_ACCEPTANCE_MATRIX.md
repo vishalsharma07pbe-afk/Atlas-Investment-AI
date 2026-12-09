@@ -1,5 +1,13 @@
 # ATLAS acceptance matrix
 
+## Stock audited capital extraction and analyst handoff, 9 December 2026 IST
+
+S01/S03/X01. The scheduled NSE audited capital adapter now locates the exact parent plan and its table in consecutive pages of the same consolidated note, including reports that put the EPS and option notes on separate pages. The parser stops at the next issuer heading, rejects an ambiguous parent table, and preserves fiscal-period, issuance, option-movement, EPS, and annual filing reconciliation. The isolated worker returns fixed parser stage and timeout codes without document text. A fixture verified the path through receipt storage, attachment to an exact stock watch, and withdrawal when the annual source digest changed.
+
+The verified Arvind FY2026 issuer PDF (SHA-256 `78ffc205c0441ee92a4ab35994551b3a3db5cde24bbdb3e5588924243fc162cb`) reproduced 262,179,683 weighted-average diluted shares, 262,114,640 fiscal-close shares and 652,500 reported parent options. The parent table is on page 365 and the subsidiary plan starts on page 366 under the same numbered note. The report provides historical capital evidence. [Issuer report](https://www.arvind.com/sites/default/files/sustainability-files/Arvind-Limited-IAR-2025-26_Web.pdf#page=365)
+
+The offline intelligence suite passed 1,187 tests and the API compatibility check passed all 185 baseline mappings. The disposable HTTP stack smoke test passed with checkout Python and cached backend/frontend images. The owner stack was stopped and full acceptance returned `AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED`. Exact hosted CI and a scheduled real issuer result are pending. A qualified valuation still requires reviewed current capital, price-date cash/debt, and approved assumptions.
+
 ## Current fund holdings and quarterly business-driver binding — 9 December 2026 IST
 
 F04/F05/A02: exact Direct Growth secondary composition and fresh dated quarterly company inputs bind the existing holdings-weighted driver assessment to its original scheme, source date and content hashes. Current read-time local projections withhold revised, expired, missing or ambiguous sources and preserve the historical NAV-only shortlist. Changed authorized portfolio/disclosure and underlying company observations trigger affected-category rescans. Do not persist raw holdings or full financial reports in the autonomous decision record; do not infer official holdings authentication or qualified growth. Synthetic regression coverage added; exact-head CI and actual local source coverage/latency remain pending. Full official holdings, historical mandate, gross TRI, earnings expectations and independent qualification still require evidence.

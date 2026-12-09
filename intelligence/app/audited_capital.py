@@ -23,6 +23,19 @@ MAX_PDF_BYTES = 32_000_000
 MAX_PAGES = 500
 VERSION = "AUDITED-CAPITAL-NOTES-1"
 STATUS = "RECONCILED_AUDITED_HISTORICAL_SHARE_NOTES"
+OPTION_HEADING = re.compile(r"^[ \t]*Note (\d+)[ \t]*:[ \t]*Share Based Payments([ \t]+\(Contd\.\))?[ \t]*$", re.M|re.I)
+PLAN_ISSUER_HEADING = re.compile(r"^[ \t]*(?P<issuer>[A-Za-z0-9.,&() -]{2,156} (?:Limited|Ltd\.?|LLP|Inc\.?|Corp\.?|PLC))"
+                                 r"(?:[ \t]+\([^\n()]{1,36}\))?[ \t]*$", re.M|re.I)
+PDF_FAILURES = frozenset({
+    "AUDITED_REPORT_BYTES", "AUDITED_REPORT_PAGES", "AUDITED_REPORT_TEXT_LIMIT",
+    "AUDITED_REPORT_SCOPE", "AUDITED_REPORT_MODIFIED_OPINION", "AUDITED_REPORT_PAGE_ORDER",
+    "AUDITED_REPORT_AUDITOR_REQUIRED", "AUDITED_REPORT_BALANCE_REQUIRED", "AUDITED_REPORT_CAPITAL_REQUIRED",
+    "AUDITED_REPORT_EPS_REQUIRED", "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED",
+    "AUDITED_NOTE_AMBIGUOUS", "AUDITED_NOTE_LAYOUT", "AUDITED_NOTE_PERIOD", "AUDITED_NOTE_CAPITAL",
+    "AUDITED_NOTE_SHARE_COUNT", "AUDITED_NOTE_AMOUNT", "AUDITED_NOTE_UNIT",
+    "AUDITED_NOTE_CAPITAL_RECONCILIATION", "AUDITED_NOTE_EPS_RECONCILIATION",
+    "AUDITED_NOTE_PARENT_OPTIONS", "AUDITED_NOTE_OPTION_RECONCILIATION",
+})
 NOTICE = ("Audited fiscal-year EPS denominator and disclosed parent capital. The share count used for EPS is a weighted "
           "average. Fiscal-close options reflect the disclosed parent plan only. A complete current diluted valuation "
           "denominator and financing treatment require additional reconciled evidence.")
@@ -65,7 +78,9 @@ def select_index(raw, symbol, period, today):
     return next(iter(match))
 
 
-def _one(values):
+def _one(values, missing="AUDITED_NOTE_AMBIGUOUS"):
+    if not values:
+        raise ValueError(missing)
     if len(values) != 1:
         raise ValueError("AUDITED_NOTE_AMBIGUOUS")
     return values[0]
@@ -123,7 +138,36 @@ def _audit(page, company, period):
         raise ValueError("AUDITED_REPORT_MODIFIED_OPINION")
 
 
-def extract_notes(audit, balance, capital, eps, options, company, period):
+def _option_section(page):
+    headings = list(OPTION_HEADING.finditer(page))
+    if not headings:
+        return None
+    heading = _one(headings)
+    body = re.split(r"^[ \t]*Note \d+[ \t]*:", page[heading.end():], maxsplit=1, flags=re.M|re.I)[0]
+    return heading[1], bool(heading[2]), body
+
+
+def _parent_heading(body, company):
+    return re.search(rf"^[ \t]*{re.escape(company)}[ \t]*\([^\n]+\)[ \t]*$", body, re.M|re.I)
+
+
+def _parent_option_body(note, company):
+    body = note[2]
+    if not note[1] and (heading := _parent_heading(body, company)):
+        body = body[heading.end():]
+    # A single consolidated numbered note can then describe different issuers'
+    # plans. Parent evidence ends at the first distinct issuer heading.
+    other = next((heading for heading in PLAN_ISSUER_HEADING.finditer(body)
+                  if heading["issuer"].casefold() != company.casefold()), None)
+    return (body[:other.start()], True) if other else (body, False)
+
+
+def _parent_option_terms(note, company):
+    return (note is not None and not note[1] and _parent_heading(note[2], company)
+            and "Through allotment of one equity share for each option granted" in _parent_option_body(note, company)[0])
+
+
+def extract_notes(audit, balance, capital, eps, options, company, period, *, option_origin=None):
     _audit(audit, company, period)
     if not _note(capital,"Equity Share Capital") or not _note(eps,"Earnings Per Share"):
         raise ValueError("AUDITED_NOTE_LAYOUT")
@@ -170,12 +214,13 @@ def extract_notes(audit, balance, capital, eps, options, company, period):
             if abs(calculated-_amount(values[i]))>Decimal("0.0055"):
                 raise ValueError("AUDITED_NOTE_EPS_RECONCILIATION")
 
-    if (not _note(eps,"Share Based Payments") or not _note(options,r"Share Based Payments \(Contd\.\)")
-            or not re.search(rf"^\s*{re.escape(company)}\s*\([^\n]+\)\s*$",eps,re.M|re.I)
-            or "Through allotment of one equity share for each option granted" not in eps):
+    terms = _option_section(option_origin if option_origin is not None else eps)
+    movements = _option_section(options)
+    if not _parent_option_terms(terms, company) or not movements or movements[0]!=terms[0]:
         raise ValueError("AUDITED_NOTE_PARENT_OPTIONS")
+    parent_rows, _ = _parent_option_body(movements,company)
     def option(label):
-        return _count(_columns(options,label,4)[0])
+        return _count(_columns(parent_rows,label,4)[0])
     opening_options = option("Outstanding at the beginning of the year")
     options_close = option("Outstanding at the end of the year")
     exercised = option("Exercised during the year")
@@ -198,45 +243,86 @@ def extract(raw, company, period):
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=MAX_PAGES:
         raise ValueError("AUDITED_REPORT_PAGES")
-    auditor=[];balance=[];capital=[];eps=[]
+    auditor=[];balance=[];capital=[];eps=[];options=[]
     for i,page in enumerate(pdf.pages):
         plain=page.extract_text() or ""
         if len(plain)>180_000:
             raise ValueError("AUDITED_REPORT_TEXT_LIMIT")
         text=" ".join(plain.casefold().split())
-        if "report on the audit of the consolidated financial statements" in text:
-            layout=page.extract_text(extraction_mode="layout")
+        audit_page = "report on the audit of the consolidated financial statements" in text
+        if not auditor and not audit_page:
+            continue
+        if "report on the audit of the standalone financial statements" in text:
+            break
+        balance_page = "consolidated balance sheet" in text and "equity share capital" in text
+        capital_page = "equity share capital" in text and "reconciliation of equity shares outstanding" in text
+        eps_page = "weighted average number of ordinary shares in computing diluted earnings per share" in text
+        option_page = "share based payments" in text
+        if not any((audit_page,balance_page,capital_page,eps_page,option_page)):
+            continue
+        layout=page.extract_text(extraction_mode="layout") or ""
+        if len(layout)>180_000:
+            raise ValueError("AUDITED_REPORT_TEXT_LIMIT")
+        if audit_page:
             try:_audit(layout,company,period)
             except ValueError:continue
             auditor.append((i,layout))
         if not auditor:
             continue
-        if "report on the audit of the standalone financial statements" in text:
-            break
-        if "consolidated balance sheet" in text and "equity share capital" in text:
-            layout=page.extract_text(extraction_mode="layout")
-            if re.search(r"^\s*Consolidated Balance Sheet\s*$",layout,re.M|re.I):balance.append((i,layout))
-        if "equity share capital" in text and "reconciliation of equity shares outstanding" in text:
-            layout=page.extract_text(extraction_mode="layout")
-            if _note(layout,"Equity Share Capital"):capital.append((i,layout))
-        if "weighted average number of ordinary shares in computing diluted earnings per share" in text:
-            layout=page.extract_text(extraction_mode="layout")
-            if _note(layout,"Earnings Per Share"):eps.append((i,layout))
-    a, b, cap, e=(_one(v) for v in (auditor,balance,capital,eps))
-    if not a[0]<b[0]<cap[0]<e[0]<len(pdf.pages)-1:
+        if balance_page and re.search(r"^\s*Consolidated Balance Sheet\s*$",layout,re.M|re.I):balance.append((i,layout))
+        if capital_page and _note(layout,"Equity Share Capital"):capital.append((i,layout))
+        if eps_page and _note(layout,"Earnings Per Share"):eps.append((i,layout))
+        if option_page and (note:=_option_section(layout)):
+            options.append((i,layout,note))
+    audit_page, audit_text = _one(auditor, "AUDITED_REPORT_AUDITOR_REQUIRED")
+    balance_page, balance_text = _one(balance, "AUDITED_REPORT_BALANCE_REQUIRED")
+    capital_page, capital_text = _one(capital, "AUDITED_REPORT_CAPITAL_REQUIRED")
+    eps_page, eps_text = _one(eps, "AUDITED_REPORT_EPS_REQUIRED")
+    if not audit_page < balance_page < capital_page < eps_page:
         raise ValueError("AUDITED_REPORT_PAGE_ORDER")
-    options=pdf.pages[e[0]+1].extract_text(extraction_mode="layout")
-    result=extract_notes(a[1],b[1],cap[1],e[1],options,company,period)
-    return {**result,"document_pages":{"auditor":a[0]+1,"balance":b[0]+1,"capital":cap[0]+1,
-                                       "eps":e[0]+1,"parent_options":e[0]+2}}
+    # The parent plan can start on a different page from EPS. Its table must be
+    # on that page or in the consecutive continuations of that exact note.
+    origin = _one([row for row in options if row[0] > capital_page and _parent_option_terms(row[2], company)],
+                  "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED")
+    tables = []
+    next_page = origin[0]
+    for page, layout, note in options[options.index(origin):]:
+        if page != next_page or note[0] != origin[2][0] or (page != origin[0] and not note[1]):
+            break
+        body, ends_parent_plan = _parent_option_body(note, company)
+        body = body.casefold()
+        if "outstanding at the end of the year" in body and "exercised during the year" in body:
+            tables.append((page, layout))
+        if ends_parent_plan:
+            break
+        next_page += 1
+    options_page, options_text = _one(tables, "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED")
+    result = extract_notes(audit_text, balance_text, capital_text, eps_text, options_text,
+                           company, period, option_origin=origin[1])
+    return {**result, "document_pages": {"auditor": audit_page+1, "balance": balance_page+1,
+        "capital": capital_page+1, "eps": eps_page+1, "parent_options": options_page+1}}
 
 
 def parse_pdf(raw, company, period):
-    result=subprocess.run([sys.executable,"-m","app.audited_capital",company,period.isoformat()],
-        input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=60,check=False)
+    try:
+        result=subprocess.run([sys.executable,"-m","app.audited_capital",company,period.isoformat()],
+            input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=60,check=False)
+    except subprocess.TimeoutExpired:
+        raise ValueError("AUDITED_REPORT_EXTRACTION_TIMEOUT") from None
     if result.returncode or not 0<len(result.stdout)<=4096:
         raise ValueError("AUDITED_REPORT_EXTRACTION_FAILED")
-    return json.loads(result.stdout)
+    try:
+        decoded = json.loads(result.stdout)
+    except (UnicodeError,ValueError):
+        raise ValueError("AUDITED_REPORT_EXTRACTION_FAILED") from None
+    if isinstance(decoded,dict):
+        code = decoded.get("error")
+        if decoded.keys()=={"error"} and isinstance(code,str) and code in PDF_FAILURES:
+            raise ValueError(code.replace("AUDITED_NOTE_","AUDITED_REPORT_NOTE_",1))
+        if ("error" not in decoded and decoded.get("status")==STATUS and decoded.get("methodology")==VERSION
+                and decoded.get("period")==period.isoformat() and decoded.get("qualified") is False):
+            return decoded
+    raise ValueError("AUDITED_REPORT_EXTRACTION_FAILED")
 
 
 def agrees_with_annual(note, annual):
@@ -387,5 +473,10 @@ if __name__=="__main__":
     import resource
     resource.setrlimit(resource.RLIMIT_CPU,(40,40))
     resource.setrlimit(resource.RLIMIT_AS,(900*1024*1024,900*1024*1024))
-    value=extract(sys.stdin.buffer.read(MAX_PDF_BYTES+1),sys.argv[1],date.fromisoformat(sys.argv[2]))
+    try:
+        value=extract(sys.stdin.buffer.read(MAX_PDF_BYTES+1),sys.argv[1],date.fromisoformat(sys.argv[2]))
+    except ValueError as error:
+        if str(error) not in PDF_FAILURES:
+            raise
+        value={"error":str(error)}
     print(json.dumps(value,allow_nan=False))

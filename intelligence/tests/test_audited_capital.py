@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -58,6 +59,13 @@ Outstanding at the end of the year   40000   30.00   50000   30.00
 """
 
 
+def extract_pages(pages):
+    pdf = SimpleNamespace(is_encrypted=False, pages=[
+        SimpleNamespace(extract_text=lambda extraction_mode=None, page=page: page) for page in pages])
+    with patch("pypdf.PdfReader", return_value=pdf):
+        return a.extract(b"%PDF-test", COMPANY, PERIOD)
+
+
 class AuditedCapitalTests(unittest.TestCase):
     def test_separates_audited_eps_denominator_from_fiscal_close_capital(self):
         result = a.extract_notes(AUDIT,BALANCE,CAPITAL,EPS,OPTIONS,COMPANY,PERIOD)
@@ -65,6 +73,37 @@ class AuditedCapitalTests(unittest.TestCase):
         self.assertEqual(result["fiscal_close_outstanding_shares"],10000000)
         self.assertEqual(result["fiscal_close_parent_options_full_conversion"],10040000)
         self.assertFalse(result["qualified"])
+
+    def test_pdf_selects_parent_option_note_separate_from_eps(self):
+        earnings, terms = EPS.split("Note 37", 1)
+        pages = [AUDIT, BALANCE, CAPITAL, earnings, "Note 37" + terms,
+                 "Note 37 : Share Based Payments (Contd.)\nFurther information about the plan.", OPTIONS]
+
+        receipt = extract_pages(pages)
+        self.assertEqual(receipt["fiscal_close_parent_options_full_conversion"], 10040000)
+        self.assertEqual(receipt["document_pages"]["parent_options"], 7)
+        for conflicting in (OPTIONS.replace("Note 37", "Note 38"),
+                            AUDIT.replace("Consolidated", "Standalone") + "\n" + OPTIONS):
+            with self.assertRaisesRegex(ValueError, "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED"):
+                extract_pages([*pages[:-1], conflicting])
+        with self.assertRaisesRegex(ValueError, "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED"):
+            extract_pages([*pages[:-1], "A different section", OPTIONS])
+        with self.assertRaisesRegex(ValueError, "AUDITED_NOTE_AMBIGUOUS"):
+            extract_pages([*pages, OPTIONS])
+        subsidiary = OPTIONS.replace("(Contd.)", "(Contd.)\nExample Subsidiary Limited (ESL)")
+        receipt = extract_pages([*pages, subsidiary])
+        self.assertEqual(receipt["document_pages"]["parent_options"], 7)
+        # A subsidiary table with the same numbers still cannot supply parent capital.
+        with self.assertRaisesRegex(ValueError, "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED"):
+            extract_pages([*pages[:-1], subsidiary])
+
+    def test_pdf_worker_reports_only_a_fixed_failure_code(self):
+        with self.assertRaisesRegex(ValueError, "^AUDITED_REPORT_BYTES$"):
+            a.parse_pdf(b"invalid test bytes", COMPANY, PERIOD)
+        result = SimpleNamespace(returncode=0, stdout=b'{"error":"UNRECOGNIZED"}')
+        with patch.object(a.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "^AUDITED_REPORT_EXTRACTION_FAILED$"):
+                a.parse_pdf(b"%PDF-test", COMPANY, PERIOD)
 
     def test_rejects_wrong_scope_period_or_inconsistent_share_arithmetic(self):
         for pages in (
@@ -99,7 +138,8 @@ class AuditedCapitalTests(unittest.TestCase):
                 "reported_share_inputs":{k:{"year_to_date":v} for k,v in (
                     ("face_value_inr",10),("paid_up_equity_capital_cr",10),("basic_eps_continuing_inr",17.01),
                     ("diluted_eps_continuing_inr",16.99))}}
-        note={**a.extract_notes(AUDIT,BALANCE,CAPITAL,EPS,OPTIONS,COMPANY,PERIOD),
+        earnings, terms = EPS.split("Note 37", 1)
+        note={**extract_pages([AUDIT,BALANCE,CAPITAL,earnings,"Note 37"+terms,OPTIONS]),
               "source_url":URL,"source_sha256":"b"*64,"index_sha256":"c"*64}
         with tempfile.TemporaryDirectory() as d:
             def connect():
@@ -108,8 +148,11 @@ class AuditedCapitalTests(unittest.TestCase):
                 f._table(db)
                 db.execute("INSERT INTO nse_annual_financial_filings VALUES(?,?,?,?,?,'AVAILABLE',?)",
                     (isin,PERIOD.isoformat(),annual_url,(now-timedelta(hours=1)).isoformat(),now.isoformat(),json.dumps(annual)))
-            public={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
-            with (patch.object(f,"index_permitted",return_value=True),
+            watch={"exchange":"NSE","isin":isin,"symbol":"EXAMPLE","as_of":"2026-12-01"}
+            public={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[
+                {"section":"NSE","status":"READY","result":{"horizons":{"LONG_TERM":{"candidates":[watch]}}}}]}
+            with (patch.object(f,"permitted",return_value=True), patch.object(f,"index_permitted",return_value=True),
+                  patch.object(f,"annual_manifest",return_value={isin:(PERIOD,annual_url)}),
                   patch.object(a,"collect",return_value={isin:[{"exchange":"NSE","symbol":"EXAMPLE","as_of":"2026-12-01"}]})):
                 calls=[]
                 def load(symbol,period,today):
@@ -119,12 +162,18 @@ class AuditedCapitalTests(unittest.TestCase):
                 self.assertEqual(a.refresh(public,connect,now,load),(True,True))
                 self.assertEqual(a.refresh(public,connect,now+timedelta(hours=1),load),(False,False))
                 self.assertEqual(calls,[("EXAMPLE",PERIOD,TODAY)])
+                f.attach(public,connect,now)
+                observation=watch["independent_annual_financial_evidence"]["audited_share_observation"]
+                self.assertEqual(observation["fiscal_close_parent_options_full_conversion"],10040000)
+                self.assertFalse(observation["qualified"])
                 with connect() as db:
                     row=a.cached(db,now)[isin]
                     self.assertEqual(row["annual_hash"],annual["source_sha256"])
                     self.assertEqual(json.loads(row["payload"])["annual_source_sha256"],annual["source_sha256"])
                     db.execute("UPDATE nse_annual_financial_filings SET payload=?",
                         (json.dumps({**annual,"source_sha256":"d"*64,"year_to_date":{"owners_profit":18}}),))
+                f.attach(public,connect,now+timedelta(hours=2))
+                self.assertNotIn("audited_share_observation",watch["independent_annual_financial_evidence"])
                 self.assertEqual(a.refresh(public,connect,now+timedelta(hours=2),load),(True,False))
                 with connect() as db:
                     self.assertNotIn(isin,a.cached(db,now+timedelta(hours=2)))
