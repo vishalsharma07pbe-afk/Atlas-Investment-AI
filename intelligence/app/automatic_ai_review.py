@@ -141,8 +141,13 @@ def _committee_retry(previous, claimed_at, now):
     stamps=previous.get("provider_attempted_at")
     stamps=stamps if isinstance(stamps,dict) else {}
     due=[]
+    expected=previous.get("packet_candidates")
     for provider in attempted:
-        if not isinstance(provider,str) or provider in decisions:
+        if not isinstance(provider,str):
+            continue
+        existing=decisions.get(provider)
+        if provider in decisions and (type(expected) is not int or not 1<=expected<=15
+                or isinstance(existing,dict) and len(existing)>=expected):
             continue
         try:
             stamp=datetime.fromisoformat(stamps.get(provider,claimed_at))
