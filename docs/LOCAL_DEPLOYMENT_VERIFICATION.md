@@ -10,7 +10,11 @@ ATLAS is a private, local-first, research-only application. The stock and fund c
 4. Run `docker compose up --build -d` and `docker compose ps` using the same project and ports. Verify healthy PostgreSQL and backend plus running frontend, intelligence and Redis. Never run `docker compose down -v`, reset the database or change the project name to recover a failed upgrade.
 5. Open `http://127.0.0.1:5173` and sign in with your existing local account. Verify Overview, My Portfolio, and Settings.
 6. If services fail, inspect logs locally. Never share tokens, credentials, holdings or unredacted logs.
-7. To stop, run `docker compose down` without volume deletion.
+7. To stop, run `docker compose stop` (retain containers) or `docker compose down` without volume deletion. Local services default to `unless-stopped`: Docker can restart unexpectedly exited services and previously running containers when its daemon restarts. Explicitly stopped containers remain stopped. Set `ATLAS_LOCAL_RESTART_POLICY=no` in the existing `.env` for nonpersistent development, then recreate containers with `docker compose up -d`. Docker Desktop must be running; this policy cannot wake a sleeping Mac or start Docker Desktop.
+
+### Stock recovery acceptance
+
+After upgrading, use `docker compose ps` and inspect each service's restart policy locally with `docker compose ps -q | xargs -n 1 docker inspect --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}}'`. Confirm the intended five local containers have the configured policy. During authorized maintenance, exercise an unexpected process exit and Docker daemon restart, check readiness and scheduled ledger recovery, then explicitly stop/start the stack and verify no duplicate publications. Never kill a live database process; use a disposable isolated stack for destructive fault injection. `ATLAS_DISCOVERY_HISTORY_BATCHES_PER_CYCLE` is available in both local and production Compose (default 1; worker clamps to 1–4). Only increase after observing source permissions, cooldown, throughput and host load; existing pacing and source gates remain mandatory. Configuration alone is not proof of runtime recovery.
 
 ## Functional acceptance using authorized evidence
 
