@@ -1092,8 +1092,40 @@ def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
     audit=_obj(a.get("daily_action_audit"))
     observe("scheduled_decision_observations",stage_ok and audit.get("status")=="OBSERVED_SCHEDULED_DAYS"
         and _count(audit.get("observed_days")) and audit["observed_days"]>0,"SCHEDULED_DECISION_OBSERVATIONS_REQUIRED")
+    # Report observable personal-research functionality separately from
+    # independently reviewed evidence and the conservative allocation gate.
+    # Never promote an unsigned sensitivity into source-bound valuation counts.
+    cash_models={"FCFF":0,"FCFE":0}
+    for row in _list(a.get("stocks")) if current else []:
+        if not isinstance(row,dict) or row.get("qualified") is not False:continue
+        value=_obj(row.get("personal_cash_scenarios"))
+        if (value.get("methodology")!="PERSONAL-CASH-SENSITIVITY-1"
+                or value.get("status")!="HISTORICAL_CASH_INPUT_SENSITIVITY"
+                or value.get("qualified") is not False or value.get("independently_reviewed") is not False
+                or not isinstance(value.get("source_sha256"),str)
+                or not re.fullmatch(r"[a-f0-9]{64}",value["source_sha256"])):continue
+        for model in cash_models:
+            item=_obj(_obj(value.get("models")).get(model))
+            scenarios=_list(item.get("scenarios"))
+            if (len(scenarios)==3 and all(isinstance(s,dict) for s in scenarios)
+                    and [s.get("case") for s in scenarios]==["LOW","MIDDLE","HIGH"]
+                    and all(type(s.get("discounted_cash_stream_cr")) in (int,float)
+                        and 0<=s["discounted_cash_stream_cr"]<=1e15 for s in scenarios)):
+                cash_models[model]+=1
+    personal={
+        "contract_status":"PASS" if all(v=="PASS" for v in checks.values()) else "BLOCKED",
+        "market_scan":evidence["both_venue_current_scans"],
+        "fund_scan":evidence["core_fund_current_scans"],
+        "reported_cash_sensitivity_models":cash_models,
+        "historical_price_research":evidence["shared_capital_chronological_validation"],
+        "manual_owner_review":evidence["current_manual_owner_review"],
+        "integrated_portfolio_review":evidence["integrated_portfolio_review"],
+        "benchmark_comparison":evidence["current_fund_ter_and_mandate_tri"],
+        "model_review":evidence["four_provider_packet_review"],
+        "notice":"Observed local research outputs only; a successful scan is not full coverage, and an unsigned sensitivity is not a reviewed fair value. The original certification and allocation checks are unchanged."}
     return {"methodology":"ATLAS-FINAL-ENGINE-AUDIT-1","contract_status":"PASS" if all(v=="PASS" for v in checks.values()) else "BLOCKED",
         "evidence_status":"OBSERVED" if not blockers else "BLOCKED","checks":checks,"observations":evidence,
+        "personal_research_readiness":personal,
         "owner_manual_checks":{k:owner_states[k] for k in sorted(OWNER_CHECKS)} if owner_ok else {},
         "blockers":blockers,"broker_verification":"DEFERRED_OWNER_AUTHORIZATION",
         "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
