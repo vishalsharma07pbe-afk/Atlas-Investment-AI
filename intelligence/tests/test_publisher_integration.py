@@ -16,6 +16,20 @@ class PublisherIntegrationTests(unittest.TestCase):
         self.assertTrue(p.fee(row,[self.receipt(.8,"b"*64)],NOW))
         self.assertNotIn("ter_percent",row["fund_evidence"])
         self.assertEqual(row["fund_evidence"]["ter_status"],"CONFLICTING_SAME_DATE_TER")
+    def test_publisher_fee_checks_live_native_even_without_cached_projection(self):
+        row={"identifier":"119250","isin_growth":ISIN,"fund_evidence":{}}
+        self.assertTrue(p.fee(row,[self.receipt(.7,"a"*64)],NOW,
+            native_candidates=[("2026-12-08","OPERATOR_OFFICIAL_EXPORT",.8)]))
+        self.assertEqual(row["fund_evidence"]["ter_status"],"CONFLICTING_SAME_DATE_TER")
+        self.assertNotIn("ter_percent",row["fund_evidence"])
+        row["fund_evidence"]={}
+        self.assertFalse(p.fee(row,[self.receipt(.7,"a"*64)],NOW,
+            native_candidates=[("2026-12-09","OPERATOR_OFFICIAL_EXPORT",.8)]))
+        self.assertNotIn("ter_percent",row["fund_evidence"])
+        self.assertFalse(p.fee(row,[self.receipt(.7,"a"*64)],NOW,
+            native_candidates=[("2026-12-08","OPERATOR_OFFICIAL_EXPORT",.7)]))
+        self.assertEqual(row["fund_evidence"]["ter_source_sha256"],"a"*64)
+
     def test_conflicts_reach_decision_quality(self):
         row={"alternate_source_review":{"status":"CONFLICT_REVIEW"}}
         self.assertIn("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE",q.stock(row,NOW.date())["adverse_findings"])
