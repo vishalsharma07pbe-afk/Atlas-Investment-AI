@@ -347,7 +347,11 @@ def comparison(row, scheme, loaded, verified, compare):
             return None
         report = compare(row, linked)
         if report:
+            from .fund_live_evidence import marks_digest
+            fingerprint=marks_digest(segments,loaded)
+            if not fingerprint:return None
             report.update(status=BASIS, benchmark_scope=SCOPE, benchmark=segments[-1]["benchmark"],
+                          mandate_marks_sha256=fingerprint,
                           mandate_isin=scheme["isin_growth"], mandate_scheme_code=str(scheme["scheme_code"]),
                           mandate_series_id=series_id(segments), mandate_segments=segments)
         return report

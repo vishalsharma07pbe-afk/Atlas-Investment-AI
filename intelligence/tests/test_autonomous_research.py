@@ -267,6 +267,18 @@ class AutonomousResearchTests(unittest.TestCase):
             self.assertEqual(rescan.call_count,1)
             self.assertEqual(rescan.call_args.args[1],["NSE"])
 
+    def test_fee_withdrawal_rescans_even_when_no_new_fee_collected(self):
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        watches=(("LARGE_CAP","119250","INF123456789"),)
+        before={"items":{"119250":{"isin_growth":"INF123456789","ter_date":"2026-12-06","ter_percent":.9}}}
+        with patch.object(research,"now",return_value=instant),patch.object(research,"_fund_watch_rows",return_value=watches), \
+             patch.object(research.official_amfi_ter,"permitted",return_value=True), \
+             patch.object(research.official_amfi_ter,"refresh",return_value=0), \
+             patch.object(research.official_amfi_ter,"read",side_effect=[before,{"items":{}}]), \
+             patch.object(research.research_jobs,"request_fund_rescan") as rescan:
+            self.assertEqual(research._execute_job("OFFICIAL_AMFI_TER"),"WAITING_EVIDENCE")
+            rescan.assert_called_once_with(research._connect,{"LARGE_CAP"},research.CATEGORIES,instant.timestamp())
+
     def test_fund_company_action_also_schedules_affected_stock_rescan(self):
         invalidated={"enabled":True,"sections":[{"section":"BSE","status":"STALE",
             "error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED"}]}
