@@ -103,12 +103,20 @@ def audit(loaded):
     result = {}
     for index, target in TARGETS.items():
         counts = Counter()
-        days = (CUTOFF - START).days + 1
-        for offset in range(days):
-            day = START + timedelta(days=offset)
-            if day.weekday() < 5:
-                counts[len(members_on(loaded, index, day))] += 1
         rows = loaded["indices"][index]
+        changes = Counter()
+        for _, start, end, _, _ in rows:
+            if end is not None and end <= START:
+                continue
+            changes[max(START, start)] += 1
+            if end is not None:
+                changes[end] -= 1
+        active_count = 0
+        for offset in range((CUTOFF - START).days + 1):
+            day = START + timedelta(days=offset)
+            active_count += changes[day]
+            if day.weekday() < 5:
+                counts[active_count] += 1
         result[index] = {"target": target, "intervals": len(rows),
                          "distinct_symbols": len({row[0] for row in rows}),
                          "weekdays_checked": sum(counts.values()),
@@ -323,6 +331,7 @@ def research_report():
         updated = corrected(source)
         result = audit(source)
         result["reconciliation"] = reconcile(updated, load_events())
+        result["corrected_coverage"] = audit(updated)["indices"]
         result["replay_readiness"] = {"status": "AWAITING_HISTORICAL_SECURITY_IDENTITIES_AND_COMPLETE_CORPUS",
                                       "qualified": False, "membership_attested": False,
                                       "narrow_transition_status": result["reconciliation"]["indices"][217]["status"],
