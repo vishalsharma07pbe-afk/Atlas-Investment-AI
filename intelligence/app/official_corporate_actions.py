@@ -123,7 +123,8 @@ def table(db):
       PRIMARY KEY(isin,event_date,subject_hash,payload,source_hash))""")
 
 def windows(today):
-    end=today-timedelta(days=1);first=end-timedelta(days=HISTORY)
+    # Include the current ex-date; an empty response is never clearance.
+    end=today;first=end-timedelta(days=HISTORY)
     return [(date(year,1,1),min(date(year,12,31),end)) for year in range(first.year,end.year+1)]
 
 def refresh(connect,instant,loader=fetch):
