@@ -29,6 +29,29 @@ class ProspectiveTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.IntegrityError):db.execute("UPDATE mf_prospective_watch SET outcome='{}'")
             points[0]["nav"]=101
             self.assertIsNone(f.evaluate(row,payload,day))
+    def test_original_mandate_binding_is_immutable_and_exact_identity(self):
+        from app import decision_quality as q, fund_mandates as m
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():
+                db=sqlite3.connect(tmp+"/fund.sqlite");db.row_factory=sqlite3.Row;return db
+            a={"benchmark":"NIFTY 100 TRI","from_close":"2023-11-30","through_close":"2026-11-26",
+                "published_on":"2023-11-01","source_sha256":"c"*64,"transport":"LOCAL_EXPORT"}
+            b={"basis":m.BASIS,"benchmark_scope":m.SCOPE,"benchmark":a["benchmark"],"mandate_segments":[a],
+               "mandate_series_id":m.series_id([a]),"mandate_marks_sha256":"b"*64,
+               "mandate_isin":"INF179K01BB2","mandate_scheme_code":"123456"}
+            item={"identifier":"123456","isin_growth":"INF179K01BB2","nav_date":"2026-11-26","qualified":False,
+                  "fund_evidence":{"benchmark_context":b},
+                  "decision_quality":{"methodology":q.VERSION,"qualified":False,"state":"PRIORITY_RESEARCH"}}
+            report={"research_date":TODAY.isoformat(),"status":"RESEARCH_AVAILABLE","decision_quality":{"methodology":q.VERSION},
+                "funds":[{"category":"LARGE_CAP","items":[item]}]}
+            self.assertEqual(f.publish(snap(),NOW,connect,final_report=report),1)
+            b["mandate_marks_sha256"]="d"*64
+            self.assertEqual(f.publish(snap(),NOW,connect,final_report=report),0)
+            with connect() as db:
+                row=db.execute("SELECT evidence FROM mf_prospective_watch").fetchone()
+                self.assertEqual(json.loads(row[0])["frozen_mandate"]["original_marks_sha256"],"b"*64)
+            self.assertEqual(f.summary("LARGE_CAP",TODAY+timedelta(days=100),connect)["mandate_outcomes"]["states"]["PRIORITY_RESEARCH"]["mature_count"],1)
+
     def test_private_scope_not_published(self):
         s=snap();s["scope"]="PRIVATE"
         self.assertEqual(f.publish(s,NOW,lambda: self.fail("private scope must not access db")),0)

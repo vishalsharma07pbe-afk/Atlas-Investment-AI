@@ -63,7 +63,9 @@ def decision_states(report,today):
             policy=q.obj(report.get("decision_quality"))
             action=item.get("action")
             positive=action=="COMPARE_FOR_SIP" and state=="PRIORITY_RESEARCH" and not policy.get("forecast_allocation_hold") and group["category"] not in q.rows(policy.get("fund_allocation_holds")) and policy.get("status")!="UNAVAILABLE"
-            result[key]={"state":state,"benchmark":benchmark,"final_action":"CONDITIONAL" if positive else "WITHHELD" if action in ("COMPARE_FOR_SIP","WATCH_FOR_CONFIRMATION","REVIEW_BEFORE_NEW_SIP") else None}
+            from . import fund_mandate_outcomes
+            frozen=fund_mandate_outcomes.freeze(item)
+            result[key]={"state":state,"benchmark":benchmark,"frozen_mandate":frozen,"final_action":"CONDITIONAL" if positive else "WITHHELD" if action in ("COMPARE_FOR_SIP","WATCH_FOR_CONFIRMATION","REVIEW_BEFORE_NEW_SIP") else None}
     return {k:v for k,v in result.items() if k not in duplicates}
 
 def publish(snapshot,instant,connect=None,*,final_report=None):
@@ -94,6 +96,10 @@ def publish(snapshot,instant,connect=None,*,final_report=None):
                         from .decision_quality import VERSION as decision_version
                         e.update(decision_policy=decision_version,decision_state=decision["state"])
                         if decision["benchmark"]:e["category_tri_proxy"]=decision["benchmark"]
+                        if decision.get("frozen_mandate"):
+                            from . import fund_mandate_outcomes
+                            if fund_mandate_outcomes.valid_frozen(decision["frozen_mandate"],{"scheme_code":code,"isin":isin,"observed_date":observed.isoformat()}):
+                                e["frozen_mandate"]=decision["frozen_mandate"]
                         if decision["final_action"]:e.update(action_policy=effectiveness.VERSION,final_action=decision["final_action"])
                     if not isinstance(e["date_digest"],str) or not re.fullmatch(r"[a-f0-9]{64}",e["date_digest"]):continue
                     written+=db.execute("""INSERT OR IGNORE INTO mf_prospective_watch
@@ -181,7 +187,7 @@ def refresh(snapshot,instant,connect=None,loader=backend_json,*,final_report=Non
             _table(db);db.execute("UPDATE mf_prospective_watch SET status=?,outcome=? WHERE isin=? AND observed_date=? AND status='PENDING'",
                 ("OBSERVED" if result else "EVIDENCE_GAP",json.dumps(result,allow_nan=False) if result else None,row["isin"],row["observed_date"]))
 
-def summary(category,today,connect=None):
+def summary(category,today,connect=None,*,instant=None,notice_connect=None):
     connect=connect or nav_catalog._connect
     if category not in COMPARABLE:return {"status":"CATEGORY_SPECIFIC_MODEL_REQUIRED","bands":[],"notice":NOTICE}
     with nav_catalog._LOCK,closing(connect()) as db,db:
@@ -189,6 +195,20 @@ def summary(category,today,connect=None):
         rows=db.execute("""SELECT * FROM mf_prospective_watch WHERE category=? AND published_date>=?
             ORDER BY published_date,isin LIMIT 1001""",(category,(today-timedelta(days=365)).isoformat())).fetchall()
     from .decision_quality import VERSION as decision_version
+    from . import fund_mandate_outcomes as mandate_outcomes, fund_live_evidence, fund_mandates, official_amc_factsheet
+    from datetime import datetime,timezone
+    instant=instant or min(datetime.now(timezone.utc),datetime.combine(today,datetime.max.time(),IST))
+    mandate_sources=fund_live_evidence.CurrentSources(instant)
+    mandate_rows={k:{"mature":0,"matched":[]} for k in ("PRIORITY_RESEARCH","EVIDENCE_INCOMPLETE","REVIEW_REQUIRED")}
+    notices=None
+    codes=set()
+    for row in rows[:1000]:
+        try:
+            frozen=json.loads(row["evidence"]).get("frozen_mandate")
+            if frozen and mandate_outcomes.valid_frozen(frozen,row):codes.add(row["scheme_code"])
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    if codes and official_amc_factsheet.permitted() and notice_connect is not None:
+        notices=fund_mandates.retained_observations(notice_connect,codes,instant,strict=True)
     bands=[];immature=0;selected=[];actions=[];decisions={k:{"published":0,"mature":0,"observed":[],"paired":[]} for k in ("PRIORITY_RESEARCH","EVIDENCE_INCOMPLETE","REVIEW_REQUIRED")}
     for r in rows[:1000]:
         try:
@@ -216,6 +236,10 @@ def summary(category,today,connect=None):
                     except (ValueError,TypeError,KeyError,InvalidOperation,OverflowError,ArithmeticError):pass
             if state in decisions:
                 d=decisions[state];d["mature"]+=1
+                if isinstance(e.get("frozen_mandate"),dict) and mandate_outcomes.valid_frozen(e["frozen_mandate"],r):
+                    lane=mandate_rows[state];lane["mature"]+=1
+                    pair=mandate_outcomes.compare(r,outcome,mandate_sources,notices)
+                    if pair:lane["matched"].append((r["isin"],r["published_date"],pair["nav_minus_tri_pp"]))
                 if outcome.get("status")=="OBSERVED_AMFI_NAV_CASE" and all(type(outcome.get(k)) in (int,float) and isfinite(outcome[k]) for k in ("nav_change_percent","observed_drawdown_percent")):
                     d["observed"].append(outcome["nav_change_percent"])
                     from . import fund_local_evidence as local,official_tri
@@ -244,6 +268,11 @@ def summary(category,today,connect=None):
     decision_summary={k:{"published":v["published"],"mature":v["mature"],"observed":len(v["observed"]),"coverage_percent":round(100*len(v["observed"])/v["mature"],2) if v["mature"] else 0,"median_nav_change_percent":round(median(v["observed"]),4) if v["observed"] else None,
         "matched_tri_count":len(v["paired"]),"median_nav_minus_tri_pp":round(median(x[2] for x in v["paired"]),4) if v["paired"] else None,
         "tri_review_status":tri_state(v)} for k,v in decisions.items()}
-    return {"decision_policy":decision_version,"decision_states":decision_summary,"status":"DESCRIPTIVE_OBSERVED_OUTCOMES" if any(b["observed_count"] for b in bands) else "AWAITING_MATURE_EVIDENCE",
+    mandate_summary={k:{"mature_count":v["mature"],"matched_count":len(v["matched"]),
+        "coverage_percent":round(100*len(v["matched"])/v["mature"],2) if v["mature"] else 0,
+        "median_nav_minus_mandate_tri_pp":round(median(x[2] for x in v["matched"]),4) if v["matched"] else None}
+        for k,v in mandate_rows.items()}
+    return {"mandate_outcomes":{"methodology":mandate_outcomes.VERSION,"qualified":False,
+        "states":mandate_summary,"notice":mandate_outcomes.NOTICE},"decision_policy":decision_version,"decision_states":decision_summary,"status":"DESCRIPTIVE_OBSERVED_OUTCOMES" if any(b["observed_count"] for b in bands) else "AWAITING_MATURE_EVIDENCE",
         "mature_count":len(selected),"immature_count":immature,"truncated":len(rows)>1000,"bands":bands,"calibrated":False,"notice":NOTICE,
         "final_action_comparison":{**effectiveness.summarize(actions,DAYS,truncated=len(rows)>1000),"cost_basis":"NAV_NET_OF_ONGOING_TER_ONLY; NO_EXIT_LOAD_TAX_OR_EXTRA_STRESS_COST"}}
