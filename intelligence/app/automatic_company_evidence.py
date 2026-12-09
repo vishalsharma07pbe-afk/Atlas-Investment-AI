@@ -226,7 +226,7 @@ def _archive_actions(db,report,isin,instant):
             if event["date"]>observed.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat():continue
             db.execute("""INSERT INTO automatic_company_action_archive VALUES(?,?,?,?)
                 ON CONFLICT(isin,event_date,action_type) DO UPDATE SET observed_at=excluded.observed_at
-                WHERE automatic_company_action_archive.observed_at<excluded.observed_at""",
+                WHERE automatic_company_action_archive.observed_at>excluded.observed_at""",
                 (isin,event["date"],event["action_type"],observed.isoformat()))
     except (TypeError,ValueError,KeyError,AttributeError,OverflowError):return
 
@@ -752,9 +752,11 @@ def cached_action_events(connect,identities,instant):
     Old archive rows cannot provide current company evidence or adjustment
     authorization. Retain crossings across report failures and expiry.
     """
-    if not permitted():return {}
+    from . import nse_corporate_actions,capital_reconciliation
     wanted={i for i in identities if isinstance(i,str) and re.fullmatch(r"INE[A-Z0-9]{9}",i)}
     if not wanted or len(wanted)>40000:return {}
+    independent=nse_corporate_actions.current(connect,wanted,instant)
+    if not permitted():return independent
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     first=today-timedelta(days=1101)
     found={}
@@ -775,7 +777,10 @@ def cached_action_events(connect,identities,instant):
                         except (TypeError,ValueError):continue
                         found.setdefault(row["isin"],set()).add((row["event_date"],row["action_type"]))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,__import__("sqlite3").Error):pass
-    return {isin:[{"date":day,"action_type":kind} for day,kind in sorted(events)] for isin,events in found.items()}
+    return {isin:capital_reconciliation.merge_events(
+                [{"date":day,"action_type":kind} for day,kind in sorted(found.get(isin,()))]
+                +independent.get(isin,[]),[],today)
+            for isin in set(found)|set(independent)}
 
 
 def _enrich(report,today,instant=None):
