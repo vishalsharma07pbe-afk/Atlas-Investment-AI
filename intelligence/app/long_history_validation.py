@@ -12,13 +12,14 @@ from statistics import mean,median,pstdev
 from pathlib import Path
 import json,os,stat
 from .replay_evidence import exact_isin
+from . import historical_security_events
 from .independent_valuation import bounded_read
 
 VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-3"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-4"
 NOTICE="Operator-attested historical membership, adjusted total-return marks and terminal events. Fixed monthly momentum versus equal-weight eligible universe and gross TRI; next-session closing mark, fractional return-index units, full turnover friction at 15/30/60 bps per side, including terminal proceeds. No point-in-time financial inputs, execution, tax, independent source certification or qualification."
 
 def permitted():
@@ -87,10 +88,12 @@ def _replay(parsed,root,cost):
                 # Close-confirmed signal is executed at following session's
                 # closing return-index mark, not same-session close.
                 for k,units in held[j].items():
+                    historical_security_events.assert_tradable(k,days[i])
                     proceeds=units*current[k][0];cash[j]+=proceeds*(1-cost);turnover[j]+=1
                 held[j]={}
                 amount=cash[j]/len(selection)/(1+cost)
                 for _,k in selection:
+                    historical_security_events.assert_tradable(k,days[i])
                     if k not in current or current[k][0]<=0 or k in terminal[i]:raise ValueError("MISSING_NEXT_SESSION_ENTRY_MARK")
                     held[j][k]=amount/current[k][0];cash[j]-=amount*(1+cost);turnover[j]+=1
                 cash[j]=max(0,cash[j])
@@ -114,6 +117,7 @@ def replay(root,today):
     parsed=parse(root,today)
     result=_replay(parsed,root,COST)
     result["replay_version"]=REPLAY_VERSION
+    result["historical_security_review"]=historical_security_events.review_corpus(parsed)
     result["cost_sensitivity"]=[]
     for bps in (15,30,60):
         r=result if bps==30 else _replay(parsed,root,bps/10000)
