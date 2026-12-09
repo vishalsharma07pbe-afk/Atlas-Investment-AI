@@ -19,7 +19,7 @@ from . import action_effectiveness as audit, capital_eligibility, decision_quali
 from .independent_valuation import bounded_read
 
 VERSION = "AS-ISSUED-SHARED-CAPITAL-1"
-CALCULATION_VERSION = 8
+CALCULATION_VERSION = 9
 PATH = history.PATH.with_name("policy-replay-execution.json")
 IST = ZoneInfo("Asia/Kolkata")
 MAX_SESSIONS = 3000
@@ -144,6 +144,9 @@ def _mark(key, row, day):
     stock = STOCK.fullmatch(key)
     if not stock and not FUND.fullmatch(key):
         raise ValueError("EXECUTION_IDENTITY")
+    if stock:
+        from .historical_security_events import assert_tradable
+        assert_tradable(key[2:], day)
     if row["basis"] != ("UNADJUSTED_OHLC" if stock else "OFFICIAL_NAV"):
         raise ValueError("UNSUPPORTED_EXECUTION_BASIS_OR_ACTION")
     action = row.get("share_action")
