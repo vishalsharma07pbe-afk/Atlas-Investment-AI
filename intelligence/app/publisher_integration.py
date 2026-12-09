@@ -110,7 +110,9 @@ def combine_tri(loaded,downloaded,operator_csv,instant,*,data=None):
     from . import official_tri
     base=official_tri.combine(loaded,downloaded,operator_csv)
     data=ledger(instant) if data is None else data
-    name="BSE 100 TRI";series={};origin=None;conflicts=set(base.get("tri_conflicts",[]))
+    name="BSE 100 TRI";candidates=[];conflicts=set(base.get("tri_conflicts",[]))
+    observed=[source["indices"][name] for source in (loaded,downloaded,operator_csv or {})
+              if name in source.get("indices",{})]
     today=instant.astimezone(p.IST).date()
     for r in select(data,name,"BENCHMARK_TRI",instant):
         try:
@@ -119,18 +121,20 @@ def combine_tri(loaded,downloaded,operator_csv,instant,*,data=None):
             out=io.StringIO();w=csv.writer(out);w.writerow(["IndexName","Date","Total Returns Index"])
             for v in r["observation"]["points"]:w.writerow([name,v["date"],format(v["tri"],".8f").rstrip("0").rstrip(".")])
             values={local.day(v["date"]):v["tri"] for v in p.parse_tri(out.getvalue().encode(),today)}
-            if any(abs(series[d]-values[d])>max(.000001,abs(values[d])*1e-8) for d in series.keys()&values.keys()):
-                conflicts.add(name);continue
-            if not series or series.keys()<=values.keys():
-                series=values;origin={"status":"AUTHORIZED_TRUSTED_PUBLISHER_CSV","source_url":r["url"],
-                    "source_sha256":r["sha256"],"retrieved_at":r["retrieved_at"]}
+            if any(official_tri.conflicting_marks(old,values) for old in observed):
+                conflicts.add(name)
+            observed.append(values)
+            candidates.append((values,{"status":"AUTHORIZED_TRUSTED_PUBLISHER_CSV","source_url":r["url"],
+                    "source_sha256":r["sha256"],"retrieved_at":r["retrieved_at"]}))
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
-    if series:
-        old=base["indices"].get(name,{})
-        if any(abs(old[d]-series[d])>max(.000001,abs(series[d])*1e-8) for d in old.keys()&series.keys()):conflicts.add(name)
-        if name not in conflicts and (not old or old.keys()<=series.keys()):
-            base["indices"][name]=series;base["downloaded_tri_provenance"][name]=origin
-            base["operator_tri_provenance"].pop(name,None)
+    old=base["indices"].get(name,{})
+    usable=[(values,origin) for values,origin in candidates if old.keys()<=values.keys()]
+    if usable and name not in conflicts:
+        # Deterministic selection of one whole source, independent of receipt
+        # order. Never splice disjoint dates or replace a fuller native series.
+        series,origin=max(usable,key=lambda item:(len(item[0]),max(item[0]),item[1]["source_sha256"]))
+        base["indices"][name]=series;base["downloaded_tri_provenance"][name]=origin
+        base["operator_tri_provenance"].pop(name,None)
     for n in conflicts:
         base["indices"].pop(n,None);base["downloaded_tri_provenance"].pop(n,None);base["operator_tri_provenance"].pop(n,None)
     base["tri_conflicts"]=sorted(conflicts)
