@@ -1053,7 +1053,9 @@ def _execute_job(job):
         exchange=job.split("_",1)[0]
         if not official_equity_history.permitted(exchange):return "DISABLED_OR_NOT_AUTHORIZED"
         calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
-        return "PASS_COMPLETED" if official_equity_history.refresh(_connect,exchange,calendar,now()) else "WAITING_EVIDENCE"
+        available=official_equity_history.refresh(_connect,exchange,calendar,now())
+        if available:research_jobs.request_action_rescan(_connect,{exchange},now().timestamp())
+        return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="NSE_CORPORATE_ACTIONS":
         from . import nse_corporate_actions
         if not nse_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"

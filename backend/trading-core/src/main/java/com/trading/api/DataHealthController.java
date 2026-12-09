@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.*;
 public class DataHealthController {
   private final JdbcTemplate jdbc;
   @org.springframework.beans.factory.annotation.Value("${atlas.market.feeds.enabled:false}") boolean scheduledFeeds;
+  @org.springframework.beans.factory.annotation.Value("${MARKET_DATA_USAGE_RIGHTS_CONFIRMED:false}") boolean marketRights;
+  @org.springframework.beans.factory.annotation.Value("${MARKET_DATA_ENTITLEMENT_CONFIRMED:false}") boolean marketEntitlement;
   public DataHealthController(JdbcTemplate jdbc){this.jdbc=jdbc;}
 
   @GetMapping("/summary")
@@ -65,6 +67,30 @@ public class DataHealthController {
           AND m.isin ~ '^IN[A-Z0-9]{10}$' AND m.instrument_key LIKE e.code||'_EQ|%') AS exact_mapped_equities
       FROM exchanges e WHERE e.code IN ('NSE','BSE') ORDER BY e.code
       """));
+    out.put("listingMasterHistory",marketRights&&marketEntitlement?jdbc.queryForList("""
+      WITH ranked AS (
+        SELECT *,row_number() OVER(PARTITION BY exchange ORDER BY observed_at DESC,id) AS rank
+        FROM market_listing_master_receipts
+      ), counts AS (
+        SELECT exchange,count(DISTINCT observed_on) AS observed_days,min(observed_on) AS first_observed_on
+        FROM market_listing_master_receipts GROUP BY exchange
+      )
+      SELECT cur.exchange,cur.observed_on,cur.observed_at,cur.observed_count,cur.mapped_count,
+        counts.observed_days,counts.first_observed_on,
+        CASE WHEN prev.id IS NOT NULL THEN (SELECT count(*) FROM market_listing_master_observations a
+          WHERE a.capture_id=cur.id AND NOT EXISTS(SELECT 1 FROM market_listing_master_observations b
+            WHERE b.capture_id=prev.id AND b.instrument_key=a.instrument_key AND b.isin=a.isin)) END AS newly_observed_keys,
+        CASE WHEN prev.id IS NOT NULL THEN (SELECT count(*) FROM market_listing_master_observations b
+          WHERE b.capture_id=prev.id AND NOT EXISTS(SELECT 1 FROM market_listing_master_observations a
+            WHERE a.capture_id=cur.id AND a.instrument_key=b.instrument_key AND a.isin=b.isin)) END AS absent_from_latest_roster,
+        CASE WHEN prev.id IS NOT NULL THEN (SELECT count(*) FROM market_listing_master_observations a
+          JOIN market_listing_master_observations b ON b.capture_id=prev.id AND b.instrument_key=a.instrument_key AND b.isin=a.isin
+          WHERE a.capture_id=cur.id AND a.symbol<>b.symbol) END AS observed_symbol_changes,
+        'PROVIDER_ROSTER_OBSERVATIONS_ONLY' AS basis,false AS historical_universe_verified
+      FROM ranked cur JOIN counts ON counts.exchange=cur.exchange
+      LEFT JOIN ranked prev ON prev.exchange=cur.exchange AND prev.rank=2
+      WHERE cur.rank=1 ORDER BY cur.exchange
+      """):List.of());
     out.put("discoveryQuoteCoverage",jdbc.queryForList("SELECT * FROM discovery_quote_coverage ORDER BY exchange"));
     out.put("discoveryCapCoverage",jdbc.queryForList("SELECT * FROM discovery_cap_coverage ORDER BY exchange,category"));
     out.put("discoverySecurityCoverage",jdbc.queryForList("SELECT * FROM discovery_security_coverage ORDER BY exchange,security_state"));

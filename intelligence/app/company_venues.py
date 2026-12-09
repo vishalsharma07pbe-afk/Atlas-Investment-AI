@@ -86,7 +86,7 @@ def valuation_price(snapshot,row,instant):
     keys=("status","price_inr","price_date","exchange","id","isin","source","qualified")
     if p.get("status") in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE"):
         if not official_price_valid(p):return None
-        return {k:p[k] for k in (*keys,"source_sha256")}
+        return {k:p[k] for k in (*keys,"source_sha256",*(("acquisition_basis",) if "acquisition_basis" in p else ()))}
     if p.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or p.get("source")!="UPSTOX" or type(p.get("revision")) is not int or p["revision"]<1:return None
     return {k:p[k] for k in (*keys,"revision")}
 
@@ -189,7 +189,8 @@ def official_price_valid(price):
     return (exchange in ("NSE","BSE") and price.get("status")=="OFFICIAL_"+exchange+"_FINAL_CLOSE"
             and price.get("source")==exchange+"_UDIFF_FINAL" and isinstance(price.get("source_sha256"),str)
             and re.fullmatch(r"[a-f0-9]{64}",price["source_sha256"]) is not None
-            and (official_equity_history.permitted(exchange) or exchange=="NSE" and final_close_permitted()))
+            and (official_equity_history.permitted(exchange) if price.get("acquisition_basis")=="OFFICIAL_DAILY_HISTORY"
+                 else exchange=="NSE" and final_close_permitted()))
 
 def final_close_permitted():
     from . import independent_valuation, nse_financial_filings
@@ -310,7 +311,6 @@ def reconcile_final_close(row,official):
     An adjusted historical close is never compared as a raw price.
     """
     raw=row.get("valuation_reference_price")
-    if row.get("valuation_reference_conflict")=="CONFLICTING_RAW_CLOSE_EVIDENCE":return
     if (isinstance(raw,dict) and raw.get("status")=="PROVIDER_VALIDATED_RAW_CLOSE"
             and raw.get("source")=="UPSTOX" and raw.get("qualified") is False
             and type(raw.get("revision")) is int and raw["revision"]>=1

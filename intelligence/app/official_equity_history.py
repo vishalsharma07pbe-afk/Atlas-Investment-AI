@@ -231,8 +231,12 @@ def attach_current_closes(snapshot,connect,instant):
     today=instant.astimezone(IST).date()
     for section in snapshot.get("sections",[]):
         exchange=section.get("section")
-        if section.get("status")!="READY" or not permitted(exchange):continue
+        if section.get("status")!="READY" or exchange not in ("NSE","BSE"):continue
         result=section.get("result") or {};coverage=result.get("discovery_coverage") or {}
+        for row in result.get("venue_observations",[]):
+            if isinstance(row,dict) and (row.get("valuation_reference_price") or {}).get("acquisition_basis")=="OFFICIAL_DAILY_HISTORY":
+                row.pop("valuation_reference_price",None)
+        if not permitted(exchange):continue
         day=coverage.get("expected_session")
         try:
             if coverage.get("calendar_status")!="PUBLISHED_SESSION" or coverage.get("calendar_checked_on")!=today.isoformat() or not 1<=(today-date.fromisoformat(day)).days<=4:continue
@@ -252,6 +256,6 @@ def attach_current_closes(snapshot,connect,instant):
                 if not bars:continue
                 bar=bars[-1]
                 company_venues.reconcile_final_close(row,{"status":"OFFICIAL_"+exchange+"_FINAL_CLOSE",
-                    "source":exchange+"_UDIFF_FINAL","source_sha256":bar["source_sha256"],
+                    "source":exchange+"_UDIFF_FINAL","source_sha256":bar["source_sha256"],"acquisition_basis":"OFFICIAL_DAILY_HISTORY",
                     "price_inr":bar["close"],"price_date":day,"id":row["id"],"exchange":exchange,
                     "isin":row["isin"],"qualified":False})
