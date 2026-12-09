@@ -66,7 +66,7 @@ def download(exchange,day):
                 if monotonic()>deadline or len(data)>MAX_BYTES:raise ValueError("FILE_TOO_LARGE_OR_DEADLINE")
     return bytes(data)
 
-def parse(exchange,day,raw):
+def parse(exchange,day,raw,*,security_codes=None):
     if exchange not in ("NSE","BSE") or not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES:raise ValueError("FILE")
     if exchange=="NSE":
         with ZipFile(BytesIO(raw)) as archive:
@@ -77,7 +77,7 @@ def parse(exchange,day,raw):
     reader=csv.DictReader(StringIO(raw.decode("utf-8-sig"),newline=""))
     required={"TradDt","BizDt","Sgmt","Src","FinInstrmTp","ISIN","TckrSymb","SctySrs","OpnPric","HghPric","LwPric","ClsPric","TtlTradgVol"}
     if not reader.fieldnames or len(set(reader.fieldnames))!=len(reader.fieldnames) or not required<=set(reader.fieldnames):raise ValueError("SCHEMA")
-    bars={};duplicates=set()
+    bars={};duplicates=set();codes={};ambiguous_codes=set()
     for index,row in enumerate(reader):
         if index>=30000 or None in row or any(v is None for v in row.values()):raise ValueError("ROWS")
         if row["TradDt"]!=day.isoformat() or row["BizDt"]!=day.isoformat() or row["Sgmt"]!="CM" or row["Src"]!=exchange:raise ValueError("WRONG_SESSION_OR_VENUE")
@@ -94,7 +94,14 @@ def parse(exchange,day,raw):
         key=(isin,symbol)
         if key in bars:duplicates.add(key)
         bars[key]=[str(o),str(h),str(l),str(c),int(v)]
+        if exchange=="BSE" and security_codes is not None:
+            code=row.get("FinInstrmId","")
+            if isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5}",code):
+                if code in codes:ambiguous_codes.add(code)
+                codes[code]=key
     for key in duplicates:bars.pop(key,None)
+    if security_codes is not None:
+        security_codes.update({code:key for code,key in codes.items() if code not in ambiguous_codes and key in bars})
     if not bars:raise ValueError("NO_VALID_EQUITY_ROWS")
     return bars
 
@@ -107,6 +114,9 @@ def _table(db):
         PRIMARY KEY(exchange,day,isin,symbol))""")
     db.execute("CREATE INDEX IF NOT EXISTS official_daily_identity ON official_daily_bars(exchange,isin,day)")
     db.execute("CREATE TABLE IF NOT EXISTS official_daily_cooldown(exchange TEXT PRIMARY KEY,blocked_until TEXT)")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_bse_daily_identity(
+        day TEXT NOT NULL,scrip_code TEXT NOT NULL,isin TEXT NOT NULL,symbol TEXT NOT NULL,digest TEXT NOT NULL,
+        PRIMARY KEY(day,scrip_code))""")
 
 def refresh(connect,exchange,calendar,instant,loader=download):
     if not permitted(exchange):return False
@@ -128,9 +138,9 @@ def refresh(connect,exchange,calendar,instant,loader=download):
         db.execute("""INSERT INTO official_daily_receipts VALUES(?,?,?,?,'RUNNING',NULL)
             ON CONFLICT(exchange,day) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',digest=NULL""",
             (exchange,day,stamp,(instant+timedelta(hours=1)).isoformat()))
-    bars=None;digest=None;blocked=None
+    bars=None;digest=None;blocked=None;codes={}
     try:
-        raw=loader(exchange,date.fromisoformat(day));bars=parse(exchange,date.fromisoformat(day),raw);digest=sha256(raw).hexdigest()
+        raw=loader(exchange,date.fromisoformat(day));bars=parse(exchange,date.fromisoformat(day),raw,security_codes=codes);digest=sha256(raw).hexdigest()
     except (ValueError,TypeError,KeyError,OSError,BadZipFile,csv.Error,httpx.HTTPError) as error:
         if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
             from email.utils import parsedate_to_datetime
@@ -154,9 +164,14 @@ def refresh(connect,exchange,calendar,instant,loader=download):
                 WHERE official_daily_bars.digest<>excluded.digest""",
                 ((exchange,day,i,s,digest,stamp,json.dumps(v,separators=(",",":"))) for (i,s),v in bars.items()))
             db.execute("DELETE FROM official_daily_bars WHERE exchange=? AND day=? AND digest<>?",(exchange,day,digest))
+            if exchange=="BSE":
+                db.execute("DELETE FROM official_bse_daily_identity WHERE day=?",(day,))
+                db.executemany("INSERT INTO official_bse_daily_identity VALUES(?,?,?,?,?)",
+                    ((day,code,i,s,digest) for code,(i,s) in codes.items()))
             floor=(instant.astimezone(IST).date()-timedelta(days=550)).isoformat()
             db.execute("DELETE FROM official_daily_bars WHERE exchange=? AND day<?",(exchange,floor))
             db.execute("DELETE FROM official_daily_receipts WHERE exchange=? AND day<?",(exchange,floor))
+            if exchange=="BSE":db.execute("DELETE FROM official_bse_daily_identity WHERE day<?",(floor,))
         if changed and blocked:
             db.execute("""INSERT INTO official_daily_cooldown VALUES(?,?)
               ON CONFLICT(exchange) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(exchange,blocked.isoformat()))
