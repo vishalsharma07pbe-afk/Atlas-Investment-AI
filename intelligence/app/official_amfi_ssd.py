@@ -115,7 +115,19 @@ def _extract(raw,*,expected=()):
     if not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):raise ValueError("SSD_PDF")
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=12:raise ValueError("SSD_PAGES")
-    return parse_text("\n".join(page.extract_text(extraction_mode="layout") for page in pdf.pages),expected=expected)
+    # Some publisher PDFs encode the numbered table in reading order rather
+    # than visual layout. Both extractions use the same exact identity parser,
+    # and a disagreement is never resolved by picking the preferred result.
+    results=[];failure="SSD_EXTRACTION_FAILED"
+    for mode in ("layout","plain"):
+        try:
+            result=parse_text("\n".join(page.extract_text(extraction_mode=mode) for page in pdf.pages),expected=expected)
+            results.append(result)
+        except (ValueError,TypeError,AttributeError) as error:
+            if str(error) in PARSER_FAILURES:failure=str(error)
+    if not results:raise ValueError(failure)
+    if any(result!=results[0] for result in results[1:]):raise ValueError("SSD_DIRECT_IDENTITY")
+    return results[0]
 
 def parse_pdf(raw,*,expected=()):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES or not raw.startswith(b"%PDF-"):raise ValueError("SSD_PDF")
