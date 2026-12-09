@@ -345,24 +345,109 @@ import org.springframework.transaction.annotation.Transactional;
  // Validate the complete response before writing any row; never infer the basis
  // from the size of a price jump or relabel previously stored bytes.
  static List<PriceBar> validatedPriceWindow(JsonNode body,LocalDate from,LocalDate to){
+  return validatedDailyWindow(body,from,to,true);
+ }
+ static List<PriceBar> validatedDailyWindow(JsonNode body,LocalDate from,LocalDate to,boolean adjusted){
   if(!"success".equals(body.path("status").asText()))throw new IllegalArgumentException("INVALID_PRICE_WINDOW");
   JsonNode rows=body.path("data").path("candles");
-  if(!rows.isArray()||rows.isEmpty()||rows.size()>850)throw new IllegalArgumentException("INVALID_PRICE_WINDOW");
+  if(!rows.isArray()||rows.size()>850||(adjusted&&rows.isEmpty()))throw new IllegalArgumentException("INVALID_PRICE_WINDOW");
   TreeMap<LocalDate,PriceBar> result=new TreeMap<>();
   for(JsonNode row:rows){
    if(!row.isArray()||row.size()<6)throw new IllegalArgumentException("INVALID_PRICE_BAR");
    OffsetDateTime time=OffsetDateTime.parse(row.get(0).asText());
    var local=time.atZoneSameInstant(MarketCalendarService.IST);
    LocalDate date=local.toLocalDate();
-   if(!local.toLocalTime().equals(LocalTime.MIDNIGHT)||date.isBefore(from)||date.isAfter(to))throw new IllegalArgumentException("INVALID_PRICE_DATE");
+   if((adjusted&&!local.toLocalTime().equals(LocalTime.MIDNIGHT))||date.isBefore(from)||date.isAfter(to))throw new IllegalArgumentException("INVALID_PRICE_DATE");
    for(int i=1;i<=4;i++)if(!row.get(i).isNumber())throw new IllegalArgumentException("INVALID_PRICE_OHLC");
    BigDecimal o=row.get(1).decimalValue(),h=row.get(2).decimalValue(),l=row.get(3).decimalValue(),c=row.get(4).decimalValue();
    if(l.signum()<=0||h.compareTo(o)<0||h.compareTo(c)<0||l.compareTo(o)>0||l.compareTo(c)>0||h.compareTo(l)<0||
       !row.get(5).isIntegralNumber()||!row.get(5).canConvertToLong()||row.get(5).asLong()<0)throw new IllegalArgumentException("INVALID_PRICE_OHLCV");
    if(result.putIfAbsent(date,new PriceBar(time.toInstant(),date,o,h,l,c,row.get(5).asLong()))!=null)throw new IllegalArgumentException("DUPLICATE_PRICE_DATE");
   }
-  if(!result.lastKey().equals(to))throw new IllegalArgumentException("MISSING_TARGET_SESSION");
+  if(adjusted&&!result.lastKey().equals(to))throw new IllegalArgumentException("MISSING_TARGET_SESSION");
   return List.copyOf(result.values());
+ }
+ /** Fenced raw daily recovery. A valid partial response may fill older
+  * dates, but the scheduler still requires the target date for success.
+  * No partial write of a malformed or conflicting response is allowed. */
+ @Transactional(rollbackFor=Exception.class)
+ public int discoveryClaimedRawWindow(String accessToken,String key,String exchange,long instrument,UUID claim,LocalDate from,LocalDate to)throws Exception{
+  if(!hasConfiguredMarketToken()||!analyticsToken.equals(accessToken)||!Set.of("NSE","BSE").contains(exchange)
+      ||key==null||!key.startsWith(exchange+"_EQ|")||from.isBefore(to.minusMonths(15))||from.isAfter(to)
+      ||!to.isBefore(LocalDate.now(MarketCalendarService.IST)))
+    throw new IllegalStateException("RAW_WINDOW_NOT_AUTHORIZED");
+  String url="https://api.upstox.com/v3/historical-candle/"+URLEncoder.encode(key,StandardCharsets.UTF_8)+"/days/1/"+to+"/"+from;
+  var bars=validatedDailyWindow(json.readTree(http.text(url,accessToken,8_000_000)),from,to,false);
+  // Never accept a late response after the instrument identity or lease has
+  // changed. Serialize with adjusted writes and manual imports on the row.
+  var mapped=jdbc.queryForList("""
+    SELECT i.id,i.listed_on,i.delisted_on FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
+    JOIN discovery_quote_universe m ON m.instrument_id=i.id AND m.exchange=e.code AND m.isin=i.isin
+    JOIN discovery_history_attempts a ON a.instrument_id=i.id
+    WHERE i.id=? AND e.code=? AND m.instrument_key=? AND i.active AND i.series='EQ' AND i.listing_status='ACTIVE'
+      AND a.claim_token=? AND a.status='RUNNING' AND a.target_session=? AND a.next_attempt_at>now()
+    FOR UPDATE OF i,a
+    """,instrument,exchange,key,claim,to);
+  if(mapped.size()!=1)throw new IllegalStateException("RAW_WINDOW_CLAIM_LOST");
+  if(bars.isEmpty())return 0;
+  var identity=mapped.getFirst();
+  LocalDate listed=asLocalDate(identity.get("listed_on")),delisted=asLocalDate(identity.get("delisted_on"));
+  if(bars.stream().anyMatch(b->(listed!=null&&b.date().isBefore(listed))||(delisted!=null&&!b.date().isBefore(delisted))))
+    throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+  long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='UPSTOX'",Long.class);
+  if(Boolean.TRUE.equals(jdbc.queryForObject("""
+    SELECT EXISTS(SELECT 1 FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND adjustment_status='ADJUSTED')
+    """,Boolean.class,instrument)))throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+  var existing=jdbc.queryForList("""
+    SELECT candle_time,source_id,quality_status,adjustment_status
+    FROM market_candles WHERE instrument_id=? AND timeframe='1d'
+      AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+      AND candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+    FOR UPDATE
+    """,instrument,from,to);
+  var byDate=new HashMap<LocalDate,PriceBar>();for(var b:bars)byDate.put(b.date(),b);
+  Set<LocalDate> existingDates=new HashSet<>();
+  for(var old:existing){
+    Object t=old.get("candle_time");
+    Instant at=t instanceof java.sql.Timestamp ts?ts.toInstant():t instanceof OffsetDateTime dt?dt.toInstant():null;
+    if(at==null)throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+    LocalDate date=at.atZone(MarketCalendarService.IST).toLocalDate();
+    if(!existingDates.add(date))throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+    var incoming=byDate.get(date);
+    // Partial responses may omit older stored days; never replace their basis.
+    if(incoming!=null&&(!incoming.time().equals(at)||((Number)old.get("source_id")).longValue()!=source
+        ||!"PROVIDER_VALIDATED".equals(old.get("quality_status"))||!"RAW_UNADJUSTED".equals(old.get("adjustment_status"))))
+      throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+  }
+  UUID run=jdbc.queryForObject("""
+    INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision)
+    VALUES (?,'upstox-v3-raw-discovery-window','RUNNING',now(),'UPSTOX_V3_RAW_DISCOVERY_V1') RETURNING id
+    """,UUID.class,source);
+  var args=new ArrayList<Object[]>();
+  for(var b:bars)args.add(new Object[]{instrument,java.sql.Timestamp.from(b.time()),source,run,b.open(),b.high(),b.low(),b.close(),b.volume()});
+  int[] written=jdbc.batchUpdate("""
+    INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
+    VALUES (?,'1d',?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
+    ON CONFLICT(instrument_id,timeframe,candle_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,
+      ingestion_run_id=EXCLUDED.ingestion_run_id,is_complete=true,
+      received_at=CASE WHEN (market_candles.open,market_candles.high,market_candles.low,market_candles.close,market_candles.volume,market_candles.is_complete)
+        IS DISTINCT FROM (EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume,EXCLUDED.is_complete)
+        THEN now() ELSE market_candles.received_at END,
+      revision=CASE WHEN (market_candles.open,market_candles.high,market_candles.low,market_candles.close,market_candles.volume,market_candles.is_complete)
+        IS DISTINCT FROM (EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume,EXCLUDED.is_complete)
+        THEN market_candles.revision+1 ELSE market_candles.revision END
+    WHERE market_candles.source_id=EXCLUDED.source_id AND market_candles.quality_status='PROVIDER_VALIDATED'
+      AND market_candles.adjustment_status='RAW_UNADJUSTED'
+    """,args);
+  if(written.length!=bars.size()||Arrays.stream(written).anyMatch(n->n!=1))
+    throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+  int count=written.length;
+  jdbc.update("UPDATE ingestion_runs SET status='SUCCESS',finished_at=now(),records_seen=?,records_written=?,failure_count=0 WHERE id=?",count,count,run);
+  jdbc.update("INSERT INTO instrument_source_freshness(instrument_id,source_id,last_synced_at,latest_candle_at) VALUES (?,?,now(),(SELECT max(candle_time) FROM market_candles WHERE instrument_id=? AND timeframe='1d')) ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at",instrument,source,instrument);
+  return count;
+ }
+ private static LocalDate asLocalDate(Object value){
+   return value instanceof java.sql.Date d?d.toLocalDate():value instanceof LocalDate d?d:null;
  }
  /** Complete-window refresh of provider-attested split/bonus/demerger-adjusted
   * daily prices. Operator opt-in, exact venue identity and lease required.

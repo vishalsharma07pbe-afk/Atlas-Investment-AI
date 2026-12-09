@@ -950,6 +950,12 @@ class LiveFeedsDatabaseIntegrationTest {
   when(http.text(contains(key),eq(token),anyInt())).thenReturn(
     "{\"status\":\"success\",\"data\":{\"candles\":[[\""+partial+"T09:15:00+05:30\",100,105,99,102,200]]}}");
   Object oldGap=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"requestGapMs");
+  Object oldToken=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  Object oldRights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  Object oldEntitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",token);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",token);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",0L);
   try{
@@ -972,6 +978,9 @@ class LiveFeedsDatabaseIntegrationTest {
   }finally{
     org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","");
     org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",oldGap);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",oldToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",oldRights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",oldEntitlement);
   }
  }
 
@@ -1066,6 +1075,13 @@ class LiveFeedsDatabaseIntegrationTest {
   LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(1);
   when(http.text(contains("BSE_EQ%7CINE000A01002"),eq("discovery-test-token"),anyInt()))
     .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+day+"T09:15:00+05:30\",100,105,99,102,200]]}}");
+  var priorToken=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  var priorRights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  var priorEntitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  var priorSchedulerToken=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"accessToken");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken","discovery-test-token");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","discovery-test-token");
   try{
     org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","BSE",day);
@@ -1075,7 +1091,10 @@ class LiveFeedsDatabaseIntegrationTest {
     org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","BSE",day);
     verify(http,times(1)).text(contains("BSE_EQ%7CINE000A01002"),eq("discovery-test-token"),anyInt());
     verifyNoInteractions(vault);
-  }finally{org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","");}
+  }finally{org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",priorSchedulerToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",priorToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",priorRights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",priorEntitlement);}
  }
 
  @Test
@@ -1101,6 +1120,13 @@ class LiveFeedsDatabaseIntegrationTest {
      .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+end+"T09:15:00+05:30\",100,105,99,102,200]]}}");
   }
   Object oldGap=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"requestGapMs");
+  var priorToken=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  var priorRights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  var priorEntitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  var priorSchedulerToken=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"accessToken");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken","coverage-test-token");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","coverage-test-token");
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",0L);
   try{
@@ -1114,7 +1140,10 @@ class LiveFeedsDatabaseIntegrationTest {
    verify(http,never()).text(contains("BSE_EQ%7C"+isins[11]),eq("coverage-test-token"),anyInt());
    verify(http,times(10)).text(anyString(),eq("coverage-test-token"),anyInt());
   }finally{
-   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","");
+   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",priorSchedulerToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",priorToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",priorRights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",priorEntitlement);
    org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",oldGap);
   }
  }
@@ -1144,6 +1173,13 @@ class LiveFeedsDatabaseIntegrationTest {
     """,id,end);
   when(http.text(contains("/"+end+"/"+missing),eq("gap-test-token"),anyInt()))
     .thenReturn("{\"status\":\"success\",\"data\":{\"candles\":[[\""+missing+"T09:15:00+05:30\",100,105,99,102,200]]}}");
+  var priorToken=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  var priorRights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  var priorEntitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  var priorSchedulerToken=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"accessToken");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken","gap-test-token");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","gap-test-token");
   try{
     org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","BSE",end);
@@ -1153,7 +1189,10 @@ class LiveFeedsDatabaseIntegrationTest {
     org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","BSE",end);
     verify(http,times(1)).text(contains("BSE_EQ%7C"+isin),eq("gap-test-token"),anyInt());
     verifyNoInteractions(vault);
-  }finally{org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","");}
+  }finally{org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",priorSchedulerToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",priorToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",priorRights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",priorEntitlement);}
  }
 
  @Test
@@ -1167,6 +1206,13 @@ class LiveFeedsDatabaseIntegrationTest {
   LocalDate end=LocalDate.now(MarketCalendarService.IST).minusDays(1);
   when(http.text(contains("NSE_EQ%7C"+isin),eq("cooldown-test-token"),anyInt()))
     .thenThrow(new FeedHttp.ProviderHttpException(429,600));
+  var priorToken=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  var priorRights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  var priorEntitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  var priorSchedulerToken=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"accessToken");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken","cooldown-test-token");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","cooldown-test-token");
   try{
     org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","NSE",end);
@@ -1175,7 +1221,10 @@ class LiveFeedsDatabaseIntegrationTest {
     org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"refreshExchange","BSE",end);
     verify(http,times(1)).text(anyString(),eq("cooldown-test-token"),anyInt());
     verifyNoInteractions(vault);
-  }finally{org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","");}
+  }finally{org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",priorSchedulerToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",priorToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",priorRights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",priorEntitlement);}
  }
 
  @Test

@@ -27,6 +27,8 @@ public class DiscoveryHistoryScheduler {
   @Value("${UPSTOX_ACCESS_TOKEN:}") String accessToken="";
   @Value("${ATLAS_DISCOVERY_QUOTE_SCREEN_ENABLED:false}") boolean quoteScreenEnabled;
   @Value("${atlas.discovery.history.request-gap-ms:1000}") long requestGapMs;
+  @Value("${ATLAS_DISCOVERY_HISTORY_BATCHES_PER_CYCLE:1}") int batchesPerCycle=1;
+  int recoveryBatches(){return Math.max(1,Math.min(4,batchesPerCycle));}
   public DiscoveryHistoryScheduler(JdbcTemplate jdbc,UpstoxFeedService stocks,MarketCalendarService calendar){
     this.jdbc=jdbc;this.stocks=stocks;this.calendar=calendar;
   }
@@ -40,9 +42,19 @@ public class DiscoveryHistoryScheduler {
     // and four expansion slots when both pools are due, and borrows unused slots.
     // Oldest eligible work in each pool is protected in quote-screen mode.
     // Sequential, paced REST calls; shared operator cooldown remains authoritative.
+    // Optional higher throughput uses additional existing fair ten-slot
+    // batches, never unpaced parallel provider requests or a different token.
+    Map<String,LocalDate> targets=new LinkedHashMap<>();
     for(String exchange:List.of("NSE","BSE")){
       LocalDate end=verifiedPriorSession(exchange,today);
-      if(end!=null)refreshExchange(exchange,end);
+      if(end!=null)targets.put(exchange,end);
+    }
+    for(int pass=0;pass<recoveryBatches();pass++){
+      for(var target:targets.entrySet()){
+        if(Thread.currentThread().isInterrupted()||OperatorFeedCooldown.blocked(jdbc))return;
+        if(!today.equals(LocalDate.now(MarketCalendarService.IST)))return;
+        refreshExchange(target.getKey(),target.getValue());
+      }
     }
   }
 
@@ -227,7 +239,7 @@ public class DiscoveryHistoryScheduler {
           if(missing!=null&&!missing.isBefore(floor)&&!missing.isAfter(end)&&missing.isBefore(from))from=missing;
           if(from.isAfter(end))from=floor;
         }
-        int written=stocks.discoveryDailyCandles(accessToken,(String)row.get("instrument_key"),from,end);
+        int written=stocks.discoveryClaimedRawWindow(accessToken,(String)row.get("instrument_key"),exchange,id,claim,from,end);
         boolean complete=written>0 && targetPresent(id,end);
         // Positive row count alone does not establish completion of the target session.
         if(complete){
@@ -282,6 +294,10 @@ public class DiscoveryHistoryScheduler {
     if("Provider returned no valid candles".equals(error.getMessage()))return "RAW_NO_VALID_ROWS";
     if("Exact equity registry mapping required".equals(error.getMessage()))return "RAW_IDENTITY_UNAVAILABLE";
     if("Invalid candle response".equals(error.getMessage()))return "RAW_INVALID_RESPONSE";
+    if(Set.of("INVALID_PRICE_WINDOW","INVALID_PRICE_BAR","INVALID_PRICE_DATE","INVALID_PRICE_OHLC","INVALID_PRICE_OHLCV","DUPLICATE_PRICE_DATE").contains(java.util.Objects.toString(error.getMessage(),"")))return "RAW_INVALID_RESPONSE";
+    if("RAW_WINDOW_CLAIM_LOST".equals(error.getMessage()))return "RAW_WINDOW_CLAIM_LOST";
+    if("RAW_WINDOW_PROTECTED_OR_CONFLICTING".equals(error.getMessage()))return "RAW_WINDOW_PROTECTED_OR_CONFLICTING";
+    if("RAW_WINDOW_NOT_AUTHORIZED".equals(error.getMessage()))return "RAW_WINDOW_NOT_AUTHORIZED";
     return "RAW_ACQUISITION_FAILED";
   }
 
