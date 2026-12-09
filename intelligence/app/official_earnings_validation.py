@@ -174,10 +174,7 @@ def refresh(snapshot,connect,instant):
     today=instant.astimezone(f.IST).date()
     if (snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
         or snapshot.get("research_date")!=today.isoformat() or not permitted()):return 0
-    venues=collect(snapshot,instant)
-    ids=sorted({isin for item,isin in company.identify_priority(snapshot)
-        if any(r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange")
-            and r.get("as_of")==item.get("as_of") and r.get("as_of") is not None for r in venues.get(isin,[]))})[:100]
+    ids=f.current_identities(snapshot,instant)
     with closing(connect()) as db,db:
         _table(db)
         db.execute("UPDATE official_earnings_experiment SET status='EVIDENCE_GAP' WHERE status='PENDING' AND target_quarter<?",
