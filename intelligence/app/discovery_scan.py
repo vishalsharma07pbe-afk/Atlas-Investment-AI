@@ -31,7 +31,12 @@ def _trap(r): return (not any(e["status"]=="REENTRY_OBSERVED" for e in r["follow
 def merge(out,page):
     if out is None:
         return page
-    out["discovery_coverage"]["official_raw_fallback_count"]=out["discovery_coverage"].get("official_raw_fallback_count",0)+page["discovery_coverage"].get("official_raw_fallback_count",0)
+    if "official_raw_fallback_count" in page.get("discovery_coverage",{}):
+        coverage=out["discovery_coverage"]
+        coverage["official_raw_fallback_count"]=coverage.get("official_raw_fallback_count",0)+page["discovery_coverage"]["official_raw_fallback_count"]
+        for day,h in page["discovery_coverage"].get("official_raw_receipts",{}).items():
+            prior=coverage.setdefault("official_raw_receipts",{}).setdefault(day,h)
+            if prior!=h:raise ValueError("DISCOVERY_UNIVERSE_CHANGED")
     for k in ("universe_size","eligible_count","annual_depth_count"):
         out[k]+=page[k]
     for key,value in page["skipped"].items():

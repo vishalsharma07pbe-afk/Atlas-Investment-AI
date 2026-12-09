@@ -1174,7 +1174,7 @@ def stock_batch_one_audit(overview,instant=None):
         hashes=[annual.get("sha256"),share.get("sha256"),interim.get("sha256")]
         quote=_obj(packet.get("raw_close"))
         packet_ok=(capital_ok and cash_ok and len(sources)==len(by_role)==3 and len(set(hashes))==3
-                   and quote.get("date")==row.get("as_of") and quote.get("status") in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE")
+                   and quote.get("date")==row.get("as_of") and quote.get("status") in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE")
                    and type(quote.get("price_inr")) in (int,float) and isfinite(quote["price_inr"]) and quote["price_inr"]>0
                    and bool(_obj(packet.get("reported_annual_cash_inputs"))) and bool(_obj(packet.get("reported_annual_income"))))
         if packet_ok:counts["complete_input_packets"]+=1

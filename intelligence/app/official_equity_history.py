@@ -204,3 +204,54 @@ def prefer(fallback,primary,expected):
     # No substitution for current adjusted history, no stitching of series.
     if primary and primary[-1].get("trade_date")==expected and any(r.get("adjustment_status")!="RAW_UNADJUSTED" for r in primary):return False
     return not primary or primary[-1].get("trade_date")!=expected or len(fallback)>len(primary)
+
+
+def receipts_current(connect,exchange,receipts,instant):
+    """Invalidate a complete sweep when any used final-file receipt changes."""
+    if not permitted(exchange) or not isinstance(receipts,dict) or not 1<=len(receipts)<=LIMIT:return False
+    try:
+        if any(not re.fullmatch(r"[a-f0-9]{64}",h) or date.fromisoformat(d)>=instant.astimezone(IST).date() for d,h in receipts.items()):return False
+        marks=",".join("?" for _ in receipts)
+        with closing(connect()) as db:
+            rows=dict(db.execute(f"""SELECT day,digest FROM official_daily_receipts WHERE exchange=? AND day IN ({marks})
+                AND status='AVAILABLE' AND attempted_at<=?""",(exchange,*sorted(receipts),instant.isoformat())))
+        return rows==receipts
+    except (sqlite3.Error,ValueError,TypeError,OSError,AttributeError):return False
+
+
+def attach_current_closes(snapshot,connect,instant):
+    """Reconcile exact current exchange closes independently of historical basis.
+
+    Re-read current receipts instead of trusting a persisted valuation reference.
+    The scan's active EQ venue rows establish the current registry identity.
+    No cross-venue price substitution or missing-date estimate.
+    """
+    from . import company_venues
+    if snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or snapshot.get("enabled") is not True:return
+    today=instant.astimezone(IST).date()
+    for section in snapshot.get("sections",[]):
+        exchange=section.get("section")
+        if section.get("status")!="READY" or not permitted(exchange):continue
+        result=section.get("result") or {};coverage=result.get("discovery_coverage") or {}
+        day=coverage.get("expected_session")
+        try:
+            if coverage.get("calendar_status")!="PUBLISHED_SESSION" or coverage.get("calendar_checked_on")!=today.isoformat() or not 1<=(today-date.fromisoformat(day)).days<=4:continue
+        except (ValueError,TypeError):continue
+        rows=[r for r in result.get("venue_observations",[]) if isinstance(r,dict) and r.get("exchange")==exchange and r.get("as_of")==day and r.get("security_state") not in company_venues.SPECIAL]
+        if len(rows)>20000:continue
+        # Reject duplicate exact identities across the entire sweep before paging.
+        counts={}
+        for row in rows:
+            key=(row.get("isin"),row.get("symbol"))
+            counts[key]=counts.get(key,0)+1
+        for offset in range(0,len(rows),200):
+            batch=[r for r in rows[offset:offset+200] if counts[(r.get("isin"),r.get("symbol"))]==1]
+            values=load(connect,exchange,[{**r,"active":True,"listing_status":"ACTIVE","series":"EQ"} for r in batch],(day,),instant)
+            for row in batch:
+                bars=values.get(row["id"],[])
+                if not bars:continue
+                bar=bars[-1]
+                company_venues.reconcile_final_close(row,{"status":"OFFICIAL_"+exchange+"_FINAL_CLOSE",
+                    "source":exchange+"_UDIFF_FINAL","source_sha256":bar["source_sha256"],
+                    "price_inr":bar["close"],"price_date":day,"id":row["id"],"exchange":exchange,
+                    "isin":row["isin"],"qualified":False})

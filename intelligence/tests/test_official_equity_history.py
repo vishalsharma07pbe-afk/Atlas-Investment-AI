@@ -44,3 +44,27 @@ def test_refresh_and_exact_identity(tmp_path,monkeypatch):
     assert h.load(connect,"BSE",[{**instrument,"symbol":"WRONG"}],("2026-12-08",),instant)=={}
     monkeypatch.setattr(h,"permitted",lambda exchange:False)
     assert h.load(connect,"BSE",[instrument],("2026-12-08",),instant)=={}
+
+
+def test_current_close_and_revised_receipt(tmp_path,monkeypatch):
+    from app import company_venues
+    monkeypatch.setattr(h,"permitted",lambda exchange:exchange=="BSE")
+    connect=lambda:sqlite3.connect(tmp_path/"close.db")
+    instant=datetime(2026,12,9,tzinfo=timezone.utc)
+    cal={"exchange":"BSE","through":"2026-12-08","days":[{"trade_date":"2026-12-08","state":"REGULAR"}]}
+    assert h.refresh(connect,"BSE",cal,instant,lambda e,d:payload(e))
+    row={"id":5,"exchange":"BSE","isin":ISIN,"symbol":"TEST","as_of":"2026-12-08"}
+    snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"section":"BSE","status":"READY","result":{
+        "discovery_coverage":{"expected_session":"2026-12-08","calendar_status":"PUBLISHED_SESSION","calendar_checked_on":"2026-12-09"},
+        "venue_observations":[row]}}]}
+    h.attach_current_closes(snapshot,connect,instant)
+    price=row["valuation_reference_price"]
+    assert price["source"]=="BSE_UDIFF_FINAL" and price["qualified"] is False
+    assert company_venues.valuation_price(snapshot,row,instant)==price
+    receipts={"2026-12-08":price["source_sha256"]}
+    assert h.receipts_current(connect,"BSE",receipts,instant)
+    with connect() as db:
+        db.execute("UPDATE official_daily_receipts SET digest=?",("b"*64,))
+    assert not h.receipts_current(connect,"BSE",receipts,instant)
+    monkeypatch.setattr(h,"permitted",lambda exchange:False)
+    assert company_venues.valuation_price(snapshot,row,instant) is None

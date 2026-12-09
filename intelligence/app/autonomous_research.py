@@ -186,12 +186,16 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=
             raise ValueError("DISCOVERY_HISTORY_LIMIT_EXCEEDED")
     instant=now()
     fallback_count=0
+    fallback_receipts={}
     if fallback_dates and expected==fallback_dates[-1] and cutoff is not None:
         from . import official_equity_history
         candidates=[r for r in instruments if not histories[r["id"]] or len(histories[r["id"]])<253 or histories[r["id"]][-1].get("trade_date")!=expected]
         for identifier,raw in official_equity_history.load(_connect,exchange,candidates,fallback_dates,datetime.fromisoformat(cutoff)).items():
             if official_equity_history.prefer(raw,histories[identifier],expected):
                 histories[identifier]=raw;fallback_count+=1
+                for bar in raw:
+                    previous=fallback_receipts.setdefault(bar["trade_date"],bar["source_sha256"])
+                    if previous!=bar["source_sha256"]:raise ValueError("DISCOVERY_UNIVERSE_CHANGED")
     action_events=automatic_company_evidence.cached_action_events(_connect,[r.get("isin") for r in instruments],instant)
     result = screen(instruments, lambda identifier:{"candles":histories[identifier]}, as_of=today,
                     universe_limit=200, max_age_days=4, include_horizons=True, batch_loaded=True, expected_session=expected_session,
@@ -201,6 +205,7 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=
         "expected_session_count":matching if expected_session else None,
         "history_batch_size":20,"history_limit":history_limit,"annual_depth_count":result.get("annual_depth_count",0),"calendar_status":"PUBLISHED_SESSION" if expected_session else "CALENDAR_UNVERIFIED",
         "expected_session":expected,"calendar_checked_on":today.isoformat(),"official_raw_fallback_count":fallback_count}
+    if fallback_receipts:result["discovery_coverage"]["official_raw_receipts"]=fallback_receipts
     # Attach registry identity, not ticker-based guesses, for company evidence.
     registry = {row["id"]: row for row in instruments if row.get("active") is True
                 and row.get("listing_status") == "ACTIVE" and row.get("series") == "EQ"}
@@ -464,11 +469,14 @@ def _read_sections(section_names,enabled,interval,current):
             coverage=result.get("discovery_coverage") or {}
             if coverage.get("official_raw_fallback_count",0) or coverage.get("scan_scope")=="MAPPED_AND_LOCAL_RECENT_HISTORIES":
                 from . import official_equity_history
-                if not official_equity_history.permitted(section):
+                authorized=official_equity_history.permitted(section)
+                revised=coverage.get("official_raw_fallback_count",0)>0 and not official_equity_history.receipts_current(
+                    _connect,section,coverage.get("official_raw_receipts"),current) if authorized else False
+                if not authorized or revised:
                     # A mixed-source sweep cannot be repaired by removing its top-k rows.
                     result=None
                     status="STALE" if enabled else "DISABLED"
-                    error_code="OFFICIAL_DAILY_SOURCE_NOT_AUTHORIZED"
+                    error_code="OFFICIAL_DAILY_SOURCE_NOT_AUTHORIZED" if not authorized else "OFFICIAL_DAILY_REVISION_RESCAN_REQUIRED"
         if section in CATEGORIES and isinstance(result,dict) and (not fund_portfolios.permitted() or not automatic_company_evidence.permitted()):
             result.pop("growth_driver_review",None)
             result.pop("portfolio_research_targets",None)
@@ -597,6 +605,8 @@ def read_snapshot(include_ai=True):
             nse_financial_filings.attach(snapshot,_connect,current)
             from . import company_venues
             company_venues.attach_final_close(snapshot,_connect,current)
+            from . import official_equity_history
+            official_equity_history.attach_current_closes(snapshot,_connect,current)
             # Only positive event evidence. The valuation review must still
             # establish completeness and exact basis independently.
             from . import company_reports
@@ -1198,6 +1208,10 @@ def _execute_job(job):
         return "PASS_COMPLETED" if report.get("status") in ("RESEARCH_AVAILABLE","NO_SUPPORTED_CANDIDATES") else "WAITING_EVIDENCE"
     if job=="NSE_FINAL_CLOSE":
         from . import company_venues
+        from . import official_equity_history
+        # The bulk job owns the same NSE final file when enabled. Avoid two
+        # independent fetches or circumventing either lane's publisher cooldown.
+        if official_equity_history.permitted("NSE"):return "DISABLED_OR_NOT_AUTHORIZED"
         if not company_venues.final_close_permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         _,available=company_venues.refresh_final_close(read_market_snapshot(),_connect,now())
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"

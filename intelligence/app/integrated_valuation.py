@@ -435,15 +435,15 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
             sources.append({"role":"INTERIM_BALANCE","period":recent["period"],
                             "sha256":recent["source_sha256"],"url":recent["source_url"]})
         if (not price or price.get("isin")!=isin or price.get("status") not in
-                ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE")
+                ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE")
                 or price.get("qualified") is not False or not amount(price.get("price_inr"))
                 or price["price_inr"]<=0 or not 0<=(today-date.fromisoformat(price["price_date"])).days<=5):
             missing.append("CURRENT_RAW_PRICE_REQUIRED")
             quote=None
         else:
             quote={"date":price["price_date"],"price_inr":price["price_inr"],"status":price["status"]}
-            if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
-                if not digest(price.get("source_sha256")) or price.get("source")!="NSE_UDIFF_FINAL":return None
+            if price["status"] in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE"):
+                if not company_venues.official_price_valid(price):return None
                 quote["source_sha256"]=price["source_sha256"]
         missing.extend(("CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED",
                         "PRICE_DATE_CASH_DEBT_MOVEMENT_REVIEW_REQUIRED",
@@ -566,9 +566,9 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
             return blocked("ANNUAL_FILING_REQUIRED")
         if (not 0<=(today-ref).days<=5 or price.get("qualified") is not False
                 or not iv.num(price.get("price_inr"),.01,1e8)
-                or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE")
-                or (price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" and
-                    (price.get("source")!="NSE_UDIFF_FINAL" or price.get("exchange")!="NSE" or not digest(price.get("source_sha256"))))):
+                or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE")
+                or (price.get("status") in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE") and
+                    not company_venues.official_price_valid(price))):
             return blocked("CURRENT_RAW_PRICE_REQUIRED")
         if not ref<=reviewed<=today or (today-reviewed).days>30:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
         if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")):
@@ -610,14 +610,14 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
         if not scenario:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
         scenario.update(source_hashes=hashes,source_basis="SIGNED_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY",
                         book_reference_date=annual["period"])
-        if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
-            scenario.update(price_source="NSE_UDIFF_FINAL",price_source_sha256=price["source_sha256"])
+        if price["status"] in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE"):
+            scenario.update(price_source=price["source"],price_source_sha256=price["source_sha256"])
         models={"RESIDUAL_INCOME":scenario}
         dividend,dividend_gap=financial_dividend_model(review,annual,common,policy,today)
         if dividend:
             dividend["source_hashes"]=hashes
-            if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
-                dividend.update(price_source="NSE_UDIFF_FINAL",price_source_sha256=price["source_sha256"])
+            if price["status"] in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE"):
+                dividend.update(price_source=price["source"],price_source_sha256=price["source_sha256"])
             models["DIVIDEND_DISCOUNT"]=dividend
         return {"methodology":SIGNED_VERSION,"status":"RECONCILED_FINANCIAL_CONDITIONAL_SCENARIOS","qualified":False,
                 "fully_diluted_shares":shares,"annual_period":annual["period"],"price_date":price["price_date"],
@@ -641,8 +641,8 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
         if not filings.annual_document_valid(annual,isin,period,annual["source_url"],today) or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
         if annual.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"):return blocked("ANNUAL_FILING_REQUIRED")
         if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
-        if not 0<=(today-ref).days<=5 or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE") or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
-        if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" and (price.get("source")!="NSE_UDIFF_FINAL" or price.get("exchange")!="NSE" or not digest(price.get("source_sha256"))):return blocked("CURRENT_RAW_PRICE_REQUIRED")
+        if not 0<=(today-ref).days<=5 or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE") or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
+        if price.get("status") in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE") and not company_venues.official_price_valid(price):return blocked("CURRENT_RAW_PRICE_REQUIRED")
         hashes=[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]]
         if not all(digest(h) for h in hashes) or len(set(hashes))!=3:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
         note=obj(annual.get("audited_share_observation"))
@@ -693,8 +693,8 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             # Do not attach model EPS from unrelated assumption fields.
             for case in result["scenarios"]:case.pop("conditional_eps",None)
             result["source_hashes"]=hashes
-            if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE":
-                result["price_source"]="NSE_UDIFF_FINAL"
+            if price.get("status") in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE"):
+                result["price_source"]=price["source"]
                 result["price_source_sha256"]=price["source_sha256"]
             result["source_basis"]="RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
@@ -704,7 +704,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
             **({"assumption_policy":{"policy_id":assumption_policy["policy_id"],"sha256":assumption_policy["sha256"]}} if policy_ref else {}),
             **({"signed_issuer_review_sha256":review["_signed_issuer_review_sha256"]} if version==SIGNED_VERSION else {}),
-            **({"price_source":"NSE_UDIFF_FINAL","price_source_sha256":price["source_sha256"]} if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" else {}),
+            **({"price_source":price["source"],"price_source_sha256":price["source_sha256"]} if price.get("status") in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE") else {}),
             "source_hashes":hashes,
             "models":models,"notice":"Automatically calculated from issuer filings and explicitly reviewed supplementary accounting, capital basis and model assumptions. Not independently audited or qualified."}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")

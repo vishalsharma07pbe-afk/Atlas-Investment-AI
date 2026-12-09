@@ -84,9 +84,8 @@ def valuation_price(snapshot,row,instant):
         or not isinstance(p.get("price_inr"),(int,float)) or isinstance(p["price_inr"],bool)
         or number(p["price_inr"]) is None or p["price_inr"]<=0):return None
     keys=("status","price_inr","price_date","exchange","id","isin","source","qualified")
-    if p.get("status")=="OFFICIAL_NSE_FINAL_CLOSE":
-        import re
-        if not final_close_permitted() or p.get("exchange")!="NSE" or p.get("source")!="NSE_UDIFF_FINAL" or not re.fullmatch(r"[a-f0-9]{64}",p.get("source_sha256","")):return None
+    if p.get("status") in ("OFFICIAL_NSE_FINAL_CLOSE","OFFICIAL_BSE_FINAL_CLOSE"):
+        if not official_price_valid(p):return None
         return {k:p[k] for k in (*keys,"source_sha256")}
     if p.get("status")!="PROVIDER_VALIDATED_RAW_CLOSE" or p.get("source")!="UPSTOX" or type(p.get("revision")) is not int or p["revision"]<1:return None
     return {k:p[k] for k in (*keys,"revision")}
@@ -182,7 +181,16 @@ def consolidate(candidates,observations,instant,rank):
     return output
 
 
-# Exact NSE final cash-market closing-price evidence. Never alter stored OHLCV.
+# Exact final cash-market closing-price evidence. Never alter stored OHLCV.
+def official_price_valid(price):
+    import re
+    from . import official_equity_history
+    exchange=price.get("exchange")
+    return (exchange in ("NSE","BSE") and price.get("status")=="OFFICIAL_"+exchange+"_FINAL_CLOSE"
+            and price.get("source")==exchange+"_UDIFF_FINAL" and isinstance(price.get("source_sha256"),str)
+            and re.fullmatch(r"[a-f0-9]{64}",price["source_sha256"]) is not None
+            and (official_equity_history.permitted(exchange) or exchange=="NSE" and final_close_permitted()))
+
 def final_close_permitted():
     from . import independent_valuation, nse_financial_filings
     return independent_valuation.permitted() and nse_financial_filings.permitted()
@@ -302,6 +310,7 @@ def reconcile_final_close(row,official):
     An adjusted historical close is never compared as a raw price.
     """
     raw=row.get("valuation_reference_price")
+    if row.get("valuation_reference_conflict")=="CONFLICTING_RAW_CLOSE_EVIDENCE":return
     if (isinstance(raw,dict) and raw.get("status")=="PROVIDER_VALIDATED_RAW_CLOSE"
             and raw.get("source")=="UPSTOX" and raw.get("qualified") is False
             and type(raw.get("revision")) is int and raw["revision"]>=1
@@ -322,7 +331,8 @@ def reconcile_final_close(row,official):
 def attach_final_close(snapshot,connect,instant):
     from contextlib import closing
     import json,re,sqlite3
-    if not final_close_permitted():return
+    from . import official_equity_history
+    if official_equity_history.permitted("NSE") or not final_close_permitted():return
     day=_close_day(snapshot,instant)
     if day is None:return
     try:
