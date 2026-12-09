@@ -28,6 +28,26 @@ describe("owner acceptance",()=>{
   expect(screen.getByText("statutory tax lots: BLOCKED")).toBeTruthy();
   expect(screen.getByText("broker settled cash: DEFERRED_OWNER_AUTHORIZATION")).toBeTruthy();
  });
+ it("does not claim an observation when the owner review is blocked",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({methodology:"OWNER_LOCAL_ACCEPTANCE_V2",
+   scope:"OWNER_LOCAL_RESEARCH_ONLY",operating_mode:"MANUAL_HOLDINGS",broker_verification:"DEFERRED_OWNER_AUTHORIZATION",
+   engineering_acceptance:"NOT_EVALUATED_BY_OWNER_REPORT",generated_at:"2026-12-09T04:00:00Z",status:"BLOCKED",
+   checks:{...checks,owner_review_contract:"BLOCKED",recorded_holdings:"BLOCKED",journal_lots:"BLOCKED",
+     owner_cash_journal:"BLOCKED",sip_same_cash_comparison:"BLOCKED"}})})));
+  render(<OwnerAcceptanceCard/>);
+  fireEvent.click(screen.getByRole("button",{name:"Run owner acceptance"}));
+  expect(await screen.findByText(/Current owner evidence is incomplete/)).toBeTruthy();
+  expect(screen.queryByText(/Manual portfolio observed/)).toBeNull();
+ });
+ it("rejects falsely promoted tax evidence",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({methodology:"OWNER_LOCAL_ACCEPTANCE_V2",
+   scope:"OWNER_LOCAL_RESEARCH_ONLY",operating_mode:"MANUAL_HOLDINGS",broker_verification:"DEFERRED_OWNER_AUTHORIZATION",
+   engineering_acceptance:"NOT_EVALUATED_BY_OWNER_REPORT",generated_at:"2026-12-09T04:00:00Z",status:"BLOCKED",
+   checks:{...checks,statutory_tax_lots:"PASS"}})})));
+  render(<OwnerAcceptanceCard/>);
+  fireEvent.click(screen.getByRole("button",{name:"Run owner acceptance"}));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+ });
  it("rejects a malformed or unrecognized status report",async()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({methodology:"OWNER_LOCAL_ACCEPTANCE_V2",
    scope:"OWNER_LOCAL_RESEARCH_ONLY",operating_mode:"MANUAL_HOLDINGS",broker_verification:"DEFERRED_OWNER_AUTHORIZATION",

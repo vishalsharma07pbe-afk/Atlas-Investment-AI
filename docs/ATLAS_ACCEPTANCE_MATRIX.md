@@ -1,5 +1,9 @@
 # ATLAS acceptance matrix
 
+## Final integrated engineering and acceptance checkpoint — 9 December 2026 IST
+
+The six existing intelligence modules remain integrated; this commit strengthens the shared end-to-end acceptance boundary rather than declaring each module complete. The exact-current owner review, expiry-aware provisional cash, no-match autonomous workflow, required resolved-runtime security scan and redacted six-module acceptance are now checked together. The existing source, financial qualification, provider budget and owner-only gates remain. The complete live corpus, source coverage, independently reviewed financial evidence, statutory tax and mature investment outcomes are still unresolved. See [final acceptance](ATLAS_FINAL_ACCEPTANCE.md). No full-engine certification or local runtime pass is asserted by this checkpoint; hosted exact-head CI is pending.
+
 ## Stock audited capital extraction and analyst handoff, 9 December 2026 IST
 
 S01/S03/X01. The scheduled NSE audited capital adapter now locates the exact parent plan and its table in consecutive pages of the same consolidated note, including reports that put the EPS and option notes on separate pages. The parser stops at the next issuer heading, rejects an ambiguous parent table, and preserves fiscal-period, issuance, option-movement, EPS, and annual filing reconciliation. The isolated worker returns fixed parser stage and timeout codes without document text. A fixture verified the path through receipt storage, attachment to an exact stock watch, and withdrawal when the annual source digest changed.

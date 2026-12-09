@@ -20,6 +20,13 @@ class ReleaseGateTests(unittest.TestCase):
  def test_newer_failed_run_supersedes_older_success(self):
   r=runs();r.append(dict(r[0],run_number=2,conclusion="failure"))
   self.assertEqual(evaluate_ci(SHA,"pull_request",r,good_jobs("pull_request"))["ATLAS checks"]["status"],"BLOCKED")
+ def test_resolved_runtime_dependencies_scan_is_mandatory(self):
+  r=runs()
+  def missing(id,attempt):
+   return [j for j in good_jobs("pull_request")(id,attempt) if j["name"]!="OSV resolved Java and Python runtime dependencies"]
+  result=evaluate_ci(SHA,"pull_request",r,missing)["ATLAS security scans"]
+  self.assertEqual(result["status"],"BLOCKED")
+  self.assertIn("OSV resolved Java and Python runtime dependencies",result["missing"])
  def test_no_skip_or_missing_job(self):
   r=runs()
   def bad(id,attempt):
