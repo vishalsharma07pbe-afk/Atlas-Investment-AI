@@ -137,6 +137,53 @@ class FinancialFilingTests(unittest.TestCase):
                     f.attach(snapshot,connect,instant,path=manifest)
                     self.assertNotIn("recovered_annual_financial_evidence",item)
 
+    def test_audited_income_only_receipt_survives_cash_flow_gap_without_valuation(self):
+        from pathlib import Path
+        instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+        march=date(2026,3,31)
+        annual=html()
+        for old,new in ((b"01-04-2026",b"01-04-2025"),(b"31-03-2027",b"31-03-2026"),
+                        (b"04-11-2026",b"02-05-2026"),(b"30-09-2026",b"31-03-2026"),
+                        (b"01-07-2026",b"01-01-2026"),(b"Second quarter",b"Fourth quarter")):
+            annual=annual.replace(old,new)
+        evidence={**f.parse(annual,ISIN,march,TODAY,annual=True),
+                  "source_url":URL,"source_sha256":"c"*64,"cash_flow_ytd":None}
+        self.assertTrue(f.annual_income_valid(evidence,ISIN,march,URL,TODAY))
+        self.assertFalse(f.annual_document_valid(evidence,ISIN,march,URL,TODAY))
+        self.assertFalse(f.annual_income_valid({**evidence,"isin":"INE467B01029"},ISIN,march,URL,TODAY))
+        corrupt={**evidence,"year_to_date":{**evidence["year_to_date"],"total_income":1}}
+        self.assertFalse(f.annual_income_valid(corrupt,ISIN,march,URL,TODAY))
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"partial.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
+            manifest=Path(folder)/"financial-links.json"
+            with patch.object(f,"permitted",return_value=True), \
+                 patch.object(f,"index_permitted",return_value=False), \
+                 patch.object(f,"read_manifest",return_value={}), \
+                 patch.object(f,"annual_manifest",return_value={ISIN:(march,URL)}), \
+                 patch.object(f,"_targets",return_value=({ISIN:None},{ISIN})):
+                # Seed a recent quarter so the first eligible claim is annual.
+                with connect() as db:
+                    f._table(db)
+                    prior=instant-timedelta(hours=1)
+                    db.execute("INSERT INTO nse_financial_filings VALUES (?,?,?,?,?,'AVAILABLE',?)",
+                               (ISIN,PERIOD.isoformat(),URL,prior.isoformat(),
+                                (instant+timedelta(days=1)).isoformat(),
+                                json.dumps({"acquisition_method":f.INDEX_METHOD,"parser_revision":f.PARSER_REVISION})))
+                self.assertFalse(f.refresh(snapshot,connect,instant,path=manifest,
+                                           annual_loader=lambda *_:evidence))
+                self.assertEqual(f.cached_current_annuals(connect,instant,{ISIN},path=manifest),{})
+                with connect() as db:
+                    result=f.partial_annual_rows(db,instant,TODAY,{}, {ISIN:(march,URL)},False,identities={ISIN})
+                    self.assertEqual(result[ISIN]["status"],"REPORTED_AUDITED_INCOME_ONLY")
+                    self.assertFalse(result[ISIN]["cash_flow_valuation_eligible"])
+                    self.assertNotIn("cash_flow_ytd",result[ISIN])
+                    self.assertEqual(f.partial_annual_rows(db,instant,TODAY,{}, {},False,identities={ISIN}),{})
+                    self.assertEqual(f.partial_annual_rows(db,instant+timedelta(days=8),TODAY,{}, {ISIN:(march,URL)},False,identities={ISIN}),{})
+
     def test_annual_balance_sheet_reconciles_sections_and_preserves_absence(self):
         start=date(2025,4,1);end=date(2026,3,31)
         rows=[[f.PERIOD_START,"01-04-2025"],[f.PERIOD_END,"31-03-2026"],[f.SCOPE,"Consolidated"],
