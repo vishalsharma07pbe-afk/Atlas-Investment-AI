@@ -410,15 +410,93 @@ def broad_identity_review(loaded, reconciliation):
                       "Ticker relationships are not historical ISIN or price continuity."}
 
 
+def reconstruct_alias_candidates(loaded, documents, reconciliation):
+    """Repair duplicate-label membership hypotheses from dated events.
+
+    This is an alternative research reconstruction, NOT independent validation.
+    A source-derived endpoint and alternating event sequence constrain the
+    proposed intervals. Missing events and inferred initial membership remain
+    explicit. Historical trade symbols are never substituted in price joins.
+    """
+    rows = loaded["indices"][221]
+    candidates = []
+    unresolved = []
+    repaired_symbols = set()
+    review = broad_identity_review(loaded, reconciliation)
+    for conflict in review["alias_conflicts"]:
+        old, new = conflict["old_symbol"], conflict["new_symbol"]
+        names = {old, new}
+        source_rows = [r for r in rows if r[0] in names]
+        endpoint = any(r[1] <= CUTOFF and (r[2] is None or CUTOFF < r[2])
+                       for r in source_rows)
+        events = []
+        for doc in documents:
+            if doc["source_pdf"] == "ind_prs18022020.pdf":
+                continue
+            for event in doc["events"]:
+                if event["index_id"] != 221:
+                    continue
+                for side in ("included", "excluded"):
+                    for symbol in sorted(names.intersection(event[side])):
+                        events.append({"date": doc["effective_date"], "side": side,
+                                       "reported_symbol": symbol, "source_url": doc["source_url"],
+                                       "release_date": doc["release_date"]})
+        events.sort(key=lambda e: e["date"])
+        if (not events or any(a["date"] >= b["date"] or a["side"] == b["side"]
+                              for a, b in zip(events, events[1:]))
+                or (events[-1]["side"] == "included") != endpoint):
+            unresolved.append(old)
+            continue
+        # When the earliest known event is an exclusion, initial membership
+        # is only an inferred baseline. Do not manufacture an admission date.
+        start = START.isoformat() if events[0]["side"] == "excluded" else None
+        basis = "INFERRED_START_OF_RESEARCH_WINDOW" if start else None
+        intervals = []
+        for event in events:
+            if event["side"] == "included":
+                start, basis = event["date"], "DATED_DERIVED_ANNOUNCEMENT"
+            else:
+                intervals.append({"from": start, "through_exclusive": event["date"],
+                                  "start_basis": basis, "end_source_url": event["source_url"]})
+                start, basis = None, None
+        if start is not None:
+            intervals.append({"from": start, "through_exclusive": None,
+                              "start_basis": basis,
+                              "observed_through": CUTOFF.isoformat(),
+                              "end_basis": "SOURCE_DERIVED_ENDPOINT_ONLY"})
+        candidates.append({**conflict, "status": "DERIVED_EVENT_RECONSTRUCTION",
+                           "interval_candidates": intervals, "events": events,
+                           "source_endpoint_member": endpoint,
+                           "source_interval_count": len(source_rows),
+                           "qualified": False})
+        repaired_symbols.update(names)
+    remaining = []
+    for discrepancy in reconciliation["indices"][221]["discrepancies"]:
+        left = set(discrepancy["interval_only_symbols"]) - repaired_symbols
+        right = set(discrepancy["announcement_only_symbols"]) - repaired_symbols
+        if left or right:
+            remaining.append({**discrepancy, "interval_only_symbols": sorted(left),
+                              "announcement_only_symbols": sorted(right)})
+    return {"status": "DERIVED_ALIAS_RECONSTRUCTION_AVAILABLE" if candidates else "AWAITING_EVIDENCE",
+            "qualified": False, "independently_verified": False,
+            "candidate_count": len(candidates), "candidates": candidates,
+            "unreconstructed_aliases": unresolved, "remaining_discrepancies": remaining,
+            "remaining_discrepancy_dates": sorted({r["date"] for r in remaining}),
+            "notice": "Candidate repairs only, based on the same derived source events. "
+                      "Do not substitute these intervals for verified point-in-time membership or price continuity."}
+
+
 def research_report():
     """Aggregate evidence only, intentionally not a replay or allocation input."""
     try:
         source = load()
         updated = corrected(source)
         result = audit(source)
-        result["reconciliation"] = reconcile(updated, load_events())
+        documents = load_events()
+        result["reconciliation"] = reconcile(updated, documents)
         result["corrected_coverage"] = audit(updated)["indices"]
         result["broad_identity_review"] = broad_identity_review(updated, result["reconciliation"])
+        result["alias_reconstruction"] = reconstruct_alias_candidates(updated, documents, result["reconciliation"])
         result["replay_readiness"] = {"status": "AWAITING_HISTORICAL_SECURITY_IDENTITIES_AND_COMPLETE_CORPUS",
                                       "qualified": False, "membership_attested": False,
                                       "narrow_transition_status": result["reconciliation"]["indices"][217]["status"],
