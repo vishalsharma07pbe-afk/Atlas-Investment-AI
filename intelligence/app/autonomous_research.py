@@ -510,9 +510,10 @@ def read_snapshot(include_ai=True):
     enabled,interval=config()
     current=now()
     snapshot=_read_sections(SECTIONS,enabled,interval,current)
-    if enabled:
+    if include_ai and enabled:
         from . import publisher_integration
-        snapshot["_trusted_publisher_evidence"]=publisher_integration.ledger(current,connect=_connect)
+        alternate=publisher_integration.ledger(current,connect=_connect)
+        if alternate.get("receipts"):snapshot["_trusted_publisher_evidence"]=alternate
     if include_ai:
         try:
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}
@@ -788,6 +789,7 @@ def read_overview():
             row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
     from . import autonomous_workflow
     report["autonomous_workflow"]=autonomous_workflow.assess(snapshot,report,instant)
+    snapshot.pop("_trusted_publisher_evidence",None)
     return snapshot
 
 

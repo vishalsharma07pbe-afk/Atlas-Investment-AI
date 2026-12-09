@@ -35,6 +35,7 @@ def select(data,identity,objective,instant):
             if (r["identity"]!=identity or r["objective"]!=objective or r["qualified"] is not False
                 or not digest(r["sha256"]) or not p.valid_url(r["url"],r["publisher"])
                 or not any(g["identity"]==identity and g["objective"]==objective and g["publisher"]==r["publisher"]
+                           and g["url"]==r.get("root_url",r["url"])
                            and (g["kind"]=="INDEX" or g["url"]==r["url"]) for g in grants)
                 or not isinstance(r.get("observation"),dict)):continue
             stamp=datetime.fromisoformat(r["retrieved_at"])
@@ -82,8 +83,10 @@ def latest_statement(rows,today):
 
 def parse_rss(raw,publisher,instant):
     from xml.etree import ElementTree as ET
-    if not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000 or b"<!doctype" in raw.lower() or b"<!entity" in raw.lower():raise ValueError("RSS_SIZE_OR_DTD")
-    try:root=ET.fromstring(raw)
+    if not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000:raise ValueError("RSS_SIZE_OR_DTD")
+    text=raw.decode("utf-8-sig")
+    if "<!doctype" in text.casefold() or "<!entity" in text.casefold():raise ValueError("RSS_SIZE_OR_DTD")
+    try:root=ET.fromstring(text)
     except ET.ParseError:raise ValueError("RSS_XML") from None
     if root.tag!="rss" or len(root.findall("channel"))!=1:raise ValueError("RSS_SCHEMA")
     rows=root.findall("channel/item")
@@ -214,7 +217,12 @@ def apply(report,snapshot,instant):
     data=snapshot.get("_trusted_publisher_evidence") or {};today=instant.astimezone(p.IST).date()
     if not data.get("receipts"):return report
     native=p.native_observations(report,snapshot,instant)
-    reviews=p.reconcile(data["receipts"],native)
+    # Revalidate current root scope even if the snapshot was assembled before a
+    # local permission change. Never allow a stale root to authorize another.
+    scoped=[]
+    for identity,objective in {(r.get("identity"),r.get("objective")) for r in data["receipts"] if isinstance(r,dict)}:
+        scoped.extend(select(data,identity,objective,instant))
+    reviews=p.reconcile(scoped,native)
     for row in report.get("stocks",[]):
         identity=row["isin"];findings=[v for v in reviews if v["identity"]==identity]
         annual,ac=latest_statement(select(data,identity,"ANNUAL_AUDITED",instant),today)

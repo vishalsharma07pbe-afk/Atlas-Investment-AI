@@ -329,7 +329,7 @@ def current(connect,instant,*,limit=30):
             value=json.loads(row["receipt"]);captured=datetime.fromisoformat(value["retrieved_at"])
             if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:continue
             if row["kind"]=="DOCUMENT" and value.get("identity")==row["identity"] and value.get("url")==row["url"]:
-                out["receipts"].append(value)
+                out["receipts"].append({**value,"root_url":row["root_url"]})
         except (ValueError,TypeError,KeyError):continue
     if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
     if limit is not None:out["receipts"]=out["receipts"][:limit]
@@ -425,6 +425,7 @@ def attach(report,snapshot,connect,instant):
     # Keep complete payloads in the evidence ledger. Expose bounded review
     # summaries rather than thousands of historical points or holdings rows.
     for value in observations:
+        value.pop("root_url",None)
         v=value.get("observation")
         if not isinstance(v,dict):continue
         if "points" in v:
@@ -440,5 +441,8 @@ def attach(report,snapshot,connect,instant):
         identity=row.get("isin") or row.get("identifier")
         if not identity:continue
         rows=[v for v in data["reconciliation"] if v["identity"]==identity]
-        if rows:row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if any(v["status"]=="CONFLICT_REVIEW" for v in rows) else "RESEARCH_ONLY","findings":rows,"qualified":False}
+        if rows:
+            prior=row.get("alternate_source_review") or {}
+            conflict=prior.get("status")=="CONFLICT_REVIEW" or any(v["status"]=="CONFLICT_REVIEW" for v in rows)
+            row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if conflict else "RESEARCH_ONLY","findings":rows,"qualified":False}
     return data
