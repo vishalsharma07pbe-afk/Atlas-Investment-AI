@@ -125,7 +125,7 @@ def selections(vintages,parsed):
     return schedule
 
 def _comparison(parsed,schedule,lane,cost):
-    from . import long_history_validation as history
+    from . import long_history_validation as history, historical_security_events
     days,marks,members,terminal,benchmark,start=parsed
     cash=[1.,1.];held=[{},{}];paths=[[1.],[1.]];events=[0,0]
     coverage=[];ready=0;matches=0;counts=[]
@@ -144,11 +144,13 @@ def _comparison(parsed,schedule,lane,cost):
             counts.append(len(plan["selected"]))
             for j,names in enumerate((plan["selected"],plan["control"])):
                 for k,units in held[j].items():
+                    historical_security_events.assert_tradable(k,days[i])
                     cash[j]+=units*current[k][0]*(1-cost);events[j]+=1
                 held[j]={}
                 if not names:continue
                 amount=cash[j]/len(names)/(1+cost)
                 for k in names:
+                    historical_security_events.assert_tradable(k,days[i])
                     if k not in current or current[k][0]<=0 or k in terminal[i]:
                         raise ValueError("MISSING_FUNDAMENTAL_ENTRY_MARK")
                     held[j][k]=amount/current[k][0];cash[j]-=amount*(1+cost);events[j]+=1
