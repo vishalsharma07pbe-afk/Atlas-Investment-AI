@@ -647,6 +647,11 @@ def read_snapshot(include_ai=True):
         except (ValueError,TypeError,OSError,sqlite3.Error):
             snapshot["forward_earnings_validation"]={"status":"UNAVAILABLE"}
         try:
+            from . import official_earnings_validation
+            snapshot["official_earnings_validation"]=official_earnings_validation.summary(_connect,current) if enabled else {"status":"DISABLED"}
+        except (ValueError,TypeError,OSError,sqlite3.Error):
+            snapshot["official_earnings_validation"]={"status":"UNAVAILABLE","qualified":False}
+        try:
             snapshot["unified_decision"]=unified_decision.summarize(snapshot,current.astimezone(ZoneInfo("Asia/Kolkata")).date())
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
             # An invalid optional decision projection must not break the existing research endpoint.
@@ -1038,7 +1043,10 @@ def _execute_job(job):
         enabled,interval=config()
         if not enabled:return "DISABLED_OR_NOT_AUTHORIZED"
         current=now()
-        forward_earnings.refresh(_read_sections(("NSE","BSE"),enabled,interval,current),_connect,current)
+        snapshot=_read_sections(("NSE","BSE"),enabled,interval,current)
+        forward_earnings.refresh(snapshot,_connect,current)
+        from . import official_earnings_validation
+        official_earnings_validation.refresh(snapshot,_connect,current)
         return "PASS_COMPLETED"
     if job=="FUND_WATCH_OUTCOMES":
         enabled,interval=config()

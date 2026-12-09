@@ -56,6 +56,11 @@ class ProfessionalStrategiesTest(unittest.TestCase):
         self.assertNotIn("consensus_source",result[row["isin"]])
         self.assertEqual(normalize([{**row,"operator_reviewed":False}]),{})
         self.assertEqual(normalize([row,{**row,"actual_eps":13}]),{})
+        self.assertEqual(normalize([row,{**row,"consensus_document_sha256":"c"*64}]),{})
+        self.assertEqual(normalize([row,row]),{row["isin"]:result[row["isin"]]})
+        import json
+        with self.assertRaisesRegex(ValueError,"DUPLICATE_EXPECTATIONS_FIELD"):
+            json.loads('{"consensus_eps":10,"consensus_eps":20}',object_pairs_hook=e._unique)
         self.assertEqual(normalize([{**row,"consensus_eps":"10"}]),{})
         nonmatch=normalize([{**row,"actual_eps":9}])
         self.assertIn(row["isin"],nonmatch)

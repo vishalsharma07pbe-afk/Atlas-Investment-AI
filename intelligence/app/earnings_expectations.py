@@ -34,7 +34,7 @@ def normalize(payload,instant):
     if not isinstance(payload,dict) or payload.get("methodology")!="AUTHORIZED-EARNINGS-EVENTS-1":return {}
     events=payload.get("events")
     if not isinstance(events,list) or len(events)>5000:return {}
-    result={};conflicts=set()
+    result={};provenance={};conflicts=set()
     for e in events:
         if not isinstance(e,dict) or not exact_isin(e.get("isin")) or e.get("operator_reviewed") is not True:continue
         if not all(source(e.get(k)) for k in ("consensus_source","release_source")):continue
@@ -50,8 +50,9 @@ def normalize(payload,instant):
         except (ValueError,TypeError,KeyError):continue
         isin=e["isin"]
         public={k:e[k] for k in ("isin","quarter_end","consensus_eps","actual_eps","consensus_as_of","released_at","consensus_verified","release_verified","same_share_basis","analyst_count")}
-        if isin in result and result[isin]!=public:conflicts.add(isin)
-        result[isin]=public
+        binding=tuple(e[k] for k in ("consensus_source","release_source","consensus_document_sha256","release_document_sha256"))
+        if isin in result and (result[isin]!=public or provenance[isin]!=binding):conflicts.add(isin)
+        result[isin]=public;provenance[isin]=binding
     return {k:v for k,v in result.items() if k not in conflicts}
 
 def official_actual(consensus,receipt,instant):
@@ -101,6 +102,13 @@ def joined_events(payload,receipts,instant,path):
     return {isin:{**event,"actual_evidence_basis":"OFFICIAL_QUARTERLY_DILUTED_EPS"} for isin,event in observations.items()}
 
 
+def _unique(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError("DUPLICATE_EXPECTATIONS_FIELD")
+        result[key]=value
+    return result
+
 def read(instant,path=PATH,*,connect=None,identities=None):
     if not permitted():return {}
     try:
@@ -110,7 +118,7 @@ def read(instant,path=PATH,*,connect=None,identities=None):
             if not stat.S_ISREG(info.st_mode) or info.st_size>LIMIT:return {}
             raw=f.read(LIMIT+1)
         if len(raw)>LIMIT:return {}
-        payload=json.loads(raw)
+        payload=json.loads(raw,object_pairs_hook=_unique)
         if isinstance(payload,dict) and payload.get("methodology")==JOINED:
             if not connect or not identities:return {}
             from . import nse_financial_filings as filings

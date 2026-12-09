@@ -16,7 +16,8 @@ NOTICE=("Observed official filing versions, not confirmed announcement times or 
         "A changed document requires review; parser differences and unreported facts are not assumed to be restatements.")
 LANES=("ANNUAL","QUARTER")
 METRICS=("revenue","total_income","profit_before_tax","total_tax","net_profit","owners_profit")
-RETENTION_DAYS=400
+# Five-quarter seasonal anchors and prospective maturity require two years.
+RETENTION_DAYS=800
 
 def table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS issuer_filing_versions(
