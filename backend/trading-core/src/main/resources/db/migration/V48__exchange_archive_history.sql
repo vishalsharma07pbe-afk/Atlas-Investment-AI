@@ -25,3 +25,19 @@ CREATE TABLE exchange_archive_attempts (
  CHECK(rows_written>=0 AND rows_matched>=rows_written AND rows_seen>=rows_matched)
 );
 CREATE INDEX exchange_archive_attempts_due ON exchange_archive_attempts(exchange_code,next_attempt_at);
+
+-- Preserve the independently acquired raw evidence even if an explicitly
+-- authorized complete adjusted projection later replaces a raw chart bar.
+CREATE TABLE exchange_archive_observations (
+ instrument_id BIGINT NOT NULL REFERENCES instruments(id),
+ session_date DATE NOT NULL,
+ source_id BIGINT NOT NULL REFERENCES data_sources(id),
+ ingestion_run_id UUID NOT NULL REFERENCES ingestion_runs(id),
+ open NUMERIC(18,6) NOT NULL,
+ high NUMERIC(18,6) NOT NULL,
+ low NUMERIC(18,6) NOT NULL,
+ close NUMERIC(18,6) NOT NULL,
+ volume BIGINT NOT NULL,
+ PRIMARY KEY(instrument_id,session_date,source_id),
+ CHECK(open>0 AND high>=GREATEST(open,low,close) AND low>0 AND low<=LEAST(open,close) AND close>0 AND volume>0)
+);

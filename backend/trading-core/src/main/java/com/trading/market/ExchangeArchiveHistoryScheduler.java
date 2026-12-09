@@ -174,16 +174,23 @@ public class ExchangeArchiveHistoryScheduler {
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,artifact_name,artifact_sha256,source_revision)
     VALUES (?,'exchange-udiff-daily','RUNNING',now(),?,?,?) RETURNING id
     """,UUID.class,source,ExchangeDailyArchive.filename(work.venue(),work.day()),artifact.sha(),revision);
-  var args=new ArrayList<Object[]>();int matched=0;
+  var args=new ArrayList<Object[]>();var evidence=new ArrayList<Object[]>();int matched=0;
   for(var bar:bars){
    var identity=registry.get(bar.isin());if(identity==null)continue;
    if(work.venue().equals("NSE")&&!bar.symbol().equals(identity.get("symbol")))continue;
    matched++;
    long id=((Number)identity.get("id")).longValue();
+   evidence.add(new Object[]{id,work.day(),source,run,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume()});
    args.add(new Object[]{id,java.sql.Timestamp.from(stamp),source,run,revision,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),
      id,id,work.day(),work.day()});
   }
   if(matched==0)throw new IllegalStateException("ARCHIVE_NO_EXACT_REGISTRY_MATCH");
+  int[] retained=jdbc.batchUpdate("""
+    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume)
+    VALUES (?,?,?,?,?,?,?,?,?)
+    """,evidence);
+  if(retained.length!=matched||Arrays.stream(retained).anyMatch(n->n!=1))
+    throw new IllegalStateException("ARCHIVE_EVIDENCE_WRITE_UNCONFIRMED");
   // Fill missing sessions only. Do not overwrite a manual/provider candle,
   // create a second timestamp for one session or mix raw into adjusted series.
   int[] written=jdbc.batchUpdate("""
@@ -196,6 +203,7 @@ public class ExchangeArchiveHistoryScheduler {
         AND c.candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')
     ON CONFLICT(instrument_id,timeframe,candle_time) DO NOTHING
     """,args);
+  if(written.length!=matched)throw new IllegalStateException("ARCHIVE_WRITE_UNCONFIRMED");
   int count=0;
   for(int result:written){if(result!=0&&result!=1)throw new IllegalStateException("ARCHIVE_WRITE_UNCONFIRMED");count+=result;}
   jdbc.update("""

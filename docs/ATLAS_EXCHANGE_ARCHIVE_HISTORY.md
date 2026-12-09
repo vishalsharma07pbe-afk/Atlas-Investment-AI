@@ -12,7 +12,7 @@ The source URLs are fixed to official hosts and deterministic dated UDiFF filena
 
 ## Acceptance
 
-After applying migration V48, observe the existing local history-recovery endpoint plus aggregate archive receipts:
+After applying migration V48, observe the existing local history-recovery endpoint plus `/api/v1/data-health/exchange-archive` and aggregate archive receipts:
 
 ```sql
 SELECT exchange_code,status,count(*) AS sessions,sum(rows_written) AS inserted,
@@ -22,6 +22,6 @@ SELECT exchange_code,error_code,count(*) FROM exchange_archive_attempts
 WHERE status='FAILED' GROUP BY exchange_code,error_code;
 ```
 
-An archive SUCCESS means that an authorized, validated file was processed and at least one exact registry identity matched; it is **not** proof every symbol has a candle, all market data is current, or adjusted history is qualified. Existing dates and adjusted series are never overwritten. Previously completed archive days are not automatically reprocessed when registry coverage changes; that requires a future explicitly reviewed replay/reconciliation lane. Live archive accessibility, real publisher payload schema, data rights, adjusted history, issuer filings, benchmark TRI, and other source-independent workflows require separate acceptance. No change to existing investment qualification.
+An archive SUCCESS means that an authorized, validated file was processed and at least one exact registry identity matched; it is **not** proof every symbol has a candle, all market data is current, or adjusted history is qualified. Archive inserts never overwrite existing dates or adjusted series. Retained raw observations are recorded separately from chart projections. If Upstox returns later, a matching raw overlap is skipped, a conflicting raw overlap is rejected, and an explicitly authorized adjusted window may replace only archive projections for dates present in its validated window while preserving the independent raw evidence. Manual/other-provider observations remain protected. Previously completed archive days are not automatically reprocessed when registry coverage changes; that requires a future explicitly reviewed replay/reconciliation lane. Live archive accessibility, real publisher payload schema, data rights, adjusted history, issuer filings, benchmark TRI, and other source-independent workflows require separate acceptance. No change to existing investment qualification.
 
 Focused tests exercise archive parsing, exact venue/date/ISIN, duplicates, OHLC, zero volume, permission expiry, and default-off behavior. Hosted database/CI and local real-source verification are required before treating this as operational.
