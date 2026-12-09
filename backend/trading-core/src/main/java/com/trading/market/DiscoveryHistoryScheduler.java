@@ -212,7 +212,7 @@ public class DiscoveryHistoryScheduler {
         workload,position LIMIT 10
       """),exchange,end.minusMonths(BACKFILL_MONTHS),end,end,end.minusMonths(BACKFILL_MONTHS),end,end,exchange,REQUIRED_DAILY_CANDLES,end,end,end);
     for(var row:rows){
-      if(OperatorFeedCooldown.blocked(jdbc))return;
+      if(Thread.currentThread().isInterrupted()||OperatorFeedCooldown.blocked(jdbc))return;
       long id=((Number)row.get("id")).longValue();
       long count=((Number)row.get("candle_count")).longValue();
       LocalDate latest=localDate(row.get("latest_date"));
@@ -225,6 +225,7 @@ public class DiscoveryHistoryScheduler {
       try{
         // Pace even incremental requests; cancellation must not launch another provider call.
         if(requestGapMs>0)Thread.sleep(Math.max(1000,requestGapMs));
+        if(Thread.currentThread().isInterrupted())throw new InterruptedException("history refresh cancelled");
         if(OperatorFeedCooldown.blocked(jdbc)){
           finishAttempt(id,claim,false,0,15);
           return;
@@ -410,11 +411,12 @@ public class DiscoveryHistoryScheduler {
         workload,position LIMIT 10
       """,exchange,floor,end,end,floor,end,exchange,end.minusMonths(BACKFILL_MONTHS),end,end);
     for(var row:rows){
-      if(OperatorFeedCooldown.blocked(jdbc))return;
+      if(Thread.currentThread().isInterrupted()||OperatorFeedCooldown.blocked(jdbc))return;
       long id=((Number)row.get("id")).longValue();UUID claim=UUID.randomUUID();
       if(claimAdjustedAttempt(id,end,claim,floor)==0)continue;
       try{
         if(requestGapMs>0)Thread.sleep(Math.max(1000,requestGapMs));
+        if(Thread.currentThread().isInterrupted())throw new InterruptedException("history refresh cancelled");
         if(OperatorFeedCooldown.blocked(jdbc)){finishAdjustedAttempt(id,claim,false,0,15,"PROVIDER_COOLDOWN");return;}
         int written=stocks.discoveryAdjustedWindow(accessToken,(String)row.get("instrument_key"),exchange,id,claim,floor,end);
         finishAdjustedAttempt(id,claim,written>0,written,written>0?720:360,written>0?null:"NO_VALID_ADJUSTED_ROWS");

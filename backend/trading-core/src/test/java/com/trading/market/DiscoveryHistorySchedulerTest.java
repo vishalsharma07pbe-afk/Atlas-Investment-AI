@@ -130,6 +130,53 @@ class DiscoveryHistorySchedulerTest {
     verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(1),eq("RAW_MISSING_TARGET_SESSION"),eq(360),eq(7L),any(UUID.class));
   }
 
+  @Test void interruptedWorkerDoesNotClaimRawOrAdjustedHistory(){
+    for(boolean adjusted:List.of(false,true)){
+      JdbcTemplate db=mock(JdbcTemplate.class);
+      UpstoxFeedService stocks=mock(UpstoxFeedService.class);
+      var scheduler=new DiscoveryHistoryScheduler(db,stocks,mock(MarketCalendarService.class));
+      LocalDate end=LocalDate.of(2026,11,20);
+      when(stocks.adjustedDiscoveryEnabled("NSE")).thenReturn(adjusted);
+      if(adjusted){
+        when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(30)),eq(end),eq(end),
+          eq(end.minusMonths(30)),eq(end),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end)))
+          .thenAnswer(invocation->{Thread.currentThread().interrupt();return List.of(Map.of("id",7L,"instrument_key","NSE_EQ|TEST"));});
+      }else{
+        when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),
+          eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end)))
+          .thenAnswer(invocation->{Thread.currentThread().interrupt();return List.of(Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",0L));});
+      }
+      try{
+        scheduler.refreshExchange("NSE",end);
+        org.junit.jupiter.api.Assertions.assertTrue(Thread.currentThread().isInterrupted());
+        verify(stocks).adjustedDiscoveryEnabled("NSE");
+        verifyNoMoreInteractions(stocks);
+        verify(db,never()).update(contains("INSERT INTO discovery_history_attempts"),anyLong(),any(),any());
+        verify(db,never()).update(contains("INSERT INTO discovery_history_attempts"),anyLong(),any(),any(),any());
+      }finally{Thread.interrupted();}
+    }
+  }
+
+  @Test void interruptAfterRawClaimWithZeroGapReleasesLeaseWithoutProviderCall(){
+    JdbcTemplate db=mock(JdbcTemplate.class);
+    UpstoxFeedService stocks=mock(UpstoxFeedService.class);
+    var scheduler=new DiscoveryHistoryScheduler(db,stocks,mock(MarketCalendarService.class));
+    scheduler.requestGapMs=0;
+    LocalDate end=LocalDate.of(2026,11,20);
+    when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),
+      eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end)))
+      .thenReturn(List.of(Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",0L)));
+    when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class)))
+      .thenAnswer(invocation->{Thread.currentThread().interrupt();return 1;});
+    try{
+      scheduler.refreshExchange("NSE",end);
+      org.junit.jupiter.api.Assertions.assertTrue(Thread.currentThread().isInterrupted());
+      verify(stocks).adjustedDiscoveryEnabled("NSE");
+      verifyNoMoreInteractions(stocks);
+      verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(0),eq(15),eq(7L),any(UUID.class));
+    }finally{Thread.interrupted();}
+  }
+
   @Test void sharedCooldownSkipsClaimsAndRequests(){
     JdbcTemplate db=mock(JdbcTemplate.class);
     UpstoxFeedService stocks=mock(UpstoxFeedService.class);

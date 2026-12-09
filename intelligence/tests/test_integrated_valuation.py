@@ -128,6 +128,41 @@ class IntegratedValuationTests(unittest.TestCase):
             bad={**share,"isin":"INE009A01021"}
             self.assertIsNone(v.source_bound_input_packet(annual,bad,price,DAY)["reported_quarterly_capital"])
 
+    def test_unsigned_alternate_receipts_form_complete_review_packet_without_admission(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        from app import publisher_integration as publisher
+        _,annual,interim,share,price=balance_inputs()
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        for report in (annual,interim,share):
+            report["retrieved_at"]=instant.isoformat()
+            report["acquisition_method"]=publisher.VERSION
+        row={"isin":ISIN,"as_of":price["price_date"]}
+        with (patch.object(v.iv,"permitted",return_value=True),
+              patch.object(v.filings,"permitted",return_value=False),
+              patch.object(v.pledge,"permitted",return_value=False),
+              patch.object(v,"reviews",return_value={}),
+              patch.object(v.company_venues,"valuation_price",return_value=price),
+              patch.object(v.reviewed_valuation_assumptions,"read",return_value=None),
+              patch.object(publisher,"select",return_value=[]),
+              patch.object(publisher,"latest_statement",side_effect=[(annual,False),(interim,False)]),
+              patch.object(publisher,"latest_share",return_value=(share,False)),
+              patch.object(publisher,"valid_annual",side_effect=lambda r,t:r is annual),
+              patch.object(publisher,"valid_quarter",side_effect=lambda r,t:r is interim),
+              patch.object(publisher,"valid_share",side_effect=lambda r,t:r is share)):
+            v.attach([row],[],{"_trusted_publisher_evidence":{"receipts":[{}]}},instant)
+        automated=row["automated_valuation"]
+        packet=automated["source_bound_input_packet"]
+        self.assertFalse(packet["qualified"])
+        self.assertEqual({r["role"] for r in packet["sources"]},
+                         {"AUDITED_ANNUAL","QUARTERLY_CAPITAL","INTERIM_BALANCE"})
+        self.assertEqual(packet["reported_quarterly_capital"]["acquisition_basis"],publisher.VERSION)
+        self.assertIn("INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED",packet["missing_reviews"])
+        self.assertIn("ANNUAL_FILING_REQUIRED",automated["missing_dependencies"])
+        self.assertIn("EXACT_SHARE_FILING_REQUIRED",automated["missing_dependencies"])
+        self.assertIn("REVIEWED_SOURCE_BASIS_REQUIRED",automated["missing_dependencies"])
+        self.assertNotIn("valuation_scenario",row)
+
     def test_shared_reviewed_scenario_policy_requires_exact_issuer_pin(self):
         from unittest.mock import patch
         review,annual,share,price=inputs()

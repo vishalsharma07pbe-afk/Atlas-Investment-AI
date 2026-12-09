@@ -306,7 +306,7 @@ def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_rese
         reference=date.fromisoformat(price["price_date"])
         fiscal=date.fromisoformat(annual["period"])
         quarter=date.fromisoformat(interim["period"])
-        if not (exact_isin(isin) and isin==interim["isin"]
+        if not (exact_isin(isin) and isin==annual["isin"]==interim["isin"]
                 and (alternate_annual or filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today))
                 and (alternate_interim or interim["status"]=="REPORTED_CONSOLIDATED_FILING" or recovered_interim)
                 and (alternate_interim or filings.valid_url(interim["source_url"]))
@@ -380,7 +380,7 @@ def reported_share_checkpoints(annual,share,today):
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
 
-def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=None,alternate=False):
+def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=None,alternate=False,alternate_share=False):
     """Assemble reusable official issuer inputs; explicitly leave review gaps open.
 
     This packet is deterministic public evidence for a later independent review.
@@ -406,11 +406,11 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
         # Retain the exact source and counts without clearing any review gate.
         quarterly_capital=None
         counts=capital_counts(share.get("share_capital"))
+        share_source_valid=(publisher_integration.valid_share(share,today) if alternate_share else
+                            share.get("status")=="REPORTED_QUARTERLY_AGGREGATE" and pledge.archive_url(share.get("source_url")))
         if (share.get("isin")==isin and counts is not None
                 and obj(share.get("share_capital")).get("status")=="REPORTED_FULL_CONVERSION_CAPITAL"
-                and share.get("status")=="REPORTED_QUARTERLY_AGGREGATE"
-                and digest(share.get("source_sha256"))
-                and pledge.archive_url(share.get("source_url"))
+                and share_source_valid and digest(share.get("source_sha256"))
                 and pledge.quarter(date.fromisoformat(share["period"]).strftime("%d-%b-%Y"),today)==date.fromisoformat(share["period"])
                 and period<=date.fromisoformat(share["period"])<=today):
             if share["source_sha256"]==annual["source_sha256"]:return None
@@ -418,6 +418,9 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
                             "sha256":share["source_sha256"],"url":share["source_url"]})
             quarterly_capital={"status":"REPORTED_FULL_CONVERSION_CAPITAL","period":share["period"],
                 "source_sha256":share["source_sha256"],"source_url":share["source_url"],**counts,"qualified":False}
+            if alternate_share:
+                quarterly_capital["acquisition_basis"]=publisher_integration.VERSION
+                missing.append("INDEPENDENTLY_REVIEWED_ALTERNATE_SHARE_BASIS_REQUIRED")
         elif capital is not None:
             # A combined reconciliation cannot survive an invalid source.
             return None
@@ -818,18 +821,20 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         from . import publisher_integration
         alt_data=snapshot.get("_trusted_publisher_evidence") or {}
         alternate=False;alternate_interim=False
-        if alt_data.get("receipts") and review and review.get("_basis_version")==SIGNED_VERSION and digest(review.get("_signed_issuer_review_sha256")):
+        alt_annual=alt_quarter=alt_share=None
+        signed=bool(review and review.get("_basis_version")==SIGNED_VERSION and digest(review.get("_signed_issuer_review_sha256")))
+        if alt_data.get("receipts"):
             alt_annual,ac=publisher_integration.latest_statement(publisher_integration.select(alt_data,isin,"ANNUAL_AUDITED",instant),today)
             alt_quarter,qc=publisher_integration.latest_statement(publisher_integration.select(alt_data,isin,"QUARTERLY_FILING",instant),today)
             if ac or qc or publisher_integration.conflicts(annual,alt_annual) or publisher_integration.conflicts(interim,alt_quarter):
                 row.pop("valuation_scenario",None)
                 row["automated_valuation"]={**blocked("CONFLICTING_ARCHIVE_FILING_EVIDENCE"),"missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"]}
                 continue
-            if (not annual_allowed and alt_annual and publisher_integration.valid_annual(alt_annual,today)
+            if (signed and not annual_allowed and alt_annual and publisher_integration.valid_annual(alt_annual,today)
                     and alt_annual["source_sha256"]==review.get("annual_sha256") and current_source(alt_annual,1)
                     and price and date.fromisoformat(alt_annual["board_approval_date"])<=date.fromisoformat(price["price_date"])):
                 annual=alt_annual;annual_allowed=True;alternate=True;method=publisher_integration.VERSION
-            if (not interim or not current_source(interim,7)) and alt_quarter and publisher_integration.valid_quarter(alt_quarter,today):
+            if signed and (not interim or not current_source(interim,7)) and alt_quarter and publisher_integration.valid_quarter(alt_quarter,today):
                 bridge=obj(review.get("reference_balance_bridge"))
                 if alt_quarter["source_sha256"]==bridge.get("interim_sha256") and current_source(alt_quarter,1):
                     interim=alt_quarter;alternate_interim=True
@@ -876,8 +881,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         if annual_allowed and share_allowed and not alternate_share:
             capital=reported_share_checkpoints(annual,share,today)
             if capital:balance["reported_share_checkpoints"]=capital
-        packet=source_bound_input_packet(annual,share if share_allowed and not alternate_share else {},price,today,capital=balance.get("reported_share_checkpoints"),
-            balances=checkpoints,alternate=alternate) if annual_allowed else None
+        packet=source_bound_input_packet(annual,share if share_allowed else {},price,today,capital=balance.get("reported_share_checkpoints"),
+            balances=checkpoints,alternate=alternate,alternate_share=alternate_share) if annual_allowed else None
         if packet:
             packet["acquisition_basis"]=method
             packet["annual_retrieved_at"]=annual["retrieved_at"]
@@ -924,6 +929,30 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                     archive_packet["annual_retrieved_at"]=annual["retrieved_at"]
                     archive_packet["missing_reviews"].append("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED")
                     packet=archive_packet
+        # Prepare unsigned review inputs from the same authorized alternate
+        # receipts even before a reviewer has signed. Keep these observations
+        # separate from annual_allowed, share_allowed and calculation checkpoints.
+        research_a=annual if annual_allowed else alt_annual
+        research_i=interim if interim and current_source(interim,7) and interim.get("status")=="REPORTED_CONSOLIDATED_FILING" else alt_quarter
+        research_s=share if share_allowed else alt_share
+        alt_a=bool(research_a and publisher_integration.valid_annual(research_a,today) and current_source(research_a,1))
+        alt_i=bool(research_i and publisher_integration.valid_quarter(research_i,today) and current_source(research_i,1))
+        alt_s=bool(research_s and publisher_integration.valid_share(research_s,today) and current_source(research_s,1))
+        if research_a and (alt_a or alt_i or alt_s) and (annual_allowed or alt_a):
+            research_points=reported_balance_checkpoints(research_a,research_i,price,today,alternate=alt_a or alt_i) if research_i and price else None
+            research_packet=source_bound_input_packet(research_a,research_s or {},price,today,
+                capital=balance.get("reported_share_checkpoints") if annual_allowed and share_allowed and not alternate_share else None,
+                balances=research_points,alternate=alt_a,alternate_share=alt_s)
+            if research_packet:
+                # Never replace a packet containing a different annual basis or
+                # a more complete native worksheet merely to prefer a publisher.
+                old_roles={s["role"]:s["sha256"] for s in obj(packet).get("sources",[])}
+                new_roles={s["role"]:s["sha256"] for s in research_packet["sources"]}
+                if not packet or (old_roles.items()<=new_roles.items() and len(new_roles)>len(old_roles)):
+                    research_packet["acquisition_basis"]=publisher_integration.VERSION if alt_a else method
+                    research_packet["annual_retrieved_at"]=research_a["retrieved_at"]
+                    research_packet["missing_reviews"].append("INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED")
+                    packet=research_packet
         if packet:
             if "capital_reconciliation" in balance:
                 packet["capital_reconciliation"]=balance["capital_reconciliation"]

@@ -355,6 +355,31 @@ class SourceDiscoveryTests(unittest.TestCase):
             self.assertTrue(research_documents.finish_search(connect,first[0],now,"NO_OFFICIAL_CITATIONS",[]))
             self.assertEqual(research_documents.claim_search_batch(connect,targets,now)[0][1],"QUARTERLY_FILING")
 
+    def test_alternate_receipt_projects_without_ai_or_native_filing(self):
+        from app import publisher_integration as p, nse_financial_filings as filings
+        instant=datetime(2026,12,9,5,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-12-09",
+                "stocks":[{"isin":isin,"as_of":"2026-12-08","qualified":False}],"funds":[]}
+        url="https://www.ril.com/sites/default/files/annual.pdf"
+        receipt={"publisher":"RELIANCE","identity":isin,"objective":"ANNUAL_AUDITED",
+                 "url":url,"root_url":url,"sha256":"a"*64,"retrieved_at":instant.isoformat(),
+                 "status":"DOCUMENT_RECEIPT_ONLY","financial_facts_verified":False,"qualified":False,"bytes":123}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":"2026-12-09",
+                  "_trusted_publisher_evidence":{"receipts":[receipt]}}
+        with TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"receipt.sqlite")
+            with (patch.object(p.p,"manifest",return_value=[{"publisher":"RELIANCE","identity":isin,
+                        "objective":"ANNUAL_AUDITED","kind":"DOCUMENT","url":url}]),
+                  patch.object(filings,"permitted",return_value=False),
+                  patch.object(d,"enabled",return_value=False)):
+                d.attach(report,connect,instant,snapshot)
+                self.assertEqual(report["source_discovery"]["document_receipts"][0]["origin"],"TRUSTED_PUBLISHER_ADAPTER")
+                self.assertFalse(report["source_discovery"]["document_receipts"][0]["financial_facts_verified"])
+                self.assertEqual(p.select(snapshot["_trusted_publisher_evidence"],isin,"ANNUAL_AUDITED",instant),[])
+            with patch.object(p.p,"manifest",return_value=[]):
+                self.assertEqual(d.alternate_document_receipts(report,snapshot,instant),[])
+
     def test_native_document_receipt_uses_current_typed_cache_without_search(self):
         from app import nse_financial_filings as filings,company_reports,automatic_company_evidence as company
         instant=datetime(2026,11,28,1,tzinfo=timezone.utc)

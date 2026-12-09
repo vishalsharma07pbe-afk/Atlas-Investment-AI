@@ -15,6 +15,21 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(result["recovery"][0]["status"],"WAITING_EVIDENCE")
         self.assertNotIn("INE467B01029",str(result))
 
+    def test_missing_valuation_inputs_route_to_workers_and_manual_review(self):
+        row={"isin":"INE002A01018","exchange":"NSE","automated_valuation":{
+            "status":"AWAITING_EVIDENCE","reason":"ANNUAL_FILING_REQUIRED",
+            "missing_dependencies":["ANNUAL_FILING_REQUIRED","EXACT_SHARE_FILING_REQUIRED",
+                "CURRENT_RAW_PRICE_REQUIRED","REVIEWED_SOURCE_BASIS_REQUIRED"]},
+            "decision_quality":{"methodology":q.VERSION,"state":"EVIDENCE_INCOMPLETE",
+                "missing_checks":["SOURCE_BOUND_VALUE_SCENARIO"],"adverse_findings":[]}}
+        result=l.attach({"status":"RESEARCH_AVAILABLE","stocks":[row],"funds":[]},{},{"jobs":[]})
+        routes={r["job"]:r for r in result["recovery"]}
+        self.assertEqual(set(routes),{"NSE_FINANCIAL_FILINGS","NSE_PLEDGE_FILINGS",
+            "NSE_FINAL_CLOSE","SECTION:NSE","TRUSTED_PUBLISHER_RECOVERY","OPERATOR_REVIEW_REQUIRED"})
+        self.assertEqual(routes["OPERATOR_REVIEW_REQUIRED"]["status"],"MANUAL_EVIDENCE_REQUIRED")
+        self.assertEqual(routes["TRUSTED_PUBLISHER_RECOVERY"]["affected_candidates"],1)
+        self.assertNotIn(row["isin"],str(result))
+
     def test_fund_lifecycle_uses_exact_growth_identity_and_routes_recovery(self):
         fund={"identifier":"123456","isin_growth":"INF123A01012",
               "decision_quality":{"methodology":q.VERSION,"state":"REVIEW_REQUIRED",

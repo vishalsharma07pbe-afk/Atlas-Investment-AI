@@ -27,7 +27,7 @@ def obj(v):return v if isinstance(v,dict) else {}
 def number(v):return type(v) in (int,float) and isfinite(v) and abs(v)<=1e15
 def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
 
-def select(data,identity,objective,instant):
+def select(data,identity,objective,instant,*,allow_receipt_only=False):
     grants=p.manifest(instant)
     result=[]
     for r in data.get("receipts",[]):
@@ -35,7 +35,8 @@ def select(data,identity,objective,instant):
             if (r["identity"]!=identity or r["objective"]!=objective or r["qualified"] is not False
                 or not digest(r["sha256"]) or not p.valid_url(r["url"],r["publisher"])
                 or not p.active({**r,"kind":"DOCUMENT","root_url":r.get("root_url",r["url"])},grants)
-                or not isinstance(r.get("observation"),dict)):continue
+                or (not isinstance(r.get("observation"),dict) and not (
+                    allow_receipt_only and r.get("status")=="DOCUMENT_RECEIPT_ONLY"))):continue
             stamp=datetime.fromisoformat(r["retrieved_at"])
             if stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant:result.append(r)
         except (ValueError,TypeError,KeyError,AttributeError):continue
@@ -110,7 +111,9 @@ def combine_tri(loaded,downloaded,operator_csv,instant,*,data=None):
     from . import official_tri
     base=official_tri.combine(loaded,downloaded,operator_csv)
     data=ledger(instant) if data is None else data
-    name="BSE 100 TRI";series={};origin=None;conflicts=set(base.get("tri_conflicts",[]))
+    name="BSE 100 TRI";candidates=[];conflicts=set(base.get("tri_conflicts",[]))
+    observed=[source["indices"][name] for source in (loaded,downloaded,operator_csv or {})
+              if name in source.get("indices",{})]
     today=instant.astimezone(p.IST).date()
     for r in select(data,name,"BENCHMARK_TRI",instant):
         try:
@@ -119,24 +122,26 @@ def combine_tri(loaded,downloaded,operator_csv,instant,*,data=None):
             out=io.StringIO();w=csv.writer(out);w.writerow(["IndexName","Date","Total Returns Index"])
             for v in r["observation"]["points"]:w.writerow([name,v["date"],format(v["tri"],".8f").rstrip("0").rstrip(".")])
             values={local.day(v["date"]):v["tri"] for v in p.parse_tri(out.getvalue().encode(),today)}
-            if any(abs(series[d]-values[d])>max(.000001,abs(values[d])*1e-8) for d in series.keys()&values.keys()):
-                conflicts.add(name);continue
-            if not series or series.keys()<=values.keys():
-                series=values;origin={"status":"AUTHORIZED_TRUSTED_PUBLISHER_CSV","source_url":r["url"],
-                    "source_sha256":r["sha256"],"retrieved_at":r["retrieved_at"]}
+            if any(official_tri.conflicting_marks(old,values) for old in observed):
+                conflicts.add(name)
+            observed.append(values)
+            candidates.append((values,{"status":"AUTHORIZED_TRUSTED_PUBLISHER_CSV","source_url":r["url"],
+                    "source_sha256":r["sha256"],"retrieved_at":r["retrieved_at"]}))
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
-    if series:
-        old=base["indices"].get(name,{})
-        if any(abs(old[d]-series[d])>max(.000001,abs(series[d])*1e-8) for d in old.keys()&series.keys()):conflicts.add(name)
-        if name not in conflicts and (not old or old.keys()<=series.keys()):
-            base["indices"][name]=series;base["downloaded_tri_provenance"][name]=origin
-            base["operator_tri_provenance"].pop(name,None)
+    old=base["indices"].get(name,{})
+    usable=[(values,origin) for values,origin in candidates if old.keys()<=values.keys()]
+    if usable and name not in conflicts:
+        # Deterministic selection of one whole source, independent of receipt
+        # order. Never splice disjoint dates or replace a fuller native series.
+        series,origin=max(usable,key=lambda item:(len(item[0]),max(item[0]),item[1]["source_sha256"]))
+        base["indices"][name]=series;base["downloaded_tri_provenance"][name]=origin
+        base["operator_tri_provenance"].pop(name,None)
     for n in conflicts:
         base["indices"].pop(n,None);base["downloaded_tri_provenance"].pop(n,None);base["operator_tri_provenance"].pop(n,None)
     base["tri_conflicts"]=sorted(conflicts)
     return base
 
-def fee(row,receipts,instant):
+def fee(row,receipts,instant,*,native_candidates=()):
     context=row.setdefault("fund_evidence",{});code=row["identifier"];isin=row.get("isin_growth")
     today=instant.astimezone(p.IST).date();candidates=[]
     for r in receipts:
@@ -149,6 +154,15 @@ def fee(row,receipts,instant):
         except (ValueError,KeyError,TypeError):continue
     if not candidates:return False
     if context.get("ter_status")=="CONFLICTING_SAME_DATE_TER":return True
+    # Compare against the current native sources, not just a cached shortlist
+    # projection. A missing cached fee must not hide a same-day disagreement
+    # or let an older publisher receipt outrank a newer native observation.
+    for native_date,_,native_value in native_candidates:
+        try:
+            day=local.day(native_date)
+            if 0<=(today-day).days<=90 and local.num(native_value,0,100):
+                candidates.append((day,native_value,None))
+        except (ValueError,TypeError,KeyError):continue
     if context.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED":
         try:
             if local.num(context["ter_percent"],0,100):candidates.append((local.day(context["ter_date"]),context["ter_percent"],None))
@@ -158,8 +172,15 @@ def fee(row,receipts,instant):
         for k in ("ter_percent","ter_basis","ter_date","ter_source_sha256"):context.pop(k,None)
         context.update(ter_status="CONFLICTING_SAME_DATE_TER",ter_conflict_date=latest.isoformat())
         return True
-    if any(v[2] is None for v in same):return False
-    day,value,r=min(same,key=lambda v:v[2]["sha256"])
+    if any(v[2] is None for v in same):
+        # A native fee already projected for this date can remain. Do not
+        # promote an unprojected native fee or retain an older cached fee.
+        if context.get("ter_date")!=latest.isoformat():
+            for k in ("ter_status","ter_percent","ter_basis","ter_date","ter_source_sha256"):context.pop(k,None)
+        # An equal same-day publisher receipt may fill a missing projection;
+        # a strictly older publisher receipt cannot.
+        if context.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED" or not any(v[2] is not None for v in same):return False
+    day,value,r=min((v for v in same if v[2] is not None),key=lambda v:v[2]["sha256"])
     context.update(ter_status="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED",ter_percent=value,
                    ter_date=day.isoformat(),ter_basis=FEE_BASIS,ter_source_sha256=r["sha256"])
     return False
@@ -208,7 +229,9 @@ def mandates(row,receipts,instant):
         except (ValueError,TypeError,KeyError,AttributeError):continue
     if not notices:return False
     previous=context.get("reported_mandate_changes",[])
+    context["alternate_reported_mandate_changes"]=notices
     context["reported_mandate_changes"]=(previous if isinstance(previous,list) else [])+notices
+    context["reported_mandate_timeline"]=fund_mandates.reported_timeline(context["reported_mandate_changes"],instant.astimezone(p.IST).date())
     return bool(fund_mandates.notice_conflicts(obj(context.get("benchmark_context")),notices,code,isin,row["nav_date"]))
 
 def apply(report,snapshot,instant):
@@ -268,17 +291,33 @@ def apply(report,snapshot,instant):
                 if all(economic(v)==economic(notes[0]) for v in notes):av["alternate_audited_capital"]=notes[0]
                 else:
                     row["alternate_source_review"]["status"]="CONFLICT_REVIEW"
-                    row.pop("valuation_scenario",None);row["action"]="WATCH_FOR_CONFIRMATION";continue
+                    row.pop("valuation_scenario",None);row["action"]="WATCH_FOR_CONFIRMATION"
+                    row["automated_valuation"]={"status":"AWAITING_EVIDENCE","reason":"CONFLICTING_AUDITED_CAPITAL_EVIDENCE",
+                        "missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"],"qualified":False}
+                    continue
             if not av.get("source_bound_input_packet"):
                 packet=integrated_valuation.source_bound_input_packet(annual,{},row.get("valuation_reference_price"),today,alternate=True)
                 if packet:
                     packet["acquisition_basis"]=VERSION;packet["annual_retrieved_at"]=annual["retrieved_at"]
                     packet["missing_reviews"].append("INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED")
                     av["source_bound_input_packet"]=packet
+    from .fund_live_evidence import CurrentSources
+    fee_sources=CurrentSources(instant)
     for group in report.get("funds",[]):
         for row in group["items"]:
             code=row["identifier"];findings=[v for v in reviews if v["identity"]==code]
-            fc=fee(row,select(data,code,"SCHEME_TER",instant),instant)
+            fee_receipts=select(data,code,"SCHEME_TER",instant)
+            fc=False
+            if fee_receipts:
+                try:
+                    current_fees=fee_sources.fee_candidates(code,row.get("isin_growth"))
+                    fc=fee(row,fee_receipts,instant,native_candidates=current_fees)
+                except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):
+                    # A failed comparison is not a positive fee observation.
+                    context=row.setdefault("fund_evidence",{})
+                    if context.get("ter_status")!="CONFLICTING_SAME_DATE_TER":
+                        for k in ("ter_percent","ter_basis","ter_date","ter_source_sha256","ter_status"):context.pop(k,None)
+                        context["ter_status"]="CURRENT_TER_COMPARISON_UNAVAILABLE"
             hc=holding_review(row,group["category"],select(data,code,"SCHEME_HOLDINGS",instant),instant)
             mc=mandates(row,select(data,code,"SCHEME_MANDATE",instant),instant)
             conflict=fc or hc or mc or any(v["status"]=="CONFLICT_REVIEW" for v in findings)
