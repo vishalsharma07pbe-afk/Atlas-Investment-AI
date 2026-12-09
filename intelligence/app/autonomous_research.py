@@ -522,7 +522,10 @@ def read_snapshot(include_ai=True):
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}
         except (ValueError, OSError, sqlite3.Error):
             snapshot["strategy_validation"] = {"status":"UNAVAILABLE"}
-        from . import long_history_validation, policy_replay
+        from . import long_history_validation, policy_replay, historical_membership
+        # Derived membership is a distinct offline research input; never
+        # replace the authorized point-in-time corpus or its replay result.
+        snapshot["derived_historical_membership"]=historical_membership.research_report() if enabled else {"status":"DISABLED","qualified":False}
         try:
             snapshot["long_history_validation"]=long_history_validation.read(_connect) if enabled else {"status":"DISABLED"}
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
