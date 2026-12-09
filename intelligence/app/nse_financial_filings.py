@@ -753,6 +753,99 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
     return result is not None
 
+def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None):
+    """Recover historical seasonal inputs from an already validated current index.
+
+    One older document per hour at most; all native issuer workers still share
+    the same publisher lease/cooldown. No guessed URLs, provider fallback,
+    retrospective forecast publication or changes to current receipt freshness.
+    """
+    if (not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
+            or not index_permitted()):return False,False
+    from . import issuer_filing_lifecycle as life
+    from .quarterly_financials import shift
+    today=instant.astimezone(IST).date();stamp=instant.isoformat()
+    links=read_manifest(today,path)
+    _,priority=_targets(snapshot,instant,links)
+    if not priority:return False,False
+    with closing(connect()) as db,db:
+        _table(db);life.table(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS nse_historical_quarter_attempts(
+            isin TEXT NOT NULL,period TEXT NOT NULL,url TEXT NOT NULL,attempted_at TEXT NOT NULL,
+            next_due TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(isin,period))""")
+        db.execute("BEGIN IMMEDIATE")
+        block=db.execute("SELECT blocked_until FROM nse_financial_filing_cooldown WHERE singleton=1").fetchone()
+        if block and block[0]>stamp:return False,False
+        for lane in ("nse_financial_filings","nse_annual_financial_filings","nse_audited_capital"):
+            if db.execute(f"SELECT 1 FROM {lane} WHERE attempted_at>? OR (status='RUNNING' AND next_due>?) LIMIT 1",
+                          ((instant-timedelta(seconds=INTERVAL)).isoformat(),stamp)).fetchone():return False,False
+        if db.execute("""SELECT 1 FROM nse_historical_quarter_attempts WHERE attempted_at>?
+            OR (status='RUNNING' AND next_due>?) LIMIT 1""",((instant-timedelta(hours=1)).isoformat(),stamp)).fetchone():
+            return False,False
+        due=[]
+        for row in db.execute("SELECT * FROM nse_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+                              ((instant-timedelta(days=7)).isoformat(),stamp)):
+            isin=row["isin"]
+            if isin not in priority or isin in links:continue
+            e=current_quarter(row,links,instant,today,True)
+            if not e:continue
+            latest=date.fromisoformat(e["period"])
+            leads=e.get("historical_document_leads")
+            if not isinstance(leads,dict) or len(leads)>4:continue
+            for offset in (-12,-9,-3,-15):
+                period=shift(latest,offset);key=period.isoformat();url=leads.get(key)
+                if not historical_period(period,today) or not valid_url(url):continue
+                old=db.execute("""SELECT payload FROM issuer_filing_versions WHERE isin=? AND lane='QUARTER'
+                    AND period=? ORDER BY observed_at DESC LIMIT 1""",(isin,key)).fetchone()
+                if old:
+                    prior=json.loads(old[0])
+                    if (prior.get("source_url")==url and prior.get("parser_revision")==PARSER_REVISION
+                            and prior.get("facts",{}).get("revenue") is not None
+                            and prior.get("facts",{}).get("net_profit") is not None):continue
+                attempt=db.execute("SELECT * FROM nse_historical_quarter_attempts WHERE isin=? AND period=?",(isin,key)).fetchone()
+                if attempt and attempt["url"]==url and attempt["next_due"]>stamp:continue
+                due.append((0 if offset in (-12,-9) else 1,attempt["attempted_at"] if attempt else "",
+                            isin,period,url,e["index_sha256"]))
+        if not due:return False,False
+        _,_,isin,period,url,index_hash=min(due)
+        db.execute("""INSERT INTO nse_historical_quarter_attempts VALUES(?,?,?,?,?,'RUNNING')
+            ON CONFLICT(isin,period) DO UPDATE SET url=excluded.url,attempted_at=excluded.attempted_at,
+            next_due=excluded.next_due,status='RUNNING'""",
+            (isin,period.isoformat(),url,stamp,(instant+timedelta(hours=1)).isoformat()))
+        db.execute("INSERT OR REPLACE INTO nse_financial_filing_cooldown VALUES(1,?)",
+                   ((instant+timedelta(seconds=INTERVAL)).isoformat(),))
+    result=None;publisher_block=None
+    try:
+        candidate=(loader or (lambda i,p,u,t:load(i,p,u,t,historical=True)))(isin,period,url,today)
+        if (candidate.get("isin")==isin and candidate.get("period")==period.isoformat()
+                and candidate.get("source_url")==url and candidate.get("parser_revision")==PARSER_REVISION
+                and life.observation(candidate,"QUARTER",instant,historical=True) is not None):result=candidate
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,httpx.HTTPError,OSError) as error:
+        if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
+            from email.utils import parsedate_to_datetime
+            deadline=instant+timedelta(hours=6)
+            hint=error.response.headers.get("Retry-After","")
+            try:
+                requested=instant+timedelta(seconds=int(hint)) if re.fullmatch(r"[0-9]{1,12}",hint) else parsedate_to_datetime(hint)
+                if requested.tzinfo is not None:deadline=max(deadline,requested)
+            except (ValueError,TypeError,OverflowError):pass
+            publisher_block=deadline.isoformat()
+    with closing(connect()) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        claim=db.execute("""SELECT 1 FROM nse_historical_quarter_attempts
+            WHERE isin=? AND period=? AND attempted_at=? AND status='RUNNING'""",(isin,period.isoformat(),stamp)).fetchone()
+        available=bool(claim and result and life.retain_historical(db,result,instant,index_hash))
+        if claim:
+            db.execute("""UPDATE nse_historical_quarter_attempts SET status=?,next_due=?
+                WHERE isin=? AND period=? AND attempted_at=? AND status='RUNNING'""",
+                ("AVAILABLE" if available else "UNAVAILABLE",(instant+timedelta(days=7 if available else 1)).isoformat(),
+                 isin,period.isoformat(),stamp))
+        if publisher_block:
+            db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)
+                ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
+    return True,available
+
+
 def compare(report,company):
     comparison={"status":"NOT_COMPARABLE","notice":"Same-period consolidated revenue and available profit comparisons. Arithmetic proximity does not verify identical definitions or source truth."}
     if not company or report["isin"]!=company.get("isin"):return comparison
