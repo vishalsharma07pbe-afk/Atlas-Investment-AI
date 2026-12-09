@@ -1170,6 +1170,7 @@ def main():
             setattr(args,flag,True)
     session=LocalSession(args.base_url)
     result=None
+    review_written=False
     try:
         email=input("Local ATLAS account email: ").strip()
         password=getpass.getpass("Local ATLAS password: ")
@@ -1184,7 +1185,10 @@ def main():
         session.request("/api/v1/auth/me")
         if args.review_packet:
             from source_review_packet import export_local
-            result=export_local(session.request("/intelligence/api/v1/intelligence/research/overview"))
+            # The detailed review path must not feed the general JSON logger.
+            review_export=export_local(session.request("/intelligence/api/v1/intelligence/research/overview"))
+            review_written=(review_export["runtime"]=="PASS" and review_export["packet_written"] is True)
+            del review_export
         elif args.source_acceptance:
             from source_acceptance import collect_sources
             result=collect_sources(session.request)
@@ -1199,10 +1203,17 @@ def main():
         if session.token:
             try:session.request("/api/v1/auth/logout","POST")
             except (RuntimeError,ValueError):
+                review_written=False
                 if result is not None:result["runtime"]="BLOCKED";result.setdefault("checks",{})["session_logout"]="BLOCKED"
             finally:session.token=None
+    if args.review_packet:
+        # Literal messages only; do not log any values from the API/export.
+        if review_written:
+            print('{"runtime":"PASS","status":"UNSIGNED_LOCAL_REVIEW_PACKET_WRITTEN","signed":false}')
+            return 0
+        print('{"runtime":"BLOCKED","status":"REVIEW_PACKET_NOT_WRITTEN_OR_LOGOUT_FAILED","signed":false}')
+        return 1
     print(json.dumps(result,indent=2,sort_keys=True))
-    if args.review_packet:return 0 if result["runtime"]=="PASS" and result["packet_written"] is True else 1
     if args.source_acceptance:return 0 if result["runtime"]=="PASS" and result["status"]=="SOURCE_SAMPLE_OBSERVED" else 1
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
