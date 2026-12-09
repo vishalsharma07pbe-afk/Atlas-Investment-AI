@@ -252,6 +252,28 @@ class FinancialFilingTests(unittest.TestCase):
                      payload([{**row,"consolidated":"Standalone"}]),payload([{**row,"ixbrl":"https://evil.test/a"}])):
             with self.assertRaises(ValueError):f.select_index(data,"TEST",TODAY)
 
+    def test_complete_paginated_index_requires_stable_total_and_distinct_pages(self):
+        from unittest.mock import patch
+        from hashlib import sha256
+        rows=[{"symbol":"TEST","qe_Date":"30-Sep-2026","consolidated":"Standalone","id":i}
+              for i in range(40)]
+        last={"symbol":"TEST","qe_Date":"30-Sep-2026","consolidated":"Consolidated","ixbrl":URL}
+        first={"page":1,"totalCount":41,"data":rows}
+        second={"page":2,"totalCount":41,"data":[last]}
+        encode=lambda value:json.dumps(value).encode()
+        with patch.object(f,"fetch",side_effect=[encode(first),encode(second)]) as fetch:
+            index,digest=f.complete_index(None,"TEST")
+            self.assertEqual(f.select_index(index,"TEST",TODAY),(PERIOD,URL))
+            self.assertEqual(len(digest),64)
+            self.assertEqual(fetch.call_args_list[1].args[2]["page"],2)
+        for bad in ({**second,"page":1},{**second,"totalCount":42},
+                    {**second,"data":[rows[0]]},{**second,"data":[]}):
+            with patch.object(f,"fetch",side_effect=[encode(first),encode(bad)]):
+                with self.assertRaises(ValueError):f.complete_index(None,"TEST")
+        single=encode({"page":0,"totalCount":1,"data":[last]})
+        with patch.object(f,"fetch",return_value=single):
+            self.assertEqual(f.complete_index(None,"TEST")[1],sha256(single).hexdigest())
+
     def test_public_index_refresh_and_private_read_only_reuse(self):
         from datetime import datetime,timezone,timedelta
         from pathlib import Path
