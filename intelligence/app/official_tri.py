@@ -312,9 +312,24 @@ def local_csv_exports(today,folder=PATH.parent):
     return result
 
 
+def conflicting_marks(first,second):
+    """Check every shared date between two unspliced gross TRI series."""
+    return any(abs(first[d]-second[d])>max(.000001,max(abs(first[d]),abs(second[d]))*1e-8)
+               for d in first.keys() & second.keys())
+
+
 def combine(loaded,downloaded,operator_csv=None):
     """Do not silently merge conflicting series or infer fund benchmark identity."""
     conflicts=set(downloaded.get("transport_conflicts",()))
+    # Check every pair, including histories discarded during selection.
+    # Otherwise an incompatible window can hide a disagreement on a date
+    # outside the currently selected transport's coverage.
+    observed={}
+    for source in (loaded,operator_csv or {},downloaded):
+        for name,series in source.get("indices",{}).items():
+            previous=observed.setdefault(name,[])
+            if any(conflicting_marks(series,old) for old in previous):conflicts.add(name)
+            previous.append(series)
     indices={name:series for name,series in loaded.get("indices",{}).items() if name not in conflicts}
     provenance={};local_provenance={}
     # Never splice vintages or let a third source silently restore a conflict.
@@ -322,7 +337,7 @@ def combine(loaded,downloaded,operator_csv=None):
         for name,series in source.get("indices",{}).items():
             if name in conflicts:continue
             old=indices.get(name,{})
-            if any(abs(old[d]-series[d])>max(.000001,abs(series[d])*1e-8) for d in old.keys() & series.keys()):
+            if conflicting_marks(old,series):
                 indices.pop(name,None);provenance.pop(name,None);local_provenance.pop(name,None);conflicts.add(name);continue
             # Preserve the full compatible local series when the new source
             # simply returns a shorter strict subset. Never splice histories.
