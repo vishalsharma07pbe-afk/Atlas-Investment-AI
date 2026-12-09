@@ -49,3 +49,7 @@ A complete zero-row response is treated as no current matches, not a transport f
 ## Current source binding
 
 Scheduled fund decisions recheck retained expense evidence against the current exact authorized AMFI/local scheme inputs at read time. A disappeared, superseded or conflicting fee is withheld rather than reused until its old expiry. The dated mandate comparison now pins the gross TRI marks within each effective close range, including its transport. Current authorized interval definitions and SHA-256 original documents must still agree, and changed or unavailable marks require a fresh category scan. Legacy persisted comparisons without that fingerprint are withheld until rescanned. These checks do not establish original publisher authenticity or grant additional data rights. No source fetching occurs on a snapshot read.
+
+## Complete-response scheme isolation
+
+Scheduled AMFI TER collection validates complete response scope and pagination before publishing independently valid mapped schemes. Any malformed or duplicate mapped date withholds that entire scheme and removes older cached fee evidence; a negative receipt fence prevents an older local response from reviving it. Later valid complete responses can recover the scheme. Aggregate rejection reasons distinguish malformed fee evidence from absent data. Strict standalone parsing is unchanged; no additional publisher request rights or qualification granted.

@@ -1,5 +1,10 @@
 # ATLAS acceptance matrix
 
+## Complete AMC expense response recovery — 9 December 2026 IST
+
+F02: preserve whole-response scope, complete pagination, overlap and exact crosswalk validation while isolating invalid mapped scheme rows within complete responses. Withhold the entire affected scheme, not merely a malformed date; retain negative evidence across local receipt reuse and month fallback, withdraw older cached TER, and recover only from a later independently valid complete response. Project bounded aggregate rejection reasons through existing acquisition diagnostics. Strict standalone parser unchanged. No increased publisher request budget, new grant or relaxation of per-scheme fee arithmetic. Synthetic regression tests added; exact-head CI and actual publisher coverage remain pending. Other fund requirements (complete original mandate history, authorized gross TRI, independently qualified fund selection and underlying evidence) are not certified complete.
+
+
 ## Current mutual fund source binding — 9 December 2026 IST
 
 F02/F03/U01: current read-time TER and dated benchmark mandate evidence now revalidates against the existing authorized exact scheme code/ISIN sources. Preserve a fingerprint of gross TRI marks within effective mandate intervals, recheck original document hashes and interval definitions, and remove stale or superseded positive decision evidence before downstream consumers. A same-date current TER disagreement becomes a conflict; vanished TER schedules the same bounded category rescan even when acquisition returns zero new rows. Source reads are lazy and shared within each snapshot; no network calls or new entitlements. Old mandate snapshots without the marks fingerprint require a fresh full category scan. Tests added; exact-head CI and live current source coverage remain pending. Complete current-watch official TER mapping, independently reviewed historical mandates and authorized gross TRI availability remain unresolved external evidence requirements. No claim of full fund module completion.

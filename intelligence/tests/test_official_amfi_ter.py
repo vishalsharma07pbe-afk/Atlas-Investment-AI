@@ -20,6 +20,45 @@ class OfficialTerTest(unittest.TestCase):
         bad=response();bad["meta"]["total"]=2
         with self.assertRaises(ValueError):t.parse(json.dumps(bad).encode(),9,"11-2026",NOW.date(),MAPPING)
         self.assertEqual(t.parse(json.dumps(response()).encode(),9,"11-2026",NOW.date(),{}),{})
+    def test_complete_batch_isolates_bad_scheme_and_withdraws_old_fee(self):
+        other=(9,"HDFC/O/E/SECOND")
+        mapping={**MAPPING,other:{"scheme_code":234567,"isin_growth":"INF179K01BB3","plan":"DIRECT","option":"GROWTH"}}
+        packet=response()
+        packet["data"].append({**packet["data"][0],"NSDLSchemeCode":other[1]})
+        packet["meta"]["total"]=2
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"map.json"
+            def connect():
+                db=sqlite3.connect(Path(d)/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"crosswalk",return_value=(mapping,"a"*64)), \
+                 patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                self.assertEqual(t.refresh(NOW,lambda *_:json.dumps(packet).encode(),path),2)
+                packet["data"][1]["D_TER"]="0.70"
+                later=NOW+timedelta(days=1)
+                self.assertEqual(t.refresh(later,lambda *_:json.dumps(packet).encode(),path),1)
+                result=t.read(later.date(),path)
+                self.assertEqual(set(result["items"]),{"123456"})
+                self.assertEqual(result["scheme_rejection_counts"],{"RESPONSE_COST_COMPONENT_MISMATCH":1})
+                with connect() as db:
+                    self.assertTrue(t._rejected_at_or_after(db,9,"234567",NOW.timestamp()))
+                    self.assertFalse(t._rejected_at_or_after(db,9,"234567",(later+timedelta(days=1)).timestamp()))
+                packet["data"][1]["D_TER"]="0.50"
+                recovered=later+timedelta(days=1)
+                self.assertEqual(t.refresh(recovered,lambda *_:json.dumps(packet).encode(),path),2)
+                self.assertEqual(t.read(recovered.date(),path)["scheme_rejection_counts"],{})
+    def test_scheme_isolation_never_accepts_cross_amc_scope_or_partial_duplicates(self):
+        other=(9,"HDFC/O/E/SECOND")
+        mapping={**MAPPING,other:{"scheme_code":234567,"isin_growth":"INF179K01BB3","plan":"DIRECT","option":"GROWTH"}}
+        packet=response()
+        packet["data"].append({**packet["data"][0],"NSDLSchemeCode":other[1],"D_TER":"0.70"})
+        packet["meta"]["total"]=2
+        rejected={}
+        self.assertEqual(set(t._items([t._page(json.dumps(packet).encode(),1)],9,"11-2026",NOW.date(),mapping,rejected=rejected)),{"123456"})
+        self.assertEqual(set(rejected),{"234567"})
+        packet["data"][1]["MF_ID"]=10
+        with self.assertRaisesRegex(ValueError,"RESPONSE_SCOPE"):
+            t._items([t._page(json.dumps(packet).encode(),1)],9,"11-2026",NOW.date(),mapping,rejected={})
+
     def test_scheduler_one_request_and_original_date(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"map.json"
