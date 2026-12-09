@@ -421,7 +421,7 @@ def current(connect,instant,*,limit=30):
     _,manifest_status,expired=_manifest_state(instant)
     out.update(manifest_status=manifest_status,expired_declarations=expired)
     if not grants:return out
-    coverage={o:{"configured_roots":0,"fresh_typed":0,"receipt_only":0,"failed":0,"pending":0,"stale":0} for o in sorted(OBJECTIVES)}
+    coverage={o:{"configured_roots":0,"fresh_typed":0,"partial_typed":0,"receipt_only":0,"failed":0,"pending":0,"stale":0} for o in sorted(OBJECTIVES)}
     for g in grants:coverage[g["objective"]]["configured_roots"]+=1
     out["objective_coverage"]=coverage
     with closing(connect()) as db:
@@ -443,7 +443,15 @@ def current(connect,instant,*,limit=30):
                 continue
             if row["kind"]=="DOCUMENT" and value.get("identity")==row["identity"] and value.get("url")==row["url"]:
                 out["receipts"].append({**value,"root_url":row["root_url"]})
-                coverage[row["objective"]]["fresh_typed" if isinstance(value.get("observation"),dict) and value["status"]!="DOCUMENT_RECEIPT_ONLY" else "receipt_only"]+=1
+                accepted={"ANNUAL_AUDITED":{"TYPED_STATEMENT_RESEARCH_ONLY"},"QUARTERLY_FILING":{"TYPED_STATEMENT_RESEARCH_ONLY"},
+                    "VALUATION_CAPITAL":{"AUDITED_CAPITAL_CANDIDATE"},"SHARE_CAPITAL":{"TYPED_SHARE_CAPITAL_CANDIDATE"},
+                    "SCHEME_TER":{"TYPED_FUND_DISCLOSURE_CANDIDATE"},"SCHEME_HOLDINGS":{"TYPED_FUND_DISCLOSURE_CANDIDATE"},
+                    "SCHEME_MANDATE":{"MANDATE_CHANGE_CANDIDATE"},"BENCHMARK_TRI":{"GROSS_TRI_CANDIDATE"},
+                    "MARKET_CONTEXT":{"DATED_PUBLISHER_RELEASES"},"MACRO_NUMERIC":{"TYPED_MACRO_OBSERVATIONS"}}
+                kind="receipt_only"
+                if isinstance(value.get("observation"),dict):
+                    kind="fresh_typed" if value["status"] in accepted.get(row["objective"],set()) else "partial_typed"
+                coverage[row["objective"]][kind]+=1
         except (ValueError,TypeError,KeyError):continue
     if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
     if limit is not None:out["receipts"]=out["receipts"][:limit]

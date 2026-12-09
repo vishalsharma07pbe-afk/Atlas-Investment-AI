@@ -91,7 +91,7 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          root = Path("results")
+          root = Path("../results")
           for path in root.glob("*.sarif"):
               for run in json.loads(path.read_text()).get("runs", []):
                   for result in run.get("results", []):

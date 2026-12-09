@@ -42,9 +42,10 @@ def assess_sources(readiness,overview,archive):
     if manifest not in MANIFEST_STATES:manifest="UNKNOWN"
     for objective in OBJECTIVES:
         r=obj(coverage.get(objective))
-        metrics={k:count(r.get(k)) for k in ("configured_roots","fresh_typed","receipt_only","failed","pending","stale")}
+        metrics={k:count(r.get(k)) for k in ("configured_roots","fresh_typed","partial_typed","receipt_only","failed","pending","stale")}
         state=("AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if not metrics["configured_roots"]
                else "TYPED_SAMPLE_OBSERVED" if metrics["fresh_typed"]
+               else "PARTIAL_EVIDENCE_REVIEW_REQUIRED" if metrics["partial_typed"]
                else "DOCUMENT_FORMAT_OR_IDENTITY_REVIEW" if metrics["receipt_only"]
                else "ACQUISITION_FAILURE" if metrics["failed"]
                else "STALE_EVIDENCE" if metrics["stale"] else "AWAITING_ACQUISITION")
@@ -53,7 +54,7 @@ def assess_sources(readiness,overview,archive):
     positive=sum(count(r.get("observations")) for r in rows(actions.get("windows")) if r.get("status")=="AVAILABLE")
     lanes["NSE_CORPORATE_ACTIONS"]={"state":"POSITIVE_SAMPLE_OBSERVED" if positive else
         "AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if actions.get("status")=="DISABLED_OR_NOT_AUTHORIZED" else
-        "ACQUISITION_FAILURE" if any(r.get("status")=="FAILED" for r in rows(actions.get("windows"))) else "AWAITING_POSITIVE_EVIDENCE",
+        "ACQUISITION_FAILURE" if any(r.get("status") in ("FAILED","UNAVAILABLE") for r in rows(actions.get("windows"))) else "AWAITING_POSITIVE_EVIDENCE",
         "positive_observations":positive}
     macro_count=sum(r.get("status")=="REPORTED_OFFICIAL_OBSERVATION" and r.get("qualified") is False for r in rows(macro.get("items")))
     # Use exact existing analyst evidence gates instead of accepting a receipt.
