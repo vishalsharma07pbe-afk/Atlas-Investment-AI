@@ -54,6 +54,43 @@ def share_html(raw,isin,today):
     if not result.get("share_capital"):raise ValueError("CAPITAL_FULL_CONVERSION_REQUIRED")
     return result
 
+def reliance_aggregate_capital(pages,today):
+    """Reported Table I aggregate counts, never a full dilution attestation.
+
+    The issuer's September 2026 format combines potential securities and
+    includes depositary receipts. Preserve those distinctions.
+    """
+    from . import nse_pledge_filings as pledge
+    if not isinstance(pages,list) or len(pages)!=3 or any(not isinstance(t,str) or len(t)>200000 for t in pages):raise ValueError("CAPITAL_TEXT")
+    cover,identity,table=pages
+    cover=" ".join(cover.split());identity=" ".join(identity.split())
+    if not all(v in cover for v in ("L17110MH1973PLC019786","500325","RELIANCE","Reliance Industries Limited")):raise ValueError("CAPITAL_ISSUER")
+    period_text=single(re.findall(r"Shareholding Pattern as on ("+FULL_DATE+r")",cover,re.I),"CAPITAL_PERIOD")
+    period=datetime.strptime(period_text,"%B %d, %Y").date()
+    if pledge.quarter(period.strftime("%d-%b-%Y"),today)!=period or period_text not in identity or not re.search(r"Regulation\s*31\s*\(1\)\s*\(b\)",identity,re.I):raise ValueError("CAPITAL_SCOPE")
+    flat=" ".join(table.split()).casefold()
+    if "table i" not in flat or "summary statement holding of specified securities" not in flat or "reliance industries limited" not in flat:raise ValueError("CAPITAL_TABLE")
+    if not all(v in flat for v in ("fully paid up","partly","depository receipts","outstanding convertible","fully diluted")):raise ValueError("CAPITAL_HEADERS")
+    # Layout extraction preserves the large column separations, whereas the
+    # Indian number groups themselves are separated by single spaces.
+    def integer(v):
+        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,14}|[1-9][0-9]{0,3}(?: [0-9]{2})* [0-9]{3})",v):raise ValueError("CAPITAL_NUMBER")
+        return int(v.replace(" ",""))
+    def aggregate(label):
+        row=single([line.strip() for line in table.splitlines() if re.match(label,line.strip(),re.I)],"CAPITAL_ROW")
+        cells=re.split(r"\s{2,}",row)
+        # Total row: label, shareholders, IV, V, VI, VII, VIII, voting
+        # X class, Y class, voting total, voting %, X, XI, XII...
+        if len(cells)<14 or not re.fullmatch(label,cells[0],re.I):raise ValueError("CAPITAL_LAYOUT")
+        a,b,c,d,x,y=[integer(cells[i]) for i in (2,3,4,5,11,12)]
+        if not 0<a<=d<=y<=10**15 or a+b+c!=d or d+x!=y:raise ValueError("CAPITAL_RECONCILIATION")
+        return {"fully_paid_shares":a,"partly_paid_shares":b,"depositary_receipt_shares":c,
+                "reported_total_shares":d,"combined_potential_conversion_shares":x,"reported_fully_diluted_shares":y}
+    value=aggregate(r"Total")
+    return {"isin":"INE002A01018","period":period.isoformat(),"status":"REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",
+            "reported_capital":value,"qualified":False,"methodology":VERSION,
+            "missing_reviews":["EXACT_CONVERTIBLE_WARRANT_ESOP_BREAKDOWN_REQUIRED","DEPOSITARY_RECEIPT_TREATMENT_REVIEW_REQUIRED","PRICE_DATE_CAPITAL_MOVEMENT_REVIEW_REQUIRED"]}
+
 def number(text):
     if not isinstance(text,str) or not re.fullmatch(r"-?(?:[0-9]{1,15}|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,6})?|\([0-9,]+(?:\.[0-9]{1,6})?\)",text):
         raise ValueError("NUMBER")
@@ -313,6 +350,9 @@ def _worker(raw,kind,today,params):
     if not raw.startswith(b"%PDF-"):raise ValueError("PDF_SIGNATURE")
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=500:raise ValueError("PDF_PAGES")
+    if kind=="RELIANCE_SHARE_AGGREGATE":
+        if len(pdf.pages)<3:raise ValueError("PDF_PAGES")
+        return reliance_aggregate_capital([pdf.pages[0].extract_text() or "",pdf.pages[1].extract_text() or "",pdf.pages[2].extract_text(extraction_mode="layout") or ""],today)
     if kind=="MOSPI_CPI":return mospi_cpi(pdf.pages[0].extract_text() or "",today)
     if kind=="MOSPI_MACRO":
         first=pdf.pages[0].extract_text() or ""

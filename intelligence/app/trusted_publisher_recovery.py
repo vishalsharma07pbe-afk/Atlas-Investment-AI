@@ -328,6 +328,9 @@ def receipt(raw,row,instant,report):
                 try:note=audited_capital.parse_pdf(raw,ISSUERS[p][1],period)
                 except ValueError:continue
                 out.update(status="AUDITED_CAPITAL_CANDIDATE",observation=note);break
+        elif o=="SHARE_CAPITAL" and p=="RELIANCE" and raw.startswith(b"%PDF-"):
+            from . import publisher_formats
+            out.update(status="REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"RELIANCE_SHARE_AGGREGATE",today))
         elif o=="SHARE_CAPITAL" and u.lower().endswith((".html",".htm")):
             from . import publisher_formats
             out.update(status="TYPED_SHARE_CAPITAL_CANDIDATE",observation=publisher_formats.share_html(raw,i,today))

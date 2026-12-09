@@ -1,0 +1,179 @@
+{
+  "schema": "ATLAS-PUBLISHER-REVIEW-CANDIDATES-1",
+  "reviewed_on": "2026-12-09",
+  "authorization_attested": false,
+  "notice": "Non-executable candidates only. Index discovery and document formats are not certified. Never treat this as a permission grant.",
+  "sources": [
+    {
+      "publisher": "RELIANCE",
+      "objective": "ANNUAL_AUDITED",
+      "identity": "INE002A01018",
+      "url": "https://www.ril.com/investors/financial-reporting",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "RELIANCE",
+      "objective": "QUARTERLY_FILING",
+      "identity": "INE002A01018",
+      "url": "https://www.ril.com/investors/financial-reporting",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "RELIANCE",
+      "objective": "VALUATION_CAPITAL",
+      "identity": "INE002A01018",
+      "url": "https://www.ril.com/investors/financial-reporting",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "RELIANCE",
+      "objective": "SHARE_CAPITAL",
+      "identity": "INE002A01018",
+      "url": "https://www.ril.com/sites/default/files/2026-10/SHP30092026.pdf",
+      "kind": "DOCUMENT",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "TCS",
+      "objective": "ANNUAL_AUDITED",
+      "identity": "INE467B01029",
+      "url": "https://www.tcs.com/investor-relations/financial-statements",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "TCS",
+      "objective": "QUARTERLY_FILING",
+      "identity": "INE467B01029",
+      "url": "https://www.tcs.com/investor-relations/financial-statements",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "TCS",
+      "objective": "VALUATION_CAPITAL",
+      "identity": "INE467B01029",
+      "url": "https://www.tcs.com/investor-relations/financial-statements",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "INFOSYS",
+      "objective": "QUARTERLY_FILING",
+      "identity": "INE009A01021",
+      "url": "https://www.infosys.com/investors/reports-filings/quarterly-results.html",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "AMFI",
+      "objective": "SCHEME_TER",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.amfiindia.com/ter-of-mf-schemes",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "HDFC_MF",
+      "objective": "SCHEME_HOLDINGS",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.hdfcfund.com/statutory-disclosure/portfolio/monthly-portfolio",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "HDFC_MF",
+      "objective": "SCHEME_TER",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.hdfcfund.com/statutory-disclosure/total-expense-ratio-of-mutual-fund-schemes/notices",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "AXIS_MF",
+      "objective": "SCHEME_HOLDINGS",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.axisamc.com/statutory-disclosures",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "AXIS_MF",
+      "objective": "SCHEME_TER",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.axisamc.com/statutory-disclosures",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "DSP",
+      "objective": "SCHEME_HOLDINGS",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.dspim.com/mandatory-disclosures/portfolio-disclosures",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "PPFAS",
+      "objective": "SCHEME_HOLDINGS",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://amc.ppfas.com/schemes/portfolio-disclosure/index.php",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "PPFAS",
+      "objective": "SCHEME_TER",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://amc.ppfas.com/statutory-disclosures/total-expense-ratio-TER/",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "RBI",
+      "objective": "MACRO_NUMERIC",
+      "identity": "RBI",
+      "url": "https://www.rbi.org.in/scripts/bs_pressreleasedisplay.aspx/BS_PressReleaseDisplay.aspx?prid=64116",
+      "kind": "DOCUMENT",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "MOSPI",
+      "objective": "MACRO_NUMERIC",
+      "identity": "MOSPI",
+      "url": "https://mospi.gov.in/uploads/latestreleasesfiles/1794480048335-Press%20Release%20of%20CPI%20for%20October%202026%20.pdf",
+      "kind": "DOCUMENT",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "MOSPI",
+      "objective": "MACRO_NUMERIC",
+      "identity": "MOSPI",
+      "url": "https://mospi.gov.in/uploads/release_calendar/1796035596614-Press%20Note%20on%20GDP%20Estimates%20for%20Q2%202026-27.pdf",
+      "kind": "DOCUMENT",
+      "valid_until": null,
+      "permission_reference": null
+    }
+  ]
+}
