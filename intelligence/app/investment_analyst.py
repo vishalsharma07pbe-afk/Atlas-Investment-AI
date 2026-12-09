@@ -280,6 +280,14 @@ def analyze(snapshot,today,instant=None):
     out["status"]="AWAITING_CURRENT_RESEARCH"
     if snapshot.get("research_date")!=today.isoformat():return out
     stocks=stock_projection(snapshot,instant);funds=fund_projection(snapshot,today)
+    if instant is not None and funds:
+        from .fund_live_evidence import CurrentSources,project_current_fee
+        fee_sources=CurrentSources(instant)
+        for group in funds:
+            for row in group["items"]:
+                row["fund_evidence"]=project_current_fee(row["fund_evidence"],row,fee_sources)
+                if row["fund_evidence"].get("ter_status")=="CONFLICTING_SAME_DATE_TER":
+                    row["action"]="REVIEW_BEFORE_NEW_SIP"
     if instant is not None and stocks:
         from . import independent_valuation
         valuations=independent_valuation.read(instant,identities={r["isin"] for r in stocks})
