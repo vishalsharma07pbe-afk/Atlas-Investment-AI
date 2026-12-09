@@ -68,8 +68,10 @@ def retain(db,receipt,lane,instant):
     old=json.loads(previous[0]) if previous else None
     if old:
         if item["period"]<old["period"] or _stamp(old["observed_at"])>=instant:return False
-        if old["period"]==item["period"] and old["source_sha256"]==item["source_sha256"]:return False
-    item["status"]="FIRST_OBSERVED_FILING" if old is None else "NEW_REPORTED_PERIOD" if item["period"]>old["period"] else "CHANGED_FILING_DOCUMENT"
+        if (old["period"]==item["period"] and old["source_sha256"]==item["source_sha256"]
+                and old.get("parser_revision")==item["parser_revision"]):return False
+    item["status"]=("FIRST_OBSERVED_FILING" if old is None else "NEW_REPORTED_PERIOD" if item["period"]>old["period"]
+        else "REPARSED_FILING_OBSERVATION" if old["source_sha256"]==item["source_sha256"] else "CHANGED_FILING_DOCUMENT")
     item["previous_source_sha256"]=old["source_sha256"] if old else None
     item["previous_period"]=old["period"] if old else None
     item["changes"]=[]
@@ -130,6 +132,7 @@ def current(db,receipt,lane,instant):
         item=json.loads(row[0])
         if (item["methodology"]!=VERSION or item["qualified"] is not False or item.get("status")=="HISTORICAL_ANCHOR_OBSERVED" or item["period"]!=receipt["period"]
             or item["source_sha256"]!=receipt["source_sha256"] or item["source_url"]!=receipt["source_url"]
+            or item.get("parser_revision")!=receipt.get("parser_revision")
             or item["isin"]!=receipt["isin"] or item["lane"]!=lane
             or not timedelta(0)<=instant-_stamp(item["observed_at"])<=timedelta(days=30)):return None
         return {**item,"notice":NOTICE}
