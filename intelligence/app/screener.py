@@ -47,6 +47,7 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
         skipped["ADJUSTED_ACTION_RECONCILIATION"] = 0
         skipped["SESSION_MISMATCH"] = 0
         skipped["REPORTED_SUSPENSION"] = 0
+        skipped["POST_MARK_CORPORATE_ACTION"] = 0
     for instrument in instruments[:limit]:
         if batch_loaded and exact_isin(instrument.get("isin")) and instrument.get("exchange") in ("NSE","BSE") and isinstance(instrument.get("symbol"),str):
             venue_observations[instrument["id"]]=company_venues.observation(instrument)
@@ -94,6 +95,15 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
                 isin=instrument.get("isin")
                 crossings=reported_crossings((action_reports or {}).get(isin),isin,first_day,last_day,instant) if instant is not None else []
                 crossings=archived_crossings([*crossings,*(action_events or {}).get(isin,[])],first_day,last_day)
+                # Today's ex-date may follow the most recent completed candle.
+                # Never issue yesterday's price levels across a known action.
+                post_mark=archived_crossings((action_events or {}).get(isin),last_day,today)
+                if instant is not None:
+                    post_mark=archived_crossings([*post_mark,*reported_crossings(
+                        (action_reports or {}).get(isin),isin,last_day,today,instant)],last_day,today)
+                if post_mark or (event is not None and last_day<date.fromisoformat(event)<=today):
+                    skipped["POST_MARK_CORPORATE_ACTION"]+=1
+                    continue
                 raw_history=candles[-1].adjustment_status=="RAW_UNADJUSTED"
                 if crossings:
                     provider_crossing_count+=1
