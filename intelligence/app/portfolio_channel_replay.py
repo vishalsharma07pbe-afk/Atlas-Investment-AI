@@ -11,7 +11,7 @@ from .professional_strategies import channel_risk_inputs
 from .technical import Candle
 from .replay_evidence import exact_isin
 
-VERSION="SHARED-CASH-CHANNEL-1"
+VERSION="SHARED-CASH-CHANNEL-2"
 def num(v,lo,hi):return type(v) in (int,float) and isfinite(v) and lo<=v<=hi
 
 def pack(candles):
@@ -40,7 +40,8 @@ def simulate(histories,*,capital=1000000,bps=30):
     dates=[c.date for c in histories[names[0]]]
     if len(dates)<316 or any([c.date for c in histories[k]]!=dates for k in names):return None
     start=max(253,int(len(dates)*.6));cost=bps/10000
-    cash=float(capital);held={};pending={};completed=[];path=[cash];adds=0;max_units=0
+    cash=float(capital);unsettled=0.;held={};pending={};completed=[];path=[cash];adds=0;max_units=0
+    minimum_cash=cash
     from .multi_strategy import price_features,price_lanes
     def decisions(i):
         result={}
@@ -61,17 +62,19 @@ def simulate(histories,*,capital=1000000,bps=30):
         return result
     pending=decisions(start-1)
     for i in range(start,len(dates)):
-        # Exits first, then deterministic ISIN order; same pool of cash.
+        # Prior-session proceeds become usable now; today's exit credit
+        # remains unsettled until the next observed session.
+        cash+=unsettled;unsettled=0.
         for k in names:
             p=held.get(k);action=pending.get(k,(None,None))[0]
             if p and action=="EXIT":
                 proceeds=p["shares"]*histories[k][i].open*(1-cost)
-                cash+=proceeds;completed.append(proceeds/p["basis"]-1);del held[k]
+                unsettled+=proceeds;completed.append(proceeds/p["basis"]-1);del held[k]
         for k in names:
             action,n=pending.get(k,(None,None));p=held.get(k)
             if action not in ("ENTRY","ADD") or (action=="ENTRY" and p) or (action=="ADD" and not p):continue
             o=histories[k][i].open;price=o*(1+cost)
-            equity=cash+sum(v["shares"]*histories[j][i].open for j,v in held.items())
+            equity=cash+unsettled+sum(v["shares"]*histories[j][i].open for j,v in held.items())
             if equity<=0 or o<=2*n:continue
             # Conservative 0.5% initial 2N loss per unit, 4% portfolio stop
             # risk, 20% per company, at most 6 companies and 4 units/company.
@@ -84,12 +87,12 @@ def simulate(histories,*,capital=1000000,bps=30):
             shares=int(min(cash/price,max(0,equity*.2-old_shares*o)/price,
                 equity*.005/unit_risk,max(0,equity*.04-other_risk-existing_risk)/unit_risk))
             if shares<=0:continue
-            cash-=shares*price
+            cash-=shares*price;minimum_cash=min(minimum_cash,cash)
             if p:
                 p.update(shares=old_shares+shares,units=p["units"]+1,last_add=o,stop=stop,basis=p["basis"]+shares*price);adds+=1
             else:held[k]={"shares":shares,"units":1,"n":n,"last_add":o,"stop":stop,"basis":shares*price}
         max_units=max(max_units,sum(v["units"] for v in held.values()))
-        path.append(cash+sum(v["shares"]*histories[k][i].close for k,v in held.items()))
+        path.append(cash+unsettled+sum(v["shares"]*histories[k][i].close for k,v in held.items()))
         pending=decisions(i)
     changes=[b/a-1 for a,b in zip(path,path[1:]) if a>0];peak=path[0];dd=0
     for x in path:peak=max(peak,x);dd=min(dd,x/peak-1)
@@ -98,11 +101,13 @@ def simulate(histories,*,capital=1000000,bps=30):
     return {"methodology":VERSION,"status":"DESCRIPTIVE_SHARED_CASH_REPLAY","companies":len(names),
         "start":dates[start],"end":dates[-1],"cost_bps_per_side":bps,"completed_positions":len(completed),"pyramid_adds":adds,
         "maximum_open_units":max_units,"open_positions":len(held),"net_marked_return_percent":round(100*(path[-1]/capital-1),6),
+        "minimum_spendable_cash":round(minimum_cash,2),"ending_unsettled_proceeds":round(unsettled,2),
+        "terminal_liquidation_sensitivity_percent":round(100*((path[-1]-sum(v["shares"]*histories[k][-1].close*cost for k,v in held.items()))/capital-1),6),
         "max_drawdown_percent":round(100*dd,6),"annualized_sharpe_rf_zero":round(mean(changes)/sd*sqrt(252),6) if sd else None,
         "annualized_sortino_rf_zero":round(mean(changes)/down*sqrt(252),6) if down else None,
         "win_rate_percent":round(100*sum(x>0 for x in completed)/len(completed),6) if completed else None,
         "position_return_profit_factor":round(gain/loss,6) if loss else None,"qualified":False,
-        "notice":"Current-registry matched sample only; shared capital, close-confirmed next-open fills, illustrative caps/costs, no point-in-time universe or total-return benchmark. Open positions marked, not liquidated."}
+        "notice":"Current-registry matched sample only; shared capital, close-confirmed next-open fills, illustrative caps/costs and next-session credit availability, no point-in-time universe or total-return benchmark. Open positions marked; separate terminal liquidation cost sensitivity is hypothetical."}
 
 @lru_cache(maxsize=2)
 def _cached_result(encoded):
@@ -113,7 +118,7 @@ def _cached_result(encoded):
 def from_cache(payloads,today):
     from datetime import date
     from collections import defaultdict
-    cohorts=defaultdict(dict)
+    cohorts=defaultdict(dict);conflicts=set()
     # Exact common ending session sequence, not intersection/forward-fill.
     # A shorter history can be valid if its last 316 sessions exactly match
     # the longer history. Any missing interior session in this suffix fails.
@@ -125,7 +130,11 @@ def from_cache(payloads,today):
         if not 1<=(today-date.fromisoformat(c[-1].date)).days<=5:continue
         key=tuple(x.date for x in c[-316:])
         old=cohorts[key].get(isin)
+        if old is not None:
+            overlap=min(len(c),len(old))
+            if pack(c[-overlap:])!=pack(old[-overlap:]):conflicts.add((key,isin))
         if old is None or len(c)>len(old):cohorts[key][isin]=c
+    for key,isin in conflicts:cohorts[key].pop(isin,None)
     if not cohorts:return None
     key=max(cohorts,key=lambda k:(len(cohorts[k]),k[-1],k))
     cohort=cohorts[key]

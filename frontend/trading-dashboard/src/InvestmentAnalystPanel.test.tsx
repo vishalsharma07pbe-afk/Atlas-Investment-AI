@@ -104,3 +104,17 @@ it("displays research-only financial valuation models and their dated fiscal anc
  expect(screen.getByText(/not current regulatory capital, a qualified recommendation/)).toBeTruthy();
  expect(screen.queryByText("Reconciled FCFF & FCFE scenarios")).toBeNull();
 });
+
+it("shows shared-capital chronological evaluation without certification",()=>{
+ const report={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-11-28",
+ stocks:[],funds:[],next_steps:[],notice:"Research only",multi_strategy:{coverage:{matched_companies:2},
+ historical_validation:{status:"DESCRIPTIVE_SAMPLE_AVAILABLE",companies:2,lanes:{},blockers:[],notice:"Research only",
+ shared_cash_fixed_lane_replay:{companies:2,start:"2026-01-01",end:"2026-10-01",lanes:{},notice:"Shared cash",qualified:false,
+ chronological_validation:{status:"DESCRIPTIVE_FROZEN_POLICY_EVALUATION",complete_windows:3,unused_tail_sessions:11,
+ selected_policy:"CASH",qualified:false,notice:"No certification.",summary:[{cost_bps_per_side:60,windows:2,positive_windows:0,
+ completed_trades:0,mean_net_return_percent:0,worst_drawdown_percent:0,mean_difference_vs_matched_control_pp:-1}]}}}}} as InvestmentAnalysis;
+ render(<InvestmentAnalystPanel report={report} onOpenStock={()=>{}} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText(/Earlier-window selected policy: cash/)).toBeTruthy();
+ expect(screen.getByText("-1.00 pp")).toBeTruthy();
+ expect(screen.getByText("No certification.")).toBeTruthy();
+});

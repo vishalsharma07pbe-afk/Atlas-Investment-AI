@@ -28,6 +28,8 @@ class SharedCashReplayTest(unittest.TestCase):
         self.assertGreater(result["pyramid_adds"],0)
         self.assertLessEqual(result["maximum_open_units"],8)
         self.assertFalse(result["qualified"])
+        self.assertGreaterEqual(result["minimum_spendable_cash"],0)
+        self.assertLessEqual(result["terminal_liquidation_sensitivity_percent"],result["net_marked_return_percent"])
         self.assertIsNone(p.simulate({A:a,B:b[:-1]}))
         self.assertIsNone(p.unpack(p.pack(a)[:-100]))
 
@@ -48,6 +50,13 @@ class SharedCashReplayTest(unittest.TestCase):
         self.assertNotEqual(other["notice"],result["notice"])
         broken=raw[:10]+raw[11:]
         self.assertIsNone(p.from_cache([{"isin":A,"_portfolio_channel_history":raw},{"isin":B,"_portfolio_channel_history":broken}],today))
+
+    def test_conflicting_duplicate_history_cannot_supply_a_shared_cohort(self):
+        a=history();today=date.fromisoformat(a[-1].date)+timedelta(days=1)
+        raw=p.pack(a);changed=p.pack(a)
+        changed[-1][2]+=1
+        self.assertIsNone(p.from_cache([{"isin":A,"_portfolio_channel_history":raw},
+            {"isin":A,"_portfolio_channel_history":changed},{"isin":B,"_portfolio_channel_history":raw}],today))
 
     def test_nonbreakouts_skip_full_strategy_calculation(self):
         from app import multi_strategy as m
