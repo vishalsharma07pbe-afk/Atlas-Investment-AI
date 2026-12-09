@@ -27,7 +27,7 @@ def obj(v):return v if isinstance(v,dict) else {}
 def number(v):return type(v) in (int,float) and isfinite(v) and abs(v)<=1e15
 def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
 
-def select(data,identity,objective,instant):
+def select(data,identity,objective,instant,*,allow_receipt_only=False):
     grants=p.manifest(instant)
     result=[]
     for r in data.get("receipts",[]):
@@ -35,7 +35,8 @@ def select(data,identity,objective,instant):
             if (r["identity"]!=identity or r["objective"]!=objective or r["qualified"] is not False
                 or not digest(r["sha256"]) or not p.valid_url(r["url"],r["publisher"])
                 or not p.active({**r,"kind":"DOCUMENT","root_url":r.get("root_url",r["url"])},grants)
-                or not isinstance(r.get("observation"),dict)):continue
+                or (not isinstance(r.get("observation"),dict) and not (
+                    allow_receipt_only and r.get("status")=="DOCUMENT_RECEIPT_ONLY"))):continue
             stamp=datetime.fromisoformat(r["retrieved_at"])
             if stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant:result.append(r)
         except (ValueError,TypeError,KeyError,AttributeError):continue
@@ -228,7 +229,9 @@ def mandates(row,receipts,instant):
         except (ValueError,TypeError,KeyError,AttributeError):continue
     if not notices:return False
     previous=context.get("reported_mandate_changes",[])
+    context["alternate_reported_mandate_changes"]=notices
     context["reported_mandate_changes"]=(previous if isinstance(previous,list) else [])+notices
+    context["reported_mandate_timeline"]=fund_mandates.reported_timeline(context["reported_mandate_changes"],instant.astimezone(p.IST).date())
     return bool(fund_mandates.notice_conflicts(obj(context.get("benchmark_context")),notices,code,isin,row["nav_date"]))
 
 def apply(report,snapshot,instant):
