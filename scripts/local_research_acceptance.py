@@ -1099,6 +1099,100 @@ def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
         "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
         "notice":"Observed contracts and bounded research outputs only. Independent statutory tax, complete source rights and coverage, mature effectiveness, exact-release CI and authenticated deployment/recovery remain separate gates. No private values or identifiers."}
 
+def stock_batch_one_audit(overview,instant=None):
+    """Observe one exact stock input-to-reviewed-model path without fund gates.
+
+    Counts only; a passing observation is neither broad market coverage nor
+    investment qualification. An absent watch is not an instruction to make one.
+    """
+    instant=instant or datetime.now(timezone.utc)
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    enabled=overview.get("enabled") is True and overview.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY"
+    markets={}
+    sessions={}
+    for venue in ("NSE","BSE"):
+        sections=[s for s in _list(overview.get("sections")) if isinstance(s,dict) and s.get("section")==venue]
+        result=_obj(sections[0].get("result")) if len(sections)==1 and sections[0].get("status")=="READY" else {}
+        coverage=_obj(result.get("discovery_coverage"));expected=_date(coverage.get("expected_session"))
+        selected=_bounded_count(result.get("universe_size"),20000);eligible=_bounded_count(result.get("eligible_count"),20000)
+        complete=(enabled and coverage.get("scan_complete") is True and coverage.get("calendar_status")=="PUBLISHED_SESSION"
+                  and coverage.get("calendar_checked_on")==today.isoformat() and expected is not None
+                  and 1<=(today-expected).days<=4 and selected is not None and eligible is not None and eligible<=selected
+                  and coverage.get("selected_count")==selected)
+        if complete:sessions[venue]=expected.isoformat()
+        markets[venue]={"status":"CURRENT_LOCAL_SCAN_OBSERVED" if complete else "AWAITING_CURRENT_SCAN",
+            "selected_histories":selected,"eligible_histories":eligible,
+            "session_mismatch":_bounded_count(_obj(result.get("skipped")).get("SESSION_MISMATCH"),20000),
+            "corporate_action_withheld":_bounded_count(_obj(result.get("corporate_action_review")).get("withheld_count"),20000)}
+    def digest(value):
+        return isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) is not None
+    analyst=_obj(overview.get("investment_analyst"))
+    candidates={}
+    conflicts=set()
+    if enabled and analyst.get("research_date")==today.isoformat():
+        for row in _list(analyst.get("stocks")):
+            ref=_ref(row)
+            if ref is None or not re.fullmatch(r"INE[A-Z0-9]{9}",ref[2]) or sessions.get(ref[0])!=row.get("as_of") or row.get("qualified") is not False:continue
+            if ref[2] in candidates:conflicts.add(ref[2])
+            candidates[ref[2]]=row
+    for isin in conflicts:candidates.pop(isin,None)
+    counts={k:0 for k in ("current_watches","official_annual","audited_and_quarterly_capital",
+                         "native_period_balances","cash_debt_worksheet","complete_input_packets","signed_fcff_fcfe","revision_withdrawals")}
+    for isin,row in candidates.items():
+        counts["current_watches"]+=1
+        v=_obj(row.get("automated_valuation"));packet=_obj(v.get("source_bound_input_packet"))
+        sources=_list(packet.get("sources"));by_role={}
+        for source in sources:
+            if isinstance(source,dict) and isinstance(source.get("role"),str):
+                by_role[source["role"]]=source
+        annual=_obj(by_role.get("AUDITED_ANNUAL"));share=_obj(by_role.get("QUARTERLY_CAPITAL"));interim=_obj(by_role.get("INTERIM_BALANCE"))
+        native=(v.get("qualified") is False and packet.get("status")=="OFFICIAL_ISSUER_INPUT_PACKET"
+                and packet.get("qualified") is False and packet.get("isin")==isin
+                and packet.get("acquisition_basis") in ("NSE-ANNUAL-ARCHIVE-MANIFEST-1","NSE-ANNUAL-INDEX-1")
+                and digest(annual.get("sha256")))
+        # Use actual acquisition provenance constants published by the engine;
+        # no archive-only recovery packet can pass as native.
+        if native:counts["official_annual"]+=1
+        capital=_obj(packet.get("reported_share_checkpoints"));balances=_obj(packet.get("reported_cash_debt_checkpoints"))
+        capital_ok=(native and capital.get("status")=="DATED_REPORTED_CAPITAL_CHECKPOINTS" and capital.get("isin")==isin
+                    and capital.get("qualified") is False and digest(share.get("sha256"))
+                    and capital.get("source_hashes")==[annual.get("sha256"),share.get("sha256")])
+        if capital_ok:counts["audited_and_quarterly_capital"]+=1
+        points_ok=(native and balances.get("status")=="RECONCILED_REPORTED_PERIOD_CHECKPOINTS"
+                   and balances.get("qualified") is False and balances.get("reference_date")==row.get("as_of")
+                   and digest(interim.get("sha256")) and _obj(balances.get("fiscal_close")).get("source_sha256")==annual.get("sha256")
+                   and _obj(balances.get("latest_interim")).get("source_sha256")==interim.get("sha256"))
+        if points_ok:counts["native_period_balances"]+=1
+        worksheet=_obj(packet.get("issuer_cash_reconciliation"))
+        cash_ok=(points_ok and worksheet.get("methodology")=="ISSUER-CASH-RECONCILIATION-1"
+                 and worksheet.get("isin")==isin and worksheet.get("qualified") is False
+                 and worksheet.get("reference_date")==row.get("as_of") and digest(worksheet.get("worksheet_sha256"))
+                 and worksheet.get("status")=="REPORTED_PERIOD_ARITHMETIC_MATCHED")
+        if cash_ok:counts["cash_debt_worksheet"]+=1
+        hashes=[annual.get("sha256"),share.get("sha256"),interim.get("sha256")]
+        quote=_obj(packet.get("raw_close"))
+        packet_ok=(capital_ok and cash_ok and len(sources)==len(by_role)==3 and len(set(hashes))==3
+                   and quote.get("date")==row.get("as_of") and quote.get("status") in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE")
+                   and type(quote.get("price_inr")) in (int,float) and isfinite(quote["price_inr"]) and quote["price_inr"]>0
+                   and bool(_obj(packet.get("reported_annual_cash_inputs"))) and bool(_obj(packet.get("reported_annual_income"))))
+        if packet_ok:counts["complete_input_packets"]+=1
+        models=_obj(v.get("models"));source_hashes=_list(v.get("source_hashes"))
+        signed=(packet_ok and v.get("methodology")=="RECONCILED-VALUATION-3" and v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS"
+                and v.get("price_date")==row.get("as_of") and digest(v.get("signed_issuer_review_sha256"))
+                and digest(_obj(v.get("assumption_policy")).get("sha256")) and all(h in source_hashes for h in hashes)
+                and all(_obj(models.get(k)).get("qualified") is False and
+                    [case.get("case") for case in _list(_obj(models.get(k)).get("scenarios")) if isinstance(case,dict)]==["BEAR","BASE","BULL"]
+                    for k in ("FCFF","FCFE")))
+        if signed:counts["signed_fcff_fcfe"]+=1
+        if row.get("valuation_reference_status")=="CHANGED_FILING_REVIEW_REQUIRED" and not row.get("valuation_scenario"):
+            counts["revision_withdrawals"]+=1
+    observed=counts["signed_fcff_fcfe"]>0
+    return {"runtime":"PASS" if len(sessions)==2 else "BLOCKED","checks":{},
+            "status":"SINGLE_STOCK_PATH_OBSERVED" if observed else "AWAITING_COMPLETE_STOCK_PATH",
+            "market_scans":markets,"issuer_stage_counts":counts,"investment_qualification":"NOT_CERTIFIED",
+            "notice":"Single-stock evidence observation only. Broad market coverage, later filing revision and recovery require separate runtime verification."}
+
+
 def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False,include_final_engine_audit=False):
     readiness=request("/intelligence/api/v1/intelligence/data-readiness")
     overview=request("/intelligence/api/v1/intelligence/research/overview")
@@ -1157,8 +1251,11 @@ def main():
     parser.add_argument("--require-advanced-engine-results",action="store_true",help="Require actual integrated scenarios, matched TER, four provider reviews, document receipts and channel replay; not investment certification")
     parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
     parser.add_argument("--final-engine-audit",action="store_true",help="Audit the six integrated modules and redacted manual-owner workflow; report evidence gaps separately")
+    parser.add_argument("--stock-batch-one-audit",action="store_true",help="Stock-only read audit: current scans and one exact reviewed issuer valuation; does not require fund or portfolio results")
     parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
     args=parser.parse_args()
+    if args.stock_batch_one_audit and any(v is True for k,v in vars(args).items() if k!="stock_batch_one_audit"):
+        parser.error("--stock-batch-one-audit is a separate stock-only audit")
     if args.full_acceptance:
         for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
                      "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
@@ -1178,7 +1275,10 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
+        if args.stock_batch_one_audit:
+            result=stock_batch_one_audit(session.request("/intelligence/api/v1/intelligence/research/overview"))
+        else:
+            result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1
@@ -1192,6 +1292,8 @@ def main():
                 if result is not None:result["runtime"]="BLOCKED";result["checks"]["session_logout"]="BLOCKED"
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
+    if args.stock_batch_one_audit:
+        return 0 if result["runtime"]=="PASS" and result["status"]=="SINGLE_STOCK_PATH_OBSERVED" else 1
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1

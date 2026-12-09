@@ -16,6 +16,10 @@ ATLAS is a private, local-first, research-only application. The stock and fund c
 
 After upgrading, use `docker compose ps` and inspect each service's restart policy locally with `docker compose ps -q | xargs -n 1 docker inspect --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}}'`. Confirm the intended five local containers have the configured policy. During authorized maintenance, exercise an unexpected process exit and Docker daemon restart, check readiness and scheduled ledger recovery, then explicitly stop/start the stack and verify no duplicate publications. Never kill a live database process; use a disposable isolated stack for destructive fault injection. `ATLAS_DISCOVERY_HISTORY_BATCHES_PER_CYCLE` is available in both local and production Compose (default 1; worker clamps to 1–4). Only increase after observing source permissions, cooldown, throughput and host load; existing pacing and source gates remain mandatory. Configuration alone is not proof of runtime recovery.
 
+## Stock Batch 1 focused acceptance
+
+Run `python3 scripts/local_research_acceptance.py --stock-batch-one-audit` after deploying the exact intended revision. This separate read-only audit reports local NSE/BSE scan coverage and redacted counts for the same-issuer official annual, audited/quarterly capital, interim balances, cash/debt reconciliation, and signed FCFF/FCFE path. It does not require mutual fund output or broker authorization. Exit zero observes current local scans and at least one complete signed nonfinancial issuer path, not full-market coverage or investment qualification. Independently verify source permissions, deployment parity, actual revision withdrawal and unattended recovery. Do not change gates or manufacture data to obtain a pass.
+
 ## Functional acceptance using authorized evidence
 
 Run from the repository root:
