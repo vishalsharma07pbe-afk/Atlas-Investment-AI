@@ -229,3 +229,32 @@ class DurableResearchJobsTests(unittest.TestCase):
         with closing(self.connect()) as db:
             due={r["job"]:r["next_due"] for r in db.execute("SELECT job,next_due FROM research_job_state")}
         self.assertEqual(due,{"SECTION:LARGE_CAP":self.clock+300,"SECTION:MID_CAP":self.clock+60,"OFFICIAL_AMFI_TER":self.clock+900})
+
+    def test_recovery_demand_prioritizes_only_due_existing_workers_and_expires(self):
+        definitions={"COMPANY_EVIDENCE":0,"OFFICIAL_TRI_DOWNLOAD":1,"PORTFOLIO_REVIEW":2}
+        jobs.record_recovery(self.connect,definitions,{"status":"CURRENT_REVIEW","recovery":[
+            {"job":"OFFICIAL_TRI_DOWNLOAD","affected_candidates":7,"private_input":"must-not-persist"},
+            {"job":"PORTFOLIO_REVIEW","affected_candidates":100},
+            {"job":"UNAUTHORIZED","affected_candidates":100}]},self.clock)
+        state=self.states(definitions)
+        self.assertEqual(state["OFFICIAL_TRI_DOWNLOAD"]["recovery_candidate_count"],7)
+        self.assertEqual(state["PORTFOLIO_REVIEW"]["recovery_candidate_count"],0)
+        first=jobs.claim(self.connect,definitions,self.clock,"RESEARCH")
+        self.assertEqual(first[0],"OFFICIAL_TRI_DOWNLOAD")
+        self.assertTrue(jobs.finish(self.connect,*first,self.clock,900,"PASS_COMPLETED"))
+        second=jobs.claim(self.connect,definitions,self.clock+1,"RESEARCH")
+        self.assertEqual(second[0],"COMPANY_EVIDENCE")
+        self.assertTrue(jobs.finish(self.connect,*second,self.clock+1,900,"PASS_COMPLETED"))
+        self.assertIsNone(jobs.claim(self.connect,definitions,self.clock+899,"RESEARCH"))
+        with closing(self.connect()) as db:
+            self.assertNotIn("must-not-persist",db.execute("SELECT payload FROM research_recovery_demand").fetchone()[0])
+        self.assertEqual(self.states(definitions,self.clock+jobs.RECOVERY_TTL_SECONDS)["OFFICIAL_TRI_DOWNLOAD"]["recovery_candidate_count"],0)
+
+    def test_late_recovery_snapshot_cannot_replace_newer_demand(self):
+        definitions={"COMPANY_EVIDENCE":0}
+        jobs.record_recovery(self.connect,definitions,{"status":"CURRENT_REVIEW","recovery":[
+            {"job":"COMPANY_EVIDENCE","affected_candidates":5}]},self.clock)
+        jobs.record_recovery(self.connect,definitions,{"status":"UNAVAILABLE"},self.clock-1)
+        self.assertEqual(self.states(definitions)["COMPANY_EVIDENCE"]["recovery_candidate_count"],5)
+        jobs.record_recovery(self.connect,definitions,{"status":"UNAVAILABLE"},self.clock+1)
+        self.assertEqual(self.states(definitions,self.clock+1)["COMPANY_EVIDENCE"]["recovery_candidate_count"],0)

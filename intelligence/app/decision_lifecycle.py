@@ -6,10 +6,11 @@ shortlist is not deterioration or an exit. Never inspect private holdings.
 from contextlib import closing
 from datetime import timedelta
 import json
+import re
 from . import decision_quality as q, watch_outcomes as w, decision_outcomes as outcomes
 from .replay_evidence import exact_isin
 
-VERSION="PUBLIC-DECISION-LIFECYCLE-1"
+VERSION="PUBLIC-DECISION-LIFECYCLE-2"
 NOTICE="Current research state versus original publication. Missing shortlist coverage is not a sell signal. Existing source permissions, due gates and cooldowns govern recovery."
 ROUTES={
  "CURRENT_COMPLETED_SESSION":"SECTION:MARKET","ADJUSTED_JOINT_SCREEN":"SECTION:MARKET",
@@ -20,6 +21,22 @@ ROUTES={
  "SUPPORTED_UNDERLYING_DRIVERS":"FUND_COMPANY_EVIDENCE","CURRENT_UNDERLYING_SCENARIO":"FUND_COMPANY_EVIDENCE",
  "MATCHED_DATED_TER":"OFFICIAL_AMFI_TER","MATCHED_TRI_HISTORY":"OFFICIAL_TRI_DOWNLOAD",
  "INDEPENDENT_FILING_CONFLICT":"NSE_FINANCIAL_FILINGS","CONFLICTING_FUND_EXPENSE_EVIDENCE":"OFFICIAL_AMFI_TER",
+ "CURRENT_FORECAST_ANCHOR_FILING_REQUIRED":"NSE_FINANCIAL_FILINGS",
+ "CHANGED_FILING_REVIEW_REQUIRED":"NSE_FINANCIAL_FILINGS",
+ "CONFLICTING_REPORTED_CAPITAL":"NSE_FINANCIAL_FILINGS",
+ "CONFLICTING_DATED_BENCHMARK_MANDATE":"OFFICIAL_AMC_FACTSHEETS",
+ "BENCHMARK_NOTICE_LEDGER_UNAVAILABLE":"INVESTMENT_ANALYST_SOURCES",
+ "STALE_PRICE_OBSERVATION":"SECTION:MARKET","STALE_NAV_OBSERVATION":"SECTION:FUND",
+ "INDEPENDENT_REVIEW_CAUTION":"THESIS_REVIEW_REQUIRED",
+ "ISSUER_REPORTED_AUDIT_CAUTION":"THESIS_REVIEW_REQUIRED",
+ "ADVERSE_MATCHED_REGIME_STRATEGY_SAMPLE":"THESIS_REVIEW_REQUIRED",
+ "HIGH_HISTORICAL_PRICE_RISK":"THESIS_REVIEW_REQUIRED",
+ "REPORTED_VALUATION_PREMIUM_REVIEW":"THESIS_REVIEW_REQUIRED",
+ "NONPOSITIVE_GROWTH_SCENARIO":"THESIS_REVIEW_REQUIRED",
+ "BASE_VALUE_SCENARIO_NOT_ABOVE_REFERENCE":"THESIS_REVIEW_REQUIRED",
+ "UNDERLYING_BUSINESS_REVIEW":"THESIS_REVIEW_REQUIRED",
+ "NONPOSITIVE_UNDERLYING_SCENARIO":"THESIS_REVIEW_REQUIRED",
+ "PERSISTENT_MATCHED_BENCHMARK_LAG":"THESIS_REVIEW_REQUIRED",
 }
 STATES=("PRIORITY_RESEARCH","EVIDENCE_INCOMPLETE","REVIEW_REQUIRED")
 
@@ -36,8 +53,31 @@ def original_stocks(connect,instant):
         except (ValueError,TypeError,KeyError,AttributeError):continue
     return result
 
-def attach(report,previous,job_status):
-    tasks={};changes={}
+def original_funds(connect,instant):
+    """Compare only exact scheme, Growth ISIN and category to immutable publications."""
+    from .fund_prospective import VERSION as fund_version
+    with closing(connect()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mf_prospective_watch'").fetchone():return {}
+        records=db.execute("""SELECT category,scheme_code,isin,published_at,status,evidence
+            FROM mf_prospective_watch WHERE published_at BETWEEN ? AND ?
+            ORDER BY published_at DESC,scheme_code,isin LIMIT 500""",
+            ((instant-timedelta(days=120)).isoformat(),instant.isoformat())).fetchall()
+    result={}
+    for category,code,isin,published,status,raw in records:
+        try:
+            e=json.loads(raw)
+            if (category not in ("LARGE_CAP","MID_CAP","SMALL_CAP")
+                or not isinstance(code,str) or not re.fullmatch(r"[1-9][0-9]{5,8}",code)
+                or not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)
+                or e.get("methodology")!=fund_version or e.get("decision_policy")!=q.VERSION
+                or e.get("decision_state") not in STATES):continue
+            result.setdefault((category,code,isin),{"state":e["decision_state"],"published_at":published,"outcome_status":status})
+        except (ValueError,TypeError,KeyError,AttributeError):continue
+    return result
+
+def attach(report,previous,job_status,*,previous_funds=None):
+    tasks={};changes={};by_scope={};compared={"STOCK":0,"FUND":0}
+    previous_funds=previous_funds or {}
     if report.get("status")!="RESEARCH_AVAILABLE":return {"methodology":VERSION,"status":"AWAITING_CURRENT_RESEARCH","recovery":[],"changes":{},"notice":NOTICE}
     def add(row,kind,category=None):
         quality=q.obj(row.get("decision_quality"));state=quality.get("state")
@@ -45,13 +85,23 @@ def attach(report,previous,job_status):
         identity=row.get("isin") if kind=="STOCK" else row.get("identifier")
         if not isinstance(identity,str):return
         if kind=="STOCK":
+            if not exact_isin(identity):return
             original=previous.get(identity)
-            if original:
-                old=original["state"]
-                status="ADVERSE_CHANGE_REVIEW" if old!="REVIEW_REQUIRED" and state=="REVIEW_REQUIRED" else "EVIDENCE_LOST_REVIEW" if old=="PRIORITY_RESEARCH" and state=="EVIDENCE_INCOMPLETE" else "RESEARCH_STATE_CHANGED" if old!=state else "UNCHANGED"
-                row["lifecycle"]={"status":status,"original_state":old,"current_state":state,"published_at":original["published_at"],"outcome_status":original["outcome_status"]}
-                changes[status]=changes.get(status,0)+1
-        for code in set(q.rows(quality.get("missing_checks"))+q.rows(quality.get("adverse_findings"))):
+        else:
+            if not re.fullmatch(r"[1-9][0-9]{5,8}",identity):return
+            isin=row.get("isin_growth")
+            original=previous_funds.get((category,identity,isin)) if isinstance(isin,str) else None
+        if original and original.get("state") in STATES:
+            old=original["state"]
+            status="ADVERSE_CHANGE_REVIEW" if old!="REVIEW_REQUIRED" and state=="REVIEW_REQUIRED" else "EVIDENCE_LOST_REVIEW" if old=="PRIORITY_RESEARCH" and state=="EVIDENCE_INCOMPLETE" else "RESEARCH_STATE_CHANGED" if old!=state else "UNCHANGED"
+            row["lifecycle"]={"status":status,"original_state":old,"current_state":state,"published_at":original["published_at"],"outcome_status":original["outcome_status"]}
+            changes[status]=changes.get(status,0)+1
+            compared[kind]+=1
+            by_scope.setdefault(kind,{})[status]=by_scope.get(kind,{}).get(status,0)+1
+        codes=q.rows(quality.get("missing_checks"))+q.rows(quality.get("adverse_findings"))
+        if row.get("allocation_evidence_hold")=="CURRENT_FORECAST_ANCHOR_FILING_REQUIRED":
+            codes=[*codes,row["allocation_evidence_hold"]]
+        for code in {v for v in codes if isinstance(v,str)}:
             if not isinstance(code,str) or code not in ROUTES:continue
             route=ROUTES[code]
             if route=="SECTION:MARKET":
@@ -70,5 +120,6 @@ def attach(report,previous,job_status):
     for job,t in sorted(tasks.items(),key=lambda kv:(-len(kv[1]["identities"]),kv[0])):
         j=indexed.get(job,{})
         recovery.append({"job":job,"affected_candidates":len(t["identities"]),"missing_codes":sorted(t["missing_codes"]),
-            "status":"MANUAL_EVIDENCE_REQUIRED" if job=="OPERATOR_REVIEW_REQUIRED" else j.get("status","PENDING"),"next_due_at":j.get("next_due_at")})
-    return {"methodology":VERSION,"status":"CURRENT_REVIEW","recovery":recovery,"changes":changes,"notice":NOTICE}
+            "status":"MANUAL_EVIDENCE_REQUIRED" if job=="OPERATOR_REVIEW_REQUIRED" else "HUMAN_THESIS_REVIEW_REQUIRED" if job=="THESIS_REVIEW_REQUIRED" else j.get("status","PENDING"),
+            "next_due_at":j.get("next_due_at")})
+    return {"methodology":VERSION,"status":"CURRENT_REVIEW","recovery":recovery,"changes":changes,"compared":compared,"changes_by_scope":by_scope,"notice":NOTICE}

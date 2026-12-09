@@ -8,9 +8,13 @@ No private identities, inputs, results, or raw exception messages are stored.
 from contextlib import closing
 from datetime import datetime, timezone
 from uuid import uuid4
+import json
+from math import isfinite
 
 LEASE_SECONDS=1800
 POLL_SECONDS=5
+RECOVERY_TTL_SECONDS=1800
+RECOVERY_PRIORITY_WINDOW_SECONDS=120
 AUXILIARY=("PORTFOLIO_REVIEW","INSTITUTIONAL_FLOWS","WATCH_OUTCOMES",
            "COMPANY_EVIDENCE","COMPANY_NEWS","STRATEGY_REPLAY","AI_REVIEW")
 
@@ -38,6 +42,8 @@ def _table(db):
         error_code TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS research_job_rotation(
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),core_streak INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS research_recovery_demand(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), observed_at REAL NOT NULL,payload TEXT NOT NULL)""")
 
 
 LOCAL_SCANS = frozenset(("SECTION:NSE", "SECTION:BSE"))
@@ -51,6 +57,31 @@ def _group(job):
             "PRIVATE_REVIEW" if job in PRIVATE_REVIEW else
             "AI_WORK" if job in AI_WORK else "RESEARCH")
 
+
+def record_recovery(connect,jobs,lifecycle,instant):
+    """Worker-only aggregate demand; no identities or private/provider payloads."""
+    demand={}
+    if lifecycle.get("status")=="CURRENT_REVIEW":
+        for row in lifecycle.get("recovery",[]):
+            if not isinstance(row,dict):continue
+            job=row.get("job");count=row.get("affected_candidates")
+            if (isinstance(job,str) and job in CORE_JOBS and job in jobs
+                and type(count) is int and 0<count<=500):
+                demand[job]=max(demand.get(job,0),count)
+    with closing(connect()) as db,db:
+        _table(db);db.execute("BEGIN IMMEDIATE")
+        db.execute("""INSERT INTO research_recovery_demand VALUES(1,?,?)
+            ON CONFLICT(singleton) DO UPDATE SET observed_at=excluded.observed_at,payload=excluded.payload
+            WHERE excluded.observed_at>research_recovery_demand.observed_at""",
+            (instant,json.dumps(demand,sort_keys=True,separators=(",",":"))))
+
+def _recovery(db,instant):
+    row=db.execute("SELECT observed_at,payload FROM research_recovery_demand WHERE singleton=1").fetchone()
+    if not row or not 0<=instant-row[0]<RECOVERY_TTL_SECONDS:return {}
+    try:
+        raw=json.loads(row[1])
+        return {k:v for k,v in raw.items() if k in CORE_JOBS and type(v) is int and 0<v<=500}
+    except (TypeError,ValueError,AttributeError):return {}
 
 def claim(connect, jobs, instant, group=None):
     # A local scan only reads stored prices. Keep provider and AI work serialized
@@ -73,7 +104,7 @@ def claim(connect, jobs, instant, group=None):
         running = db.execute("SELECT job FROM research_job_state WHERE status='RUNNING'").fetchall()
         if any(group is None or _group(row["job"])==group for row in running):
             return None
-        rows=db.execute("""SELECT job FROM research_job_state WHERE next_due<=?
+        rows=db.execute("""SELECT job,next_due,status FROM research_job_state WHERE next_due<=?
                            ORDER BY next_due,priority,job""",(instant,)).fetchall()
         due=[r["job"] for r in rows if r["job"] in jobs]
         if not due:return None
@@ -83,7 +114,20 @@ def claim(connect, jobs, instant, group=None):
         streak=rotation[0] if rotation else 0
         # Alternate bounded core recovery with all other due work. Keep the
         # oldest-due order inside each lane, never shorten a job's cadence.
-        job=core[0] if core and (not other or streak<2) else other[0]
+        lane=core if core and (not other or streak<2) else other
+        job=lane[0]
+        # Within a small window of the oldest due job, prefer an existing
+        # authorized worker with more unresolved current public candidates.
+        # Never change next_due, shorten cooldowns or displace the older lane.
+        demand=_recovery(db,instant)
+        indexed={r["job"]:r for r in rows}
+        oldest=indexed[job]["next_due"]
+        if (indexed[job]["status"] not in ("FAILED","INTERRUPTED","DISABLED_OR_NOT_AUTHORIZED")
+                and (oldest==0 or instant-oldest<=RECOVERY_PRIORITY_WINDOW_SECONDS)):
+            eligible=[j for j in lane if indexed[j]["next_due"]<=oldest+RECOVERY_PRIORITY_WINDOW_SECONDS
+                and indexed[j]["status"] not in ("FAILED","INTERRUPTED","DISABLED_OR_NOT_AUTHORIZED")]
+            if eligible:
+                job=max(eligible,key=lambda j:demand.get(j,0))
         if group not in ("LOCAL_SCANS", "PRIVATE_REVIEW", "AI_WORK"):
             db.execute("INSERT OR REPLACE INTO research_job_rotation VALUES(1,?)",
                        (min(2,streak+1) if job in CORE_JOBS else 0,))
@@ -163,6 +207,7 @@ def status(connect,jobs,instant):
     with closing(connect()) as db:
         _table(db)
         indexed={r["job"]:r for r in db.execute("SELECT * FROM research_job_state")}
+        demand=_recovery(db,instant)
     items=[]
     for job in jobs:
         row=indexed.get(job)
@@ -176,6 +221,7 @@ def status(connect,jobs,instant):
             "attempted_at":_stamp(row["attempted_at"]) if row else None,
             "last_completed_at":_stamp(row["last_completed_at"]) if row else None,
             "next_due_at":_stamp(row["next_due"]) if row and row["next_due"]>0 and state!="RUNNING" else None,
+            "recovery_candidate_count":demand.get(job,0),
             "consecutive_failures":row["failures"] if row else 0,
             "interrupted_attempts":row["interrupted"] if row else 0,
             "error_code":"LEASE_EXPIRED" if state=="INTERRUPTED" else row["error_code"] if row else None})

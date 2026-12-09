@@ -62,3 +62,25 @@ class ResearchAlertsTests(unittest.TestCase):
             self.assertNotIn("alerts",badge)
             self.assertEqual(set(badge["revision_keys"]),{r["id"] for r in rows})
             self.assertTrue(all(a["publication_basis"]=="RESEARCH_SNAPSHOT" and a["source_url"] is None for a in feed["alerts"]))
+
+
+class LifecycleAlertTest(unittest.TestCase):
+    def test_only_exact_current_changed_public_decisions_generate_stable_reminders(self):
+        from app import public_research_alerts as alerts,decision_lifecycle as lifecycle,decision_quality as q
+        from datetime import datetime,timezone,timedelta
+        instant=datetime(2026,12,9,6,tzinfo=timezone.utc)
+        row={"isin":"INE002A01018","as_of":"2026-12-08","qualified":False,
+            "lifecycle":{"status":"EVIDENCE_LOST_REVIEW","original_state":"PRIORITY_RESEARCH",
+                "current_state":"EVIDENCE_INCOMPLETE","published_at":"2026-12-01T06:00:00+00:00"},
+            "decision_quality":{"methodology":q.VERSION,"state":"EVIDENCE_INCOMPLETE"}}
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-12-09","stocks":[row],"funds":[],
+            "lifecycle_review":{"methodology":lifecycle.VERSION,"status":"CURRENT_REVIEW"},
+            "decision_quality":{"methodology":q.VERSION}}
+        first=alerts.lifecycle_alerts(report,instant)
+        self.assertEqual(len(first),1)
+        self.assertIn("not proof",first[0]["description"])
+        self.assertEqual(first[0]["id"],alerts.lifecycle_alerts(report,instant+timedelta(minutes=10))[0]["id"])
+        report["stocks"]=[row,row]
+        self.assertEqual(alerts.lifecycle_alerts(report,instant),[])
+        report["stocks"]=[row];report["decision_quality"]["status"]="UNAVAILABLE"
+        self.assertEqual(alerts.lifecycle_alerts(report,instant),[])

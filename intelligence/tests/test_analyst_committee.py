@@ -193,3 +193,26 @@ class CommitteeTest(unittest.TestCase):
         self.assertEqual(first,c.pack(report))
         report["stocks"][0]["score"]=71
         self.assertNotEqual(first,c.pack(report))
+
+    def test_provider_success_is_not_full_candidate_coverage(self):
+        import tempfile,sqlite3,json
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        from pathlib import Path
+        instant=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28","funds":[],
+            "stocks":[{"isin":isin,"tier":"ADJUSTED_JOINT","qualified":False,"as_of":"2026-11-27"}
+                      for isin in ("INE002A01018","INE009A01021")]}
+        def runner(prompt,ids,providers):
+            return {"status":"MODEL_GROUNDED","provider":providers[0],"response":{"findings":[
+                {"statement":json.dumps({"candidate":"S1","decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"}),"evidence_ids":["S1"]}]}}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=["GEMINI","OLLAMA"]):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertTrue(c.refresh(report,connect,instant,runner))
+            summary=c.attach(report,connect,instant)["committee"]
+            self.assertEqual(summary["reviewed_providers"],2)
+            self.assertEqual(summary["coverage"]["packet_candidates"],2)
+            self.assertEqual(summary["coverage"]["all_configured_review_candidates"],1)
+            self.assertEqual(summary["coverage"]["local_risk_review_candidates"],1)
+            self.assertEqual(summary["coverage"]["deferred_candidates"],1)
+            self.assertEqual(len(summary["evidence_packet_sha256"]),64)

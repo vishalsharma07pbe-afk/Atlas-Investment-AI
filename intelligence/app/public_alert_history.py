@@ -10,7 +10,7 @@ from . import public_research_alerts
 
 RETENTION=timedelta(days=7)
 LIMIT=100
-SOURCES=("ATLAS local price-volume research","ATLAS local breakout research")
+SOURCES=("ATLAS local price-volume research","ATLAS local breakout research","ATLAS local decision lifecycle")
 
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS public_market_alert_history(
@@ -28,7 +28,14 @@ def _validated(row):
 def refresh(connect,snapshot,instant):
     if snapshot.get("enabled") is not True:
         return
-    rows=[_validated(row) for row in public_research_alerts.market_alerts(snapshot,instant)]
+    _persist(connect,public_research_alerts.market_alerts(snapshot,instant),instant)
+
+def record_lifecycle(connect,snapshot,report,instant):
+    if snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return
+    _persist(connect,public_research_alerts.lifecycle_alerts(report,instant),instant)
+
+def _persist(connect,alerts,instant):
+    rows=[_validated(row) for row in alerts]
     stamp=instant.timestamp()
     with closing(connect()) as db,db:
         _table(db)
