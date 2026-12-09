@@ -174,6 +174,24 @@
       "kind": "DOCUMENT",
       "valid_until": null,
       "permission_reference": null
+    },
+    {
+      "publisher": "RBI",
+      "objective": "MACRO_NUMERIC",
+      "identity": "RBI",
+      "url": "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "MOSPI",
+      "objective": "MACRO_NUMERIC",
+      "identity": "MOSPI",
+      "url": "https://mospi.gov.in/latest-releases",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
     }
   ]
 }

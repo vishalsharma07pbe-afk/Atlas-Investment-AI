@@ -35,3 +35,12 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         result=assess_sources(a,b,c)
         self.assertEqual(result["lanes"]["NSE_RAW_DAILY"]["state"],"ACCESS_OR_TRANSPORT_FAILURE")
         self.assertEqual(result["lanes"]["BSE_RAW_DAILY"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
+
+    def test_partial_evidence_and_unavailable_action_not_success(self):
+        a,b,c=self.fixtures()
+        a1=b["investment_analyst"]
+        a1["trusted_publisher_recovery"]["objective_coverage"]["SHARE_CAPITAL"]={"configured_roots":1,"partial_typed":1}
+        a1["official_corporate_action_recovery"]["windows"]=[{"status":"UNAVAILABLE","observations":0}]
+        result=assess_sources(a,b,c)
+        self.assertEqual(result["lanes"]["SHARE_CAPITAL"]["state"],"PARTIAL_EVIDENCE_REVIEW_REQUIRED")
+        self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["state"],"ACQUISITION_FAILURE")
