@@ -23,11 +23,43 @@ from .publisher_scope import (VERSION,IST,MAX_INDEX,MAX_DOCUMENT,OBJECTIVES,HOST
 def enabled():
     return os.getenv("ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
+# MoSPI's 2026 Category A policy expressly permits reuse of its own CPI
+# and national accounts publications, including commercial reuse with attribution.
+# https://www.mospi.gov.in/CopyrightPolicy ; https://mospi.gov.in/faq
+# Only these two observed direct publication URLs are included. No site-wide
+# scraping authorization, synthetic expiry date, grant file, or login bypass.
+OPEN_MACRO_DOCUMENTS=(
+    "https://mospi.gov.in/uploads/latestreleasesfiles/1794480048335-Press%20Release%20of%20CPI%20for%20October%202026%20.pdf",
+    "https://mospi.gov.in/uploads/release_calendar/1796035596614-Press%20Note%20on%20GDP%20Estimates%20for%20Q2%202026-27.pdf",
+)
+OPEN_POLICY="https://www.mospi.gov.in/CopyrightPolicy"
+
+def published_terms_sources(instant):
+    if (os.getenv("ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED","true").lower()!="true"
+            or os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()!="true"):
+        return []
+    # Dated seed documents cease acquisition when they age out of the existing
+    # macro-context observation horizon. No repeated stale document retrieval.
+    today=instant.astimezone(IST).date()
+    released=(date(2026,11,12),date(2026,11,30))
+    return [{"publisher":"MOSPI","objective":"MACRO_NUMERIC","identity":"MOSPI","url":url,
+             "kind":"DOCUMENT","access_basis":"MOSPI_CATEGORY_A_PUBLICATION",
+             "policy_url":OPEN_POLICY}
+            for url,day in zip(OPEN_MACRO_DOCUMENTS,released)
+            if 0<=(today-day).days<=100 and valid_url(url,"MOSPI")]
+
 def _manifest_state(instant,path=None,*,inspect_disabled=False):
-    if not enabled() and not inspect_disabled:return [],"DISABLED_OR_RIGHTS_NOT_CONFIRMED",0
-    try:return validate_manifest(load_json(path or PATH),instant)
-    except FileNotFoundError:return [],"MANIFEST_MISSING",0
+    # A custom manifest is isolated (including test and explicit operator
+    # scopes); published-terms documents are a separate default source lane.
+    public=published_terms_sources(instant) if path is None else []
+    if not enabled() and not inspect_disabled:
+        return public,"PUBLISHED_TERMS_SOURCES" if public else "DISABLED_OR_RIGHTS_NOT_CONFIRMED",0
+    try:declared,status,expired=validate_manifest(load_json(path or PATH),instant)
+    except FileNotFoundError:declared,status,expired=[],"MANIFEST_MISSING",0
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return [],"MANIFEST_INVALID",0
+    keys={(r["publisher"],r["objective"],r["identity"],r["url"]) for r in declared}
+    available=[*declared,*[r for r in public if (r["publisher"],r["objective"],r["identity"],r["url"]) not in keys]]
+    return available,"PUBLISHED_TERMS_SOURCES" if public and not declared else status,expired
 
 def manifest(instant,path=None):
     return _manifest_state(instant,path)[0]
@@ -128,6 +160,8 @@ def active(row,grants):
         if group_scope(g["publisher"],g["objective"],g["identity"],g["kind"]):
             if row["kind"]=="INDEX" and row["identity"]==WATCH_SCOPE and row["url"]==g["url"]:return True
             if row["kind"]=="DOCUMENT" and row["url"]!=g["url"] and compatible(g["publisher"],g["objective"],row["identity"]):return True
+        elif g.get("access_basis")=="MOSPI_CATEGORY_A_PUBLICATION":
+            if row["identity"]==g["identity"] and row["url"]==g["url"] and row["kind"]=="DOCUMENT":return True
         elif row["identity"]==g["identity"] and (row["url"]==g["url"] or g["kind"]=="INDEX"):return True
     return False
 
