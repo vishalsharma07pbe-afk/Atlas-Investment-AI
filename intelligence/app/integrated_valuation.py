@@ -803,6 +803,15 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             except (ValueError,TypeError,KeyError):
                 pass
         balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
+        # Alternative official archive capital is visible for independent
+        # review, never substituted for the native current revision.
+        recovered_share=unique("recovered_shareholding_evidence")
+        if (not share_allowed and pledge.permitted() and recovered_share.get("qualified") is False
+                and recovered_share.get("status")=="RESEARCH_ONLY_ALTERNATIVE_SHAREHOLDING"
+                and current_source(recovered_share,1)):
+            cap=capital_counts(recovered_share.get("share_capital"))
+            if cap and digest(recovered_share.get("source_sha256")) and digest(recovered_share.get("index_sha256")):
+                balance["alternative_shareholding_review_inputs"]={**recovered_share,"share_capital":cap}
         issuer_events=None
         if isinstance(events,dict) and price:
             issuer_events=capital_reconciliation.merge_events(events.get(isin,[]),venues.get(isin,[]),

@@ -262,12 +262,24 @@ def parse_native(raw,isin,symbol,period,today):
     if promoter<=0:raise ValueError("FILING_TOTAL")
     return {"isin":isin,"period":period.isoformat(),"promoter_shares":promoter,"reported_declarations":declared}
 
+class MaskedShareholding(ValueError):
+    """An independently selected current directory entry has masked required facts."""
+    def __init__(self,period,url,index_sha256):
+        super().__init__("FILING_REQUIRED_FIELDS_MASKED")
+        self.lead={"period":period.isoformat(),"source_url":url,"index_sha256":index_sha256}
+
 def load(symbol,isin,today):
     # No cookies, access-control bypass, redirects or arbitrary host requests.
     with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
-        latest,url=choose_index(json.loads(fetch(client,INDEX,{"index":"equities","symbol":symbol})),symbol,today)
+        index=fetch(client,INDEX,{"index":"equities","symbol":symbol})
+        latest,url=choose_index(json.loads(index),symbol,today)
         raw=fetch(client,url)
-    observation=parse_native(raw,isin,symbol,latest,today) if url.endswith(".xml") else parse(raw,isin,latest,today)
+    try:
+        observation=parse_native(raw,isin,symbol,latest,today) if url.endswith(".xml") else parse(raw,isin,latest,today)
+    except ValueError as error:
+        if str(error)=="FILING_REQUIRED_FIELDS_MASKED":
+            raise MaskedShareholding(latest,url,sha256(index).hexdigest()) from None
+        raise
     return {**observation,"source_url":url,"source_sha256":sha256(raw).hexdigest()}
 
 def _table(db):
@@ -417,7 +429,7 @@ def refresh(snapshot,connect,instant,loader=load):
         db.execute("""INSERT INTO nse_pledge_filings VALUES(?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None;publisher_block=None;reason=None
+    result=None;publisher_block=None;reason=None;masked_lead=None
     try:
         result=loader(targets[isin],isin,today)
         if (result.get("isin")!=isin or not archive_url(result.get("source_url"))
@@ -425,6 +437,8 @@ def refresh(snapshot,connect,instant,loader=load):
             raise ValueError("FILING_RESULT")
     except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,httpx.HTTPError,OSError) as error:
         result=None;reason=filing_failure(error)
+        if isinstance(error,MaskedShareholding):
+            masked_lead={"isin":isin,"masked_directory_lead":error.lead}
         if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
             from email.utils import parsedate_to_datetime
             deadline=instant+timedelta(hours=6)
@@ -437,7 +451,7 @@ def refresh(snapshot,connect,instant,loader=load):
     with closing(connect()) as db,db:
         _table(db)
         updated=db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
-           ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
+           ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result or masked_lead,allow_nan=False) if result or masked_lead else None,
             (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp)).rowcount
         if updated:
             record_filing_attempt(db,"nse_pledge_filings",isin,stamp,reason)
@@ -455,7 +469,12 @@ def attach(snapshot,connect,instant):
     priority_items=list(identify_priority(snapshot)) if "sections" in snapshot else []
     for item,_ in priority_items:
         item.pop("independent_pledge_evidence",None)
+        item.pop("recovered_shareholding_evidence",None)
     if not snapshot.get("enabled") or not permitted():return snapshot
+    from . import shareholding_recovery
+    recovered=shareholding_recovery.current(snapshot,connect,instant)
+    for item,isin in priority_items:
+        if isin in recovered:item["recovered_shareholding_evidence"]=recovered[isin]
     with closing(connect()) as db:
         _table(db)
         saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_pledge_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",

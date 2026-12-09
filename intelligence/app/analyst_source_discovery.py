@@ -17,6 +17,7 @@ OBJECTIVES={
     "QUARTERLY_FILING":"the latest official consolidated quarterly results and financial statements",
     "ANNUAL_AUDITED":"the latest audited consolidated annual report with cash-flow and diluted capital notes",
     "PUBLISHER_CORRECTION":"a corrected or revised official consolidated financial filing",
+    "SHAREHOLDING_ALTERNATIVE":"an independently published official NSE quarterly shareholding-pattern Table I HTML document for the exact current reporting period; use only publicly available unmasked aggregate disclosures",
     "SCHEME_TER":"the publisher’s latest official dated Direct Growth expense disclosure",
     "SCHEME_MANDATE":"the official scheme information document and dated benchmark change addenda",
 }
@@ -198,10 +199,11 @@ def key(report):
     return sha256(json.dumps([VERSION,report.get("research_date"),identities(report)],separators=(",",":")).encode()).hexdigest()
 
 def plan_targets(report, snapshot, connect, instant):
-    from . import filing_recovery
+    from . import filing_recovery, shareholding_recovery
     primary = targets(report)
-    fallback = {key: rank for key, rank in filing_recovery.pending_targets(snapshot, connect, instant).items()
-                if key not in primary}
+    pending=filing_recovery.pending_targets(snapshot, connect, instant)
+    pending.update(shareholding_recovery.pending_targets(snapshot,connect,instant))
+    fallback = {key: rank for key, rank in pending.items() if key not in primary}
     return primary | fallback
 
 
