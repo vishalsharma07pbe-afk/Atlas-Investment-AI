@@ -306,7 +306,7 @@ def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_rese
         reference=date.fromisoformat(price["price_date"])
         fiscal=date.fromisoformat(annual["period"])
         quarter=date.fromisoformat(interim["period"])
-        if not (exact_isin(isin) and isin==interim["isin"]
+        if not (exact_isin(isin) and isin==annual["isin"]==interim["isin"]
                 and (alternate_annual or filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today))
                 and (alternate_interim or interim["status"]=="REPORTED_CONSOLIDATED_FILING" or recovered_interim)
                 and (alternate_interim or filings.valid_url(interim["source_url"]))
