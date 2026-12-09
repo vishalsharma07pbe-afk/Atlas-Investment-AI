@@ -154,9 +154,9 @@ VERIFIED_RELEASE_DATES = {
     "ind_prs22042021.pdf": "2021-04-22",
     "ind_prs15062021.pdf": "2021-06-15",
 }
-# These three exchange circulars establish symbol changes only; they do not
-# authorize splicing of price series, establish ISIN continuity, or equate
-# merging companies. Normalize only the three exact Nifty 50 comparisons.
+# These exchange documents establish trading-symbol changes only; they do not
+# authorize splicing price series, establish ISIN continuity, or equate
+# merging companies. MSUMI is a distinct issuer and is deliberately not aliased.
 SYMBOL_CHANGES = (
     ("INFRATEL", "INDUSTOWER", "2020-12-18", "2020-12-14",
      "https://nsearchives.nseindia.com/content/circulars/CML46631.pdf"),
@@ -164,7 +164,14 @@ SYMBOL_CHANGES = (
      "https://nsearchives.nseindia.com/content/circulars/CML67420.pdf"),
     ("LTIM", "LTM", "2026-02-27", "2026-02-23",
      "https://nsearchives.nseindia.com/content/circulars/CML72948.pdf"),
+    ("BURGERKING", "RBA", "2022-02-17", "2022-02-11",
+     "https://archives.nseindia.com/content/circulars/CML51298.pdf"),
+    ("MOTHERSUMI", "MOTHERSON", "2022-06-09", "2022-06-03",
+     "https://nsearchives.nseindia.com/corporate/MOTHERSUMI_06062022184302_Disclosure.pdf"),
+    ("GMRINFRA", "GMRAIRPORT", "2024-12-11", "2024-12-05",
+     "https://nsearchives.nseindia.com/content/circulars/CML65429.pdf"),
 )
+REVOCATION_2024 = "https://nsearchives.nseindia.com/web/sites/default/files/2024-03/ind_prs19032024.pdf"
 ACCELERATION = "https://www.niftyindices.com/Press_Release/ind_prs16032020.pdf"
 CANCELLATION = "https://www.niftyindices.com/Press_Release/ind_prs13052020.pdf"
 
@@ -275,14 +282,21 @@ def reconcile(loaded, documents):
             index = event["index_id"]
             for side in ("included", "excluded"):
                 for symbol in event[side]:
-                    # The source interval labels are retrospectively normalized.
-                    # Only resolve official narrow-universe ticker discrepancies,
-                    # not share-capital or historical security continuity.
-                    if index == 217:
-                        for old, new, effective, _, _ in SYMBOL_CHANGES:
-                            if symbol == old and day < effective:
-                                symbol = new
-                                break
+                    # IREDA's proposed inclusion and VGUARD's exclusion
+                    # were expressly revoked before the March 28, 2024 review.
+                    if (doc["source_pdf"] == "ind_prs28022024.pdf" and index == 221
+                            and day == "2024-03-28" and (side, symbol) in
+                            (("included", "IREDA"), ("excluded", "VGUARD"))):
+                        continue
+                    # Retrospective symbol comparison, only when an actual
+                    # interval boundary uses the documented successor label.
+                    # No aliasing of prices, mergers or distinct securities.
+                    for old, new, effective, _, _ in SYMBOL_CHANGES:
+                        if (symbol == old and day < effective
+                                and new in actual[index, day, side]
+                                and old not in actual[index, day, side]):
+                            symbol = new
+                            break
                     expected[index, day, side].add(symbol)
     result = {}
     for index in TARGETS:
@@ -320,8 +334,10 @@ def reconcile(loaded, documents):
             "canceled_intervals": sum(r["field"] == "canceled_interval" for r in loaded.get("corrections", [])),
             "corrections": loaded.get("corrections", []),
             "canceled_review_source": CANCELLATION,
+            "revoked_review_source": REVOCATION_2024,
+            "verified_symbol_change_count": len(SYMBOL_CHANGES),
             "indices": result,
-            "notice": "Transition agreement with derived records and three reviewed exchange rename circulars is not complete point-in-time membership, baseline verification, ISIN continuity or an official index backtest."}
+            "notice": "Transition agreement with derived records and reviewed exchange symbol-change documents is not complete point-in-time membership, baseline verification, ISIN continuity or an official index backtest."}
 
 
 def research_report():
