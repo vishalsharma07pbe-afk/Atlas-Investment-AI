@@ -31,12 +31,16 @@ class AdvancedAcceptanceTests(unittest.TestCase):
             "reported_cash_debt_checkpoints":{"status":"RECONCILED_REPORTED_PERIOD_CHECKPOINTS","qualified":False,"reference_date":day,
                 "fiscal_close":{"source_sha256":hashes[0]},"latest_interim":{"source_sha256":hashes[2]}},
             "issuer_cash_reconciliation":{"methodology":"ISSUER-CASH-RECONCILIATION-1","isin":isin,"qualified":False,"reference_date":day,
-                "worksheet_sha256":"d"*64,"status":"REPORTED_PERIOD_ARITHMETIC_MATCHED"},
+                "worksheet_sha256":"d"*64,"sources":[{"sha256":hashes[0]},{"sha256":hashes[2]}],
+                "status":"REPORTED_PERIOD_ARITHMETIC_MATCHED"},
             "reported_annual_cash_inputs":{"operating_cash_cr":1},"reported_annual_income":{"revenue":1},
             "raw_close":{"date":day,"status":"PROVIDER_VALIDATED_RAW_CLOSE","price_inr":100}}
         value={"qualified":False,"status":"RECONCILED_CONDITIONAL_SCENARIOS","methodology":"RECONCILED-VALUATION-3","price_date":day,
                "signed_issuer_review_sha256":"e"*64,"assumption_policy":{"sha256":"f"*64},"source_hashes":hashes,
-               "source_bound_input_packet":packet,"models":{k:{"qualified":False,"scenarios":[{"case":c} for c in ("BEAR","BASE","BULL")]} for k in ("FCFF","FCFE")}}
+               "source_bound_input_packet":packet,"models":{k:{"qualified":False,"isin":isin,"model":k,"price_date":day,
+                   "status":"OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO","source_hashes":hashes,
+                   "scenarios":[{"case":case,"conditional_value_per_share":v} for case,v in zip(("BEAR","BASE","BULL"),(80,100,120))}
+                   for k in ("FCFF","FCFE")}}
         row={"id":1,"isin":isin,"exchange":"NSE","as_of":day,"qualified":False,"automated_valuation":value}
         overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":sections,
                   "investment_analyst":{"research_date":"2026-11-27","stocks":[row]}}
@@ -48,6 +52,12 @@ class AdvancedAcceptanceTests(unittest.TestCase):
             changed=deepcopy(overview)
             del changed["investment_analyst"]["stocks"][0]["automated_valuation"][field]
             self.assertEqual(a.stock_batch_one_audit(changed,now)["status"],"AWAITING_COMPLETE_STOCK_PATH")
+        changed=deepcopy(overview)
+        del changed["investment_analyst"]["stocks"][0]["automated_valuation"]["models"]["FCFF"]["scenarios"][0]["conditional_value_per_share"]
+        self.assertEqual(a.stock_batch_one_audit(changed,now)["issuer_stage_counts"]["signed_fcff_fcfe"],0)
+        changed=deepcopy(overview)
+        changed["investment_analyst"]["stocks"][0]["valuation_reference_status"]="CHANGED_FILING_REVIEW_REQUIRED"
+        self.assertEqual(a.stock_batch_one_audit(changed,now)["issuer_stage_counts"]["signed_fcff_fcfe"],0)
         changed=deepcopy(overview)
         changed["investment_analyst"]["stocks"][0]["automated_valuation"]["source_bound_input_packet"]["acquisition_basis"]="RECOVERED_ARCHIVE"
         self.assertEqual(a.stock_batch_one_audit(changed,now)["issuer_stage_counts"]["official_annual"],0)

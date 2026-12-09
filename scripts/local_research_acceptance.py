@@ -1167,6 +1167,8 @@ def stock_batch_one_audit(overview,instant=None):
         cash_ok=(points_ok and worksheet.get("methodology")=="ISSUER-CASH-RECONCILIATION-1"
                  and worksheet.get("isin")==isin and worksheet.get("qualified") is False
                  and worksheet.get("reference_date")==row.get("as_of") and digest(worksheet.get("worksheet_sha256"))
+                 and [s.get("sha256") for s in _list(worksheet.get("sources")) if isinstance(s,dict)]
+                    ==[annual.get("sha256"),interim.get("sha256")]
                  and worksheet.get("status")=="REPORTED_PERIOD_ARITHMETIC_MATCHED")
         if cash_ok:counts["cash_debt_worksheet"]+=1
         hashes=[annual.get("sha256"),share.get("sha256"),interim.get("sha256")]
@@ -1177,12 +1179,20 @@ def stock_batch_one_audit(overview,instant=None):
                    and bool(_obj(packet.get("reported_annual_cash_inputs"))) and bool(_obj(packet.get("reported_annual_income"))))
         if packet_ok:counts["complete_input_packets"]+=1
         models=_obj(v.get("models"));source_hashes=_list(v.get("source_hashes"))
+        def model_observed(k):
+            m=_obj(models.get(k));cases=_list(m.get("scenarios"))
+            return (m.get("status")=="OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO" and m.get("qualified") is False
+                    and m.get("isin")==isin and m.get("model")==k and m.get("price_date")==row.get("as_of")
+                    and m.get("source_hashes")==source_hashes and len(cases)==3
+                    and all(isinstance(case,dict) and case.get("case")==label
+                        and type(case.get("conditional_value_per_share")) in (int,float)
+                        and isfinite(case["conditional_value_per_share"])
+                        for case,label in zip(cases,("BEAR","BASE","BULL"))))
         signed=(packet_ok and v.get("methodology")=="RECONCILED-VALUATION-3" and v.get("status")=="RECONCILED_CONDITIONAL_SCENARIOS"
                 and v.get("price_date")==row.get("as_of") and digest(v.get("signed_issuer_review_sha256"))
                 and digest(_obj(v.get("assumption_policy")).get("sha256")) and all(h in source_hashes for h in hashes)
-                and all(_obj(models.get(k)).get("qualified") is False and
-                    [case.get("case") for case in _list(_obj(models.get(k)).get("scenarios")) if isinstance(case,dict)]==["BEAR","BASE","BULL"]
-                    for k in ("FCFF","FCFE")))
+                and row.get("valuation_reference_status") not in ("CHANGED_FILING_REVIEW_REQUIRED","CONFLICTING_REVIEWED_PRICE")
+                and all(model_observed(k) for k in ("FCFF","FCFE")))
         if signed:counts["signed_fcff_fcfe"]+=1
         if row.get("valuation_reference_status")=="CHANGED_FILING_REVIEW_REQUIRED" and not row.get("valuation_scenario"):
             counts["revision_withdrawals"]+=1
