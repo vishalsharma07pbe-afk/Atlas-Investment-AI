@@ -9,10 +9,10 @@ LATER=datetime(2027,2,1,5,tzinfo=timezone.utc)
 ISIN="INE002A01018"
 URL="https://nsearchives.nseindia.com/corporate/ixbrl/INTEGRATED_FILING_INDAS_123_24112026053000_iXBRL_WEB.html"
 
-def receipt(period,amount,h,observed):
+def receipt(period,amount,h,observed,revision=filings.PARSER_REVISION):
     d=date.fromisoformat(period)
     return {"isin":ISIN,"period":period,"board_approval_date":(d+timedelta(days=20)).isoformat(),
-            "scope":"CONSOLIDATED","units":"INR_CRORE","parser_revision":"test-parser",
+            "scope":"CONSOLIDATED","units":"INR_CRORE","parser_revision":revision,
             "source_url":URL,"source_sha256":h*64,"retrieved_at":observed.isoformat(),
             "quarter":{"revenue":amount,"net_profit":amount},"audit_opinion":"NOT_ESTABLISHED"}
 
