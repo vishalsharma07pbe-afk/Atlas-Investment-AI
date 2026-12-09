@@ -311,9 +311,16 @@ class PolicyReplayTests(TestCase):
         entry=inputs["sessions"][1]
         entry["marks"][key]["cash_distribution"]={**distribution,"ex_date":entry["date"]}
         self.assertEqual(simulate()["gross_dividends"],0)
+        self.assertGreater(simulate()["action_crossing_entries_withheld"],0)
         entry["marks"][key]["cash_distribution"]["known_on"]=entry["date"]
         with self.assertRaisesRegex(ValueError,"UNRECONCILED_CASH_DISTRIBUTION"):
             simulate()
+
+    def test_complex_action_cannot_be_silently_ignored(self):
+        row=mark(FIRST)
+        row["demerger"]={"ratio":"1:1"}
+        with self.assertRaisesRegex(ValueError,"UNRECONCILED_COMPLEX_ACTION"):
+            replay._mark("S:"+STOCKS[0],row,FIRST)
 
     def test_dated_sale_receipts_remain_unsettled_until_evidenced_session_close(self):
         with self.connect() as db:
