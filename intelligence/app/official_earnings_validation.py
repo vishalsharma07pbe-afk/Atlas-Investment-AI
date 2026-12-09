@@ -91,6 +91,11 @@ def series(db,receipt,instant):
                 or raw.get("parser_revision")!=revision or raw.get("audit_opinion") in BAD_OPINIONS
                 or not filings.valid_url(raw.get("source_url"))
                 or not d<=date.fromisoformat(raw["board_approval_date"])<=observed_at.astimezone(f.IST).date()):continue
+            if raw.get("status")=="HISTORICAL_ANCHOR_OBSERVED":
+                leads=receipt.get("historical_document_leads") or {}
+                if (not filings.index_permitted() or not _digest(raw.get("historical_index_sha256"))
+                        or not isinstance(leads,dict)
+                        or period in leads and leads[period]!=raw["source_url"]):continue
             facts=_facts(raw)
             if facts is not None:selected[d]={"facts":facts,"sha256":h,"observed_at":observed}
         current=selected.get(latest)
