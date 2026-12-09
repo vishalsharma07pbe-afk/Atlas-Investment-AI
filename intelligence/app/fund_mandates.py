@@ -246,6 +246,15 @@ def attach_reported_changes(report,connect,instant):
             context={};row["fund_evidence"]=context
         context.pop("reported_mandate_changes",None)
         context.pop("reported_mandate_timeline",None)
+        # This lane is assembled from current scope-checked alternate receipts
+        # in publisher_integration, not from a stored positive projection.
+        # Retain it when reattaching the independent native notice ledger.
+        alternate=context.get("alternate_reported_mandate_changes")
+        if isinstance(alternate,list):
+            context["reported_mandate_changes"]=[v for v in alternate if _valid_observation(v,instant.astimezone(IST).date())
+                and v["scheme_code"]==row.get("identifier") and v["isin_growth"]==row.get("isin_growth")
+                and row.get("qualified") is False and isinstance(row.get("name"),str)
+                and re.fullmatch(re.escape(v["scheme_name"])+r"\s*[-–:]\s*Direct(?: Plan)?\s*[-–:]\s*Growth(?: Option)?",row["name"],re.I)]
         context["mandate_notice_read_status"]="UNAVAILABLE" if retained is None else "AVAILABLE"
     for value in retained or []:
         matches=[r for r in funds if r.get("identifier")==value["scheme_code"]
@@ -257,7 +266,10 @@ def attach_reported_changes(report,connect,instant):
         row=matches[0]
         context=row.get("fund_evidence")
         if not isinstance(context,dict):context={};row["fund_evidence"]=context
-        context.setdefault("reported_mandate_changes",[]).append(value)
+        combined=context.setdefault("reported_mandate_changes",[])
+        # Identical bytes count once, but retain contradictory distinct
+        # observations so the final decision policy can veto the comparison.
+        if value not in combined:combined.append(value)
         linked.append(value)
     for row in funds:
         context=row.get("fund_evidence")
