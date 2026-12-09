@@ -85,5 +85,24 @@ class ScreenerTests(unittest.TestCase):
                       as_of=date(2026,11,14),batch_loaded=True)
         self.assertEqual(result["eligible_count"],1)
 
+    def test_current_ex_date_withholds_only_affected_stock_before_new_close(self):
+        isin="INE002A01018"
+        rows=[{"id":1,"exchange":"NSE","symbol":"A","isin":isin},
+              {"id":2,"exchange":"NSE","symbol":"B","isin":"INE467B01029"}]
+        result=screen(rows,lambda _:candles(),as_of=date(2026,11,14),
+                      batch_loaded=True,expected_session=date(2026,11,13),
+                      action_events={isin:[{"date":"2026-11-14","action_type":"OTHER"}]})
+        self.assertEqual(result["eligible_count"],1)
+        self.assertEqual(result["skipped"]["POST_MARK_CORPORATE_ACTION"],1)
+        self.assertEqual(result["top_gainers"][0]["symbol"],"B")
+        # An upcoming event has not yet invalidated the dated observation.
+        result=screen(rows,lambda _:candles(),as_of=date(2026,11,14),
+                      batch_loaded=True,expected_session=date(2026,11,13),
+                      action_events={isin:[{"date":"2026-11-15","action_type":"BONUS"}]})
+        self.assertEqual(result["eligible_count"],2)
+        result=screen([{**rows[0],"latest_action_date":"2026-11-14"}],lambda _:candles(),
+                      as_of=date(2026,11,14),batch_loaded=True)
+        self.assertEqual(result["skipped"]["POST_MARK_CORPORATE_ACTION"],1)
+
 if __name__=="__main__":
     unittest.main()
