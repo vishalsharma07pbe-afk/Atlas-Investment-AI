@@ -64,7 +64,8 @@ def extract(raw,isin,lead,url,today):
     if not _alternate(url,lead):raise ValueError("ALTERNATIVE_SOURCE")
     day=date.fromisoformat(lead["period"])
     value=pledge.parse(raw,isin,day,today)
-    if not isinstance(value.get("share_capital"),dict):raise ValueError("ALTERNATIVE_CAPITAL_REQUIRED")
+    from .integrated_valuation import capital_counts
+    if not capital_counts(value.get("share_capital")):raise ValueError("ALTERNATIVE_CAPITAL_REQUIRED")
     return {**value,"source_url":url,"source_sha256":sha256(raw).hexdigest(),
             "index_sha256":lead["index_sha256"],"native_source_url":lead["source_url"],
             "status":STATUS,"qualified":False}
@@ -77,7 +78,7 @@ def refresh(snapshot,connect,instant,loader=_load):
     scopes={(i,OBJECTIVE):2 for i in leads}
     approved={}
     for identity,objective,status,urls,stamp,_ in research_documents.search_status(connect,scopes,instant):
-        if objective!=OBJECTIVE or status!="LEADS_FOUND" or not stamp or not 0<=instant.timestamp()-stamp<=86400:continue
+        if identity not in leads or objective!=OBJECTIVE or status!="LEADS_FOUND" or not stamp or not 0<=instant.timestamp()-stamp<=86400:continue
         for url in analyst_source_discovery.links(json.loads(urls)):
             if _alternate(url,leads[identity]) and research_documents.targets_for_url(connect,url,instant)==[identity]:
                 approved.setdefault(url,set()).add(identity)

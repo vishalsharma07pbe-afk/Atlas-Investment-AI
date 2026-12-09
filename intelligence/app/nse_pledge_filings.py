@@ -472,7 +472,7 @@ def attach(snapshot,connect,instant):
         item.pop("recovered_shareholding_evidence",None)
     if not snapshot.get("enabled") or not permitted():return snapshot
     from . import shareholding_recovery
-    recovered=shareholding_recovery.current(snapshot,connect,instant)
+    recovered=shareholding_recovery.current(snapshot,connect,instant) if priority_items else {}
     for item,isin in priority_items:
         if isin in recovered:item["recovered_shareholding_evidence"]=recovered[isin]
     with closing(connect()) as db:
