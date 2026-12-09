@@ -11,7 +11,7 @@ MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLA
                  "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID"}
 def obj(v):return v if isinstance(v,dict) else {}
 def rows(v):return [r for r in v if isinstance(r,dict)] if isinstance(v,list) else []
-def count(v):return v if type(v) is int and 0<=v<=10**12 else 0
+def count(v):return int(v) if type(v) is int and 0<=v<=10**12 else 0
 def assess_sources(readiness,overview,archive):
     analyst=obj(overview.get("investment_analyst"))
     publisher=obj(analyst.get("trusted_publisher_recovery"))
@@ -38,8 +38,8 @@ def assess_sources(readiness,overview,archive):
                else "ACQUISITION_FAILURE" if totals["failed_sessions"] else "AWAITING_ACQUISITION")
         lanes[venue+"_RAW_DAILY"]={"state":state,**totals}
     coverage=obj(publisher.get("objective_coverage"))
-    manifest=publisher.get("manifest_status")
-    if manifest not in MANIFEST_STATES:manifest="UNKNOWN"
+    # Emit the literal enum, never the response string, even if it matches.
+    manifest=next((state for state in MANIFEST_STATES if publisher.get("manifest_status")==state),"UNKNOWN")
     for objective in OBJECTIVES:
         r=obj(coverage.get(objective))
         metrics={k:count(r.get(k)) for k in ("configured_roots","fresh_typed","partial_typed","receipt_only","failed","pending","stale")}

@@ -102,4 +102,9 @@ jobs:
                           # Only rule and source location, never result message,
                           # snippets, environment values, or SARIF contents.
                           print(json.dumps({"rule": result.get("ruleId", ""), "file": uri, "line": line}))
+                          for flow in result.get("codeFlows", [])[:1]:
+                              for thread in flow.get("threadFlows", [])[:1]:
+                                  for step in thread.get("locations", [])[:80]:
+                                      loc = step.get("location", {}).get("physicalLocation", {})
+                                      print(json.dumps({"trace_file": loc.get("artifactLocation", {}).get("uri", ""), "trace_line": loc.get("region", {}).get("startLine", 0)}))
           PY

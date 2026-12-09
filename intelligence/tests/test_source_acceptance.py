@@ -1,8 +1,11 @@
 import sys
 import unittest
+import json,stat
+from tempfile import TemporaryDirectory
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts"))
 from source_acceptance import assess_sources,collect_sources
+from public_source_acceptance import run,REPORT_NAME
 
 class IndependentSourceAcceptanceTests(unittest.TestCase):
     def fixtures(self):
@@ -44,3 +47,40 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         result=assess_sources(a,b,c)
         self.assertEqual(result["lanes"]["SHARE_CAPITAL"]["state"],"PARTIAL_EVIDENCE_REVIEW_REQUIRED")
         self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["state"],"ACQUISITION_FAILURE")
+
+    def test_credentials_and_untrusted_strings_never_reach_generated_report(self):
+        secret="CREDENTIAL_LIKE_VALUE_DO_NOT_EXPORT"
+        a,b,c=self.fixtures()
+        a["access_token"]=secret
+        b["password"]=secret
+        publisher=b["investment_analyst"]["trusted_publisher_recovery"]
+        publisher["manifest_status"]=secret
+        publisher["expired_declarations"]=secret
+        publisher["objective_coverage"]["SCHEME_TER"]["fresh_typed"]=secret
+        c["exchanges"][0]["sessions"][0]["written"]=secret
+        class Session:
+            token=secret
+            def request(self,path,method="GET"):
+                return {"/api/v1/auth/me":{"access_token":secret},
+                        "/api/v1/auth/logout":{"access_token":secret},
+                        "/intelligence/api/v1/intelligence/data-readiness":a,
+                        "/intelligence/api/v1/intelligence/research/overview":b,
+                        "/api/v1/data-health/exchange-archive":c}[path]
+        with TemporaryDirectory() as d:
+            session=Session()
+            passed,written=run(session,directory=Path(d))
+            self.assertFalse(passed);self.assertTrue(written)
+            self.assertIsNone(session.token)
+            path=Path(d)/REPORT_NAME
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
+            raw=path.read_text()
+            self.assertNotIn(secret,raw)
+            report=json.loads(raw)
+            self.assertEqual(report["manifest_status"],"UNKNOWN")
+            self.assertEqual(report["expired_declarations"],0)
+            self.assertEqual(report["lanes"]["SCHEME_TER"]["fresh_typed"],0)
+            self.assertEqual(report["lanes"]["NSE_RAW_DAILY"]["written_rows"],0)
+            # A subsequent diagnostic atomically replaces the generated report.
+            publisher["manifest_status"]="ACTIVE_DECLARATIONS"
+            self.assertEqual(run(Session(),directory=Path(d)),(False,True))
+            self.assertEqual(json.loads(path.read_text())["manifest_status"],"ACTIVE_DECLARATIONS")

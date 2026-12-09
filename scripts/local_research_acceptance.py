@@ -1144,7 +1144,7 @@ def collect(request,include_qualification_audit=False,include_advanced_audit=Fal
     return result
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=argparse.ArgumentParser(description=__doc__,epilog="Separate public source modes: --source-acceptance or --review-packet (see source acceptance handoff).")
     parser.add_argument("--base-url",choices=BASES,default=BASES[0])
     parser.add_argument("--require-live",action="store_true",help="Require a fresh tick during an expected live trading session")
     parser.add_argument("--qualification-audit",action="store_true",help="Include redacted stock and fund evidence gap counts")
@@ -1158,11 +1158,7 @@ def main():
     parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
     parser.add_argument("--final-engine-audit",action="store_true",help="Audit the six integrated modules and redacted manual-owner workflow; report evidence gaps separately")
     parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
-    parser.add_argument("--source-acceptance",action="store_true",help="Read only public source diagnostics; no portfolio or broker request")
-    parser.add_argument("--review-packet",action="store_true",help="Prepare protected local unsigned public issuer input/replay review packet; print only aggregate status")
     args=parser.parse_args()
-    if (args.source_acceptance or args.review_packet) and (args.source_acceptance and args.review_packet or any(getattr(args,k) for k in ("full_acceptance","require_live","qualification_audit","advanced_audit","recovery_audit","require_research_results","investment_analyst_audit","require_analyst_results","require_multi_strategy_results","require_advanced_engine_results","require_automated_valuations","final_engine_audit"))):
-        parser.error("Public source audit and review packet are standalone modes")
     if args.full_acceptance:
         for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
                      "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
@@ -1170,7 +1166,6 @@ def main():
             setattr(args,flag,True)
     session=LocalSession(args.base_url)
     result=None
-    review_written=False
     try:
         email=input("Local ATLAS account email: ").strip()
         password=getpass.getpass("Local ATLAS password: ")
@@ -1183,16 +1178,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        if args.review_packet:
-            from source_review_packet import export_local
-            # The detailed review path must not feed the general JSON logger.
-            review_export=export_local(session.request("/intelligence/api/v1/intelligence/research/overview"))
-            review_written=(review_export["runtime"]=="PASS" and review_export["packet_written"] is True)
-            del review_export
-        elif args.source_acceptance:
-            from source_acceptance import collect_sources
-            result=collect_sources(session.request)
-        else:result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
+        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1
@@ -1203,18 +1189,9 @@ def main():
         if session.token:
             try:session.request("/api/v1/auth/logout","POST")
             except (RuntimeError,ValueError):
-                review_written=False
-                if result is not None:result["runtime"]="BLOCKED";result.setdefault("checks",{})["session_logout"]="BLOCKED"
+                if result is not None:result["runtime"]="BLOCKED";result["checks"]["session_logout"]="BLOCKED"
             finally:session.token=None
-    if args.review_packet:
-        # Literal messages only; do not log any values from the API/export.
-        if review_written:
-            print('{"runtime":"PASS","status":"UNSIGNED_LOCAL_REVIEW_PACKET_WRITTEN","signed":false}')
-            return 0
-        print('{"runtime":"BLOCKED","status":"REVIEW_PACKET_NOT_WRITTEN_OR_LOGOUT_FAILED","signed":false}')
-        return 1
     print(json.dumps(result,indent=2,sort_keys=True))
-    if args.source_acceptance:return 0 if result["runtime"]=="PASS" and result["status"]=="SOURCE_SAMPLE_OBSERVED" else 1
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1
@@ -1222,4 +1199,8 @@ def main():
     return 0 if result["runtime"]==result["stored_provider_evidence"]=="PASS" and (not args.require_live or result["live_feed"]=="OBSERVED") and (not args.advanced_audit or result["advanced_audit"]["status"]=="PASS") and (not args.recovery_audit or result["recovery_audit"]["status"]=="PASS") and (not args.require_research_results or result["result_acceptance"]["status"]=="POPULATED_RESEARCH_OBSERVED") and (not args.investment_analyst_audit or result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED") and (not args.require_analyst_results or (result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["analyst_acceptance"]["populated_outputs_observed"] and (result["analyst_acceptance"]["model_reviews"] or 0)>0)) and (not args.require_multi_strategy_results or (result["multi_strategy_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["multi_strategy_acceptance"]["populated_results_observed"])) else 1
 
 if __name__=="__main__":
+    import sys
+    if "--source-acceptance" in sys.argv[1:] or "--review-packet" in sys.argv[1:]:
+        from public_source_acceptance import main as public_main
+        raise SystemExit(public_main())
     raise SystemExit(main())
