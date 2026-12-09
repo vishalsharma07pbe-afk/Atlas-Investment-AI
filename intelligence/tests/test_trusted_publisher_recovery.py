@@ -54,3 +54,26 @@ class TrustedPublisherRecoveryTests(unittest.TestCase):
         self.assertEqual(p.reconcile([first,fee("c"*64,.8)])[0]["status"],"CONFLICT_REVIEW")
         self.assertEqual(p.reconcile([first,fee("a"*64,.7)])[0]["status"],"AWAITING_COMPARABLE_SOURCE")
         self.assertTrue(all(v["status"]=="AWAITING_COMPARABLE_SOURCE" for v in p.reconcile([first,fee("b"*64,.8,"2026-12-07")])))
+
+    def test_shared_index_routes_only_unique_exact_watch_identity(self):
+        root={"publisher":"BSE","objective":"QUARTERLY_FILING","identity":p.WATCH_SCOPE,
+              "url":"https://www.bseindia.com/financial-results","kind":"INDEX","valid_until":"2027-01-01T00:00:00Z"}
+        targets={"INE002A01018":["RELIANCE"],"INE009A01021":["INFOSYS"]}
+        html=b'<a href="/reliance-results.pdf">RELIANCE financial results</a><a href="/unassigned.pdf">financial results</a><a href="/both.pdf">RELIANCE INFOSYS financial results</a>'
+        self.assertEqual(p.discover_group(html,root,targets),[("INE002A01018","https://www.bseindia.com/reliance-results.pdf")])
+        child={**root,"identity":"INE002A01018","kind":"DOCUMENT","root_url":root["url"],"url":"https://www.bseindia.com/reliance-results.pdf"}
+        self.assertTrue(p.active(child,[root]))
+        self.assertFalse(p.active({**child,"identity":"119250"},[root]))
+        self.assertFalse(p.active(child,[{**root,"url":"https://www.bseindia.com/other"}]))
+        self.assertFalse(p.active(child,[]))
+
+    def test_success_pacing_does_not_block_other_authorized_documents_for_six_hours(self):
+        html=b'<a href="/annual-report.pdf">Annual Report</a>'
+        report={"status":"RESEARCH_AVAILABLE","stocks":[{"isin":ISIN,"qualified":False}],"funds":[]}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(p,"manifest",return_value=[ROOT]):
+            connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
+            self.assertTrue(p.refresh(report,connect,NOW,loader=lambda *_:html))
+            self.assertFalse(p.refresh(report,connect,NOW+timedelta(seconds=60),loader=lambda *_:self.fail("pace ignored")))
+            self.assertTrue(p.refresh(report,connect,NOW+timedelta(minutes=6),loader=lambda *_:b"%PDF-1.4 synthetic receipt"))
+            result=p.current(connect,NOW+timedelta(minutes=6))
+            self.assertEqual(result["objective_coverage"]["ANNUAL_AUDITED"]["receipt_only"],1)

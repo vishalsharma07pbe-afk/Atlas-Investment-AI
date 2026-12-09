@@ -32,7 +32,7 @@ OBJECTIVES={
  "SCHEME_MANDATE":("benchmark","addendum","scheme information document"),
  "BENCHMARK_TRI":("total return","tri "),
  "MARKET_CONTEXT":("release","circular","announcement"),
- "MACRO_NUMERIC":("monetary policy","consumer price index","cpi","inflation"),
+ "MACRO_NUMERIC":("monetary policy","consumer price index","cpi","inflation","gross domestic product","gdp"),
 }
 HOSTS={
  "RELIANCE":("ril.com","www.ril.com"),
@@ -56,6 +56,12 @@ STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION
 ISSUERS={"RELIANCE":("INE002A01018","Reliance Industries Limited"),"TCS":("INE467B01029","Tata Consultancy Services Limited"),"INFOSYS":("INE009A01021","Infosys Limited")}
 AMCS={"DSP":"DSP","ITI":"ITI","PPFAS":"Parag Parikh","HDFC_MF":"HDFC","AXIS_MF":"Axis","NIPPON_MF":"Nippon India"}
 FUNDS={"SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"}
+WATCH_SCOPE="PUBLIC_WATCH"
+SUCCESS_PACE_SECONDS=300
+MAX_WATCH_LINKS=60
+
+def group_scope(p,o,i,k):
+    return i==WATCH_SCOPE and k=="INDEX" and (p in ("NSE","BSE") and o in STOCK or (p in AMCS or p=="AMFI") and o in FUNDS)
 
 def compatible(p,o,i):
     if o in STOCK:
@@ -98,7 +104,7 @@ def manifest(instant,path=None):
             p,o,i,u,k=(row[key] for key in ("publisher","objective","identity","url","kind"))
             expiry=datetime.fromisoformat(row["valid_until"])
             if (not all(isinstance(v,str) for v in (p,o,i,u,k)) or o not in OBJECTIVES or k not in ("INDEX","DOCUMENT")
-                or not compatible(p,o,i) or not valid_url(u,p) or expiry.tzinfo is None
+                or not (compatible(p,o,i) or group_scope(p,o,i,k)) or not valid_url(u,p) or expiry.tzinfo is None
                 or not isinstance(row["permission_reference"],str) or not 8<=len(row["permission_reference"])<=200):raise ValueError("MANIFEST_SCOPE")
             key=(p,o,i,u)
             if key in seen:raise ValueError("MANIFEST_DUPLICATE")
@@ -119,7 +125,7 @@ class Links(HTMLParser):
         if tag=="a" and self.active:
             self.links.append((self.active[0]," ".join(self.active[1])));self.active=None
 
-def discover(raw,row):
+def link_candidates(raw,row):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_INDEX:raise ValueError("INDEX_LIMIT")
     parser=Links();parser.feed(raw.decode("utf-8"));parser.close()
     out=[]
@@ -130,8 +136,49 @@ def discover(raw,row):
         path=unquote(urlsplit(url).path).lower()
         if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".rss",".aspx")):continue
         if not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
-        if url!=row["url"] and url not in out:out.append(url)
-    return out[:12]
+        if url!=row["url"]:out.append((url,label,path))
+    return out
+
+def discover(raw,row):
+    return list(dict.fromkeys(url for url,_,_ in link_candidates(raw,row)))[:12]
+
+def group_targets(report,grant,today):
+    """Expand only current public research identities; no guessed URLs or symbols."""
+    from . import publisher_formats
+    out={}
+    if grant["objective"] in STOCK:
+        for r in report.get("stocks",[])[:100]:
+            if not isinstance(r,dict) or r.get("qualified") is not False:continue
+            i=r.get("isin");symbol=r.get("symbol")
+            if isinstance(i,str) and compatible(grant["publisher"],grant["objective"],i):
+                tokens=[i]
+                if isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{4,50}",symbol):tokens.append(symbol)
+                out[i]=tokens
+    elif grant["objective"] in FUNDS:
+        for group in report.get("funds",[])[:20]:
+            if not isinstance(group,dict):continue
+            for row in group.get("items",[])[:10]:
+                if not isinstance(row,dict) or row.get("qualified") is not False:continue
+                i=row.get("identifier")
+                if not isinstance(i,str) or not compatible(grant["publisher"],grant["objective"],i):continue
+                if target:=publisher_formats.scheme_identity(i,grant["publisher"],today):
+                    out[i]=[i,target["isin_growth"],target["base_name"],target["scheme_name"]]
+    return out
+
+def discover_group(raw,row,targets):
+    """A shared index may seed multiple exact targets, never assign a generic link."""
+    out=[];seen=set()
+    for url,label,path in link_candidates(raw,row):
+        text=" ".join((label+" "+path.replace("_"," ").replace("-"," ")).casefold().split())
+        matches=[]
+        for identity,tokens in targets.items():
+            if any(re.search(r"(?<![a-z0-9])"+re.escape(" ".join(t.casefold().split()))+r"(?![a-z0-9])",text) for t in tokens):
+                matches.append(identity)
+        # Multiple matches are ambiguous, even if one name is longer.
+        if len(matches)==1 and (matches[0],url) not in seen:
+            seen.add((matches[0],url));out.append((matches[0],url))
+        if len(out)>=MAX_WATCH_LINKS:break
+    return out
 
 def fetch(url,publisher,limit):
     if not valid_url(url,publisher):raise ValueError("PUBLISHER_URL")
@@ -157,12 +204,16 @@ def table(db):
 def key(row):return tuple(row[k] for k in ("publisher","objective","identity","url","root_url"))
 
 def active(row,grants):
-    return any(row["publisher"]==g["publisher"] and row["objective"]==g["objective"]
-               and row["identity"]==g["identity"] and row["root_url"]==g["url"]
-               and valid_url(row["url"],g["publisher"]) and
-               (row["url"]==g["url"] or g["kind"]=="INDEX") for g in grants)
+    for g in grants:
+        if (row["publisher"]!=g["publisher"] or row["objective"]!=g["objective"] or row["root_url"]!=g["url"]
+                or not valid_url(row["url"],g["publisher"])):continue
+        if group_scope(g["publisher"],g["objective"],g["identity"],g["kind"]):
+            if row["kind"]=="INDEX" and row["identity"]==WATCH_SCOPE and row["url"]==g["url"]:return True
+            if row["kind"]=="DOCUMENT" and row["url"]!=g["url"] and compatible(g["publisher"],g["objective"],row["identity"]):return True
+        elif row["identity"]==g["identity"] and (row["url"]==g["url"] or g["kind"]=="INDEX"):return True
+    return False
 
-def eligible(report,grants):
+def eligible(report,grants,today=None):
     from . import analyst_source_discovery
     wanted=set(analyst_source_discovery.targets(report))
     for r in report.get("stocks",[]):
@@ -175,7 +226,8 @@ def eligible(report,grants):
             if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("identifier"),str):
                 wanted.add((r["identifier"],"SCHEME_HOLDINGS"))
     # Explicitly authorized work continues even without a market shortlist.
-    return sorted(grants,key=lambda g:((g["identity"],g["objective"]) not in wanted,g["publisher"],g["identity"],g["objective"]))
+    chosen=[g for g in grants if g["identity"]!=WATCH_SCOPE or group_targets(report,g,today or datetime.now(IST).date())]
+    return sorted(chosen,key=lambda g:((g["identity"],g["objective"]) not in wanted and g["identity"]!=WATCH_SCOPE,g["publisher"],g["identity"],g["objective"]))
 
 def claim(connect,grants,instant):
     stamp=instant.timestamp()
@@ -282,7 +334,7 @@ def receipt(raw,row,instant,report):
             if p=="RBI" and not raw.startswith(b"%PDF-"):
                 values=publisher_formats.rbi_policy(raw,instant)
             elif p=="MOSPI" and raw.startswith(b"%PDF-"):
-                values=publisher_formats.extract_document(raw,"MOSPI_CPI",today)
+                values=publisher_formats.extract_document(raw,"MOSPI_MACRO",today)
                 # Respect published 16:00 IST embargo; exact date is in the PDF.
                 if any(v["published_on"]==today.isoformat() for v in values) and instant.astimezone(IST).hour<16:raise ValueError("RELEASE_EMBARGO")
             else:raise ValueError("MACRO_FORMAT")
@@ -310,17 +362,18 @@ def receipt(raw,row,instant,report):
     return out
 
 def refresh(report,connect,instant,loader=fetch):
-    grants=eligible(report,manifest(instant))
+    grants=eligible(report,manifest(instant),instant.astimezone(IST).date())
     if not grants:return False
     row=claim(connect,grants,instant)
     if not row:return False
     stamp=instant.timestamp();result=None;leads=[];reason=None;delay=timedelta(hours=6)
+    shared=row["identity"]==WATCH_SCOPE and row["kind"]=="INDEX"
     try:
         if not active(row,manifest(instant)):raise ValueError("GRANT_EXPIRED")
         raw=loader(row["url"],row["publisher"],MAX_INDEX if row["kind"]=="INDEX" else MAX_DOCUMENT)
         if row["kind"]=="INDEX":
-            leads=discover(raw,row)
-            result={"sha256":sha256(raw).hexdigest(),"bytes":len(raw),"status":"INDEX_LEADS_ONLY","links":leads,
+            leads=discover_group(raw,row,group_targets(report,row,instant.astimezone(IST).date())) if shared else [(row["identity"],u) for u in discover(raw,row)]
+            result={"sha256":sha256(raw).hexdigest(),"bytes":len(raw),"status":"INDEX_LEADS_ONLY" if leads else "INDEX_NO_EXACT_LEADS","links":[u for _,u in leads],
                      "qualified":False,"retrieved_at":instant.isoformat()}
         else:result=receipt(raw,row,instant,report)
     except httpx.HTTPStatusError as ex:
@@ -334,16 +387,22 @@ def refresh(report,connect,instant,loader=fetch):
         changed=db.execute("""UPDATE trusted_publisher_work SET status=?,receipt=?,reason=?,due=?,token=NULL
            WHERE publisher=? AND objective=? AND identity=? AND url=? AND root_url=? AND token=?""",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,reason,
-            stamp+(timedelta(days=1) if result else delay).total_seconds(),*key(row),row["token"])).rowcount
+            stamp+(timedelta(hours=6 if row["kind"]=="INDEX" else 12) if result else delay).total_seconds(),*key(row),row["token"])).rowcount
         if changed!=1:return False
-        db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(row["publisher"],stamp+delay.total_seconds()))
+        # A successful response needs ordinary request pacing, not a failure cooldown.
+        db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(row["publisher"],stamp+(SUCCESS_PACE_SECONDS if result else delay.total_seconds())))
         if result and row["kind"]=="INDEX":
             db.executemany("""INSERT OR IGNORE INTO trusted_publisher_work
                (publisher,objective,identity,url,root_url,kind,due,status) VALUES(?,?,?,?,?,'DOCUMENT',?,'PENDING')""",
-               ((row["publisher"],row["objective"],row["identity"],u,row["root_url"],stamp) for u in leads))
+               ((row["publisher"],row["objective"],identity,u,row["root_url"],stamp) for identity,u in leads))
+            # Shared indexes route only exact links. Retain previously observed
+            # children until they expire naturally; do not erase a different
+            # explicit source grant that happens to use the same root URL.
+            if shared:
+                return result is not None
             stale=[r[0] for r in db.execute("""SELECT url FROM trusted_publisher_work WHERE publisher=? AND objective=?
                  AND identity=? AND root_url=? AND kind='DOCUMENT' AND status<>'RUNNING'""",
-                 (row["publisher"],row["objective"],row["identity"],row["root_url"])) if r[0] not in leads]
+                 (row["publisher"],row["objective"],row["identity"],row["root_url"])) if r[0] not in {u for _,u in leads}]
             db.executemany("""DELETE FROM trusted_publisher_work WHERE publisher=? AND objective=? AND identity=? AND root_url=? AND url=?""",
                            ((row["publisher"],row["objective"],row["identity"],row["root_url"],u) for u in stale))
     return result is not None
@@ -352,6 +411,9 @@ def current(connect,instant,*,limit=30):
     grants=manifest(instant);out={"status":"DISABLED_OR_NOT_AUTHORIZED" if not grants else "AWAITING_EVIDENCE",
          "configured_sources":len(grants),"counts":{},"receipts":[],"qualified":False}
     if not grants:return out
+    coverage={o:{"configured_roots":0,"fresh_typed":0,"receipt_only":0,"failed":0,"pending":0} for o in sorted(OBJECTIVES)}
+    for g in grants:coverage[g["objective"]]["configured_roots"]+=1
+    out["objective_coverage"]=coverage
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trusted_publisher_work' AND type='table'").fetchone():return out
         keys=("publisher","objective","identity","url","root_url","kind","status","receipt","reason")
@@ -361,12 +423,15 @@ def current(connect,instant,*,limit=30):
         if not active(row,grants):continue
         state=row["reason"] or row["status"]
         out["counts"][state]=out["counts"].get(state,0)+1
-        if row["status"]!="AVAILABLE" or not row["receipt"]:continue
+        if row["status"]!="AVAILABLE" or not row["receipt"]:
+            coverage[row["objective"]]["failed" if row["status"]=="UNAVAILABLE" else "pending"]+=1
+            continue
         try:
             value=json.loads(row["receipt"]);captured=datetime.fromisoformat(value["retrieved_at"])
             if not instant-timedelta(hours=24)<=captured<=instant or value["qualified"] is not False:continue
             if row["kind"]=="DOCUMENT" and value.get("identity")==row["identity"] and value.get("url")==row["url"]:
                 out["receipts"].append({**value,"root_url":row["root_url"]})
+                coverage[row["objective"]]["fresh_typed" if isinstance(value.get("observation"),dict) and value["status"]!="DOCUMENT_RECEIPT_ONLY" else "receipt_only"]+=1
         except (ValueError,TypeError,KeyError):continue
     if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
     if limit is not None:out["receipts"]=out["receipts"][:limit]

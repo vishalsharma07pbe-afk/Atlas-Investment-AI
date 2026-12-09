@@ -45,3 +45,50 @@ class PublisherFormatTests(unittest.TestCase):
     def test_alternate_share_cannot_use_legacy_review(self):
         result=v.calculate({"operator_reviewed":True,"_basis_version":v.BRIDGE_VERSION},{},{},{},[],TODAY,alternate_share=True)
         self.assertEqual(result["reason"],"INDEPENDENT_ISSUER_REVIEW_REQUIRED")
+
+    def test_gdp_levels_units_base_and_growth_reconciliation(self):
+        text="""GOVERNMENT OF INDIA MINISTRY OF STATISTICS AND PROGRAMME IMPLEMENTATION
+        QUARTERLY ESTIMATES OF GROSS DOMESTIC PRODUCT FOR THE SECOND QUARTER (JULY-SEPTEMBER) OF 2026-27
+        embargoed against publication, telecast or circulation on internet till 4:00 PM of 30th November, 2026
+        Constant (2022-23) and Current prices.
+        Real GDP or GDP at Constant Prices in Q2 of FY 2026-27 is estimated at ₹80.00 lakh crore,
+        against ₹75.00 lakh crore in Q2 of FY 2025-26, showing a growth rate of 6.7%.
+        Nominal GDP or GDP at Current Prices in Q2 of FY 2026-27 is estimated at ₹90.00 lakh crore,
+        against ₹80.00 lakh crore in Q2 of FY 2025-26, showing a growth rate of 12.5%.
+        Real GVA in Q2 of FY 2026-27 is estimated at ₹70.00 lakh crore,
+        against ₹65.00 lakh crore in Q2 of FY 2025-26, showing a growth rate of 7.7%.
+        Nominal GVA in Q2 of FY 2026-27 is estimated at ₹80.00 lakh crore,
+        against ₹70.00 lakh crore in Q2 of FY 2025-26, showing a growth rate of 14.3%."""
+        rows=f.mospi_gdp([text],TODAY)
+        self.assertEqual(len(rows),8)
+        self.assertEqual(rows[0]["basis"],"CONSTANT_2022-23")
+        self.assertEqual(rows[0]["unit"],"INR_LAKH_CRORE")
+        self.assertEqual(rows[1]["value"],6.7)
+        with self.assertRaises(ValueError):f.mospi_gdp([text.replace("6.7%","30.0%")],TODAY)
+
+    def test_infosys_pdf_quarter_requires_reconciled_exact_columns(self):
+        text="""Infosys Limited CIN L85110KA1981PLC013115
+        Statement of Consolidated Audited Results of Infosys Limited and its subsidiaries for the quarter and half-year ended September 30, 2026
+        Indian Accounting Standards (Ind-AS)
+        (in ₹ crore, except per equity share data)
+        September 30, June 30, September 30, September 30, September 30, March 31,
+        2026 2026 2025 2026 2025 2026
+        Audited Audited Audited Audited Audited Audited
+        Revenue from operations 100 90 80 190 160 350
+        Other income, net 10 10 10 20 20 40
+        Total Income 110 100 90 210 180 390
+        Total expenses 80 75 70 155 140 300
+        Profit before tax 30 25 20 55 40 90
+        Current tax 8 7 5 15 10 25
+        Deferred tax (1) (1) (1) (2) (2) (4)
+        Profit for the period 23 19 16 42 32 69
+        Profit attributable to:
+        Owners of the company 22 18 15 40 30 65
+        Non-controlling interests 1 1 1 2 2 4
+        Total comprehensive income attributable to:
+        meeting held on October 23, 2026."""
+        row=f.infosys_quarter(text,TODAY)
+        self.assertEqual(row["quarter"]["revenue"],100)
+        self.assertEqual(row["prior_year_quarter"]["net_profit"],16)
+        self.assertFalse(row["qualified"])
+        with self.assertRaises(ValueError):f.infosys_quarter(text.replace("110 100 90 210","120 100 90 210"),TODAY)

@@ -34,9 +34,7 @@ def select(data,identity,objective,instant):
         try:
             if (r["identity"]!=identity or r["objective"]!=objective or r["qualified"] is not False
                 or not digest(r["sha256"]) or not p.valid_url(r["url"],r["publisher"])
-                or not any(g["identity"]==identity and g["objective"]==objective and g["publisher"]==r["publisher"]
-                           and g["url"]==r.get("root_url",r["url"])
-                           and (g["kind"]=="INDEX" or g["url"]==r["url"]) for g in grants)
+                or not p.active({**r,"kind":"DOCUMENT","root_url":r.get("root_url",r["url"])},grants)
                 or not isinstance(r.get("observation"),dict)):continue
             stamp=datetime.fromisoformat(r["retrieved_at"])
             if stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant:result.append(r)

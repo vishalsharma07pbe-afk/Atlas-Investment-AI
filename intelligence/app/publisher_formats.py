@@ -174,6 +174,40 @@ def mospi_cpi(text,today):
                       "basis":"ALL_INDIA_COMBINED_BASE_"+base,"revision":m[5].upper(),"qualified":False})
     return found
 
+def mospi_gdp(pages,today):
+    """Reported quarterly GDP/GVA levels and growth, with unit and base checks."""
+    if not isinstance(pages,list) or not pages or any(not isinstance(v,str) or len(v)>200000 for v in pages):raise ValueError("GDP_TEXT")
+    text=" ".join(" ".join(pages).replace("\x02","-").split())
+    if not re.search(r"MINISTRY OF STATISTICS (?:AND|&)\s+PROGRAMME IMPLEMENTATION",text,re.I) or "GOVERNMENT OF INDIA" not in text.upper():
+        raise ValueError("GDP_ISSUER")
+    headers=set(re.findall(r"QUARTERLY ESTIMATES OF GROSS DOMESTIC PRODUCT FOR THE (FIRST|SECOND|THIRD|FOURTH) QUARTER\s*\([^)]{3,40}\)\s+OF (20[0-9]{2})-([0-9]{2})",text,re.I))
+    quarter,year,tail=single(list(headers),"GDP_HEADING")
+    q=("FIRST","SECOND","THIRD","FOURTH").index(quarter.upper())+1
+    y=int(year)
+    if int(tail)!=(y+1)%100:raise ValueError("GDP_FISCAL_YEAR")
+    end=(date(y,6,30),date(y,9,30),date(y,12,31),date(y+1,3,31))[q-1]
+    # All repeated official embargo dates must agree. Only published vintages
+    # enter this lane, not preview numbers or figures extracted from charts.
+    dates=set(re.findall(r"embargoed against publication, telecast or circulation on internet till 4:00 PM of ([0-9]{1,2})(?:st|nd|rd|th)?\s+("+MONTHS+r"),?\s+(20[0-9]{2})",text,re.I))
+    published=datetime.strptime(" ".join(single(list(dates),"GDP_RELEASE_DATE")),"%d %B %Y").date()
+    if not end<published<=today or (today-published).days>100:raise ValueError("GDP_RELEASE_DATE")
+    bases=set(re.findall(r"Constant\s*\((20[0-9]{2}-[0-9]{2})\)\s+and Current prices",text,re.I))
+    base=single(list(bases),"GDP_BASE")
+    if int(base[-2:])!=(int(base[:4])+1)%100:raise ValueError("GDP_BASE")
+    values=[]
+    for key,label,basis in (
+        ("IN_REAL_GDP",r"Real GDP or GDP at Constant Prices","CONSTANT_"+base),
+        ("IN_NOMINAL_GDP",r"Nominal GDP or GDP at Current Prices","CURRENT_PRICES"),
+        ("IN_REAL_GVA",r"Real GVA","CONSTANT_"+base),
+        ("IN_NOMINAL_GVA",r"Nominal GVA","CURRENT_PRICES")):
+        expr=label+rf" in Q{q} of FY {y}-{tail} is estimated at\s*₹\s*([0-9]+(?:\.[0-9]+)?) lakh crore,\s*against\s*₹\s*([0-9]+(?:\.[0-9]+)?) lakh crore in Q{q} of FY {y-1}-{y%100:02d}, showing a growth rate of\s*(-?[0-9]+(?:\.[0-9]+)?)\s*%"
+        current,prior,growth=map(Decimal,single(re.findall(expr,text,re.I),"GDP_MEASURE"))
+        if not 0<current<=10000 or not 0<prior<=10000 or not -100<growth<=200 or abs((current/prior-1)*100-growth)>Decimal(".15"):raise ValueError("GDP_RECONCILIATION")
+        common={"period":end.isoformat(),"published_on":published.isoformat(),"basis":basis,"revision":"PUBLISHED_ESTIMATE","qualified":False}
+        values.extend([{**common,"key":key,"value":float(current),"unit":"INR_LAKH_CRORE"},
+                       {**common,"key":key+"_YOY","value":float(growth),"unit":"PERCENT_YOY"}])
+    return values
+
 def workbook(raw,objective,target,today):
     """Accept exact row contracts or a dated scheme-level portfolio table.
 
@@ -280,6 +314,13 @@ def _worker(raw,kind,today,params):
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=500:raise ValueError("PDF_PAGES")
     if kind=="MOSPI_CPI":return mospi_cpi(pdf.pages[0].extract_text() or "",today)
+    if kind=="MOSPI_MACRO":
+        first=pdf.pages[0].extract_text() or ""
+        if "CONSUMER PRICE INDEX" in first.upper():return mospi_cpi(first,today)
+        # GDP reports may use a cover before the dated release.
+        pages=[pdf.pages[i].extract_text() or "" for i in range(min(5,len(pdf.pages)))]
+        if any(len(text)>200000 for text in pages):raise ValueError("PDF_TEXT")
+        return mospi_gdp(pages,today)
     if kind=="INFOSYS_QUARTER":
         matches=[]
         for page in pdf.pages:
@@ -300,7 +341,7 @@ def macro_context(data,instant):
             for v in r["observation"].get("events",[]):
                 try:
                     published=local.day(v["published_on"])
-                    if v["qualified"] is not False or not 0<=(instant.date()-published).days<=100 or not pi.number(v["value"]):continue
+                    if v["qualified"] is not False or not 0<=(instant.astimezone(pi.p.IST).date()-published).days<=100 or not pi.number(v["value"]):continue
                     key=(v["key"],v["period"],v["basis"],v["revision"])
                     groups.setdefault(key,[]).append({**v,"publisher":publisher,"source_sha256":r["sha256"],"source_url":r["url"]})
                 except (KeyError,ValueError,TypeError):continue
@@ -310,7 +351,7 @@ def macro_context(data,instant):
             result.append({"key":key[0],"period":key[1],"basis":key[2],"revision":key[3],"status":"CONFLICT_REVIEW","qualified":False})
         else:result.append({**max(rows,key=lambda r:r["published_on"]),"status":"REPORTED_OFFICIAL_OBSERVATION"})
     return {"methodology":VERSION,"status":"OBSERVATIONS_AVAILABLE" if result else "AWAITING_EVIDENCE","items":result[-60:],"qualified":False,
-            "notice":"Dated reported policy rates and national inflation, not forecasts, surprises or inferred equity impact."}
+            "notice":"Dated reported policy rates, national inflation and GDP/GVA, not forecasts, surprises or inferred equity impact."}
 
 if __name__=="__main__":
     try:
