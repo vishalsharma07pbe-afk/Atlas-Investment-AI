@@ -37,6 +37,17 @@ class LongHistoryTest(unittest.TestCase):
         self.assertEqual(out["fundamental_validation"]["status"],"AWAITING_AUTHORIZED_FUNDAMENTAL_VINTAGES")
         self.assertFalse(out["fundamental_validation"]["qualified"])
 
+    def test_suspended_predecessor_cannot_be_traded_in_rebalance(self):
+        root=fixture()
+        # The synthetic provider incorrectly retains Mindtree as a tradable
+        # constituent after November 22, 2022. Never execute against that mark.
+        for row in root["sessions"]:
+            old=row["members"][-1]
+            row["members"][-1]="INE018I01017"
+            row["observations"]["INE018I01017"]=row["observations"].pop(old)
+        with self.assertRaisesRegex(ValueError,"KNOWN_SUSPENDED_SECURITY_TRADE"):
+            l.replay(root,date(2027,1,1))
+
     def test_duplicate_json_fields_are_rejected(self):
         import json
         with self.assertRaisesRegex(ValueError,"DUPLICATE_HISTORICAL_FIELD"):
