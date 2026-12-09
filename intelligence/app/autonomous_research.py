@@ -788,7 +788,7 @@ def job_status():
                                    preferred_codes=_fund_fee_targets(current))
         tri=official_tri.read(current)
         result["official_fund_acquisition"]={
-            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","failure_counts","publisher_cooldown_active","directory_lead_count","identity_count","directory_status","ssd_attempt_counts","ssd_failure_counts","watch_coverage") if k in ter} | {"current_scheme_count":len(ter["items"])},
+            "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","failure_counts","publisher_cooldown_active","directory_lead_count","identity_count","directory_status","ssd_attempt_counts","ssd_failure_counts","watch_coverage","scheme_rejection_counts") if k in ter} | {"current_scheme_count":len(ter["items"])},
             "tri":{k:tri[k] for k in ("status","configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count") if k in tri}
                 | {"current_index_count":len(tri["indices"]),"publisher_cooldown_active":bool(tri.get("publisher_blocked_until")),"failure_counts":tri.get("failure_counts",{})}}
     except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):

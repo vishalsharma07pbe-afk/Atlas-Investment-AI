@@ -111,7 +111,11 @@ def _page(raw,requested):
     return ResponsePage(requested,count,size,total,rows,sha256(raw).hexdigest())
 
 
-def _items(pages,amc,month,today,mapping):
+def _items(pages,amc,month,today,mapping,*,rejected=None):
+    """Optional scheme isolation never relaxes whole-response scope checks.
+    Every bad mapped row withholds its entire scheme. Strict parse remains
+    all-or-nothing; only the complete scheduled collection opts into isolation.
+    """
     out={};seen=set();row_hashes=set()
     receipt=pages[0].source_hash if len(pages)==1 else sha256("|".join(p.source_hash for p in pages).encode()).hexdigest()
     for row in chain.from_iterable(page.rows for page in pages):
@@ -124,26 +128,32 @@ def _items(pages,amc,month,today,mapping):
             row_hashes.add(marker)
         key=(amc,nsdl)
         if key not in mapping:continue
-        if row.get("SchemeType_Desc")!="Open Ended":raise ValueError("RESPONSE_SCHEME_TYPE")
-        stamp=row["TER_Date"]
-        if not isinstance(stamp,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T00:00:00(?:\.\d{1,6})?Z",stamp):raise ValueError("RESPONSE_DATE")
-        day=local.day(stamp[:10])
-        if day.strftime("%m-%Y")!=month or day>today:raise ValueError("RESPONSE_DATE")
-        if (key,day) in seen:raise ValueError("DUPLICATE_RESPONSE_DATE")
-        seen.add((key,day))
-        vals={}
-        for k,field in FIELDS.items():
-            v=row[field]
-            if not isinstance(v,str) or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,6})?",v):raise ValueError("RESPONSE_COST")
-            n=Decimal(v)
-            if not 0<=n<=100:raise ValueError("RESPONSE_COST")
-            vals[k]=n
-        if abs(sum(vals[k] for k in FIELDS if k!="ter_percent")-vals["ter_percent"])>Decimal("0.0002"):raise ValueError("RESPONSE_COST_MISMATCH")
         code=str(mapping[key]["scheme_code"])
-        if (today-day).days<=7 and (code not in out or out[code]["ter_date"]<day.isoformat()):
-            out[code]={**mapping[key],"ter_date":day.isoformat(),**{k:float(v) for k,v in vals.items()},
-                "source":"AMFI_WEBSITE_OPERATOR_CROSSWALK","source_sha256":receipt}
-            if len(pages)>1:out[code]["source_page_count"]=len(pages)
+        try:
+            if row.get("SchemeType_Desc")!="Open Ended":raise ValueError("RESPONSE_SCHEME_TYPE")
+            stamp=row["TER_Date"]
+            if not isinstance(stamp,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T00:00:00(?:\.\d{1,6})?Z",stamp):raise ValueError("RESPONSE_DATE")
+            day=local.day(stamp[:10])
+            if day.strftime("%m-%Y")!=month or day>today:raise ValueError("RESPONSE_DATE")
+            if (key,day) in seen:raise ValueError("DUPLICATE_RESPONSE_DATE")
+            seen.add((key,day))
+            vals={}
+            for k,field in FIELDS.items():
+                v=row[field]
+                if not isinstance(v,str) or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,6})?",v):raise ValueError("RESPONSE_COST")
+                n=Decimal(v)
+                if not 0<=n<=100:raise ValueError("RESPONSE_COST")
+                vals[k]=n
+            if abs(sum(vals[k] for k in FIELDS if k!="ter_percent")-vals["ter_percent"])>Decimal("0.0002"):raise ValueError("RESPONSE_COST_MISMATCH")
+            if (today-day).days<=7 and (code not in out or out[code]["ter_date"]<day.isoformat()):
+                out[code]={**mapping[key],"ter_date":day.isoformat(),**{k:float(v) for k,v in vals.items()},
+                    "source":"AMFI_WEBSITE_OPERATOR_CROSSWALK","source_sha256":receipt}
+                if len(pages)>1:out[code]["source_page_count"]=len(pages)
+        except (ValueError,KeyError,TypeError,InvalidOperation,OverflowError) as error:
+            if rejected is None:raise
+            rejected[code]=failure_reason(error)
+    if rejected is not None:
+        for code in rejected:out.pop(code,None)
     return out
 
 
@@ -170,6 +180,9 @@ def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_pages(
       amc_id INTEGER NOT NULL,month TEXT NOT NULL,page INTEGER NOT NULL,captured_at REAL NOT NULL,raw BLOB NOT NULL,
       PRIMARY KEY(amc_id,month,page))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_scheme_rejections(
+      amc_id INTEGER NOT NULL,scheme_code TEXT NOT NULL,mapping_hash TEXT NOT NULL,
+      observed_at REAL NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(amc_id,scheme_code))""")
     # Complete responses may be reused only for the same short collection
     # window. Partial pages never enter this table.
     db.execute("""CREATE TABLE IF NOT EXISTS official_amfi_ter_completed_pages(
@@ -270,6 +283,26 @@ def _save_complete(db,amc,month,stamp,raw_pages,mapping,digest):
     _prune_complete(db,stamp,{a for a,_ in mapping})
 
 
+def _record_rejections(db,amc,rejected,digest,stamp):
+    """Do not let older receipts or adjacent-month fallback revive a bad scheme."""
+    for code,reason in rejected.items():
+        pin=mapping_digest(digest,amc,code)
+        if not pin:continue
+        db.execute("""INSERT INTO official_amfi_ter_scheme_rejections VALUES(?,?,?,?,?)
+          ON CONFLICT(amc_id,scheme_code) DO UPDATE SET mapping_hash=excluded.mapping_hash,
+            observed_at=excluded.observed_at,reason=excluded.reason
+          WHERE excluded.observed_at>=official_amfi_ter_scheme_rejections.observed_at""",
+          (amc,code,pin,stamp,reason))
+        old=db.execute("SELECT collected_at FROM official_amfi_ter_cache WHERE scheme_code=? AND amc_id=?",(code,amc)).fetchone()
+        if old:
+            try:older=datetime.fromisoformat(old[0]).timestamp()<=stamp
+            except (ValueError,TypeError,OverflowError):older=True
+            if older:db.execute("DELETE FROM official_amfi_ter_cache WHERE scheme_code=? AND amc_id=?",(code,amc))
+
+def _rejected_at_or_after(db,amc,code,stamp):
+    row=db.execute("SELECT observed_at FROM official_amfi_ter_scheme_rejections WHERE amc_id=? AND scheme_code=?",(amc,code)).fetchone()
+    return bool(row and row[0]>=stamp)
+
 def _reuse_complete(db,instant,mapping,digest):
     """Reparse complete, still-authorized publisher receipts after mapping expansion.
 
@@ -300,11 +333,14 @@ def _reuse_complete(db,instant,mapping,digest):
             pages=[_page(r["raw"],i) for i,r in enumerate(rows,1)]
             if len(pages)!=max(1,pages[0].count) or any(p.scope!=pages[0].scope for p in pages):
                 raise ValueError("RESPONSE_INCOMPLETE")
-            items=_items(pages,amc,month,today,mapping)
+            rejected={}
+            items=_items(pages,amc,month,today,mapping,rejected=rejected)
+            _record_rejections(db,amc,rejected,digest,group["completed_at"])
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError,InvalidOperation):
             # A previously unmapped malformed row is not newly verified.
             items={}
         for code,value in items.items():
+            if _rejected_at_or_after(db,amc,code,group["completed_at"]):continue
             pin=mapping_digest(digest,amc,code)
             old=db.execute("SELECT * FROM official_amfi_ter_cache WHERE scheme_code=?",(code,)).fetchone()
             if old:
@@ -391,6 +427,7 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
     reason = None
     pagination_shape = None
     retain_pages=True
+    rejected={}
     try:
         pages=[_page(raw,num) for num,raw in enumerate(saved,1)]
         raw=loader(amc,month) if requested==1 else loader(amc,month,requested)
@@ -399,7 +436,7 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
                 or len(raw)+sum(map(len,saved))>MAX_COLLECTION_BYTES):
             raise PaginationIncomplete(page.rows,page.diagnostics())
         pages.append(page)
-        items=_items(pages,amc,month,today,mapping)
+        items=_items(pages,amc,month,today,mapping,rejected=rejected)
         if page.count>1:pagination_shape=page.diagnostics()
         if requested<page.count:
             status="COLLECTING";items={};delay=INTERVAL
@@ -432,6 +469,7 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
                 db.execute("INSERT INTO official_amfi_ter_pages VALUES(?,?,?,?,?)",(amc,month,requested,ts,raw))
             elif status!="UNAVAILABLE" or not retain_pages:
                 if status in ("AVAILABLE","NO_CURRENT_MATCHES","NO_PRIOR_MATCHES"):
+                    _record_rejections(db,amc,rejected,digest,ts)
                     _save_complete(db,amc,month,ts,[*saved,raw],mapping,digest)
                 db.execute("DELETE FROM official_amfi_ter_pages WHERE amc_id=? AND month=?",(amc,month))
             # New successful snapshot replaces this AMC; a failed attempt
@@ -454,7 +492,9 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
                     elif code in items and day.isoformat()>=items[code]["ter_date"]:
                         del items[code]
                 db.executemany("INSERT OR REPLACE INTO official_amfi_ter_cache VALUES(?,?,?,?,?)",
-                    [(c,amc,mapping_digest(digest,amc,c),instant.isoformat(),json.dumps(v,allow_nan=False)) for c,v in items.items()])
+                    [(c,amc,mapping_digest(digest,amc,c),instant.isoformat(),json.dumps(v,allow_nan=False)) for c,v in items.items()
+                     if not _rejected_at_or_after(db,amc,c,ts)])
+                db.execute("DELETE FROM official_amfi_ter_scheme_rejections WHERE observed_at<?",(ts-30*86400,))
             if block:
                 db.execute("UPDATE official_amfi_ter_cooldown SET until=MAX(until,?) WHERE singleton=1",(block,))
     return len(items) if updated else 0
@@ -462,7 +502,7 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
 def read(today,path=PATH,*,preferred_codes=None):
     out={"status":"DISABLED_OR_NOT_AUTHORIZED","items":{},"notice":NOTICE,
          "crosswalk_status":"NOT_ENABLED","mapped_scheme_count":0,"attempt_counts":{},"failure_counts":{},
-         "pagination_diagnostics":[],"publisher_cooldown_active":False}
+         "pagination_diagnostics":[],"publisher_cooldown_active":False,"scheme_rejection_counts":{}}
     targets={str(code) for code in (preferred_codes or ()) if re.fullmatch(r"[1-9][0-9]{5,8}",str(code))}
     if preferred_codes is not None:
         out["watch_coverage"]={"target_count":len(targets),"mapped_count":None,"current_count":None,
@@ -527,11 +567,22 @@ def read(today,path=PATH,*,preferred_codes=None):
                     safe={key:shape[key] for key in ("page","pageSize","pageCount","total","returned_rows")
                           if type(shape.get(key)) is int and 0<=shape[key]<=1_000_000}
                     out["pagination_diagnostics"].append({"amc_id":r["amc_id"],"month":r["month"],**safe})
+            for rejected_row in db.execute("SELECT * FROM official_amfi_ter_scheme_rejections"):
+                code=rejected_row["scheme_code"];amc=rejected_row["amc_id"]
+                if (amc,code) not in identities or rejected_row["mapping_hash"]!=mapping_digest(digest,amc,code):continue
+                cached=db.execute("SELECT collected_at FROM official_amfi_ter_cache WHERE scheme_code=? AND amc_id=?",(code,amc)).fetchone()
+                if cached:
+                    try:
+                        if datetime.fromisoformat(cached[0]).timestamp()>rejected_row["observed_at"]:continue
+                    except (ValueError,TypeError,OverflowError):pass
+                reason=rejected_row["reason"]
+                if reason in TER_FAILURES:out["scheme_rejection_counts"][reason]=out["scheme_rejection_counts"].get(reason,0)+1
             for row in db.execute("SELECT * FROM official_amfi_ter_cache"):
                 code=row["scheme_code"];amc=row["amc_id"];expected=identities.get((amc,code))
                 if row["mapping_hash"]!=mapping_digest(digest,amc,code):continue
                 try:
                     v=json.loads(row["payload"])
+                    if _rejected_at_or_after(db,amc,code,datetime.fromisoformat(row["collected_at"]).timestamp()):continue
                     if (not expected or any(v.get(k)!=value for k,value in expected.items()) or not 0<=(today-local.day(v["ter_date"])).days<=7
                         or v.get("source")!="AMFI_WEBSITE_OPERATOR_CROSSWALK" or not re.fullmatch(r"[a-f0-9]{64}",v.get("source_sha256",""))
                         or not all(local.num(v.get(k),0,100) for k in FIELDS)
