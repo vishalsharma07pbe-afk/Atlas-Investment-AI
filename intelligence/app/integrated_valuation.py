@@ -156,7 +156,8 @@ def signed_capital_basis(review,share,price,events,cap,start,end):
     movements=bridge["movements"]
     if (not isinstance(movements,list) or len(movements)>32
             or bridge["no_movements_confirmed"] is not (not movements)):return None
-    current=capital_counts(cap);seen=set();previous=start
+    from .capital_reconciliation import matches_ratio
+    current=capital_counts(cap);seen=set();ratios={};previous=start
     if current is None:return None
     for movement in movements:
         if not isinstance(movement,dict):return None
@@ -178,6 +179,7 @@ def signed_capital_basis(review,share,price,events,cap,start,end):
             ratio=Fraction(n,d)
             if ratio==1 or kind=="BONUS" and ratio<=1:return None
             if any(before[k]*ratio!=after[k] for k in CAPITAL_FIELDS):return None
+            ratios[(movement["date"],kind)]=ratio
         if kind=="RIGHTS" and after["outstanding_shares"]<=before["outstanding_shares"]:return None
         if (kind in ("RIGHTS","OTHER") or after["fully_diluted_shares"]!=after["outstanding_shares"]
                 or before["fully_diluted_shares"]!=before["outstanding_shares"]):
@@ -185,7 +187,9 @@ def signed_capital_basis(review,share,price,events,cap,start,end):
         seen.add((movement["date"],kind));previous=day;current=after
     for event in events:
         day=date.fromisoformat(event["date"]);kind=event["action_type"]
-        if start<day<=end and kind!="DIVIDEND" and (event["date"],kind) not in seen:return None
+        if start<day<=end and kind!="DIVIDEND":
+            key=(event["date"],kind)
+            if key not in seen or not matches_ratio(event,ratios.get(key)):return None
     value=current["fully_diluted_shares"]
     if type(review.get("reviewed_current_diluted_shares")) is not int or review["reviewed_current_diluted_shares"]!=value:return None
     return value
@@ -207,17 +211,20 @@ def share_basis(review,share,price,events):
         if not isinstance(actions,list) or len(actions)>32 or not isinstance(events,list) or len(events)>100:return None
         if "_verified_capital_bridge" in review:
             return signed_capital_basis(review,share,price,events,cap,start,end)
-        factor=Fraction(1);seen=set();days=set()
+        from .capital_reconciliation import matches_ratio
+        factor=Fraction(1);seen=set();days=set();ratios={}
         for action in actions:
             day=date.fromisoformat(action["date"]);kind=action["action_type"];key=(action["date"],kind)
             n,d=action["post_shares"],action["pre_shares"]
             if not start<day<=end or kind not in ("SPLIT","BONUS") or key in seen or day in days or type(n) is not int or type(d) is not int or not 1<=n<=1000 or not 1<=d<=1000:return None
             ratio=Fraction(n,d)
             if ratio==1 or kind=="BONUS" and ratio<=1:return None
-            factor*=ratio;seen.add(key);days.add(day)
+            factor*=ratio;seen.add(key);days.add(day);ratios[key]=ratio
         for event in events:
             day=date.fromisoformat(event["date"]);kind=event["action_type"]
-            if start<day<=end and kind!="DIVIDEND" and (event["date"],kind) not in seen:return None
+            if start<day<=end and kind!="DIVIDEND":
+                key=(event["date"],kind)
+                if key not in seen or not matches_ratio(event,ratios.get(key)):return None
         adjusted=cap["fully_diluted_shares"]*factor
         if adjusted.denominator!=1 or not 0<adjusted<=10**15 or review.get("reviewed_current_diluted_shares")!=adjusted.numerator:return None
         return adjusted.numerator
@@ -724,6 +731,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
     financial_policy=(reviewed_valuation_assumptions.read(today,reviewed_valuation_assumptions.FINANCIAL_PATH,
         sector_type="FINANCIAL") if any(r.get("sector_type")=="FINANCIAL" for r in saved.values()) else None)
     events=snapshot.get("_valuation_action_events")
+    from . import capital_reconciliation
+    venues=company_venues.collect(snapshot,instant)
     for row in stocks:
         isin=row["isin"]
         review=saved.get(isin)
@@ -788,6 +797,13 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             except (ValueError,TypeError,KeyError):
                 pass
         balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
+        issuer_events=None
+        if isinstance(events,dict) and price:
+            issuer_events=capital_reconciliation.merge_events(events.get(isin,[]),venues.get(isin,[]),
+                date.fromisoformat(price["price_date"]))
+        if share_allowed and issuer_events is not None:
+            capital_worksheet=capital_reconciliation.worksheet(share,issuer_events,price)
+            if capital_worksheet:balance["capital_reconciliation"]=capital_worksheet
         if checkpoints:
             from . import issuer_cash_reconciliation
             worksheet=issuer_cash_reconciliation.reconcile(annual,interim,checkpoints)
@@ -844,6 +860,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                     archive_packet["missing_reviews"].append("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED")
                     packet=archive_packet
         if packet:
+            if "capital_reconciliation" in balance:
+                packet["capital_reconciliation"]=balance["capital_reconciliation"]
             if "issuer_cash_reconciliation" in balance:
                 packet["issuer_cash_reconciliation"]=balance["issuer_cash_reconciliation"]
             # A deterministic arithmetic candidate is not a reviewed discount
@@ -873,6 +891,17 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                         packet["reported_parent_dividends_cash_flow_cr"]=raw_dividends
                         packet["financial_sector_missing_reviews"].append("REVIEWED_COMMON_DIVIDENDS_REQUIRED")
             balance["source_bound_input_packet"]=packet
+        # Contradictory capital observations must not leave an older external
+        # valuation on display, even when the ordinary signed review is absent.
+        dated=obj(balance.get("capital_reconciliation"))
+        tail_conflict=issuer_events is not None and share_allowed and any(
+            e.get("multiplier_conflict") is True and share["period"]<e["date"]<=price["price_date"]
+            for e in issuer_events)
+        if dated.get("same_period_conflicts") or tail_conflict:
+            row.pop("valuation_scenario",None)
+            row["automated_valuation"]={**blocked("CONFLICTING_REPORTED_CAPITAL_ACTIONS"),
+                "missing_dependencies":["CONFLICTING_REPORTED_CAPITAL_ACTIONS",*gaps],**balance}
+            continue
         if gaps:
             row["automated_valuation"]={**blocked(gaps[0]),"missing_dependencies":gaps,**balance}
             continue
@@ -884,7 +913,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             row["automated_valuation"]=blocked("SCENARIO_INPUTS_INCOMPLETE");continue
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
-        result=calculate(review,annual,share,price,events.get(isin,[]),today,
+        result=calculate(review,annual,share,price,issuer_events if issuer_events is not None else events.get(isin,[]),today,
             checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy)
         row["automated_valuation"]={**result,**balance}
         primary=primary_scenario(result)

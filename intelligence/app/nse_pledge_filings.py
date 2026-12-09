@@ -394,6 +394,14 @@ def refresh(snapshot,connect,instant,loader=load):
         quarterly=complementary_available(db,"nse_financial_filings",instant,timedelta(days=1))
         isin=min(pool,key=lambda i:(old[i]["attempted_at"] if i in old else "",i not in annual,i not in quarterly,i))
         db.execute("INSERT OR REPLACE INTO nse_pledge_filing_rotation VALUES(1,?)",(min(2,streak+1) if isin in priority else 0,))
+        if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and isin in old and old[isin]["status"]=="AVAILABLE":
+            try:
+                from . import capital_reconciliation
+                prior=json.loads(old[isin]["payload"])
+                prior_time=datetime.fromisoformat(old[isin]["attempted_at"])
+                if prior.get("isin")==isin and prior_time.tzinfo is not None and prior_time<instant:
+                    capital_reconciliation.retain(db,prior,prior_time)
+            except (ValueError,TypeError,KeyError,AttributeError):pass
         db.execute("""INSERT INTO nse_pledge_filings VALUES(?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
           (isin,stamp,(instant+timedelta(hours=1)).isoformat()))
@@ -419,7 +427,11 @@ def refresh(snapshot,connect,instant,loader=load):
         updated=db.execute("UPDATE nse_pledge_filings SET status=?,payload=?,next_due=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,
             (instant+timedelta(days=1) if result else instant+timedelta(hours=6)).isoformat(),isin,stamp)).rowcount
-        if updated:record_filing_attempt(db,"nse_pledge_filings",isin,stamp,reason)
+        if updated:
+            record_filing_attempt(db,"nse_pledge_filings",isin,stamp,reason)
+            if result and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
+                from . import capital_reconciliation
+                capital_reconciliation.retain(db,result,instant)
         if publisher_block:
             db.execute("""INSERT INTO nse_pledge_filing_cooldown VALUES(1,?)
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
@@ -434,6 +446,7 @@ def attach(snapshot,connect,instant):
         saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_pledge_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
             ((instant-timedelta(days=7)).isoformat(),instant.isoformat()))}
     matched=set()
+    retained={}
     today=instant.astimezone(IST).date()
     for item,isin in identify_priority(snapshot):
         item.pop("independent_pledge_evidence",None)
@@ -445,6 +458,12 @@ def attach(snapshot,connect,instant):
         except (ValueError,TypeError,KeyError):continue
         status="REPORTED_QUARTERLY_DECLARATIONS" if e["source_url"].endswith(".xml") else "REPORTED_QUARTERLY_AGGREGATE"
         item["independent_pledge_evidence"]={**e,"retrieved_at":row["attempted_at"],"status":status,"notice":NOTICE}
+        if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
+            from . import capital_reconciliation
+            if isin not in retained:
+                with closing(connect()) as db:
+                    retained[isin]=capital_reconciliation.history(db,e,instant)
+            if retained[isin]:item["independent_pledge_evidence"]["capital_observations"]=retained[isin]
         matched.add(isin)
     summary.update(status="REPORTED_FILINGS_AVAILABLE" if matched else "AWAITING_EVIDENCE",matched_companies=len(matched))
     return snapshot

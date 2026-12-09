@@ -623,6 +623,15 @@ class IntegratedValuationTests(unittest.TestCase):
                 (root/"movement-1.txt").write_bytes(b"tampered")
                 self.assertEqual(v.reviews(manifest,today=DAY,key_path=key_path),{})
 
+    def test_observed_ratio_is_not_inferred_from_date_and_action_type(self):
+        from app.capital_reconciliation import multiplier,matches_ratio
+        from fractions import Fraction
+        self.assertEqual(multiplier("1/2"),Fraction(1,2))
+        self.assertIsNone(multiplier("1e99999999"))
+        self.assertFalse(matches_ratio({"multiplier_exact":"3"},Fraction(2)))
+        self.assertFalse(matches_ratio({"multiplier_exact":"invalid"},Fraction(2)))
+        self.assertTrue(matches_ratio({"action_type":"SPLIT"},Fraction(2)))
+
     def test_signed_capital_chain_preserves_split_ratio_and_explicit_empty_review(self):
         review,annual,share,price=inputs()
         opening=v.capital_counts(share["share_capital"])
@@ -641,6 +650,9 @@ class IntegratedValuationTests(unittest.TestCase):
         bridge["movements"]=[movement]
         review["reviewed_current_diluted_shares"]=200000000
         self.assertEqual(v.share_basis(review,share,price,[event]),200000000)
+        self.assertEqual(v.share_basis(review,share,price,[{**event,"multiplier_exact":"2"}]),200000000)
+        self.assertIsNone(v.share_basis(review,share,price,[{**event,"multiplier_exact":"3"}]))
+        self.assertIsNone(v.share_basis(review,share,price,[{**event,"multiplier_conflict":True}]))
         movement["ratio_numerator"]=3
         self.assertIsNone(v.share_basis(review,share,price,[event]))
         movement["ratio_numerator"]=2
