@@ -322,7 +322,7 @@ RESEARCH_SCHEMA = {
 
 COMMITTEE_SCHEMA = {
     "type": "object",
-    "properties": {"decisions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {
+    "properties": {"decisions": {"type": "array", "minItems": 1, "maxItems": 15, "items": {
         "type": "object", "properties": {
             "candidate": {"type": "string"},
             "decision": {"type": "string", "enum": ["PRIORITIZE_REVIEW", "DEFER_REVIEW"]},
@@ -351,7 +351,7 @@ def _check_committee(parsed, allowed):
     if not isinstance(parsed, dict) or set(parsed) != {"decisions"}:
         raise AIProviderError("INVALID_RESEARCH_RESPONSE")
     decisions = parsed["decisions"]
-    if not isinstance(decisions, list) or not 1 <= len(decisions) <= 4:
+    if not isinstance(decisions, list) or not 1 <= len(decisions) <= min(15,len(allowed)):
         raise AIProviderError("INVALID_RESEARCH_RESPONSE")
     for row in decisions:
         if (not isinstance(row, dict) or set(row) != {"candidate", "decision", "reason", "evidence_id"}
@@ -415,6 +415,7 @@ def committee_research(prompt, evidence_ids, providers=None):
     if not 1 <= len(ids) <= 50 or any(not isinstance(value, str) or not re.fullmatch(r"[A-Z0-9_]{1,40}", value) for value in ids):
         raise ValueError("INVALID_COMMITTEE_EVIDENCE_IDS")
     schema = deepcopy(COMMITTEE_SCHEMA)
+    schema["properties"]["decisions"]["maxItems"] = min(15,len(set(ids)))
     properties = schema["properties"]["decisions"]["items"]["properties"]
     for field in ("candidate", "evidence_id"):
         properties[field]["enum"] = sorted(set(ids))
@@ -426,12 +427,13 @@ def local_committee_selection(prompt, choices):
     """Constrain the local model to the exact evidence/reason pairs it may cite."""
     if not 1 <= len(choices) <= 300 or any(not re.fullmatch(r"[A-Z0-9_]{1,40}:[A-Z_]{1,40}", choice) for choice in choices):
         raise ValueError("INVALID_COMMITTEE_CHOICES")
-    schema = {"type": "object", "properties": {"choices": {"type": "array", "minItems": 1, "maxItems": 4,
+    maximum=min(15,len({choice.split(":",1)[0] for choice in choices}))
+    schema = {"type": "object", "properties": {"choices": {"type": "array", "minItems": 1, "maxItems": maximum,
         "items": {"type": "string", "enum": sorted(choices)}}}, "required": ["choices"], "additionalProperties": False}
 
     def check(parsed, allowed):
         if (not isinstance(parsed, dict) or set(parsed) != {"choices"}
-                or not isinstance(parsed["choices"], list) or not 1 <= len(parsed["choices"]) <= 4):
+                or not isinstance(parsed["choices"], list) or not 1 <= len(parsed["choices"]) <= maximum):
             raise AIProviderError("INVALID_RESEARCH_RESPONSE")
         if any(not isinstance(choice, str) or choice not in allowed for choice in parsed["choices"]):
             raise AIProviderError("UNSUPPORTED_CITATION")
