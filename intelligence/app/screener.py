@@ -20,6 +20,31 @@ def report_close_history(candles):
             "points": [{"date": c.date, "close": round(c.close, 4)} for c in candles[-30:]]}
 
 
+def _post_action_preview(candles, boundary, fip_dates):
+    """Descriptive prices strictly after the latest known event."""
+    tail=[c for c in candles if c.date>boundary]
+    result={"status":"POST_ACTION_HISTORY_INSUFFICIENT","last_action_date":boundary,
+            "observations":len(tail),"qualification_eligible":False,"adjustment_verified":False}
+    if len(tail)<MIN_HISTORY:
+        return result
+    dates=tuple(c.date for c in tail)
+    expected=tuple(d for d in fip_dates if boundary<d<=dates[-1])
+    if dates!=expected:
+        return {**result,"status":"POST_ACTION_SESSION_COVERAGE_UNVERIFIED"}
+    ind=compute(tail)
+    last=tail[-1].close
+    momentum=ind["momentum_20d"][-1]
+    rsi=ind["rsi_14"][-1]
+    volume=ind["relative_volume_20"][-1]
+    return {**result,"status":"POST_ACTION_PRICE_OBSERVATIONS","first_date":dates[0],
+            "as_of":dates[-1],"close":round(last,4),
+            "change_1d_percent":round(100*(last/tail[-2].close-1),4),
+            "momentum_20d_percent":round(100*momentum,4) if momentum is not None else None,
+            "relative_volume_20":round(volume,4) if volume is not None else None,
+            "rsi_14":round(rsi,4) if rsi is not None else None,
+            "notice":"Descriptive price observations strictly after known events; no action clearance, ranked signal, or total-return evidence."}
+
+
 def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit=MAX_INSTRUMENTS, include_horizons=False, *, batch_loaded=False, expected_session=None, action_reports=None, instant=None, fip_dates=(), action_events=None):
     limit = max(1, min(200 if batch_loaded else 60, universe_limit))
     today = as_of or date.today()
@@ -40,6 +65,9 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
     action_preview_withheld=0
     provider_crossing_count=0
     provider_crossings=[]
+    post_action_previews=[]
+    post_action_ready=0
+    post_action_review_count=0
     history_coverage = {h:0 for h in HORIZON_MIN_HISTORY}
     skipped = {"NO_HISTORY": 0, "STALE": 0, "INVALID": 0, "MIXED_ADJUSTMENT": 0}
     if batch_loaded:
@@ -83,9 +111,9 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
             if age < 0 or age > max_age_days:
                 skipped["STALE"] += 1
                 continue
-            if batch_loaded:
+            if batch_loaded or instrument.get("latest_action_date") is not None or action_events or action_reports:
                 last_day=date.fromisoformat(candles[-1].date)
-                if expected_session is not None and last_day!=expected_session:
+                if batch_loaded and expected_session is not None and last_day!=expected_session:
                     skipped["SESSION_MISMATCH"] += 1
                     continue
                 event=instrument.get("latest_action_date")
@@ -102,7 +130,7 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
                     post_mark=archived_crossings([*post_mark,*reported_crossings(
                         (action_reports or {}).get(isin),isin,last_day,today,instant)],last_day,today)
                 if post_mark or (event is not None and last_day<date.fromisoformat(event)<=today):
-                    skipped["POST_MARK_CORPORATE_ACTION"]+=1
+                    skipped["POST_MARK_CORPORATE_ACTION"]=skipped.get("POST_MARK_CORPORATE_ACTION",0)+1
                     continue
                 raw_history=candles[-1].adjustment_status=="RAW_UNADJUSTED"
                 if crossings:
@@ -110,8 +138,17 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
                     if len(provider_crossings)<5:
                         provider_crossings.append({"symbol":instrument["symbol"],"exchange":instrument["exchange"],
                             "events":crossings,"status":"REPORTED_ACTION_RECONCILIATION_REQUIRED"})
-                if raw_history and (crossings or (event is not None and first_day<date.fromisoformat(event)<=last_day)):
-                    skipped["RAW_CORPORATE_ACTION"] += 1
+                boundaries=[r["date"] for r in crossings]
+                if event is not None and first_day<date.fromisoformat(event)<=last_day:
+                    boundaries.append(event)
+                if batch_loaded and boundaries:
+                    post_action_review_count+=1
+                    preview=_post_action_preview(candles,max(boundaries),fip_dates)
+                    post_action_ready+=int(preview["status"]=="POST_ACTION_PRICE_OBSERVATIONS")
+                    if len(post_action_previews)<5:
+                        post_action_previews.append({"symbol":instrument["symbol"],"exchange":instrument["exchange"],**preview})
+                if raw_history and boundaries:
+                    skipped["RAW_CORPORATE_ACTION"] = skipped.get("RAW_CORPORATE_ACTION",0)+1
                     # A complete stored calendar suffix can confirm the dates, not event completeness.
                     calendar_dates=fip_dates[-len(candles):] if len(fip_dates)>=len(candles) else ()
                     # A newly reported crossing may not be represented in the
@@ -127,8 +164,8 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
                     continue
                 # An ADJUSTED label is not proof that a recorded/reported event was reconciled.
                 # Keep strict FIP, bracket, comparative and replay inputs out of this case.
-                if not raw_history and (crossings or (event is not None and first_day<date.fromisoformat(event)<=last_day)):
-                    skipped["ADJUSTED_ACTION_RECONCILIATION"] += 1
+                if not raw_history and boundaries:
+                    skipped["ADJUSTED_ACTION_RECONCILIATION"] = skipped.get("ADJUSTED_ACTION_RECONCILIATION",0)+1
                     continue
             ind = compute(candles)
             close = candles[-1].close
@@ -273,6 +310,8 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
         result["corporate_action_review"]={"normalized_preview_count":action_preview_count,
             "withheld_count":action_preview_withheld,"previews":action_previews,
             "provider_crossing_count":provider_crossing_count,"provider_crossings":provider_crossings,
+            "post_action_review_count":post_action_review_count,"post_action_ready_count":post_action_ready,
+            "post_action_previews":post_action_previews,
             "notice":"Known-action OHLCV reconstruction is diagnostic only. Unreconciled raw or adjusted crossing histories remain excluded from rankings and backtesting."}
     if include_horizons:
         result["horizons"] = summarize(horizon_evaluations)
