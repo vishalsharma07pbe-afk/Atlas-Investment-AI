@@ -33,6 +33,20 @@ class UpstoxAdjustedWindowTest {
     assertThrows(IllegalArgumentException.class,()->UpstoxFeedService.validatedDailyWindow(malformed,first,last,false));
   }
 
+  @Test void claimedRawWindowRequiresMatchingAuthorizedOperatorCredential(){
+    var db=mock(org.springframework.jdbc.core.JdbcTemplate.class);
+    var http=mock(FeedHttp.class);
+    var service=new UpstoxFeedService(db,http,null);
+    var claim=java.util.UUID.randomUUID();
+    service.analyticsToken="test-operator";
+    assertEquals("RAW_WINDOW_NOT_AUTHORIZED",assertThrows(IllegalStateException.class,
+      ()->service.discoveryClaimedRawWindow("test-operator","NSE_EQ|TEST","NSE",1L,claim,first,last)).getMessage());
+    service.marketRights=true;service.marketEntitlement=true;
+    assertEquals("RAW_WINDOW_NOT_AUTHORIZED",assertThrows(IllegalStateException.class,
+      ()->service.discoveryClaimedRawWindow("different-token","NSE_EQ|TEST","NSE",1L,claim,first,last)).getMessage());
+    verifyNoInteractions(db,http);
+  }
+
   @Test void requiresVenueSpecificPermissionAndUsageRights(){
     var service=new UpstoxFeedService(null,null,null);
     service.adjustedNse=true;
