@@ -27,7 +27,7 @@ public class DiscoveryHistoryScheduler {
   @Value("${UPSTOX_ACCESS_TOKEN:}") String accessToken="";
   @Value("${ATLAS_DISCOVERY_QUOTE_SCREEN_ENABLED:false}") boolean quoteScreenEnabled;
   @Value("${atlas.discovery.history.request-gap-ms:1000}") long requestGapMs;
-  @Value("${ATLAS_DISCOVERY_HISTORY_BATCHES_PER_CYCLE:1}") int batchesPerCycle=1;
+  @Value("${ATLAS_DISCOVERY_HISTORY_BATCHES_PER_CYCLE:2}") int batchesPerCycle=2;
   int recoveryBatches(){return Math.max(1,Math.min(4,batchesPerCycle));}
   public DiscoveryHistoryScheduler(JdbcTemplate jdbc,UpstoxFeedService stocks,MarketCalendarService calendar){
     this.jdbc=jdbc;this.stocks=stocks;this.calendar=calendar;
