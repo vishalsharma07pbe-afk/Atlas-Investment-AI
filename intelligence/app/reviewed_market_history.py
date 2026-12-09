@@ -114,6 +114,7 @@ def materialize(root,sources,today):
         return i,v,s
     rows=root["sessions"];initial=root["initial_listings"]
     if not isinstance(rows,list) or not 1<=len(rows)<=3000 or not isinstance(initial,list) or len(initial)>250:raise ValueError("HISTORY_SIZE")
+    if root.get("calendar_sessions")!=[r["date"] for r in rows]:raise ValueError("HISTORY_CALENDAR_GAP")
     first=date.fromisoformat(rows[0]["date"])
     states={};previous={};indices={};ended=set();out=[];nontradable={};counts={}
     for item in initial:
@@ -127,7 +128,7 @@ def materialize(root,sources,today):
         receipt(row["calendar_sha256"],"CALENDAR","INDIA");receipt(row["benchmark_sha256"],"BENCHMARK_TRI","INDIA")
         events=row["listing_events"];memberships=row["membership_events"];actions=row["corporate_actions"];obs=row["observations"]
         if any(not isinstance(x,list) or len(x)>250 for x in (events,memberships,actions)) or not isinstance(obs,dict) or len(obs)>250:raise ValueError("HISTORY_ROW")
-        terminal=set();seen=set()
+        terminal=set();terminal_receipts={};seen=set()
         for e in events:
             i,v,s=identity(e,day);kind=e["kind"];receipt(e["source_sha256"],"LISTING_EVENTS",v)
             if i in seen or i in ended:raise ValueError("LISTING_DUPLICATE")
@@ -145,7 +146,7 @@ def materialize(root,sources,today):
             elif kind in ("DELIST","MERGER"):
                 receipt(e["terminal_sha256"],"TERMINAL_EVENTS",v)
                 if i not in previous:raise ValueError("TERMINAL_WITHOUT_PREVIOUS_MARK")
-                old[2]="TERMINAL";old[3]=False;terminal.add(i)
+                old[2]="TERMINAL";old[3]=False;terminal.add(i);terminal_receipts[i]=e["terminal_sha256"]
             else:raise ValueError("LISTING_TRANSITION")
             counts[kind]=counts.get(kind,0)+1
         seen=set()
@@ -175,7 +176,7 @@ def materialize(root,sources,today):
                 if bar["exchange"]!=v or bar["symbol"]!=s:raise ValueError("MARK_IDENTITY")
                 if status=="TERMINAL":
                     receipt(bar["source_sha256"],"TERMINAL_EVENTS",v)
-                    if bar["basis"]!="REVIEWED_TERMINAL_CASH_EQUIVALENT" or money(bar["turnover_cr"],zero=True)!=0:raise ValueError("TERMINAL_MARK")
+                    if bar["source_sha256"]!=terminal_receipts[i] or bar["basis"]!="REVIEWED_TERMINAL_CASH_EQUIVALENT" or money(bar["turnover_cr"],zero=True)!=0:raise ValueError("TERMINAL_MARK")
                     close=money(bar["close"],zero=True);idx=indices[i]*close/previous[i]
                 else:
                     receipt(bar["source_sha256"],"RAW_PRICES",v)

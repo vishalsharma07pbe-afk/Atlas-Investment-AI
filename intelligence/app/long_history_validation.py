@@ -67,6 +67,7 @@ def _replay(parsed,root,cost):
     cash=[1.,1.];held=[{},{}];paths=[[1.],[1.]];turnover=[0,0];rebalance=0;candidate_counts=[]
     for i in range(start,len(days)):
         current=marks[i]
+        unavailable=set(root.get("_nontradable_by_date",{}).get(days[i].isoformat(),[]))
         for j in range(2):
             for k in list(held[j]):
                 if k not in current:raise ValueError("MISSING_HELD_MARK_OR_TERMINAL_EVENT")
@@ -87,11 +88,12 @@ def _replay(parsed,root,cost):
                 # Close-confirmed signal is executed at following session's
                 # closing return-index mark, not same-session close.
                 for k,units in held[j].items():
+                    if k in unavailable:raise ValueError("SUSPENDED_EXIT_NOT_EXECUTABLE")
                     proceeds=units*current[k][0];cash[j]+=proceeds*(1-cost);turnover[j]+=1
                 held[j]={}
                 amount=cash[j]/len(selection)/(1+cost)
                 for _,k in selection:
-                    if k not in current or current[k][0]<=0 or k in terminal[i]:raise ValueError("MISSING_NEXT_SESSION_ENTRY_MARK")
+                    if k not in current or current[k][0]<=0 or k in terminal[i] or k in unavailable:raise ValueError("MISSING_NEXT_SESSION_ENTRY_MARK")
                     held[j][k]=amount/current[k][0];cash[j]-=amount*(1+cost);turnover[j]+=1
                 cash[j]=max(0,cash[j])
         for j in range(2):paths[j].append(cash[j]+sum(units*current[k][0] for k,units in held[j].items()))
@@ -138,32 +140,54 @@ def _file_key(path):
 def _table(db):
     db.execute("CREATE TABLE IF NOT EXISTS atlas_long_history_validation (id INTEGER PRIMARY KEY CHECK(id=1), file_key TEXT NOT NULL, payload TEXT NOT NULL)")
 
-def read(connect,path=PATH):
+def input_key(path,today):
+    from . import reviewed_market_history
+    verified=reviewed_market_history.manifest(path.parent,today)
+    return ("reviewed:"+verified[1],True) if verified else (_file_key(path),False)
+
+def read(connect,path=PATH,*,today=None):
     out={"methodology":VERSION,"status":"DISABLED_OR_NOT_AUTHORIZED","qualified":False,"notice":NOTICE}
     if not permitted():return out
     out["status"]="AWAITING_AUTHORIZED_LONG_HISTORY"
     try:
-        key=_file_key(path)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today=today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        key,verified=input_key(path,today)
         with closing(connect()) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='atlas_long_history_validation'").fetchone():return out
             row=db.execute("SELECT payload FROM atlas_long_history_validation WHERE id=1 AND file_key=?",(key,)).fetchone()
         if row:
             result=json.loads(row[0])
-            if result.get("methodology")==VERSION and result.get("replay_version")==REPLAY_VERSION and result.get("qualified") is False:return result
+            if (result.get("methodology")==VERSION and result.get("replay_version")==REPLAY_VERSION and result.get("qualified") is False
+                    and (not verified or result.get("reviewed_market_history",{}).get("review_sha256"))):return result
     except (OSError,ValueError,TypeError,KeyError):pass
     return out
 
 def refresh(connect,instant,path=PATH):
     if not permitted():return False
     try:
-        key=_file_key(path)
-        existing=read(connect,path)
-        if existing.get("status")!="AWAITING_AUTHORIZED_LONG_HISTORY":return existing.get("status")=="OPERATOR_ATTESTED_BASELINE_COMPARISON"
-        raw=bounded_read(path,MAX_BYTES)
-        if _file_key(path)!=key:return False
         from zoneinfo import ZoneInfo
-        result=replay(json.loads(raw,object_pairs_hook=_unique),instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
-        result["corpus_sha256"]=sha256(raw).hexdigest()
+        from . import reviewed_market_history
+        today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        key,verified=input_key(path,today)
+        existing=read(connect,path,today=today)
+        if existing.get("status")!="AWAITING_AUTHORIZED_LONG_HISTORY":return existing.get("status")=="OPERATOR_ATTESTED_BASELINE_COMPARISON"
+        if verified:
+            root=reviewed_market_history.load(path.parent,today,key.removeprefix("reviewed:"))
+            provenance=root.pop("_verified_history")
+            counts=root.pop("_listing_event_counts")
+            result=replay(root,today)
+            result["reviewed_market_history"]={**provenance,"listing_event_counts":counts}
+            result["corpus_sha256"]=provenance["corpus_sha256"]
+        else:
+            raw=bounded_read(path,MAX_BYTES)
+            if _file_key(path)!=key:return False
+            root=json.loads(raw,object_pairs_hook=_unique)
+            if "_verified_history" in root or "_nontradable_by_date" in root:raise ValueError("RESERVED_HISTORY_FIELDS")
+            result=replay(root,today)
+            result["corpus_sha256"]=sha256(raw).hexdigest()
+        if input_key(path,today)!=(key,verified):return False
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):return False
     with closing(connect()) as db,db:
         _table(db)

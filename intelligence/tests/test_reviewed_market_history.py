@@ -24,7 +24,7 @@ def fixture():
     rows[3]["members"]=[];rows[3]["observations"][ISIN].update(basis="REVIEWED_SUSPENDED_MARK",turnover_cr=0)
     rows[4]["listing_events"]=[{**base,"kind":"MERGER","source_sha256":H["LISTING_EVENTS"],"terminal_sha256":H["TERMINAL_EVENTS"]}]
     rows[4]["members"]=[];rows[4]["observations"][ISIN].update(basis="REVIEWED_TERMINAL_CASH_EQUIVALENT",turnover_cr=0,source_sha256=H["TERMINAL_EVENTS"])
-    return {"methodology":h.VERSION,"initial_listings":[initial],"sessions":rows,"benchmark":"NIFTY 500 TRI"}
+    return {"methodology":h.VERSION,"initial_listings":[initial],"sessions":rows,"calendar_sessions":[r["date"] for r in rows],"benchmark":"NIFTY 500 TRI"}
 
 def test_verified_terms_reinvest_and_terminal():
     r=h.materialize(fixture(),SOURCES,TODAY)
