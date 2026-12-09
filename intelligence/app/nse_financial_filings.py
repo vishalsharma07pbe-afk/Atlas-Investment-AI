@@ -31,6 +31,8 @@ ANNUAL_INDEX_METHOD = "NSE-ANNUAL-INDEX-1"
 ANNUAL_ARCHIVE_METHOD = "NSE-ANNUAL-ARCHIVE-MANIFEST-1"
 ANNUAL_LEAD_METHOD = "NSE-ANNUAL-INDEX-LEAD-1"
 INTERVAL=900
+INDEX_PAGE_SIZE=40
+INDEX_MAX_PAGES=4
 MAX_BYTES=5_000_000
 PARSER_REVISION=3
 DECLARATION="Declaration of unmodified opinion or statement on impact of audit qualification"
@@ -364,7 +366,7 @@ def select_index(obj,symbol,today,*,annual=False):
     if not isinstance(obj,dict) or type(obj.get("totalCount")) is not int or obj.get("page") not in (0,1):
         raise ValueError("INDEX_SCHEMA")
     rows=obj.get("data")
-    if not isinstance(rows,list) or not 1<=len(rows)<=40 or len(rows)!=obj["totalCount"]:raise ValueError("INDEX_INCOMPLETE")
+    if not isinstance(rows,list) or not 1<=len(rows)<=INDEX_PAGE_SIZE*INDEX_MAX_PAGES or len(rows)!=obj["totalCount"]:raise ValueError("INDEX_INCOMPLETE")
     periods=[]
     for row in rows:
         if not isinstance(row,dict) or row.get("symbol")!=symbol or row.get("consolidated") not in ("Consolidated","Standalone"):
@@ -380,6 +382,43 @@ def select_index(obj,symbol,today,*,annual=False):
     if len(urls)!=1:raise ValueError("INDEX_AMBIGUOUS_REVISION")
     return latest,next(iter(urls))
 
+def complete_index(client,symbol):
+    """Collect a bounded complete publisher index; never select a partial page.
+
+    The ordinary single-page response retains its original content hash.
+    Additional pages must affirm the same total and consecutive page number,
+    with full intermediate pages and no duplicated records across pages.
+    A changing response is withheld, not retried outside the source cadence.
+    """
+    params={"index":"equities","symbol":symbol,"period_ended":"all",
+            "type":"Integrated Filing- Financials","page":1,"size":INDEX_PAGE_SIZE}
+    raw=fetch(client,INDEX,params);root=json.loads(raw)
+    if not isinstance(root,dict) or type(root.get("totalCount")) is not int or type(root.get("page")) is not int or root["page"] not in (0,1):
+        raise ValueError("INDEX_SCHEMA")
+    total=root["totalCount"];rows=root.get("data")
+    if not isinstance(rows,list) or not 1<=total<=INDEX_PAGE_SIZE*INDEX_MAX_PAGES:
+        raise ValueError("INDEX_INCOMPLETE")
+    if len(rows)==total and total<=INDEX_PAGE_SIZE:return root,sha256(raw).hexdigest()
+    if len(rows)!=INDEX_PAGE_SIZE or total<=INDEX_PAGE_SIZE:
+        raise ValueError("INDEX_INCOMPLETE")
+    collected=list(rows);seen={json.dumps(r,sort_keys=True,separators=(",",":"),allow_nan=False) for r in rows}
+    digests=[sha256(raw).hexdigest()]
+    first_page=root["page"]
+    for offset in range(1,(total+INDEX_PAGE_SIZE-1)//INDEX_PAGE_SIZE):
+        raw=fetch(client,INDEX,{**params,"page":1+offset})
+        page=json.loads(raw)
+        if (not isinstance(page,dict) or type(page.get("page")) is not int
+                or page["page"]!=first_page+offset or page.get("totalCount")!=total
+                or type(page.get("totalCount")) is not int or not isinstance(page.get("data"),list)
+                or len(page["data"])!=min(INDEX_PAGE_SIZE,total-len(collected))):
+            raise ValueError("INDEX_INCOMPLETE")
+        current={json.dumps(r,sort_keys=True,separators=(",",":"),allow_nan=False) for r in page["data"]}
+        if current & seen:raise ValueError("INDEX_INCOMPLETE")
+        seen.update(current);collected.extend(page["data"]);digests.append(sha256(raw).hexdigest())
+    if len(collected)!=total:raise ValueError("INDEX_INCOMPLETE")
+    return {**root,"data":collected},sha256(json.dumps(digests,separators=(",",":")).encode()).hexdigest()
+
+
 class AnnualIndexLeadOnly(ValueError):
     """A complete index yielded an annual link while quarterly evidence failed."""
 
@@ -394,10 +433,7 @@ def discover(symbol,isin,today,document_loader=load):
     # Candidate website contract reported by public clients, not a licensed
     # verified API. Never emulate a browser or circumvent a denied request.
     with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
-        raw=fetch(client,INDEX,{"index":"equities","symbol":symbol,"period_ended":"all",
-                                "type":"Integrated Filing- Financials","page":1,"size":40})
-    index = json.loads(raw)
-    index_digest = sha256(raw).hexdigest()
+        index,index_digest=complete_index(client,symbol)
     lead = {}
     try:
         annual_day, annual_url = select_index(index, symbol, today, annual=True)
