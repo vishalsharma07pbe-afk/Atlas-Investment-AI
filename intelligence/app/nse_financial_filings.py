@@ -774,6 +774,44 @@ def current_annual(row,lead,today):
     return None
 
 
+def approved_annual_rows(db,instant,today,links,annual_manifest_links,allow_index,*,identities=None):
+    """Revalidate annual documents against the independent 30-day index lead.
+
+    Quarterly decision freshness and annual index provenance are different
+    windows. A valid annual document must not disappear just because a
+    successful quarterly row is older than the seven-day display query.
+    A changed/revoked explicit grant or newer index lead still invalidates it.
+    """
+    if not allow_index and annual_manifest_links is None:return {}
+    annual_links=annual_manifest_links or {}
+    params=((instant-timedelta(days=30)).isoformat(),instant.isoformat())
+    leads={}
+    if allow_index:
+        leads={r["isin"]:r for r in db.execute("""SELECT * FROM nse_financial_filings
+            WHERE status IN ('AVAILABLE','UNAVAILABLE') AND payload IS NOT NULL
+            AND attempted_at BETWEEN ? AND ?""",params)}
+    approved={}
+    for row in db.execute("""SELECT * FROM nse_annual_financial_filings
+            WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?""",params):
+        isin=row["isin"]
+        if identities is not None and isin not in identities:continue
+        lead=annual_source(isin,annual_links,None if isin in links else leads.get(isin),today,instant,allow_index)
+        evidence=current_annual(row,lead,today)
+        if evidence is not None:approved[isin]=evidence
+    return approved
+
+
+def cached_current_annuals(connect,instant,identities,path=PATH):
+    """Read exact currently authorized annual receipts independently of ranking."""
+    if not identities or not permitted():return {}
+    today=instant.astimezone(IST).date()
+    links=read_manifest(today,path)
+    annual_links=annual_manifest(today,path)
+    with closing(connect()) as db:
+        _table(db)
+        return approved_annual_rows(db,instant,today,links,annual_links,index_permitted(),identities=identities)
+
+
 def attach(snapshot,connect,instant,path=PATH):
     summary={"status":"DISABLED_OR_NOT_AUTHORIZED","matched_companies":0,"notice":NOTICE}
     snapshot["independent_financial_filings"]=summary
@@ -787,20 +825,8 @@ def attach(snapshot,connect,instant,path=PATH):
         _table(db)
         saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
             ((instant-timedelta(days=7)).isoformat(),instant.isoformat()))}
-        lead_only = {r["isin"]: r for r in db.execute("""
-            SELECT * FROM nse_financial_filings
-            WHERE status='UNAVAILABLE' AND payload IS NOT NULL AND attempted_at BETWEEN ? AND ?
-            """, ((instant-timedelta(days=30)).isoformat(), instant.isoformat()))}
-        annual_saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_annual_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
-            ((instant-timedelta(days=30)).isoformat(),instant.isoformat()))}
+        approved_annual=approved_annual_rows(db,instant,today,links,annual_manifest_links,allow_index)
         audited=audited_capital.cached(db,instant) if allow_index and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" else {}
-    approved_annual={}
-    if allow_index or annual_manifest_links is not None:
-        for isin,row in annual_saved.items():
-            lead=annual_source(isin,annual_links,None if isin in links else saved.get(isin,lead_only.get(isin)),
-                               today,instant,allow_index)
-            evidence=current_annual(row,lead,today)
-            if evidence is not None:approved_annual[isin]=evidence
     if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
         from . import independent_valuation,valuation_scenarios
         if independent_valuation.permitted():
