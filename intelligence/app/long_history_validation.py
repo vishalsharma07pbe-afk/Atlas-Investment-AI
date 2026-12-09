@@ -18,7 +18,7 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-2"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-3"
 NOTICE="Operator-attested historical membership, adjusted total-return marks and terminal events. Fixed monthly momentum versus equal-weight eligible universe and gross TRI; next-session closing mark, fractional return-index units, full turnover friction at 15/30/60 bps per side, including terminal proceeds. No point-in-time financial inputs, execution, tax, independent source certification or qualification."
 
 def permitted():
@@ -119,6 +119,15 @@ def replay(root,today):
         r=result if bps==30 else _replay(parsed,root,bps/10000)
         row={"cost_bps_per_side":bps,"momentum_cagr_percent":r["momentum_top10"]["cagr_percent"],"equal_weight_cagr_percent":r["equal_weight_eligible"]["cagr_percent"],"benchmark_cagr_percent":r["benchmark_tri"]["cagr_percent"],"momentum_max_drawdown_percent":r["momentum_top10"]["max_drawdown_percent"],"momentum_minus_equal_weight_cagr_pp":round(r["momentum_top10"]["cagr_percent"]-r["equal_weight_eligible"]["cagr_percent"],4),"momentum_minus_tri_cagr_pp":round(r["momentum_top10"]["cagr_percent"]-r["benchmark_tri"]["cagr_percent"],4)}
         result["cost_sensitivity"].append(row)
+    from . import historical_fundamentals
+    result["fundamental_validation"]=historical_fundamentals.replay(root,parsed,today)
+    return result
+
+def _unique(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError("DUPLICATE_HISTORICAL_FIELD")
+        result[key]=value
     return result
 
 def _file_key(path):
@@ -153,7 +162,7 @@ def refresh(connect,instant,path=PATH):
         raw=bounded_read(path,MAX_BYTES)
         if _file_key(path)!=key:return False
         from zoneinfo import ZoneInfo
-        result=replay(json.loads(raw),instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
+        result=replay(json.loads(raw,object_pairs_hook=_unique),instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
         result["corpus_sha256"]=sha256(raw).hexdigest()
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):return False
     with closing(connect()) as db,db:

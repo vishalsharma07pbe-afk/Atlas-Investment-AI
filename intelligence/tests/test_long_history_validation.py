@@ -34,3 +34,10 @@ class LongHistoryTest(unittest.TestCase):
         self.assertGreater(costs[1]["momentum_cagr_percent"],costs[2]["momentum_cagr_percent"])
         self.assertEqual(len({x["benchmark_cagr_percent"] for x in costs}),1)
         self.assertEqual(out["replay_version"],l.REPLAY_VERSION)
+        self.assertEqual(out["fundamental_validation"]["status"],"AWAITING_AUTHORIZED_FUNDAMENTAL_VINTAGES")
+        self.assertFalse(out["fundamental_validation"]["qualified"])
+
+    def test_duplicate_json_fields_are_rejected(self):
+        import json
+        with self.assertRaisesRegex(ValueError,"DUPLICATE_HISTORICAL_FIELD"):
+            json.loads('{"known_on":"2020-01-01","known_on":"2021-01-01"}',object_pairs_hook=l._unique)
