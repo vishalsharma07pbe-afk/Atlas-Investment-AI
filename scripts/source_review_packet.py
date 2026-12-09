@@ -11,10 +11,11 @@ GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLI
     "CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED","PRICE_DATE_CASH_DEBT_MOVEMENT_REVIEW_REQUIRED",
     "AUDITED_EBIT_WORKING_CAPITAL_TAX_REVIEW_REQUIRED","INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED",
     "NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED","INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED",
-    "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED","EXACT_SHARE_FILING_REQUIRED"))
+    "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED","EXACT_SHARE_FILING_REQUIRED",
+    "INDEPENDENTLY_REVIEWED_ALTERNATE_SHARE_BASIS_REQUIRED"))
 FIELDS=("reported_share_checkpoints","reported_quarterly_capital","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
         "annual_fcfe_cash_flow_arithmetic_candidate_cr","reported_annual_income","reported_operating_candidates","raw_close",
-    "annual_fcff_arithmetic_candidate")
+    "annual_fcff_arithmetic_candidate","reported_parent_equity","reported_parent_dividends_cash_flow_cr")
 def obj(v):return v if isinstance(v,dict) else {}
 def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
 def public_url(v):
@@ -37,13 +38,13 @@ NUMERIC_FIELDS=frozenset(("audited_weighted_diluted_shares","audited_fiscal_clos
     "outstanding_shares","fully_paid_shares","partly_paid_shares","depositary_receipt_shares",
     "convertible_shares","warrant_shares","esop_shares","fully_diluted_shares",
     "reported_cash_change_cr","reported_debt_change_cr","reported_net_debt_change_cr","tail_days",
-    "cash_flow_cr","historical_effective_tax_percent"))
+    "cash_flow_cr","historical_effective_tax_percent","parent_equity_cr","noncontrolling_equity_cr","total_equity_cr"))
 DATE_FIELDS=frozenset(("date","period","audited_period","quarterly_period","reference_date"))
 STATUS_VALUES=frozenset(("CONFLICTING_REPORTED_PERIOD_CAPITAL","DATED_REPORTED_CAPITAL_CHECKPOINTS",
     "RECONCILED_REPORTED_PERIOD_CHECKPOINTS","RECONCILED_ARCHIVE_PERIOD_CHECKPOINTS",
     "RESEARCH_ONLY_ARCHIVE_PERIOD_CHECKPOINTS","REPORTED_FULL_CONVERSION_CAPITAL","REPORTED_BORROWINGS_PLUS_LEASES",
     "PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","DESCRIPTIVE_SHARED_CASH_REPLAY",
-    "Audited","Unaudited","INR_CRORE","POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW"))
+    "Audited","Unaudited","INR_CRORE","POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW","REPORTED_PARENT_EQUITY_NOT_COMMON_EQUITY"))
 def numeric(v):
     return v if type(v) in (int,float) and abs(v)<=10**16 and math.isfinite(v) else None
 def project(v):
@@ -51,7 +52,7 @@ def project(v):
     if not isinstance(v,dict):return None
     out={k:numeric(v[k]) for k in NUMERIC_FIELDS if k in v}
     out.update({k:v[k] for k in DATE_FIELDS if iso(v.get(k))})
-    for k in ("status","audit_status","units","cash_sign_basis","balance_basis"):
+    for k in ("status","audit_status","units","cash_sign_basis","balance_basis","basis"):
         value=v.get(k)
         if isinstance(value,str) and value in STATUS_VALUES:out[k]=value
     for k in ("source_sha256","source_url"):
@@ -93,8 +94,10 @@ def prepare(overview):
         if len({s["role"] for s in sources})!=len(sources):continue
         gaps=p.get("missing_reviews")
         if not isinstance(gaps,list) or not gaps or any(not isinstance(g,str) or g not in GAP_CODES for g in gaps):continue
+        financial_gaps=p.get("financial_sector_missing_reviews",[])
+        if not isinstance(financial_gaps,list) or any(not isinstance(g,str) or g not in GAP_CODES for g in financial_gaps):continue
         packet={"isin":i,"annual_period":p["annual_period"],"sources":[{k:s[k] for k in ("role","period","sha256","url")} for s in sources],
-                "reported_inputs":{k:project(p.get(k)) for k in FIELDS},"missing_reviews":gaps,"qualified":False}
+                "reported_inputs":{k:project(p.get(k)) for k in FIELDS},"missing_reviews":list(dict.fromkeys(gaps+financial_gaps)),"qualified":False}
         # A review request cannot silently convert missing numeric evidence into zero.
         packet["packet_sha256"]=sha256(json.dumps(packet,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
         result["issuer_packets"].append(packet);seen.add(i)
