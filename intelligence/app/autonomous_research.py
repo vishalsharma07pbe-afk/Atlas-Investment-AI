@@ -190,7 +190,9 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=
     adjustment_counts={};adjustment_examples=[]
     action_events=automatic_company_evidence.cached_action_events(_connect,[r.get("isin") for r in instruments],instant)
     if fallback_dates and expected==fallback_dates[-1] and cutoff is not None:
-        from . import official_equity_history,adjustment_reconciliation,capital_reconciliation
+        from . import official_equity_history,adjustment_reconciliation,capital_reconciliation,nse_corporate_actions,bse_corporate_actions
+        action_feed=nse_corporate_actions if exchange=="NSE" else bse_corporate_actions
+        exact_events=action_feed.current(_connect,[r.get("isin") for r in instruments],instant)
         registry={r["id"]:r for r in instruments}
         for identifier,raw in official_equity_history.load(_connect,exchange,instruments,fallback_dates,datetime.fromisoformat(cutoff)).items():
             primary=histories[identifier];identity=registry[identifier]
@@ -200,7 +202,7 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=
                 # ex-date. Audit BSE only against explicit same-venue records.
                 local=capital_reconciliation.local_events(identity)
                 events=capital_reconciliation.merge_events(
-                    action_events.get(identity.get("isin"),[]) if exchange=="NSE" else [],
+                    exact_events.get(identity.get("isin"),[]),
                     [{"recorded_capital_actions":local}],expected_session)
                 audit=adjustment_reconciliation.audit(raw,primary,identity,expected,events)
                 if audit is not None:
@@ -845,6 +847,8 @@ def job_status():
     from . import official_equity_history,nse_corporate_actions
     result["official_equity_acquisition"]={venue:official_equity_history.diagnostics(_connect,venue,current) for venue in ("NSE","BSE")}
     result["official_corporate_action_acquisition"]=nse_corporate_actions.diagnostics(_connect,current)
+    from . import bse_corporate_actions
+    result["official_bse_corporate_action_acquisition"]=bse_corporate_actions.diagnostics(_connect,current)
     from . import audited_capital
     try:
         result["audited_share_acquisition"]=audited_capital.diagnostics(_connect,current)
@@ -1080,10 +1084,13 @@ def _execute_job(job):
         available=official_equity_history.refresh(_connect,exchange,calendar,now())
         if available:research_jobs.request_action_rescan(_connect,{exchange},now().timestamp())
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
-    if job=="NSE_CORPORATE_ACTIONS":
-        from . import nse_corporate_actions
-        if not nse_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
-        return "PASS_COMPLETED" if nse_corporate_actions.refresh(_connect,now()) else "WAITING_EVIDENCE"
+    if job in ("NSE_CORPORATE_ACTIONS","BSE_CORPORATE_ACTIONS"):
+        from . import nse_corporate_actions,bse_corporate_actions
+        feed=nse_corporate_actions if job.startswith("NSE") else bse_corporate_actions
+        if not feed.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
+        available=feed.refresh(_connect,now())
+        if available:research_jobs.request_action_rescan(_connect,{job[:3]},now().timestamp())
+        return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="NSE_SURVEILLANCE":
         if not nse_surveillance.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if nse_surveillance.refresh(_connect,now()) else "WAITING_EVIDENCE"
@@ -1334,7 +1341,7 @@ def run_one_job(interval, group=None):
         outcome="WAITING_EVIDENCE"
     except Exception:
         outcome="FAILED"
-    research_jobs.finish(_connect,job,token,now().timestamp(),(company_success_interval(interval) if job in ("COMPANY_EVIDENCE","FUND_COMPANY_EVIDENCE") and outcome=="PASS_COMPLETED" else research_calendar.POLL_SECONDS if job=="CALENDAR_CONTEXT" else economic_calendar.INTERVAL if job=="ECONOMIC_CALENDAR" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_releases.INTERVAL if job in global_releases.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_markets.INTERVAL if job in global_markets.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_macro.INTERVAL if job in global_macro.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_fx.INTERVAL if job=="GLOBAL_FX" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else 3600 if job=="FORWARD_EARNINGS_BASELINE" else 900 if job in ("OFFICIAL_TRI_DOWNLOAD","OFFICIAL_AMFI_TER") else sector_benchmarks.INTERVAL if job=="SECTOR_BENCHMARKS" else nse_financial_filings.INTERVAL if job=="NSE_FINANCIAL_FILINGS" else nse_pledge_filings.INTERVAL if job=="NSE_PLEDGE_FILINGS" else 900 if job in ("NSE_CORPORATE_ACTIONS","NSE_DAILY_FINAL","BSE_DAILY_FINAL") else nse_surveillance.INTERVAL if job=="NSE_SURVEILLANCE" else amfi_equity_caps.INTERVAL if job=="AMFI_EQUITY_CAP" else fund_disclosures.INTERVAL if job in ("FUND_DISCLOSURES","FUND_PORTFOLIOS") and outcome!="DISABLED_OR_NOT_AUTHORIZED" else interval),outcome)
+    research_jobs.finish(_connect,job,token,now().timestamp(),(company_success_interval(interval) if job in ("COMPANY_EVIDENCE","FUND_COMPANY_EVIDENCE") and outcome=="PASS_COMPLETED" else research_calendar.POLL_SECONDS if job=="CALENDAR_CONTEXT" else economic_calendar.INTERVAL if job=="ECONOMIC_CALENDAR" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_releases.INTERVAL if job in global_releases.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_markets.INTERVAL if job in global_markets.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_macro.INTERVAL if job in global_macro.JOBS and outcome!="DISABLED_OR_NOT_AUTHORIZED" else global_fx.INTERVAL if job=="GLOBAL_FX" and outcome!="DISABLED_OR_NOT_AUTHORIZED" else 3600 if job=="FORWARD_EARNINGS_BASELINE" else 900 if job in ("OFFICIAL_TRI_DOWNLOAD","OFFICIAL_AMFI_TER") else sector_benchmarks.INTERVAL if job=="SECTOR_BENCHMARKS" else nse_financial_filings.INTERVAL if job=="NSE_FINANCIAL_FILINGS" else nse_pledge_filings.INTERVAL if job=="NSE_PLEDGE_FILINGS" else 900 if job in ("NSE_CORPORATE_ACTIONS","BSE_CORPORATE_ACTIONS","NSE_DAILY_FINAL","BSE_DAILY_FINAL") else nse_surveillance.INTERVAL if job=="NSE_SURVEILLANCE" else amfi_equity_caps.INTERVAL if job=="AMFI_EQUITY_CAP" else fund_disclosures.INTERVAL if job in ("FUND_DISCLOSURES","FUND_PORTFOLIOS") and outcome!="DISABLED_OR_NOT_AUTHORIZED" else interval),outcome)
     return True
 
 

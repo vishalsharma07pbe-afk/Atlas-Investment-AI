@@ -752,10 +752,16 @@ def cached_action_events(connect,identities,instant):
     Old archive rows cannot provide current company evidence or adjustment
     authorization. Retain crossings across report failures and expiry.
     """
-    from . import nse_corporate_actions,capital_reconciliation
+    from . import nse_corporate_actions,bse_corporate_actions,capital_reconciliation
     wanted={i for i in identities if isinstance(i,str) and re.fullmatch(r"INE[A-Z0-9]{9}",i)}
     if not wanted or len(wanted)>40000:return {}
     independent=nse_corporate_actions.current(connect,wanted,instant)
+    bse=bse_corporate_actions.current(connect,wanted,instant)
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    # Cross-venue dates are positive risk observations only; never assume
+    # that an NSE ex-date is the BSE adjustment date or vice versa.
+    independent={i:capital_reconciliation.merge_events(independent.get(i,[])+bse.get(i,[]),[],today)
+                 for i in set(independent)|set(bse)}
     if not permitted():return independent
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     first=today-timedelta(days=1101)
