@@ -274,6 +274,56 @@ class FinancialFilingTests(unittest.TestCase):
         with patch.object(f,"fetch",return_value=single):
             self.assertEqual(f.complete_index(None,"TEST")[1],sha256(single).hexdigest())
 
+    def test_exact_historical_anchors_recover_current_scenario_without_backdating(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from app import issuer_filing_lifecycle as life,official_earnings_validation as official
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        item={"isin":ISIN,"exchange":"NSE","id":1,"symbol":"TEST","as_of":"2026-11-26"}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":TODAY.isoformat(),
+            "sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),
+                "expected_session":item["as_of"]},"venue_observations":[dict(item)],
+            "horizons":{"SWING":{"candidates":[item]}}}}]}
+        prior_url=URL.replace("_209923_","_209924_")
+        target_url=URL.replace("_209923_","_209925_")
+        rows=[{"symbol":"TEST","qe_Date":day,"consolidated":"Consolidated","ixbrl":url}
+              for day,url in (("30-Sep-2026",URL),("30-Sep-2025",prior_url),("31-Dec-2025",target_url))]
+        index={"page":1,"totalCount":len(rows),"data":rows}
+        leads=f.historical_index_leads(index,"TEST",TODAY,PERIOD)
+        self.assertEqual(leads,{"2025-09-30":prior_url,"2025-12-31":target_url})
+        current={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,
+            "acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
+            "historical_document_leads":leads,"quarter":{"revenue":110,"net_profit":110}}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"history.db");db.row_factory=sqlite3.Row;return db
+            manifest=Path(d)/"missing.json"
+            def loader(isin,period,url,today):
+                amount=100 if period.month==9 else 120
+                return {**current,"isin":isin,"period":period.isoformat(),"source_url":url,
+                    "source_sha256":("c" if period.month==9 else "d")*64,
+                    "board_approval_date":(period+timedelta(days=20)).isoformat(),
+                    "quarter":{"revenue":amount,"net_profit":amount}}
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:current))
+                first=instant+timedelta(minutes=15)
+                self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader),(True,True))
+                self.assertEqual(f.refresh_historical(snapshot,connect,first+timedelta(minutes=15),path=manifest,loader=loader),(False,False))
+                second=first+timedelta(hours=1)
+                self.assertEqual(f.refresh_historical(snapshot,connect,second,path=manifest,loader=loader),(True,True))
+                receipts=f.cached_current_quarters(connect,second,{ISIN},path=manifest)
+                with connect() as db:
+                    scenario=official.freeze(db,receipts[ISIN],second)
+                    self.assertEqual(scenario["metrics"]["revenue"]["persistence_amount_cr"],132)
+                    self.assertFalse(scenario["qualified"])
+                    stored=db.execute("SELECT observed_at,payload FROM issuer_filing_versions WHERE period='2025-09-30'").fetchone()
+                    self.assertEqual(stored["observed_at"],first.isoformat())
+                    self.assertEqual(json.loads(stored["payload"])["status"],"HISTORICAL_ANCHOR_OBSERVED")
+                    with patch.object(f,"index_permitted",return_value=False):
+                        self.assertIsNone(official.freeze(db,receipts[ISIN],second))
+                self.assertEqual(f.refresh_historical(snapshot,connect,second+timedelta(hours=1),path=manifest,loader=loader),(False,False))
+
     def test_public_index_refresh_and_private_read_only_reuse(self):
         from datetime import datetime,timezone,timedelta
         from pathlib import Path
