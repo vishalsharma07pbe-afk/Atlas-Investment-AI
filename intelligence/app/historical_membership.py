@@ -172,6 +172,23 @@ SYMBOL_CHANGES = (
      "https://nsearchives.nseindia.com/content/circulars/CML65429.pdf"),
 )
 REVOCATION_2024 = "https://nsearchives.nseindia.com/web/sites/default/files/2024-03/ind_prs19032024.pdf"
+# Additional official membership facts, separate from the original dataset.
+IDEA_REVOCATION = "https://www.niftyindices.com/Press_Release/ind_prs25092024.pdf"
+MSUMI_ADMISSION = "https://www.niftyindices.com/Press_Release/ind_prs01092022.pdf"
+# Trading-label relationships only; these do not establish price or ISIN continuity.
+BROAD_ALIAS_REVIEW = (
+    ("CENTURYTEX", "ABREL", "2024-10-10", "https://www.msei.in/SX-Content/Circulars/2024/October/Circular-16112.pdf"),
+    ("IIFLWAM", "360ONE", "2023-01-23", "https://scriplens.in/archive/IIFLWAM/"),
+    ("PAPERPROD", "HUHTAMAKI", "2020-11-26", "https://www.msei.in/SX-Content/Circulars/2020/November/Circular-9751.pdf"),
+    ("SUVENPHAR", "COHANCE", "2025-05-19", "https://nsearchives.nseindia.com/content/circulars/CML67967.pdf"),
+    ("MAHINDCIE", "CIEINDIA", "2023-06-19", "https://archives.nseindia.com/content/circulars/CML57090.pdf"),
+    ("ANGELBRKG", "ANGELONE", "2021-11-11", "https://www.steelcitynettrade.com/Circulars/Change%20in%20name%20and%20symbol%20of%20Angel%20Broking%20Limited.pdf"),
+    ("SWANENERGY", "SWANCORP", "2025-09-04", "https://nsearchives.nseindia.com/content/circulars/CML69907.pdf"),
+    ("MFL", "EPIGRAL", "2023-09-11", "https://noticeblue.com/circulars/951d7965-1c1d-49fb-92dc-84c6ad997ae1"),
+    ("HBLPOWER", "HBLENGINE", "2024-12-23", "https://nsearchives.nseindia.com/content/circulars/CML65633.pdf"),
+    ("GET&D", "GVT&D", "2024-11-05", "https://nsearchives.nseindia.com/content/circulars/CML64784.pdf"),
+    ("AKZOINDIA", "JSWDULUX", "2026-04-15", "https://nsearchives.nseindia.com/content/circulars/CML73652.pdf"),
+)
 ACCELERATION = "https://www.niftyindices.com/Press_Release/ind_prs16032020.pdf"
 CANCELLATION = "https://www.niftyindices.com/Press_Release/ind_prs13052020.pdf"
 
@@ -256,6 +273,17 @@ def corrected(loaded):
     changes.append({"index_id": 221, "symbol": "FSC", "field": "canceled_interval",
                     "original": "2020-03-27/2020-03-31", "corrected": None,
                     "source_url": CANCELLATION, "release_date": "2020-05-13"})
+    # The September 2024 IDEA exclusion was revoked before its effective
+    # date. Restore the source's continuous interval as a retrospective
+    # candidate, not an independent assertion of complete history.
+    idea = sorted((r for r in indices[221] if r[0] == "IDEA"), key=lambda r:r[1])
+    if len(idea) != 2 or idea[0][2] != date(2024, 9, 30) or idea[1][1] != date(2026, 9, 30) or idea[1][2] is not None:
+        raise ValueError("IDEA_REVOCATION_SOURCE_CHANGED")
+    indices[221] = [r for r in indices[221] if r[0] != "IDEA"]
+    indices[221].append(("IDEA", idea[0][1], None, "official_revocation_correction", IDEA_REVOCATION))
+    changes.append({"index_id": 221, "symbol": "IDEA", "field": "revoked_exclusion",
+                    "original": "2024-09-30/2026-09-30", "corrected": None,
+                    "source_url": IDEA_REVOCATION, "release_date": "2024-09-25"})
     return {**loaded, "indices": indices, "corrections": changes}
 
 
@@ -282,6 +310,12 @@ def reconcile(loaded, documents):
             index = event["index_id"]
             for side in ("included", "excluded"):
                 for symbol in event[side]:
+                    if (doc["source_pdf"] == "ind_prs23082024.pdf" and index == 221
+                            and side == "excluded" and symbol == "IDEA"):
+                        # Official revocation substitutes Prism Johnson. Its
+                        # missing interval remains a discrepancy, not a pass.
+                        expected[index, day, side].add("PRSMJOHNSN")
+                        continue
                     # IREDA's proposed inclusion and VGUARD's exclusion
                     # were expressly revoked before the March 28, 2024 review.
                     if (doc["source_pdf"] == "ind_prs28022024.pdf" and index == 221
@@ -340,6 +374,42 @@ def reconcile(loaded, documents):
             "notice": "Transition agreement with derived records and reviewed exchange symbol-change documents is not complete point-in-time membership, baseline verification, ISIN continuity or an official index backtest."}
 
 
+def broad_identity_review(loaded, reconciliation):
+    """Expose overlapping renamed ticker intervals and original evidence.
+
+    An exact inclusion/exclusion is a dated fact, not a complete interval.
+    Both the original conflict and its source are retained until a complete
+    membership sequence can be reconstructed from dated facts.
+    """
+    rows = loaded["indices"][221]
+    broad = reconciliation["indices"][221]
+    unmatched = {symbol for item in broad["discrepancies"]
+                 for symbol in item["interval_only_symbols"] + item["announcement_only_symbols"]}
+    aliases = []
+    for old, new, effective, source in BROAD_ALIAS_REVIEW:
+        older = [r for r in rows if r[0] == old]
+        newer = [r for r in rows if r[0] == new]
+        if old not in unmatched or not older or not newer:
+            continue
+        pairs = [(a, b) for a in older for b in newer
+                 if (a[2] is None or b[1] < a[2]) and (b[2] is None or a[1] < b[2])]
+        if pairs:
+            aliases.append({"old_symbol": old, "new_symbol": new, "rename_effective": effective,
+                            "source_url": source, "overlapping_interval_pairs": len(pairs),
+                            "status": "OVERLAPPING_ALIAS_INTERVALS_REQUIRE_RECONSTRUCTION"})
+    return {"status": "PARTIAL_SOURCE_RECONCILIATION", "qualified": False,
+            "alias_conflicts": aliases,
+            "confirmed_missing_events": [
+                {"symbol": "MSUMI", "side": "included", "effective_date": "2022-09-30",
+                 "release_date": "2022-09-01", "source_url": MSUMI_ADMISSION,
+                 "status": "INCLUSION_CONFIRMED_INTERVAL_END_UNVERIFIED"},
+                {"symbol": "PRSMJOHNSN", "side": "excluded", "effective_date": "2024-09-30",
+                 "release_date": "2024-09-25", "source_url": IDEA_REVOCATION,
+                 "status": "EXCLUSION_CONFIRMED_INTERVAL_START_UNVERIFIED"}],
+            "notice": "Confirmed official event facts do not establish missing historical interval endpoints. "
+                      "Ticker relationships are not historical ISIN or price continuity."}
+
+
 def research_report():
     """Aggregate evidence only, intentionally not a replay or allocation input."""
     try:
@@ -348,6 +418,7 @@ def research_report():
         result = audit(source)
         result["reconciliation"] = reconcile(updated, load_events())
         result["corrected_coverage"] = audit(updated)["indices"]
+        result["broad_identity_review"] = broad_identity_review(updated, result["reconciliation"])
         result["replay_readiness"] = {"status": "AWAITING_HISTORICAL_SECURITY_IDENTITIES_AND_COMPLETE_CORPUS",
                                       "qualified": False, "membership_attested": False,
                                       "narrow_transition_status": result["reconciliation"]["indices"][217]["status"],
