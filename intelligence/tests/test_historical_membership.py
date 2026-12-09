@@ -33,6 +33,38 @@ class HistoricalMembershipTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             membership.members_on(loaded, 217, date(2019, 12, 31))
 
+    def test_actual_reconciliation_and_official_corrections(self):
+        source = membership.load()
+        day = date(2020, 3, 19)
+        self.assertIn("YESBANK", membership.members_on(source, 217, day))
+        updated = membership.corrected(source)
+        self.assertNotIn("YESBANK", membership.members_on(updated, 217, day))
+        self.assertIn("SHREECEM", membership.members_on(updated, 217, day))
+        self.assertIn("SWSOLAR", membership.members_on(updated, 221, day))
+        self.assertIn("FSC", membership.members_on(source, 221, date(2020, 3, 27)))
+        self.assertNotIn("FSC", membership.members_on(updated, 221, date(2020, 3, 27)))
+        self.assertEqual(len(updated["corrections"]), 4)
+        documents = membership.load_events()
+        self.assertEqual(len(documents), 45)
+        self.assertTrue(all(d["release_date"] <= d["effective_date"] for d in documents))
+        result = membership.reconcile(updated, documents)
+        self.assertEqual(result["official_printed_date_review_count"], 12)
+        self.assertEqual(result["derived_date_count"], 33)
+        self.assertEqual(result["indices"][217]["matching_transition_dates"], 12)
+        self.assertEqual(result["indices"][217]["matching_symbol_transitions"], 32)
+        self.assertEqual(result["indices"][217]["discrepancy_dates"], [])
+        self.assertEqual(result["indices"][221]["transition_dates"], 48)
+        self.assertEqual(len(result["indices"][221]["discrepancy_dates"]), 18)
+        self.assertEqual(result["indices"][221]["interval_only_transitions"], 20)
+        self.assertEqual(result["indices"][221]["announcement_only_transitions"], 9)
+        self.assertFalse(result["qualified"])
+        self.assertFalse(membership.research_report()["replay_readiness"]["membership_attested"])
+
+    def test_correction_requires_original_source_boundary(self):
+        loaded = membership.corrected(membership.load())
+        with self.assertRaisesRegex(ValueError, "CORRECTION_SOURCE_CHANGED"):
+            membership.corrected(loaded)
+
     def test_provenance_and_duplicate_rejected(self):
         root = json.loads(membership.PATH.read_bytes())
         root["rows"].append(root["rows"][0])
