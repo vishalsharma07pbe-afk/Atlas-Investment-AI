@@ -53,3 +53,7 @@ Scheduled fund decisions recheck retained expense evidence against the current e
 ## Complete-response scheme isolation
 
 Scheduled AMFI TER collection validates complete response scope and pagination before publishing independently valid mapped schemes. Any malformed or duplicate mapped date withholds that entire scheme and removes older cached fee evidence; a negative receipt fence prevents an older local response from reviving it. Later valid complete responses can recover the scheme. Aggregate rejection reasons distinguish malformed fee evidence from absent data. Strict standalone parsing is unchanged; no additional publisher request rights or qualification granted.
+
+## Prospective mandate-matched outcomes
+
+A newly published public fund watch freezes its already matched mandate schedule identity, gross marks fingerprint and last effective interval document. Mature immutable NAV observations are compared separately with the documented mandate over their actual entry/exit dates. Original anchor identity, complete continuation, exact transition-close marks and current authorized original document hashes are required. Contradictory linked notices or unavailable notice ledger withhold the comparison. Late authorized TRI can complete this descriptive view without modifying the original NAV outcome. The scheduler prioritizes exact frozen schemes within the existing acquisition scope. This is not a category proxy, tax-adjusted performance, or policy promotion. Existing watches without a frozen mandate remain unchanged.

@@ -703,8 +703,8 @@ def read_overview():
             category=group.get("category")
             if category not in investment_analyst.CORE_FUNDS:continue
             try:
-                observation=fund_prospective.summary(category,instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
-                fund_outcomes[category]={"states":observation.get("decision_states",{}),"truncated":observation.get("truncated",False),"final_action_comparison":observation.get("final_action_comparison")}
+                observation=fund_prospective.summary(category,instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant=instant,notice_connect=_connect)
+                fund_outcomes[category]={"states":observation.get("decision_states",{}),"truncated":observation.get("truncated",False),"final_action_comparison":observation.get("final_action_comparison"),"mandate_outcomes":observation.get("mandate_outcomes")}
             except (sqlite3.Error,OSError,ValueError,TypeError,KeyError):continue
         report=snapshot["investment_analyst"]
         report["fund_decision_outcomes"]=fund_outcomes
@@ -858,7 +858,9 @@ def _fund_tri_target_categories(current,watches=None):
     identities={}
     categories={}
     conflicts=set()
-    for category,code,isin in (_fund_watch_rows(current) if watches is None else watches):
+    from . import fund_mandate_outcomes
+    selected=(*_fund_watch_rows(current),*fund_mandate_outcomes.pending_targets(fund_prospective.nav_catalog._connect,current)) if watches is None else watches
+    for category,code,isin in selected:
         if not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin):continue
         if code in identities and identities[code]!=isin:conflicts.add(code)
         identities[code]=isin

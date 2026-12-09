@@ -1,5 +1,10 @@
 # ATLAS acceptance matrix
 
+## Prospective fund mandate outcome integration — 9 December 2026 IST
+
+F03/F04/V03: freeze exact source-bound benchmark mandate anchors on original public watch publication; mature NAV observations can be compared to independently documented continuation across benchmark changes, using exact common transition-close gross marks and positive notice conflict checks. Late source availability can complete the separate descriptive comparison without rewriting the frozen NAV outcome or mixing category proxies into mandate cohorts. Publish coverage and median NAV-minus-mandate TRI separately by original decision state, and prioritize exact frozen public identities for authorized index acquisition. No extra TER deduction, implied mandate history, new grants or qualification promotion. Synthetic regressions added; exact-head CI, original historical mandates, authorized gross TRI coverage and matured real cases remain pending.
+
+
 ## Complete AMC expense response recovery — 9 December 2026 IST
 
 F02: preserve whole-response scope, complete pagination, overlap and exact crosswalk validation while isolating invalid mapped scheme rows within complete responses. Withhold the entire affected scheme, not merely a malformed date; retain negative evidence across local receipt reuse and month fallback, withdraw older cached TER, and recover only from a later independently valid complete response. Project bounded aggregate rejection reasons through existing acquisition diagnostics. Strict standalone parser unchanged. No increased publisher request budget, new grant or relaxation of per-scheme fee arithmetic. Synthetic regression tests added; exact-head CI and actual publisher coverage remain pending. Other fund requirements (complete original mandate history, authorized gross TRI, independently qualified fund selection and underlying evidence) are not certified complete.
