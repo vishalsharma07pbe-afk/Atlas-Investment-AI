@@ -216,6 +216,24 @@ class AutonomousResearchTests(unittest.TestCase):
         with patch.object(research,"now",return_value=datetime(2026,11,30,4,tzinfo=timezone.utc)):
             self.assertTrue(all(r["status"]=="STALE" for r in research.read_market_snapshot()["sections"]))
 
+    def test_official_earnings_worker_runs_without_provider_fundamentals(self):
+        from app import official_earnings_validation as official
+        instant=datetime(2026,12,9,5,tzinfo=timezone.utc)
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":"2026-12-09","sections":[]}
+        ranked={**snapshot,"multi_strategy":{"status":"RESEARCH_AVAILABLE","qualified":False}}
+        with patch.object(research,"config",return_value=(True,900)), \
+             patch.object(research,"now",return_value=instant), \
+             patch.object(research,"_read_sections",return_value=snapshot), \
+             patch.object(research,"_filing_priority_snapshot",return_value=ranked) as priority, \
+             patch.object(research.automatic_company_evidence,"permitted",return_value=False), \
+             patch.object(official,"permitted",return_value=True), \
+             patch.object(research.forward_earnings,"refresh") as provider, \
+             patch.object(official,"refresh",return_value=1) as native:
+            self.assertEqual(research._execute_job("FORWARD_EARNINGS_BASELINE"),"PASS_COMPLETED")
+            priority.assert_called_once_with(instant,snapshot)
+            provider.assert_not_called()
+            native.assert_called_once_with(ranked,research._connect,instant)
+
     def test_equity_only_background_jobs_use_market_reader(self):
         snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY"}]}
         with patch.object(research,"read_market_snapshot",return_value=snapshot) as market, \
