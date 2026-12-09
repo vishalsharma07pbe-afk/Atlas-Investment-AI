@@ -8,7 +8,7 @@ OBJECTIVES=("ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","SHARE_CAPIT
             "MARKET_CONTEXT","MACRO_NUMERIC")
 CORE=("LARGE_CAP","MID_CAP","SMALL_CAP")
 MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLARATIONS_EXPIRED",
-                 "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID"}
+                 "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID","PUBLISHED_TERMS_SOURCES"}
 def obj(v):return v if isinstance(v,dict) else {}
 def rows(v):return [r for r in v if isinstance(r,dict)] if isinstance(v,list) else []
 def count(v):return int(v) if type(v) is int and 0<=v<=10**12 else 0
