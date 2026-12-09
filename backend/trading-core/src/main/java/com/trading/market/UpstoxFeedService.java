@@ -325,12 +325,17 @@ import org.springframework.transaction.annotation.Transactional;
   if(from.isAfter(to)||from.isBefore(LocalDate.now().minusDays(30)))throw new IllegalArgumentException("Invalid intraday range");
   return ingestCandles(marketToken(),key,from,to,timeframe);
  }
- @Transactional(rollbackFor=Exception.class)
+ // A fully rejected response must retain its audit receipt; unexpected
+ // exceptions still roll back the transaction and release the identity lock.
+ private static final class NoValidCandlesException extends IllegalStateException {
+  NoValidCandlesException(){super("Provider returned no valid candles");}
+ }
+ @Transactional(rollbackFor=Exception.class,noRollbackFor=NoValidCandlesException.class)
  public int dailyCandles(UUID user,String key,LocalDate from,LocalDate to)throws Exception{
   return ingestCandles(marketToken(),key,from,to,"1d");
  }
  /** Operator-configured market-data credential only; never exposed through an HTTP endpoint. */
- @Transactional(rollbackFor=Exception.class)
+ @Transactional(rollbackFor=Exception.class,noRollbackFor=NoValidCandlesException.class)
  int discoveryDailyCandles(String accessToken,String key,LocalDate from,LocalDate to)throws Exception{
   if(accessToken==null||accessToken.isBlank())throw new IllegalStateException("Discovery credential unavailable");
   if(!to.isBefore(LocalDate.now(MarketCalendarService.IST)))throw new IllegalArgumentException("Only completed prior dates are allowed");
@@ -653,7 +658,7 @@ import org.springframework.transaction.annotation.Transactional;
   }
   jdbc.update("UPDATE ingestion_runs SET status=?,finished_at=now(),records_seen=?,records_written=?,failure_count=? WHERE id=?",
     count>0?"SUCCESS":"FAILED",candles.size(),count,rejected,run);
-  if(count==0)throw new IllegalStateException("Provider returned no valid candles");
+  if(count==0)throw new NoValidCandlesException();
   jdbc.update("INSERT INTO instrument_source_freshness(instrument_id,source_id,last_synced_at,latest_candle_at) VALUES (?,?,now(),(SELECT max(candle_time) FROM market_candles WHERE instrument_id=? AND timeframe=?)) ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at",instrument,source,instrument,timeframe);
   return count;
  }
