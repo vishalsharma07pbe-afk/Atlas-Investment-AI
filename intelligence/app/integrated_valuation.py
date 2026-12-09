@@ -736,7 +736,10 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             # Retrieval timestamp differences alone are not conflicting facts.
             # Exact typed facts and all provenance other than retrieval time
             # must agree before any cached independent valuation can survive.
-            def content(v):return {k:x for k,x in v.items() if k!="retrieved_at"}
+            # Venue-specific comparison and display notices are not publisher
+            # facts. Do not let differing provider comparisons create a false
+            # issuer filing conflict for identical consolidated receipts.
+            def content(v):return {k:x for k,x in v.items() if k not in ("retrieved_at","comparison","notice")}
             if any(content(v)!=content(values[0]) for v in values):
                 conflicting.append(key);return {}
             def stamp(v):

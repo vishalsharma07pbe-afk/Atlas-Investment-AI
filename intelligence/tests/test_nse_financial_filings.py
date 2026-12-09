@@ -273,8 +273,11 @@ class FinancialFilingTests(unittest.TestCase):
                     self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *args:result))
                     f.attach(snapshot,connect,instant,path=manifest)
                     self.assertEqual(item["independent_financial_evidence"]["acquisition_method"],f.INDEX_METHOD)
+                    self.assertEqual(item["issuer_filing_events"][0]["status"],"FIRST_OBSERVED_FILING")
+                    self.assertEqual(item["issuer_filing_events"][0]["source_sha256"],result["source_sha256"])
                     f.attach(snapshot,connect,instant+timedelta(hours=25),path=manifest)
                     self.assertNotIn("independent_financial_evidence",item)
+                    self.assertNotIn("issuer_filing_events",item)
                     with connect() as c:
                         old={k:v for k,v in result.items() if k!="parser_revision"}
                         c.execute("UPDATE nse_financial_filings SET payload=? WHERE isin=?",(json.dumps(old),ISIN))

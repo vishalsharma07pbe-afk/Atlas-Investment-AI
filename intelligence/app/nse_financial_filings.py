@@ -619,6 +619,20 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 (min(2,streak+1) if isin in priority else 0,))
             period,url=links[isin] if manual else (None,INDEX)
             table="nse_financial_filings"
+        # Seed a previously acquired native receipt before its destructive
+        # refresh claim. Preserve its original acquisition time, not today.
+        if public:
+            previous=(annual_old if annual else old).get(isin)
+            if previous and previous["status"]=="AVAILABLE":
+                try:
+                    prior=json.loads(previous["payload"])
+                    prior_time=datetime.fromisoformat(previous["attempted_at"])
+                    allowed=(annual_provenance_matches(prior,index_hash) if annual else
+                        (manual or (allow_index and prior.get("acquisition_method")==INDEX_METHOD)))
+                    if allowed and prior.get("isin")==isin and prior_time.tzinfo is not None and prior_time<instant:
+                        from . import issuer_filing_lifecycle
+                        issuer_filing_lifecycle.retain(db,prior,"ANNUAL" if annual else "QUARTER",prior_time)
+                except (ValueError,TypeError,KeyError,AttributeError):pass
         # Table name is chosen exclusively from the two fixed internal names.
         db.execute(f"""INSERT INTO {table} VALUES(?,?,?,?,?,'RUNNING',NULL)
           ON CONFLICT(isin) DO UPDATE SET period=excluded.period,source_url=excluded.source_url,attempted_at=excluded.attempted_at,next_due=excluded.next_due,status='RUNNING',payload=NULL""",
@@ -662,7 +676,11 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         updated=db.execute(f"UPDATE {table} SET status=?,payload=?,next_due=?,period=?,source_url=? WHERE isin=? AND attempted_at=? AND status='RUNNING'",
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result or lead_only,allow_nan=False) if result or lead_only else None,
             (instant+timedelta(days=7 if annual else 1) if result else instant+timedelta(hours=6)).isoformat(),period.isoformat() if period else "",url,isin,stamp)).rowcount
-        if updated:record_filing_attempt(db,table,isin,stamp,reason)
+        if updated:
+            record_filing_attempt(db,table,isin,stamp,reason)
+            if public and result:
+                from . import issuer_filing_lifecycle
+                issuer_filing_lifecycle.retain(db,result,"ANNUAL" if annual else "QUARTER",instant)
         if publisher_block:
             db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
@@ -789,6 +807,7 @@ def attach(snapshot,connect,instant,path=PATH):
         from . import filing_recovery
         recovered,recovery_conflicts=filing_recovery.current_statements(connect,{i for _,i in priority_items},instant)
     for item,isin in priority_items:
+        item.pop("issuer_filing_events",None)
         item.pop("recovered_annual_financial_evidence",None)
         item.pop("recovered_quarterly_financial_evidence",None)
         item.pop("recovered_filing_conflict",None)
@@ -844,6 +863,8 @@ def attach(snapshot,connect,instant,path=PATH):
         item["independent_financial_evidence"]={**e,"retrieved_at":row["attempted_at"],"status":"REPORTED_CONSOLIDATED_FILING",
             "comparison":compare(e,current_company),"notice":NOTICE}
         matched.add(isin)
+    from . import issuer_filing_lifecycle
+    issuer_filing_lifecycle.attach(snapshot,connect,instant,priority_items)
     summary.update(status="REPORTED_FILINGS_AVAILABLE" if matched or annual_matched else
                    "AWAITING_EVIDENCE" if links or annual_links or allow_index else "AWAITING_OFFICIAL_LINKS",
                    matched_companies=len(matched), annual_matched_companies=len(annual_matched),

@@ -55,6 +55,15 @@ def stock(row,today):
     if automated.get("reason") in ("CONFLICTING_EXACT_ISSUER_EVIDENCE","CONFLICTING_ARCHIVE_FILING_EVIDENCE"):
         adverse.append("INDEPENDENT_FILING_CONFLICT")
         checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
+    for event in rows(row.get("issuer_filing_events")):
+        if (event.get("status")=="CHANGED_FILING_DOCUMENT" and event.get("isin")==row.get("isin")
+            and event.get("qualified") is False and event.get("methodology")=="ISSUER-FILING-LIFECYCLE-1"):
+            # A freshly recalculated scenario may already be bound to this
+            # exact changed receipt; an unrelated or old valuation may not.
+            if event.get("source_sha256") not in rows(v.get("source_hashes")):
+                adverse.append("CHANGED_FILING_REVIEW_REQUIRED")
+                checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
+                break
     capital=obj(automated.get("reported_share_checkpoints"))
     if (capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL"
             or automated.get("reason")=="CONFLICTING_DILUTED_SHARE_EVIDENCE"):
