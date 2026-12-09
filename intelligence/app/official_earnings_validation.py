@@ -64,7 +64,8 @@ def series(db,receipt,instant):
         stamp=_stamp(receipt["retrieved_at"])
         revision=receipt["parser_revision"]
         if (not exact_isin(isin) or not _digest(receipt["source_sha256"])
-            or not isinstance(revision,str) or not revision
+            or not (type(revision) is int and 1<=revision<=filings.PARSER_REVISION
+                    or isinstance(revision,str) and bool(revision))
             or receipt["scope"]!="CONSOLIDATED" or receipt["units"]!="INR_CRORE"
             or not filings.valid_url(receipt["source_url"])
             or not timedelta(0)<=instant-stamp<=timedelta(days=7)
