@@ -54,9 +54,16 @@ class HistoricalMembershipTests(unittest.TestCase):
         self.assertEqual(result["indices"][217]["matching_symbol_transitions"], 32)
         self.assertEqual(result["indices"][217]["discrepancy_dates"], [])
         self.assertEqual(result["indices"][221]["transition_dates"], 48)
-        self.assertEqual(len(result["indices"][221]["discrepancy_dates"]), 18)
-        self.assertEqual(result["indices"][221]["interval_only_transitions"], 20)
-        self.assertEqual(result["indices"][221]["announcement_only_transitions"], 9)
+        self.assertEqual(result["indices"][221]["matching_transition_dates"], 36)
+        self.assertEqual(len(result["indices"][221]["discrepancy_dates"]), 12)
+        self.assertEqual(result["indices"][221]["matching_symbol_transitions"], 761)
+        self.assertEqual(result["indices"][221]["interval_only_transitions"], 15)
+        self.assertEqual(result["indices"][221]["announcement_only_transitions"], 2)
+        self.assertEqual(result["verified_symbol_change_count"], 6)
+        unmatched = result["indices"][221]["discrepancies"]
+        self.assertTrue(any(r["date"] == "2022-09-30" and
+                            "MSUMI" in r["announcement_only_symbols"] for r in unmatched))
+        self.assertFalse(any(r["date"] == "2024-03-28" for r in unmatched))
         self.assertFalse(result["qualified"])
         self.assertFalse(membership.research_report()["replay_readiness"]["membership_attested"])
 
