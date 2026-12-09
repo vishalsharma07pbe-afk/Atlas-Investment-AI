@@ -36,8 +36,17 @@ _SPLIT=re.compile(r"(?:face\s+value\s+split\s*\(sub-division\)|face\s+value\s+sp
 
 def terms(subject):
     text=" ".join(subject.strip().split())
-    if re.search(r"\b(?:demerger|de-merger|spin[ -]?off|merger|amalgamation|scheme of arrangement|rights?|buy[ -]?back|capital reduction|cancell?ed|withdrawn|proposed|subject to approval)\b",text,re.I):
-        return {"status":"COMPLEX_OR_CONDITIONAL_ACTION_REVIEW_REQUIRED"}
+    complex_kinds=[k for k,p in (
+        ("DEMERGER",r"\b(?:de[ -]?merger|spin[ -]?off)\b"),
+        ("MERGER",r"\b(?:merger|amalgamation)\b"),
+        ("ARRANGEMENT",r"\bscheme of arrangement\b"),
+        ("RIGHTS",r"\brights?\b"),
+        ("BUYBACK",r"\bbuy[ -]?back\b"),
+        ("CAPITAL_REDUCTION",r"\bcapital reduction\b"),
+        ("CONDITIONAL_OR_REVISED",r"\b(?:cancell?ed|withdrawn|proposed|subject to approval)\b")
+    ) if re.search(p,text,re.I)]
+    if complex_kinds:
+        return {"status":"COMPLEX_OR_CONDITIONAL_ACTION_REVIEW_REQUIRED","reported_complex_kinds":complex_kinds}
     m=_DIVIDEND.fullmatch(text)
     if m and Decimal(m[1])>0:
         return {"status":"EXPLICIT_REPORTED_TERMS","kind":"DIVIDEND","gross_cash_per_share":str(Decimal(m[1]))}
@@ -78,7 +87,7 @@ def _read(raw,start,end):
                 if day<=parsed<=day+timedelta(days=30):record=parsed.isoformat()
             except ValueError:pass
         fingerprint=sha256(subject.encode()).hexdigest()
-        payload=json.dumps({**candidate,"symbol":row["symbol"],"record_date":record,
+        payload=json.dumps({**candidate,"symbol":row["symbol"],"subject":subject,"record_date":record,
                             "settlement_verified":False,"adjustment_eligible":False},
                            sort_keys=True,separators=(",",":"))
         key=(row["isin"],day.isoformat(),fingerprint,payload)
@@ -184,6 +193,50 @@ def events(connect,identities,instant):
             except (TypeError,ValueError):continue
             found.setdefault(i,set()).add((d,k))
     return {i:[{"date":d,"action_type":k} for d,k in sorted(rows)] for i,rows in found.items()}
+
+def term_candidates(connect,identities,instant):
+    """Current positive, source-hashed terms for exact identities; not approval.
+
+    A prior stored vintage is retained for audit but never chosen over the
+    successful current window. Distinct same-date notices require review rather
+    than silently adding dividend components or choosing the newest amount.
+    """
+    if not permitted():return {}
+    wanted={i for i in identities if isin_valid(i)}
+    if not wanted or len(wanted)>40000:return {}
+    today=instant.astimezone(IST).date();grouped={}
+    with closing(connect()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='official_action_terms' AND type='table'").fetchone():return {}
+        for i,d,h,p,s,observed_at in db.execute("""SELECT DISTINCT t.isin,t.event_date,t.subject_hash,t.payload,t.source_hash,t.observed_at
+            FROM official_action_terms t JOIN official_action_windows w ON t.source_hash=w.sha256
+            WHERE w.status='AVAILABLE' AND t.event_date BETWEEN w.start_day AND w.end_day
+              AND t.event_date BETWEEN ? AND ?""",((today-timedelta(days=HISTORY)).isoformat(),today.isoformat())):
+            if i not in wanted or not re.fullmatch(r"[a-f0-9]{64}",h) or not re.fullmatch(r"[a-f0-9]{64}",s):continue
+            try:
+                observed=datetime.fromisoformat(observed_at)
+                payload=json.loads(p,object_pairs_hook=unique)
+                if (observed.tzinfo is None or observed>instant or date.fromisoformat(d)>observed.astimezone(IST).date()
+                        or not isinstance(payload,dict) or payload.get("adjustment_eligible") is not False
+                        or payload.get("settlement_verified") is not False):continue
+                subject=payload.get("subject")
+                # Earlier terms rows have no retained subject; do not fabricate
+                # original evidence. The next successful refresh recovers it.
+                if not isinstance(subject,str) or sha256(subject.encode()).hexdigest()!=h:continue
+                expected=terms(subject)
+                if any(payload.get(k)!=v for k,v in expected.items()):continue
+            except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
+            grouped.setdefault((i,d),{})[(h,p,s)]={"subject_sha256":h,"source_sha256":s,
+                                                    "observed_at":observed_at,**payload}
+    result={}
+    for (i,d),records in sorted(grouped.items()):
+        notices=list(records.values())
+        # Multiple subjects or materially different payloads remain unresolved,
+        # even when a single action type appears to match.
+        distinct={(r["subject_sha256"],json.dumps({k:v for k,v in r.items() if k not in ("source_sha256","observed_at")},sort_keys=True)) for r in notices}
+        status="MULTIPLE_NOTICES_REVIEW_REQUIRED" if len(distinct)>1 else notices[0]["status"]
+        result.setdefault(i,[]).append({"date":d,"status":status,"notices":notices,
+                                       "adjustment_eligible":False,"settlement_verified":False})
+    return result
 
 def diagnostics(connect,instant):
     if not permitted():return {"status":"DISABLED_OR_NOT_AUTHORIZED","windows":[],"qualified":False}
