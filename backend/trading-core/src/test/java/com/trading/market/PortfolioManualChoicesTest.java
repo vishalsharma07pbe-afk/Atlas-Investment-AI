@@ -45,6 +45,8 @@ class PortfolioManualChoicesTest {
     assertEquals("SALE_SETTLEMENT_REQUIRED",out.get(1).path("fundingStatus").asText());
     assertFalse(out.get(1).has("conditionalCashRequired"));
     assertEquals(7200,out.get(1).path("conditionalAfterSettlementCashRequired").asInt());
+    assertEquals(9200,out.get(1).path("conditionalCashRequiredBeforeSaleSettlement").asInt());
+    assertFalse(out.get(1).has("conditionalCashAfterNextInstallmentsWithoutSaleProceeds"));
     assertEquals("CONDITIONAL_COST_EVIDENCE_REQUIRED",out.get(2).path("fundingStatus").asText());
     assertEquals("RECORDED_CASH_SHORTFALL",out.get(3).path("fundingStatus").asText());
     assertEquals("RESEARCH_ONLY_PROVISIONAL",out.get(0).path("qualification").asText());
@@ -85,6 +87,34 @@ class PortfolioManualChoicesTest {
     out=PortfolioManualChoices.withBudget(raw,mandate,cash,today);
     assertEquals("SIP_SCHEDULE_EVIDENCE_REQUIRED",out.path("nextInstallmentBudget").path("status").asText());
     assertFalse(out.path("choices").get(2).has("cashAfterNextInstallmentsAndRebalance"));
+  }
+
+  @Test void saleAlternativeSeparatesSettlementFromAvailableCashAndInstallments(){
+    LocalDate today=LocalDate.of(2026,12,8);
+    var mandate=new CapitalMandate("Research","MODERATE",60,10000,2000,20,100,
+      Set.of("EQUITY"),Set.of(),today,today.plusDays(7),true);
+    var cash=new PortfolioCashReconciliation.Result("OWNER-CASH-JOURNAL-2","OWNER_ANCHOR_PLUS_JOURNAL",
+      10000,BigDecimal.ZERO,0,today.toString());
+    var json=new com.fasterxml.jackson.databind.ObjectMapper();
+    var raw=json.createObjectNode().put("scope","OWNER_LOCAL_RESEARCH_ONLY")
+      .put("sipCoverageStatus","RECORDED_SIP_ALTERNATIVES").put("sipExpectedCount",1);
+    var choices=raw.putArray("choices");
+    choices.addObject().put("kind","SIP_CONTINUE_OR_PAUSE").put("schemeCode",123456)
+      .put("monthlyInstallment",2000).put("nextInstallment",today.toString());
+    var sale=choices.addObject().put("kind","REBALANCE_HYPOTHETICAL")
+      .put("status","CONDITIONAL_COMPONENTS_AVAILABLE").put("saleNotional",3000).put("purchaseNotional",7000);
+    sale.putArray("costSensitivity").addObject().put("conditionalCashIfThresholdUsed",4500)
+      .put("conditionalCashIfThresholdUnused",4200);
+    var row=PortfolioManualChoices.withBudget(raw,mandate,cash,today).path("choices").get(1);
+    assertEquals("SALE_SETTLEMENT_REQUIRED",row.path("fundingStatus").asText());
+    assertEquals(7500,row.path("conditionalCashRequiredBeforeSaleSettlement").asInt());
+    assertEquals(-1500,row.path("conditionalCashAfterNextInstallmentsWithoutSaleProceeds").asInt());
+    assertEquals(1500,row.path("conditionalCashAfterNextInstallmentsAfterFullSettlement").asInt());
+    assertFalse(row.has("conditionalCashRequired"));
+    sale.put("status","PARTIAL_COMPONENTS");
+    row=PortfolioManualChoices.withBudget(raw,mandate,cash,today).path("choices").get(1);
+    assertFalse(row.has("conditionalCashRequiredBeforeSaleSettlement"));
+    assertFalse(row.has("conditionalCashAfterNextInstallmentsAfterFullSettlement"));
   }
 
   @Test void noInstallmentsCannotHideAnUnfundedReserve(){

@@ -149,6 +149,13 @@ class OwnerCapitalSizingTest {
     assertEquals("Stock 3",minimized.path("allocations").get(0).path("label").asText());
   }
 
+  @Test void ownerReviewExpiresAtTenMinutesEvenWithoutANewAllocation(){
+    assertTrue(OwnerCapitalSizing.reviewCurrent(NOW.minusSeconds(599),NOW));
+    assertFalse(OwnerCapitalSizing.reviewCurrent(NOW.minusSeconds(600),NOW));
+    assertFalse(OwnerCapitalSizing.reviewCurrent(NOW.plusSeconds(1),NOW));
+    assertFalse(OwnerCapitalSizing.reviewCurrent(Instant.EPOCH,NOW));
+  }
+
   @Test void expiresAndRejectsMissingPolicyOrOwnerEvidence() throws Exception {
     var mandate=mandate("MODERATE",Set.of());
     var report=report();

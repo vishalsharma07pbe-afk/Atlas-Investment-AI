@@ -16,3 +16,7 @@ The engine uses **only locally recorded last prices**. Holdings without a price 
 This is hypothetical arithmetic, **not a trade recommendation, live market valuation, tax-aware rebalance, order placement or forecast**. Actual prices, costs, risk, tax treatment and suitability need separate verification. No broker or exchange connection is initiated.
 
 Tests: Python unit tests under `intelligence/tests/test_portfolio_allocation.py` and React/Vitest tests under `frontend/trading-dashboard/src/PortfolioAllocation.test.tsx`.
+
+## Owner-local settlement-aware research alternatives
+
+The existing owner capital plan separates the conditional additional cash after full hypothetical sale settlement from the conservative cash needed to pre-fund purchases and all modeled charges before any sale proceeds are available. Both scenarios use the same recorded cash balance, owner reserve, and next recorded SIP installments. Negative headroom is a shortfall. Sale settlement remains unverified, and neither hypothetical proceeds nor provisional tax estimates are used as spendable sizing cash. Incomplete conditional costs or incomplete SIP schedules withhold the affected combined calculation. All comparisons remain independent and research-only. Owner review-derived manual alternatives expire with their source review even when no fresh capital is allocated. Official fund tax classification, statutory tax lots and actual settlement remain separate evidence requirements.
