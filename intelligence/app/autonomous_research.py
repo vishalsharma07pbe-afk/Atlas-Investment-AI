@@ -1002,6 +1002,13 @@ def _execute_job(job):
     if job=="SECTOR_BENCHMARKS":
         if not sector_benchmarks.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if sector_benchmarks.refresh(_connect,now()) else "WAITING_EVIDENCE"
+    if job=="OFFICIAL_CORPORATE_ACTIONS":
+        from . import official_corporate_actions
+        if not official_corporate_actions.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
+        if official_corporate_actions.refresh(_connect,now()):
+            _request_action_rescan(read_market_snapshot())
+            return "PASS_COMPLETED"
+        return "WAITING_EVIDENCE"
     if job=="NSE_FINANCIAL_FILINGS":
         if not nse_financial_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         from . import audited_capital,filing_recovery
