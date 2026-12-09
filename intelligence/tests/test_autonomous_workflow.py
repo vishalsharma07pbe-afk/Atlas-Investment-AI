@@ -32,3 +32,15 @@ class WorkflowTests(unittest.TestCase):
         now=datetime(2026,12,9,6,tzinfo=timezone.utc)
         self.assertEqual(w.assess({"enabled":True,"scope":"OWNER_LOCAL"},{"research_date":"2026-12-09"},now)["stages"],[])
         self.assertEqual(w.assess({"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"},{"research_date":"2026-12-08"},now)["stages"],[])
+
+    def test_complete_no_match_scan_is_not_a_failed_or_positive_decision(self):
+        now=datetime(2026,12,9,6,tzinfo=timezone.utc)
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","sections":[{"status":"READY"}]}
+        report={"status":"NO_SUPPORTED_CANDIDATES","research_date":"2026-12-09","stocks":[],"funds":[],
+            "scan_status":{"stocks":{"state":"COMPLETED_NO_MATCHES"},"core_funds":{"state":"COMPLETED_NO_MATCHES"}},
+            "capital_eligibility":{"methodology":c.VERSION,"status":"WITHHELD","eligible":[]}}
+        result=w.assess(snapshot,report,now)
+        self.assertEqual(result["status"],"CURRENT_NO_MATCHES")
+        self.assertEqual(next(s["status"] for s in result["stages"] if s["name"]=="CONDITIONAL_CAPITAL_RESEARCH"),"NO_ELIGIBLE_CASES")
+        report["scan_status"]["stocks"]["state"]="PARTIAL"
+        self.assertEqual(w.assess(snapshot,report,now)["status"],"AWAITING_CURRENT_RESEARCH")

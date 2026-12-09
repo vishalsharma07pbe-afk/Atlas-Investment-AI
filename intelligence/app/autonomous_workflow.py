@@ -27,6 +27,10 @@ def assess(snapshot,report,instant):
     sections=[s for s in q.rows(snapshot.get("sections")) if isinstance(s,dict)]
     ready=sum(s.get("status")=="READY" for s in sections)
     stage("MARKET_AND_FUND_SCAN","READY" if sections and ready==len(sections) else "PARTIAL_OR_UNAVAILABLE",ready,len(sections))
+    scans=q.obj(report.get("scan_status"))
+    no_matches=(report.get("status")=="NO_SUPPORTED_CANDIDATES"
+        and not q.rows(report.get("stocks")) and not any(q.rows(q.obj(g).get("items")) for g in q.rows(report.get("funds")))
+        and all(q.obj(scans.get(domain)).get("state")=="COMPLETED_NO_MATCHES" for domain in ("stocks","core_funds")))
     lifecycle=q.obj(report.get("lifecycle_review"))
     routes=q.rows(lifecycle.get("recovery")) if lifecycle.get("methodology")==decision_lifecycle.VERSION and lifecycle.get("status")=="CURRENT_REVIEW" else []
     recovery={"scheduled_routes":0,"waiting_or_failed_routes":0,"manual_review_routes":0,"disabled_routes":0}
@@ -50,7 +54,7 @@ def assess(snapshot,report,instant):
     policy=q.obj(report.get("decision_quality"));gate=q.obj(report.get("capital_eligibility"))
     current=(report.get("status")=="RESEARCH_AVAILABLE" and policy.get("methodology")==q.VERSION
              and policy.get("qualified") is False and policy.get("status") is None)
-    stage("FINAL_DECISION_POLICY","CURRENT_RESEARCH_POLICY" if current else "WITHHELD")
+    stage("FINAL_DECISION_POLICY","CURRENT_RESEARCH_POLICY" if current else "COMPLETED_NO_MATCHES" if no_matches else "WITHHELD")
     protection=q.obj(report.get("performance_protection"))
     held=q.rows(protection.get("held_scopes"))
     protected=(protection.get("methodology")==performance_protection.VERSION and protection.get("qualified") is False
@@ -58,7 +62,8 @@ def assess(snapshot,report,instant):
     stage("PERFORMANCE_PROTECTION","ACTIVE_HOLDS" if protected and held else "NO_OBSERVED_HOLD" if protected else "UNAVAILABLE")
     eligible=q.rows(gate.get("eligible"))
     valid_gate=current and protected and gate.get("methodology")==capital_eligibility.VERSION and gate.get("status")=="EVALUATED"
-    stage("CONDITIONAL_CAPITAL_RESEARCH","CONDITIONAL_CASES" if valid_gate and eligible else "NO_ELIGIBLE_CASES" if valid_gate else "WITHHELD",
+    empty_gate=no_matches and gate.get("methodology")==capital_eligibility.VERSION and gate.get("status")=="WITHHELD" and gate.get("eligible")==[]
+    stage("CONDITIONAL_CAPITAL_RESEARCH","CONDITIONAL_CASES" if valid_gate and eligible else "NO_ELIGIBLE_CASES" if valid_gate or empty_gate else "WITHHELD",
           len(eligible) if valid_gate else 0)
     audit=q.obj(report.get("daily_action_audit"))
     stage("IMMUTABLE_OUTCOME_TRACKING","OBSERVED_SCHEDULED_DAYS" if audit.get("status")=="OBSERVED_SCHEDULED_DAYS" else "AWAITING_SCHEDULED_OBSERVATIONS",
@@ -66,6 +71,6 @@ def assess(snapshot,report,instant):
     compared=q.obj(lifecycle.get("compared"))
     stage("THESIS_REASSESSMENT","CURRENT_COMPARISON" if lifecycle.get("status")=="CURRENT_REVIEW" else "AWAITING_CURRENT_REVIEW",
           count(compared.get("STOCK"))+count(compared.get("FUND")))
-    out.update(status="CURRENT_RESEARCH_WITH_HOLDS" if current and protected and held else "CURRENT_RESEARCH" if current else "AWAITING_CURRENT_RESEARCH",
+    out.update(status="CURRENT_RESEARCH_WITH_HOLDS" if current and protected and held else "CURRENT_RESEARCH" if current else "CURRENT_NO_MATCHES" if empty_gate else "AWAITING_CURRENT_RESEARCH",
                stages=stages,recovery=recovery)
     return out

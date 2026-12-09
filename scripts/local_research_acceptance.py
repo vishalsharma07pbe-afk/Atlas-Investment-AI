@@ -932,7 +932,174 @@ def advanced_engine_acceptance(overview,review):
         "turtle_channel_experiments":channel_count,"shared_cash_channel_companies":shared_count,"owner_stress_status":"OBSERVED" if stress_ok else "NOT_APPLICABLE_EMPTY_PORTFOLIO" if empty else "AWAITING_EVIDENCE",
         "blockers":blockers,"investment_qualification":"NOT_CERTIFIED"}
 
-def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False):
+
+# Final integrated acceptance: independently project contracts and actual
+# observations. Never return identities, amounts, prompts or raw error text.
+OWNER_CHECKS={
+    "owner_review_contract":{"PASS","BLOCKED"},"recorded_holdings":{"OBSERVED","NO_ACTION","BLOCKED"},
+    "journal_lots":{"PROVISIONAL","BLOCKED"},"owner_cash_journal":{"PROVISIONAL","BLOCKED"},
+    "sip_same_cash_comparison":{"PROVISIONAL","BLOCKED"},
+    "gross_broker_executions":{"DEFERRED_OWNER_AUTHORIZATION"},
+    "broker_folio_gross_cost":{"DEFERRED_OWNER_AUTHORIZATION"},
+    "broker_settled_cash":{"DEFERRED_OWNER_AUTHORIZATION"},
+    "statutory_tax_lots":{"BLOCKED"},"tax_qualified_after_cost_decisions":{"BLOCKED"}}
+WORKFLOW_STAGES={"MARKET_AND_FUND_SCAN","EVIDENCE_RECOVERY","INDEPENDENT_MODEL_REVIEW",
+    "FINAL_DECISION_POLICY","PERFORMANCE_PROTECTION","CONDITIONAL_CAPITAL_RESEARCH",
+    "IMMUTABLE_OUTCOME_TRACKING","THESIS_REASSESSMENT"}
+CORE_CATEGORIES=("LARGE_CAP","MID_CAP","SMALL_CAP")
+def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
+    instant=instant or datetime.now(timezone.utc)
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    checks={};evidence={};blockers=[]
+    def check(name,condition):
+        checks[name]="PASS" if condition else "BLOCKED"
+    def observe(name,condition,reason):
+        evidence[name]="OBSERVED" if condition else "NOT_OBSERVED"
+        if not condition:blockers.append(reason)
+    a=_obj(overview.get("investment_analyst"))
+    current=(overview.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and overview.get("enabled") is True
+        and a.get("methodology")=="INVESTMENT-ANALYST-1" and a.get("research_date")==today.isoformat()
+        and readiness.get("actionable_recommendations_enabled") is False)
+    check("current_public_research_contract",current)
+    # Section completion is not broad market coverage. Require each exact venue
+    # and report the local denominator separately in the existing recovery audit.
+    scans=_obj(a.get("scan_status"));market=_obj(_obj(scans.get("stocks")).get("sections"))
+    funds_scan=_obj(_obj(scans.get("core_funds")).get("sections"))
+    observe("both_venue_current_scans",current and all(market.get(k)=="COMPLETE" for k in ("NSE","BSE")),
+        "CURRENT_NSE_BSE_SCAN_EVIDENCE_REQUIRED")
+    observe("core_fund_current_scans",current and all(funds_scan.get(k)=="COMPLETE" for k in CORE_CATEGORIES),
+        "CURRENT_CORE_FUND_SCAN_EVIDENCE_REQUIRED")
+    advanced=advanced_engine_acceptance(overview,review)
+    observe("source_bound_fcff_and_fcfe",current and advanced["automated_valuation_acceptance"]=="OBSERVED",
+        "SOURCE_RECONCILED_VALUATIONS_REQUIRED")
+    observe("current_fund_ter_and_mandate_tri",current and all(advanced["fund_matched_ter_counts"].get(k,0)>0 and
+        advanced["fund_matched_tri_counts"].get(k,0)>0 for k in CORE_CATEGORIES),"CORE_FUND_TER_AND_MANDATE_TRI_REQUIRED")
+    # A model response on one row is not a review of the entire packet.
+    committee=_obj(a.get("committee"));cov=_obj(committee.get("coverage"))
+    n=_bounded_count(cov.get("packet_candidates"),15);all_n=_bounded_count(cov.get("all_configured_review_candidates"),15)
+    local_n=_bounded_count(cov.get("local_risk_review_candidates"),15)
+    providers=set(advanced["actual_review_providers"])
+    complete_committee=(current and providers=={"CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"}
+        and n is not None and n>0 and all_n==local_n==n
+        and all(_obj(cov.get("provider_candidate_counts")).get(p)==n for p in providers))
+    observe("four_provider_packet_review",complete_committee,"COMPLETE_FOUR_PROVIDER_PACKET_REVIEW_REQUIRED")
+    observe("official_document_receipt",current and advanced["official_document_receipt_count"]>0,
+        "OFFICIAL_DOCUMENT_RECEIPT_REQUIRED")
+    # Verify final gate shape and fail closed if any out-of-policy positive case
+    # reaches the public eligibility list. No independent source claim is made.
+    gate=_obj(a.get("capital_eligibility"));eligible=gate.get("eligible")
+    issued=_timestamp(gate.get("issued_at"));expires=_timestamp(gate.get("expires_at"))
+    gate_ok=(current and gate.get("methodology")=="CAPITAL-ELIGIBILITY-1" and gate.get("status") in ("EVALUATED","WITHHELD")
+        and isinstance(eligible,list) and len(eligible)<=25
+        and all(isinstance(v,str) and re.fullmatch(r"(?:S:INE[A-Z0-9]{9}|F:[1-9][0-9]{5,8})",v) for v in eligible)
+        and len(set(eligible))==len(eligible) and issued is not None and expires is not None
+        and issued<=instant<expires and expires<=issued+timedelta(minutes=10)
+        and (gate.get("status")!="WITHHELD" or not eligible))
+    allowed=set()
+    policy=_obj(a.get("decision_quality"));protection=_obj(a.get("performance_protection"))
+    held=_list(protection.get("held_scopes"));fund_holds=_list(policy.get("fund_allocation_holds"))
+    if (gate_ok and gate.get("status")=="EVALUATED" and advanced["final_decision_policy_observed"]
+        and policy.get("status") is None and not policy.get("forecast_allocation_hold")
+        and protection.get("methodology")=="ALLOCATION-PROTECTION-1" and protection.get("qualified") is False
+        and "EARNINGS" not in held and protection.get("status") in ("ACTIVE_HOLDS","NO_OBSERVED_HOLD")):
+        groups=[("STOCK",_list(a.get("stocks")))]
+        groups.extend((g.get("category"),_list(g.get("items"))) for g in _list(a.get("funds")) if isinstance(g,dict))
+        seen=set();duplicates=set()
+        for scope,rows in groups:
+            for row in rows:
+                if not isinstance(row,dict):continue
+                stock=scope=="STOCK";identity=row.get("isin" if stock else "identifier")
+                if not isinstance(identity,str):continue
+                key=("S:" if stock else "F:")+identity
+                if key in seen:duplicates.add(key)
+                seen.add(key)
+                quality=_obj(row.get("decision_quality"))
+                if (scope in held or scope in fund_holds or (stock and policy.get("stock_allocation_hold"))
+                    or quality.get("state")!="PRIORITY_RESEARCH" or quality.get("missing_checks")!=[]
+                    or quality.get("adverse_findings")!=[] or row.get("qualified") is not False
+                    or row.get("allocation_evidence_hold")):continue
+                if stock and row.get("action")=="RESEARCH_FOR_ENTRY" and row.get("tier")=="ADJUSTED_JOINT":allowed.add(key)
+                if not stock and scope in CORE_CATEGORIES and row.get("action")=="COMPARE_FOR_SIP" and row.get("tier")=="DRIVER_SUPPORTED":
+                    benchmark=_obj(_obj(row.get("fund_evidence")).get("benchmark_context"))
+                    if benchmark.get("basis")=="MATCHED_MANDATE_TRI" and benchmark.get("benchmark_scope")=="MANDATE_EFFECTIVE_HISTORY":allowed.add(key)
+        allowed-=duplicates
+    check("public_capital_gate",gate_ok and set(eligible)<=allowed)
+    # Fresh redacted owner acceptance plus the new integrated capital-plan contract.
+    owner_states=_obj(owner.get("checks"));stamp=_timestamp(owner.get("generated_at"))
+    owner_ok=(owner.get("methodology")=="OWNER_LOCAL_ACCEPTANCE_V2" and owner.get("scope")=="OWNER_LOCAL_RESEARCH_ONLY"
+        and owner.get("operating_mode")=="MANUAL_HOLDINGS" and owner.get("broker_verification")=="DEFERRED_OWNER_AUTHORIZATION"
+        and owner.get("engineering_acceptance")=="NOT_EVALUATED_BY_OWNER_REPORT" and owner.get("status")=="BLOCKED"
+        and stamp is not None and timedelta(0)<=instant-stamp<=timedelta(minutes=5)
+        and set(owner_states)==set(OWNER_CHECKS)
+        and all(isinstance(v,str) and v in OWNER_CHECKS[k] for k,v in owner_states.items())
+        and (owner_states.get("owner_review_contract")=="PASS" or all(owner_states.get(k)=="BLOCKED" for k in
+            ("recorded_holdings","journal_lots","owner_cash_journal","sip_same_cash_comparison"))))
+    check("redacted_manual_owner_report",owner_ok)
+    observe("current_manual_owner_review",owner_ok and owner_states.get("owner_review_contract")=="PASS",
+        "CURRENT_OWNER_REVIEW_REQUIRED")
+    plan=_obj(capital.get("plan"));planned=plan.get("planned");allocations=plan.get("allocations")
+    active=capital.get("active");plan_expiry=_timestamp(capital.get("expiresAt"));plan_generated=_timestamp(capital.get("generatedAt"))
+    plan_ok=(plan.get("methodology")=="OWNER-CAPITAL-6" and type(active) is bool and
+        type(planned) is int and planned>=0 and isinstance(allocations,list) and len(allocations)<=25
+        and all(isinstance(x,dict) and type(x.get("amount")) is int and x["amount"]>0 for x in allocations)
+        and sum(x["amount"] for x in allocations)==planned)
+    fresh_plan=(active is True and plan_generated is not None and plan_expiry is not None
+        and plan_generated<=instant<plan_expiry<=plan_generated+timedelta(seconds=180))
+    integrated=_obj(plan.get("portfolio_decision_review"))
+    queue=integrated.get("queue")
+    integrated_ok=(integrated.get("methodology")=="PORTFOLIO-DECISION-REVIEW-1" and integrated.get("scope")=="OWNER_LOCAL_RESEARCH_ONLY"
+        and integrated.get("status") in ("REVIEW_AVAILABLE","CURRENT_OWNER_EVIDENCE_REQUIRED")
+        and isinstance(queue,list) and len(queue)<=210 and all(isinstance(row,dict) and type(row.get("rank")) is int
+            and row["rank"]==i+1 for i,row in enumerate(queue))
+        and (integrated.get("status")!="CURRENT_OWNER_EVIDENCE_REQUIRED" or not queue))
+    check("owner_capital_plan_contract",plan_ok and (not planned or fresh_plan and integrated_ok
+        and integrated.get("status")=="REVIEW_AVAILABLE" and plan.get("status")=="CONDITIONAL_RESEARCH_BUDGET")
+        and (not fresh_plan or integrated_ok))
+    observe("integrated_portfolio_review",fresh_plan and integrated_ok and integrated.get("status")=="REVIEW_AVAILABLE",
+        "CURRENT_INTEGRATED_PORTFOLIO_PLAN_REQUIRED")
+    history=_obj(_obj(a.get("multi_strategy")).get("historical_validation"))
+    fixed=_obj(history.get("shared_cash_fixed_lane_replay"));chron=_obj(fixed.get("chronological_validation"))
+    windows=chron.get("complete_windows");selection=_obj(chron.get("selection"));evaluation=chron.get("evaluation")
+    replay_ok=(fixed.get("methodology")=="SHARED-CASH-FIXED-LANES-2" and fixed.get("qualified") is False
+        and chron.get("qualified") is False and chron.get("status") in ("INSUFFICIENT_DISJOINT_WINDOWS","DESCRIPTIVE_FROZEN_POLICY_EVALUATION")
+        and type(windows) is int and 0<=windows<=8 and isinstance(evaluation,list))
+    frozen=False
+    if replay_ok and chron.get("status")=="DESCRIPTIVE_FROZEN_POLICY_EVALUATION":
+        periods=[selection,*evaluation];previous=None;frozen=windows>=2 and len(periods)==windows
+        for period in periods:
+            start=_date(_obj(period).get("start"));end=_date(_obj(period).get("end"))
+            if start is None or end is None or end<start or end>=today or (previous is not None and start<=previous):
+                frozen=False;break
+            previous=end
+        frozen=frozen and chron.get("selected_policy") in ("CASH","MOMENTUM","REVERSAL","ALL_PRICE_LANES")
+        replay_ok=replay_ok and frozen
+    elif replay_ok:replay_ok=windows<2 and not evaluation
+    check("chronological_replay_contract",not fixed or replay_ok)
+    observe("shared_capital_chronological_validation",current and frozen,"DISJOINT_SHARED_CAPITAL_VALIDATION_REQUIRED")
+    historical=_obj(a.get("long_history_validation"));as_issued=_obj(a.get("as_issued_policy_replay"))
+    observe("authorized_long_history",current and historical.get("qualified") is False and historical.get("status")=="OPERATOR_ATTESTED_BASELINE_COMPARISON",
+        "AUTHORIZED_LONG_HISTORY_REQUIRED")
+    observe("as_issued_policy_replay",current and as_issued.get("qualified") is False and as_issued.get("status") in
+        ("DESCRIPTIVE_AS_ISSUED_REPLAY","DESCRIPTIVE_CORRECTED_EXECUTION_REPLAY"),"AUTHORIZED_AS_ISSUED_REPLAY_REQUIRED")
+    workflow=_obj(a.get("autonomous_workflow"));stages=workflow.get("stages")
+    stage_ok=(current and workflow.get("methodology")=="AUTONOMOUS-WORKFLOW-1" and workflow.get("qualified") is False
+        and isinstance(stages,list) and len(stages)==len(WORKFLOW_STAGES)
+        and all(isinstance(s,dict) and isinstance(s.get("name"),str) and isinstance(s.get("status"),str)
+            and ("observed" not in s or _count(s["observed"])) and ("total" not in s or _count(s["total"]) and
+                _count(s.get("observed")) and s["observed"]<=s["total"]) for s in stages)
+        and {s["name"] for s in stages}==WORKFLOW_STAGES)
+    check("autonomous_workflow_contract",stage_ok)
+    audit=_obj(a.get("daily_action_audit"))
+    observe("scheduled_decision_observations",stage_ok and audit.get("status")=="OBSERVED_SCHEDULED_DAYS"
+        and _count(audit.get("observed_days")) and audit["observed_days"]>0,"SCHEDULED_DECISION_OBSERVATIONS_REQUIRED")
+    return {"methodology":"ATLAS-FINAL-ENGINE-AUDIT-1","contract_status":"PASS" if all(v=="PASS" for v in checks.values()) else "BLOCKED",
+        "evidence_status":"OBSERVED" if not blockers else "BLOCKED","checks":checks,"observations":evidence,
+        "owner_manual_checks":{k:owner_states[k] for k in sorted(OWNER_CHECKS)} if owner_ok else {},
+        "blockers":blockers,"broker_verification":"DEFERRED_OWNER_AUTHORIZATION",
+        "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
+        "notice":"Observed contracts and bounded research outputs only. Independent statutory tax, complete source rights and coverage, mature effectiveness, exact-release CI and authenticated deployment/recovery remain separate gates. No private values or identifiers."}
+
+def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False,include_final_engine_audit=False):
     readiness=request("/intelligence/api/v1/intelligence/data-readiness")
     overview=request("/intelligence/api/v1/intelligence/research/overview")
     review=request("/api/v1/portfolio/review")
@@ -964,6 +1131,14 @@ def collect(request,include_qualification_audit=False,include_advanced_audit=Fal
         history=request("/api/v1/data-health/history-recovery")
         providers=request("/intelligence/api/v1/intelligence/data-hub/provider-adapters")
         result["recovery_audit"]=recovery_audit(history,readiness,overview,providers)
+    if include_final_engine_audit:
+        # The existing owner acceptance POST is a read-only owner-authorized
+        # diagnostic; it neither changes the portfolio nor contacts a broker.
+        try:capital=request("/api/v1/portfolio/capital-plan")
+        except (RuntimeError,ValueError,TypeError):capital={}
+        try:owner=request("/api/v1/portfolio/acceptance","POST")
+        except (RuntimeError,ValueError,TypeError):owner={}
+        result["final_engine_audit"]=final_engine_audit(readiness,overview,review,capital,owner)
     if workflows["workflow_runtime"]!="PASS" or final["final_runtime"]!="PASS":
         result["runtime"]="BLOCKED"
     return result
@@ -981,12 +1156,13 @@ def main():
     parser.add_argument("--require-multi-strategy-results",action="store_true",help="Require actual distinct company research across two families, replay and frozen paper publications; not certification")
     parser.add_argument("--require-advanced-engine-results",action="store_true",help="Require actual integrated scenarios, matched TER, four provider reviews, document receipts and channel replay; not investment certification")
     parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
-    parser.add_argument("--full-acceptance",action="store_true",help="Run every research output and recovery gate; add --require-live during market hours")
+    parser.add_argument("--final-engine-audit",action="store_true",help="Audit the six integrated modules and redacted manual-owner workflow; report evidence gaps separately")
+    parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
     args=parser.parse_args()
     if args.full_acceptance:
         for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
                      "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
-                     "require_advanced_engine_results","require_automated_valuations"):
+                     "require_advanced_engine_results","require_automated_valuations","final_engine_audit"):
             setattr(args,flag,True)
     session=LocalSession(args.base_url)
     result=None
@@ -1002,7 +1178,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations)
+        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1
@@ -1016,6 +1192,8 @@ def main():
                 if result is not None:result["runtime"]="BLOCKED";result["checks"]["session_logout"]="BLOCKED"
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
+    if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
+    if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1
     if args.require_automated_valuations and result["advanced_engine_acceptance"]["automated_valuation_acceptance"]!="OBSERVED":return 1
     return 0 if result["runtime"]==result["stored_provider_evidence"]=="PASS" and (not args.require_live or result["live_feed"]=="OBSERVED") and (not args.advanced_audit or result["advanced_audit"]["status"]=="PASS") and (not args.recovery_audit or result["recovery_audit"]["status"]=="PASS") and (not args.require_research_results or result["result_acceptance"]["status"]=="POPULATED_RESEARCH_OBSERVED") and (not args.investment_analyst_audit or result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED") and (not args.require_analyst_results or (result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["analyst_acceptance"]["populated_outputs_observed"] and (result["analyst_acceptance"]["model_reviews"] or 0)>0)) and (not args.require_multi_strategy_results or (result["multi_strategy_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["multi_strategy_acceptance"]["populated_results_observed"])) else 1

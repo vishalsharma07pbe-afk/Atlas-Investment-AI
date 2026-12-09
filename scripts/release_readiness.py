@@ -15,7 +15,7 @@ CHECKS={
   "Private finance isolated preview integration","Private local model synthetic integration",
   "Real Spring-to-Python AI security integration","Full local stack HTTP integration",
   "Production image and gateway integration"},
- "ATLAS security scans": {"OSV full dependency scan / osv-scan","codeql (java-kotlin)",
+ "ATLAS security scans": {"OSV full dependency scan / osv-scan","OSV resolved Java and Python runtime dependencies","codeql (java-kotlin)",
   "codeql (javascript-typescript)","codeql (python)"},
  "ATLAS native preview":{"Native macOS compile and synthetic storage acceptance",
   "Android SMS compile and synthetic parser tests","iOS selected-message action compile and parser tests"},
