@@ -12,6 +12,43 @@ def html(count="20",pct="20"):
     r=["A","Promoter &amp; Promoter Group","3","100","0","0","100","50","100","0","100","50","0","0","0","0","100","50","0","0",count,pct,"10","10","0","0","30","30","100","0","0","0"]
     return ("<table>"+"".join(row([k,v]) for k,v in fields.items())+"</table><table>"+row(header)+row(r)+"</table>").encode()
 class PledgeFilingTests(unittest.TestCase):
+    def test_revoked_pledge_grant_clears_reused_snapshot_without_database(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        item={"isin":ISIN,"exchange":"NSE","independent_pledge_evidence":{"old":True}}
+        snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY",
+            "result":{"horizons":{"SWING":{"candidates":[item]}}}}]}
+        with patch.object(p,"permitted",return_value=False):
+            p.attach(snapshot,lambda:self.fail("Revoked source must not read cache"),
+                     datetime(2026,11,27,5,tzinfo=timezone.utc))
+        self.assertNotIn("independent_pledge_evidence",item)
+
+    def test_cached_pledge_requires_exact_quarter_and_document_hash(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        import json,sqlite3,tempfile
+        from pathlib import Path
+        now=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        item={"isin":ISIN,"exchange":"NSE"}
+        snap={"enabled":True,"sections":[{"section":"NSE","status":"READY",
+            "result":{"horizons":{"SWING":{"candidates":[item]}}}}]}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"pledge.db");db.row_factory=sqlite3.Row;return db
+            with connect() as db:
+                p._table(db)
+                def save(period,digest):
+                    db.execute("INSERT OR REPLACE INTO nse_pledge_filings VALUES(?,?,?,'AVAILABLE',?)",
+                        (ISIN,now.isoformat(),now.isoformat(),json.dumps(
+                            {"isin":ISIN,"period":period,"source_url":URL,"source_sha256":digest})))
+                    db.commit()
+                with patch.object(p,"permitted",return_value=True):
+                    for period,digest,accepted in (("2026-09-30","a"*64,True),
+                            ("2026-09-29","a"*64,False),("2026-09-30","invalid",False)):
+                        save(period,digest)
+                        p.attach(snap,connect,now)
+                        self.assertEqual("independent_pledge_evidence" in item,accepted)
+
     def test_native_xml_declares_risk_without_creating_encumbrance_amounts(self):
         group="ShareholdingOfPromoterAndPromoterGroup_ContextI"
         entity='<xbrli:entity><xbrli:identifier scheme="issuer">123</xbrli:identifier></xbrli:entity>'

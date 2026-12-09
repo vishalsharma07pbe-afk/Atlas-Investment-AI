@@ -777,6 +777,14 @@ def current_annual(row,lead,today):
 def attach(snapshot,connect,instant,path=PATH):
     summary={"status":"DISABLED_OR_NOT_AUTHORIZED","matched_companies":0,"notice":NOTICE}
     snapshot["independent_financial_filings"]=summary
+    # Clear prior projections before checking authorization. The snapshot may
+    # be reused by a scheduler pass; a revoked grant cannot leave old facts.
+    priority_items=list(identify_priority(snapshot)) if "sections" in snapshot else []
+    for item,_ in priority_items:
+        for key in ("issuer_filing_events","recovered_annual_financial_evidence",
+                    "recovered_quarterly_financial_evidence","recovered_filing_conflict",
+                    "independent_financial_evidence","independent_annual_financial_evidence"):
+            item.pop(key,None)
     if not snapshot.get("enabled") or not permitted():return snapshot
     today=instant.astimezone(IST).date()
     links=read_manifest(today,path)
@@ -806,16 +814,11 @@ def attach(snapshot,connect,instant,path=PATH):
         if independent_valuation.permitted():
             summary["reported_cash_flow_research"]=valuation_scenarios.reported_coverage(approved_annual.values(),instant)
     matched=set();annual_matched=set();audited_matched=set()
-    priority_items=list(identify_priority(snapshot))
     recovered={};recovery_conflicts=set();recovered_matches=set()
     if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
         from . import filing_recovery
         recovered,recovery_conflicts=filing_recovery.current_statements(connect,{i for _,i in priority_items},instant)
     for item,isin in priority_items:
-        item.pop("issuer_filing_events",None)
-        item.pop("recovered_annual_financial_evidence",None)
-        item.pop("recovered_quarterly_financial_evidence",None)
-        item.pop("recovered_filing_conflict",None)
         for annual,key in ((True,"recovered_annual_financial_evidence"),(False,"recovered_quarterly_financial_evidence")):
             lane=(isin,annual)
             if lane in recovery_conflicts:
@@ -833,8 +836,6 @@ def attach(snapshot,connect,instant,path=PATH):
             if isin in (annual_links if annual else links):continue
             item[key]=dict(value)
             recovered_matches.add(lane)
-        item.pop("independent_financial_evidence",None)
-        item.pop("independent_annual_financial_evidence",None)
         if isin in approved_annual:
             annual_e=approved_annual[isin]
             item["independent_annual_financial_evidence"]=dict(annual_e)

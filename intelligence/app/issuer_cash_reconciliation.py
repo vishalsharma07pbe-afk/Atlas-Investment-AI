@@ -9,6 +9,7 @@ from datetime import date,timedelta
 from decimal import Decimal
 from hashlib import sha256
 import json,re
+from .replay_evidence import exact_isin
 
 VERSION="ISSUER-CASH-RECONCILIATION-1"
 NOTICE=("Reported fiscal and interim cash/debt arithmetic only. Cash-equivalent scope and unexplained "
@@ -51,13 +52,20 @@ def reconcile(annual,interim,checkpoints):
         if (checkpoints.get("status")!="RECONCILED_REPORTED_PERIOD_CHECKPOINTS"
             or checkpoints.get("qualified") is not False or checkpoints.get("balance_basis")!="REPORTED_BORROWINGS_PLUS_LEASES"
             or annual.get("status")!="REPORTED_ANNUAL_FILING" or interim.get("status")!="REPORTED_CONSOLIDATED_FILING"
-            or annual["isin"]!=interim["isin"]):return None
+            or checkpoints.get("units")!="INR_CRORE"
+            or not exact_isin(annual["isin"]) or annual["isin"]!=interim["isin"]):return None
         fiscal=date.fromisoformat(annual["period"]);quarter=date.fromisoformat(interim["period"])
         reference=date.fromisoformat(checkpoints["reference_date"])
         if not fiscal<quarter<=reference or interim["year_to_date_start"]!=(fiscal+timedelta(days=1)).isoformat():return None
         points=(checkpoints["fiscal_close"],checkpoints["latest_interim"])
         sources=[]
-        for filing,point in zip((annual,interim),points):
+        for filing,point,balance_key in zip((annual,interim),points,("annual_balance_sheet","interim_balance_sheet")):
+            block=filing[balance_key]
+            if (block["basis"]!=checkpoints["balance_basis"] or block["units"]!="INR_CRORE"
+                or block["period"]!=filing["period"]):return None
+            for reported_key,point_key in (("cash_equivalents_cr","cash_cr"),("borrowings_plus_leases_cr","debt_cr")):
+                reported=number(block[reported_key]);projected=number(point[point_key])
+                if reported is None or projected is None or reported!=projected:return None
             if (filing["scope"]!="CONSOLIDATED" or filing["units"]!="INR_CRORE"
                 or point["period"]!=filing["period"] or not digest(filing["source_sha256"])
                 or point["source_sha256"]!=filing["source_sha256"] or point["source_url"]!=filing["source_url"]

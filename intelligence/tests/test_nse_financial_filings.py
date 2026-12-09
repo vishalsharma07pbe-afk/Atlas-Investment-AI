@@ -295,6 +295,21 @@ class FinancialFilingTests(unittest.TestCase):
                     f.attach(snapshot,connect,instant,path=manifest)
                     self.assertNotIn("independent_financial_evidence",item)
 
+    def test_revoked_financial_grant_clears_reused_snapshot_without_database(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        keys=("issuer_filing_events","recovered_annual_financial_evidence",
+              "recovered_quarterly_financial_evidence","recovered_filing_conflict",
+              "independent_financial_evidence","independent_annual_financial_evidence")
+        item={"isin":ISIN,"exchange":"NSE",**{k:{"old":True} for k in keys}}
+        snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY",
+            "result":{"horizons":{"SWING":{"candidates":[item]}}}}]}
+        with patch.object(f,"permitted",return_value=False):
+            f.attach(snapshot,lambda:self.fail("Revoked source must not read cache"),
+                     datetime(2026,11,27,5,tzinfo=timezone.utc))
+        self.assertTrue(all(k not in item for k in keys))
+        self.assertEqual(snapshot["independent_financial_filings"]["status"],"DISABLED_OR_NOT_AUTHORIZED")
+
     def test_broad_public_acquisition_without_shortlist_and_publisher_cooldown(self):
         from datetime import datetime,timezone,timedelta
         from pathlib import Path

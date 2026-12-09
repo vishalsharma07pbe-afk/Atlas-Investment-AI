@@ -440,6 +440,9 @@ def refresh(snapshot,connect,instant,loader=load):
 def attach(snapshot,connect,instant):
     summary={"status":"DISABLED_OR_NOT_AUTHORIZED","notice":NOTICE,"matched_companies":0}
     snapshot["independent_pledge_filings"]=summary
+    priority_items=list(identify_priority(snapshot)) if "sections" in snapshot else []
+    for item,_ in priority_items:
+        item.pop("independent_pledge_evidence",None)
     if not snapshot.get("enabled") or not permitted():return snapshot
     with closing(connect()) as db:
         _table(db)
@@ -448,13 +451,14 @@ def attach(snapshot,connect,instant):
     matched=set()
     retained={}
     today=instant.astimezone(IST).date()
-    for item,isin in identify_priority(snapshot):
-        item.pop("independent_pledge_evidence",None)
+    for item,isin in priority_items:
         if isin not in saved:continue
         try:
             row=saved[isin];e=json.loads(row["payload"])
             period=date.fromisoformat(e["period"])
-            if e["isin"]!=isin or not archive_url(e["source_url"]) or not 0<=(today-period).days<=150:continue
+            if (e["isin"]!=isin or not archive_url(e["source_url"])
+                    or not re.fullmatch(r"[a-f0-9]{64}",e.get("source_sha256",""))
+                    or quarter(period.strftime("%d-%b-%Y"),today)!=period):continue
         except (ValueError,TypeError,KeyError):continue
         status="REPORTED_QUARTERLY_DECLARATIONS" if e["source_url"].endswith(".xml") else "REPORTED_QUARTERLY_AGGREGATE"
         item["independent_pledge_evidence"]={**e,"retrieved_at":row["attempted_at"],"status":status,"notice":NOTICE}
