@@ -121,7 +121,7 @@ def market_snapshot(exchange):
         from time import monotonic
         started=monotonic()
         try:
-            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates,fallback_dates=fallback_dates),now,include_mapped=bool(fallback_dates))
+            return (discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates,fallback_dates=fallback_dates),now,include_mapped=True) if fallback_dates else discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now))
         except Exception as error:
             consistency=isinstance(error,ValueError) and str(error) in ("DISCOVERY_UNIVERSE_CHANGED","DISCOVERY_SCAN_INCOMPLETE","DISCOVERY_SCAN_BOUND_OR_COUNT")
             # Retry a transient internal feed transport failure once, on a
@@ -130,7 +130,7 @@ def market_snapshot(exchange):
             transient=getattr(error,"status_code",None) in (502,503)
             if not (consistency or transient) or monotonic()-started>30:
                 raise
-            return discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates,fallback_dates=fallback_dates),now,include_mapped=bool(fallback_dates))
+            return (discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates,fallback_dates=fallback_dates),now,include_mapped=True) if fallback_dates else discovery_scan.scan(exchange,backend_json,lambda e,rows,cutoff:_market_page(e,rows,cutoff,fip_dates=dates),now))
     instruments = backend_json("/api/v1/market-data/discovery-universe?" + urlencode({"exchange": exchange}))
     dates=()
     if isinstance(instruments,list) and any(isinstance(r,dict) and r.get("expected_session") and exact_isin(r.get("isin")) for r in instruments):
@@ -460,6 +460,15 @@ def _read_sections(section_names,enabled,interval,current):
             result = None
             status = "FAILED" if enabled else "DISABLED"
             error_code = "INVALID_STORED_RESEARCH_SNAPSHOT"
+        if section in ("NSE","BSE") and isinstance(result,dict):
+            coverage=result.get("discovery_coverage") or {}
+            if coverage.get("official_raw_fallback_count",0) or coverage.get("scan_scope")=="MAPPED_AND_LOCAL_RECENT_HISTORIES":
+                from . import official_equity_history
+                if not official_equity_history.permitted(section):
+                    # A mixed-source sweep cannot be repaired by removing its top-k rows.
+                    result=None
+                    status="STALE" if enabled else "DISABLED"
+                    error_code="OFFICIAL_DAILY_SOURCE_NOT_AUTHORIZED"
         if section in CATEGORIES and isinstance(result,dict) and (not fund_portfolios.permitted() or not automatic_company_evidence.permitted()):
             result.pop("growth_driver_review",None)
             result.pop("portfolio_research_targets",None)

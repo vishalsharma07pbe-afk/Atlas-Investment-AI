@@ -10,6 +10,7 @@ from hashlib import sha256
 from io import BytesIO,StringIO
 from zipfile import ZipFile,BadZipFile
 from zoneinfo import ZoneInfo
+from time import monotonic
 import csv,json,os,re,sqlite3
 import httpx
 from .entitlement_registry import within_source_grant
@@ -56,13 +57,13 @@ def download(exchange,day):
     name=filename(exchange,day)
     url=("https://nsearchives.nseindia.com/content/cm/"+name+".zip" if exchange=="NSE"
          else "https://www.bseindia.com/download/BhavCopy/Equity/"+name[:-4]+".CSV")
-    data=bytearray()
+    data=bytearray();deadline=monotonic()+40
     with httpx.Client(timeout=20,follow_redirects=False,trust_env=False) as client:
         with client.stream("GET",url,headers={"User-Agent":"ATLAS-Research/2.0"}) as response:
             response.raise_for_status()
             for chunk in response.iter_bytes():
                 data.extend(chunk)
-                if len(data)>MAX_BYTES:raise ValueError("FILE_TOO_LARGE")
+                if monotonic()>deadline or len(data)>MAX_BYTES:raise ValueError("FILE_TOO_LARGE_OR_DEADLINE")
     return bytes(data)
 
 def parse(exchange,day,raw):
@@ -70,15 +71,15 @@ def parse(exchange,day,raw):
     if exchange=="NSE":
         with ZipFile(BytesIO(raw)) as archive:
             members=archive.infolist()
-            if len(members)!=1 or members[0].filename!=filename(exchange,day) or not 0<members[0].file_size<=MAX_BYTES:raise ValueError("ARCHIVE")
+            if len(members)!=1 or members[0].filename!=filename(exchange,day) or not 0<members[0].file_size<=MAX_BYTES or members[0].flag_bits&1:raise ValueError("ARCHIVE")
             with archive.open(members[0]) as stream:raw=stream.read(MAX_BYTES+1)
-            if len(raw)>MAX_BYTES:raise ValueError("ARCHIVE_SIZE")
+            if len(raw)!=members[0].file_size:raise ValueError("ARCHIVE_SIZE")
     reader=csv.DictReader(StringIO(raw.decode("utf-8-sig"),newline=""))
     required={"TradDt","BizDt","Sgmt","Src","FinInstrmTp","ISIN","TckrSymb","SctySrs","OpnPric","HghPric","LwPric","ClsPric","TtlTradgVol"}
     if not reader.fieldnames or len(set(reader.fieldnames))!=len(reader.fieldnames) or not required<=set(reader.fieldnames):raise ValueError("SCHEMA")
     bars={};duplicates=set()
     for index,row in enumerate(reader):
-        if index>=30000 or None in row:raise ValueError("ROWS")
+        if index>=30000 or None in row or any(v is None for v in row.values()):raise ValueError("ROWS")
         if row["TradDt"]!=day.isoformat() or row["BizDt"]!=day.isoformat() or row["Sgmt"]!="CM" or row["Src"]!=exchange:raise ValueError("WRONG_SESSION_OR_VENUE")
         if row["FinInstrmTp"]!="STK" or row["SctySrs"] not in (("EQ",) if exchange=="NSE" else ("A","B")):continue
         isin,symbol=row["ISIN"],row["TckrSymb"]
