@@ -37,6 +37,11 @@ def merge(out,page):
         for day,h in page["discovery_coverage"].get("official_raw_receipts",{}).items():
             prior=coverage.setdefault("official_raw_receipts",{}).setdefault(day,h)
             if prior!=h:raise ValueError("DISCOVERY_UNIVERSE_CHANGED")
+        incoming=page["discovery_coverage"].get("adjusted_raw_reconciliation")
+        if incoming is not None:
+            audit=coverage.setdefault("adjusted_raw_reconciliation",{"status_counts":{},"examples":[],"total_return_verified":False,"qualified":False})
+            audit["status_counts"]=_counts(audit["status_counts"],incoming["status_counts"])
+            audit["examples"]=(audit["examples"]+incoming["examples"])[:5]
     for k in ("universe_size","eligible_count","annual_depth_count"):
         out[k]+=page[k]
     for key,value in page["skipped"].items():

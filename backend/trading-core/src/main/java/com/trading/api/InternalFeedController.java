@@ -120,6 +120,7 @@ public class InternalFeedController {
              q.last_price AS venue_quote_price,q.spread_percent AS venue_quote_spread_percent,q.turnover_proxy AS venue_quote_turnover,
              count(*) OVER () AS recent_registry_count,calendar.expected_session,
              count(*) FILTER (WHERE (latest.candle_time AT TIME ZONE e.timezone)::date=calendar.expected_session) OVER () AS expected_session_count,
+             to_char((latest.candle_time AT TIME ZONE e.timezone)::date,'YYYY-MM-DD') AS action_context_through,
              (SELECT max(a.ex_date) FROM corporate_actions a
                WHERE a.instrument_id=i.id
                AND a.ex_date <= (latest.candle_time AT TIME ZONE e.timezone)::date) AS latest_action_date,
@@ -155,7 +156,9 @@ public class InternalFeedController {
       """;
     if(includeMapped)query=query.replace("JOIN LATERAL (\n        SELECT c.close","LEFT JOIN LATERAL (\n        SELECT c.close")
         .replace("AND i.instrument_type IN ('EQ','EQUITY','STOCK')","AND i.instrument_type IN ('EQ','EQUITY','STOCK') AND (latest.candle_time IS NOT NULL OR mapped.instrument_id IS NOT NULL)")
-        .replace("a.ex_date <= (latest.candle_time AT TIME ZONE e.timezone)::date","a.ex_date <= calendar.expected_session");
+        .replace("a.ex_date <= (latest.candle_time AT TIME ZONE e.timezone)::date","a.ex_date <= calendar.expected_session")
+        .replace("to_char((latest.candle_time AT TIME ZONE e.timezone)::date,'YYYY-MM-DD') AS action_context_through",
+          "to_char(calendar.expected_session,'YYYY-MM-DD') AS action_context_through");
     if(afterId!=null)return jdbc.queryForList("SELECT * FROM ("+query.replace("/* discovery-cutoff */","AND c.received_at<=?")+") universe WHERE id>? ORDER BY id LIMIT 200",exchange,cutoff,exchange,afterId);
     return jdbc.queryForList(query+"""
       ORDER BY CASE WHEN calendar.expected_session IS NOT NULL AND

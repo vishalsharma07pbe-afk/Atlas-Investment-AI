@@ -187,16 +187,33 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=
     instant=now()
     fallback_count=0
     fallback_receipts={}
+    adjustment_counts={};adjustment_examples=[]
+    action_events=automatic_company_evidence.cached_action_events(_connect,[r.get("isin") for r in instruments],instant)
     if fallback_dates and expected==fallback_dates[-1] and cutoff is not None:
-        from . import official_equity_history
-        candidates=[r for r in instruments if not histories[r["id"]] or len(histories[r["id"]])<253 or histories[r["id"]][-1].get("trade_date")!=expected]
-        for identifier,raw in official_equity_history.load(_connect,exchange,candidates,fallback_dates,datetime.fromisoformat(cutoff)).items():
-            if official_equity_history.prefer(raw,histories[identifier],expected):
-                histories[identifier]=raw;fallback_count+=1
+        from . import official_equity_history,adjustment_reconciliation,capital_reconciliation
+        registry={r["id"]:r for r in instruments}
+        for identifier,raw in official_equity_history.load(_connect,exchange,instruments,fallback_dates,datetime.fromisoformat(cutoff)).items():
+            primary=histories[identifier];identity=registry[identifier]
+            used=False
+            if len(primary)>=21 and all(b.get("adjustment_status")=="ADJUSTED" for b in primary):
+                # A capital event observed on NSE is not evidence of the BSE
+                # ex-date. Audit BSE only against explicit same-venue records.
+                local=capital_reconciliation.local_events(identity)
+                events=capital_reconciliation.merge_events(
+                    action_events.get(identity.get("isin"),[]) if exchange=="NSE" else [],
+                    [{"recorded_capital_actions":local}],expected_session)
+                audit=adjustment_reconciliation.audit(raw,primary,identity,expected,events)
+                if audit is not None:
+                    status=audit["status"]
+                    adjustment_counts[status]=adjustment_counts.get(status,0)+1
+                    if len(adjustment_examples)<5:adjustment_examples.append(audit)
+                    used=True
+            if official_equity_history.prefer(raw,primary,expected):
+                histories[identifier]=raw;fallback_count+=1;used=True
+            if used:
                 for bar in raw:
                     previous=fallback_receipts.setdefault(bar["trade_date"],bar["source_sha256"])
                     if previous!=bar["source_sha256"]:raise ValueError("DISCOVERY_UNIVERSE_CHANGED")
-    action_events=automatic_company_evidence.cached_action_events(_connect,[r.get("isin") for r in instruments],instant)
     result = screen(instruments, lambda identifier:{"candles":histories[identifier]}, as_of=today,
                     universe_limit=200, max_age_days=4, include_horizons=True, batch_loaded=True, expected_session=expected_session,
                     action_events=action_events,instant=instant,fip_dates=fip_dates)
@@ -206,6 +223,9 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=(),fallback_dates=
         "history_batch_size":20,"history_limit":history_limit,"annual_depth_count":result.get("annual_depth_count",0),"calendar_status":"PUBLISHED_SESSION" if expected_session else "CALENDAR_UNVERIFIED",
         "expected_session":expected,"calendar_checked_on":today.isoformat(),"official_raw_fallback_count":fallback_count}
     if fallback_receipts:result["discovery_coverage"]["official_raw_receipts"]=fallback_receipts
+    if fallback_dates:
+        result["discovery_coverage"]["adjusted_raw_reconciliation"]={"status_counts":adjustment_counts,
+            "examples":adjustment_examples,"total_return_verified":False,"qualified":False}
     # Attach registry identity, not ticker-based guesses, for company evidence.
     registry = {row["id"]: row for row in instruments if row.get("active") is True
                 and row.get("listing_status") == "ACTIVE" and row.get("series") == "EQ"}
@@ -470,7 +490,8 @@ def _read_sections(section_names,enabled,interval,current):
             if coverage.get("official_raw_fallback_count",0) or coverage.get("scan_scope")=="MAPPED_AND_LOCAL_RECENT_HISTORIES":
                 from . import official_equity_history
                 authorized=official_equity_history.permitted(section)
-                revised=coverage.get("official_raw_fallback_count",0)>0 and not official_equity_history.receipts_current(
+                used=bool(coverage.get("official_raw_fallback_count",0) or coverage.get("official_raw_receipts"))
+                revised=used and not official_equity_history.receipts_current(
                     _connect,section,coverage.get("official_raw_receipts"),current) if authorized else False
                 if not authorized or revised:
                     # A mixed-source sweep cannot be repaired by removing its top-k rows.
