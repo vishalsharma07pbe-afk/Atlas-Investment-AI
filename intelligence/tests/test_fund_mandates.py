@@ -15,6 +15,34 @@ from test_fund_local_evidence import fixture, TODAY
 
 
 class MandateHistoryTests(unittest.TestCase):
+    def test_alternate_notice_survives_native_reattachment_and_conflicts_are_visible(self):
+        instant=datetime(2026,12,2,tzinfo=timezone.utc)
+        notice={"scheme_code":"120001","isin_growth":"INF123456789",
+                "scheme_name":"Parag Parikh Large Cap Fund","published_on":"2026-05-06",
+                "effective_on":"2026-05-16","old_benchmark":"NIFTY 50 TRI",
+                "new_benchmark":"NIFTY 100 TRI",
+                "source_url":"https://amc.ppfas.com/downloads/notice/benchmark-change.pdf",
+                "source_sha256":"a"*64,"status":"PUBLISHER_CHANGE_LINKED_SCHEME_RESEARCH_ONLY","qualified":False}
+        row={"identifier":"120001","isin_growth":"INF123456789","qualified":False,
+             "name":"Parag Parikh Large Cap Fund - Direct Plan - Growth",
+             "fund_evidence":{"alternate_reported_mandate_changes":[notice]}}
+        report={"funds":[{"items":[row]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"mandates.sqlite")
+            fund_mandates.attach_reported_changes(report,connect,instant)
+            self.assertEqual(row["fund_evidence"]["reported_mandate_changes"],[notice])
+            rival={**notice,"old_benchmark":"NIFTY 500 TRI","source_sha256":"b"*64}
+            self.assertTrue(fund_mandates.record_observation(connect,rival,instant))
+            fund_mandates.attach_reported_changes(report,connect,instant)
+            context=row["fund_evidence"]
+            self.assertEqual(len(context["reported_mandate_changes"]),2)
+            self.assertEqual(context["reported_mandate_timeline"]["status"],"CONFLICT_REVIEW_REQUIRED")
+            self.assertFalse(context["reported_mandate_timeline"]["qualified"])
+            self.assertNotIn("benchmark_context",context)
+            row["isin_growth"]="INF000000001"
+            fund_mandates.attach_reported_changes(report,connect,instant)
+            self.assertFalse(row["fund_evidence"].get("reported_mandate_changes"))
+
     def test_persisted_notices_recover_and_conflict_without_mandate_qualification(self):
         url="https://amc.ppfas.com/downloads/notice/benchmark-change.pdf"
         instant=datetime(2026,12,2,tzinfo=timezone.utc)
