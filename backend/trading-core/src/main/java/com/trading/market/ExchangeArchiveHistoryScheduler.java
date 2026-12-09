@@ -1,0 +1,211 @@
+package com.trading.market;
+
+import java.io.*;
+import java.net.URI;
+import java.net.http.*;
+import java.security.MessageDigest;
+import java.time.*;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Independent, bounded end-of-day recovery. Existing Upstox leases and cooldown remain separate. */
+@Service
+public class ExchangeArchiveHistoryScheduler {
+ private final JdbcTemplate jdbc;
+ private final TransactionTemplate tx;
+ private final HttpClient http=HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
+     .connectTimeout(Duration.ofSeconds(10)).build();
+ @Value("${ATLAS_NSE_ARCHIVE_AUTHORIZED:false}") boolean nse;
+ @Value("${ATLAS_BSE_ARCHIVE_AUTHORIZED:false}") boolean bse;
+ @Value("${ATLAS_NSE_ARCHIVE_AUTHORIZED_UNTIL:}") String nseUntil="";
+ @Value("${ATLAS_BSE_ARCHIVE_AUTHORIZED_UNTIL:}") String bseUntil="";
+ public ExchangeArchiveHistoryScheduler(JdbcTemplate jdbc,TransactionTemplate tx){this.jdbc=jdbc;this.tx=tx;}
+ boolean authorized(String venue,Instant now){
+  return switch(venue){
+   case "NSE"->ExchangeDailyArchive.authorized(nse,nseUntil,now);
+   case "BSE"->ExchangeDailyArchive.authorized(bse,bseUntil,now);
+   default->false;
+  };
+ }
+ record Work(String venue,LocalDate day,UUID token){}
+ record Artifact(byte[] bytes,String sha){}
+ @Scheduled(initialDelayString="${atlas.exchange-archive.initial-ms:90000}",
+   fixedDelayString="${atlas.exchange-archive.poll-ms:900000}")
+ public void scheduled(){
+  for(String venue:List.of("NSE","BSE")){
+   if(Thread.currentThread().isInterrupted())return;
+   if(!authorized(venue,Instant.now()))continue;
+   Work work=tx.execute(status->claim(venue));
+   if(work==null)continue;
+   try{
+    if(!authorized(venue,Instant.now())){fail(work,"SOURCE_GRANT_EXPIRED",86400,false);continue;}
+    byte[] bytes=download(work);
+    var bars=ExchangeDailyArchive.parse(venue,work.day(),bytes);
+    String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    tx.executeWithoutResult(status->persist(work,new Artifact(bytes,digest),bars));
+   }catch(InterruptedException ex){
+    Thread.currentThread().interrupt();fail(work,"INTERRUPTED",900,false);return;
+   }catch(ArchiveHttpFailure ex){
+    boolean block=ex.status==401||ex.status==403||ex.status==429||ex.status>=500;
+    int delay=ex.status==404?86400:Math.max(3600,ex.retryAfter);
+    fail(work,ex.status==401||ex.status==403?"SOURCE_ACCESS_REJECTED":
+      ex.status==429?"SOURCE_RATE_LIMITED":ex.status==404?"ARCHIVE_NOT_FOUND":"SOURCE_HTTP_FAILED",delay,block);
+   }catch(IllegalArgumentException ex){fail(work,"ARCHIVE_VALIDATION_FAILED",86400,false);}
+   catch(IOException ex){fail(work,"SOURCE_TRANSPORT_FAILED",3600,true);}
+   catch(Exception ex){fail(work,"ARCHIVE_INGESTION_FAILED",3600,false);}
+  }
+ }
+ private Work claim(String venue){
+  if(!authorized(venue,Instant.now()))return null;
+  // Transaction-scoped venue lock: only one operator request per venue every
+  // fifteen minutes, including after restart or with multiple local instances.
+  if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT pg_try_advisory_xact_lock(482026,?)",Boolean.class,
+      venue.equals("NSE")?1:2)))return null;
+  if(Boolean.TRUE.equals(jdbc.queryForObject("""
+    SELECT EXISTS(SELECT 1 FROM exchange_archive_attempts WHERE exchange_code=?
+      AND (attempted_at>now()-interval '15 minutes'
+        OR (status='RUNNING' AND next_attempt_at>now())
+        OR (venue_blocked AND next_attempt_at>now())))
+    """,Boolean.class,venue)))return null;
+  LocalDate end=LocalDate.now(MarketCalendarService.IST).minusDays(1);
+  LocalDate floor=end.minusMonths(15).isAfter(ExchangeDailyArchive.FIRST_DAY)?
+      end.minusMonths(15):ExchangeDailyArchive.FIRST_DAY;
+  var dates=jdbc.queryForList("""
+    SELECT ms.session_date FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
+    LEFT JOIN exchange_archive_attempts a ON a.exchange_code=e.code AND a.session_date=ms.session_date
+    WHERE e.code=? AND ms.session_date BETWEEN ? AND ? AND ms.is_trading_day
+      AND ms.session_type='REGULAR' AND ms.open_time IS NOT NULL AND ms.close_time IS NOT NULL
+      AND ms.open_time<ms.close_time AND ms.close_time<now()
+      AND (ms.open_time AT TIME ZONE 'Asia/Kolkata')::date=ms.session_date
+      AND (ms.close_time AT TIME ZONE 'Asia/Kolkata')::date=ms.session_date
+      AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=ms.session_date)
+      AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=ms.exchange_id
+        AND x.session_date=ms.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
+      AND (a.status IS NULL OR (a.status<>'SUCCESS' AND a.next_attempt_at<=now()))
+    ORDER BY ms.session_date DESC LIMIT 1
+    """,LocalDate.class,venue,floor,end);
+  if(dates.isEmpty())return null;
+  LocalDate day=dates.getFirst();UUID token=UUID.randomUUID();
+  int changed=jdbc.update("""
+    INSERT INTO exchange_archive_attempts(exchange_code,session_date,claim_token,status,attempted_at,next_attempt_at)
+    VALUES (?,?,?,'RUNNING',now(),now()+interval '30 minutes')
+    ON CONFLICT(exchange_code,session_date) DO UPDATE SET claim_token=EXCLUDED.claim_token,
+      status='RUNNING',attempted_at=now(),next_attempt_at=now()+interval '30 minutes',venue_blocked=false,error_code=NULL
+    WHERE exchange_archive_attempts.status<>'SUCCESS' AND exchange_archive_attempts.next_attempt_at<=now()
+    """,venue,day,token);
+  return changed==1?new Work(venue,day,token):null;
+ }
+ static final class ArchiveHttpFailure extends IOException{
+  final int status,retryAfter;
+  ArchiveHttpFailure(int status,int retryAfter){super("EXCHANGE_ARCHIVE_HTTP_FAILURE");this.status=status;this.retryAfter=retryAfter;}
+ }
+ private byte[] download(Work work)throws IOException,InterruptedException{
+  var request=HttpRequest.newBuilder(URI.create(ExchangeDailyArchive.url(work.venue(),work.day())))
+      .timeout(Duration.ofSeconds(25)).header("User-Agent","ATLAS/2.0")
+      .header("Accept","application/zip,text/csv,application/octet-stream").GET().build();
+  var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
+  try(var stream=response.body()){
+   if(response.statusCode()!=200)throw new ArchiveHttpFailure(response.statusCode(),
+      (int)FeedHttp.numericRetryAfter(response.headers().firstValue("Retry-After").orElse(null)));
+   // Body subscriber timeout is independent of the request header timeout.
+   // Bound the body read using a cancellable virtual-thread task and close the stream on timeout.
+   try(var executor=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+    var task=executor.submit(()->stream.readNBytes(ExchangeDailyArchive.MAX_BYTES+1));
+    try{
+     byte[] bytes=task.get(25,java.util.concurrent.TimeUnit.SECONDS);
+     if(bytes.length==0||bytes.length>ExchangeDailyArchive.MAX_BYTES)throw new IllegalArgumentException("INVALID_EXCHANGE_ARCHIVE");
+     return bytes;
+    }catch(java.util.concurrent.TimeoutException ex){
+     task.cancel(true);stream.close();throw new IOException("ARCHIVE_BODY_TIMEOUT");
+    }catch(java.util.concurrent.ExecutionException ex){throw new IOException("ARCHIVE_BODY_FAILED");}
+    catch(InterruptedException ex){task.cancel(true);stream.close();throw ex;}
+   }
+  }
+ }
+ private void fail(Work work,String code,int delay,boolean block){
+  jdbc.update("""
+    UPDATE exchange_archive_attempts SET status='FAILED',error_code=?,venue_blocked=?,
+      next_attempt_at=now()+(? * interval '1 second')
+    WHERE exchange_code=? AND session_date=? AND claim_token=? AND status='RUNNING'
+    """,code,block,delay,work.venue(),work.day(),work.token());
+ }
+ private void persist(Work work,Artifact artifact,List<ExchangeDailyArchive.Bar> bars){
+  if(!authorized(work.venue(),Instant.now()))throw new IllegalStateException("SOURCE_GRANT_EXPIRED");
+  var claims=jdbc.queryForList("""
+    SELECT 1 FROM exchange_archive_attempts WHERE exchange_code=? AND session_date=?
+      AND claim_token=? AND status='RUNNING' AND next_attempt_at>now() FOR UPDATE
+    """,work.venue(),work.day(),work.token());
+  if(claims.size()!=1)throw new IllegalStateException("ARCHIVE_CLAIM_LOST");
+  var sessions=jdbc.queryForList("""
+    SELECT ms.close_time FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
+    WHERE e.code=? AND ms.session_date=? AND ms.session_type='REGULAR' AND ms.is_trading_day
+      AND ms.open_time IS NOT NULL AND ms.close_time IS NOT NULL AND ms.open_time<ms.close_time AND ms.close_time<now()
+      AND (ms.open_time AT TIME ZONE 'Asia/Kolkata')::date=ms.session_date
+      AND (ms.close_time AT TIME ZONE 'Asia/Kolkata')::date=ms.session_date
+      AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=ms.session_date)
+      AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=ms.exchange_id
+        AND x.session_date=ms.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
+    FOR SHARE OF ms
+    """,work.venue(),work.day());
+  if(sessions.size()!=1)throw new IllegalStateException("ARCHIVE_SESSION_UNVERIFIED");
+  Object value=sessions.getFirst().get("close_time");
+  Instant stamp=value instanceof java.sql.Timestamp ts?ts.toInstant():value instanceof OffsetDateTime dt?dt.toInstant():null;
+  if(stamp==null)throw new IllegalStateException("ARCHIVE_SESSION_UNVERIFIED");
+  long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code=? AND enabled",Long.class,work.venue()+"_BHAVCOPY");
+  // Lock existing identities in stable order, as other candle writers do.
+  // The issuer's exact venue+ISIN is authoritative; NSE also checks the
+  // currently registered symbol to avoid attaching renamed/ambiguous securities.
+  var identities=jdbc.queryForList("""
+    SELECT i.id,i.isin,i.symbol FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
+    WHERE e.code=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
+      AND i.instrument_type IN ('EQ','EQUITY','STOCK') AND i.isin IS NOT NULL
+      AND (i.listed_on IS NULL OR i.listed_on<=?) AND (i.delisted_on IS NULL OR i.delisted_on>?)
+    ORDER BY i.id FOR UPDATE OF i
+    """,work.venue(),work.day(),work.day());
+  Map<String,Map<String,Object>> registry=new HashMap<>();
+  for(var row:identities)if(registry.put((String)row.get("isin"),row)!=null)
+    throw new IllegalStateException("ARCHIVE_IDENTITY_AMBIGUOUS");
+  String revision=work.venue()+"_UDIFF_RAW_V1";
+  UUID run=jdbc.queryForObject("""
+    INSERT INTO ingestion_runs(source_id,job_name,status,started_at,artifact_name,artifact_sha256,source_revision)
+    VALUES (?,'exchange-udiff-daily','RUNNING',now(),?,?,?) RETURNING id
+    """,UUID.class,source,ExchangeDailyArchive.filename(work.venue(),work.day()),artifact.sha(),revision);
+  var args=new ArrayList<Object[]>();int matched=0;
+  for(var bar:bars){
+   var identity=registry.get(bar.isin());if(identity==null)continue;
+   if(work.venue().equals("NSE")&&!bar.symbol().equals(identity.get("symbol")))continue;
+   matched++;
+   long id=((Number)identity.get("id")).longValue();
+   args.add(new Object[]{id,java.sql.Timestamp.from(stamp),source,run,revision,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),
+     id,id,work.day(),work.day()});
+  }
+  if(matched==0)throw new IllegalStateException("ARCHIVE_NO_EXACT_REGISTRY_MATCH");
+  // Fill missing sessions only. Do not overwrite a manual/provider candle,
+  // create a second timestamp for one session or mix raw into adjusted series.
+  int[] written=jdbc.batchUpdate("""
+    INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,source_revision,
+      open,high,low,close,volume,is_complete,quality_status,adjustment_status)
+    SELECT ?,'1d',?,?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED'
+    WHERE NOT EXISTS(SELECT 1 FROM market_candles c WHERE c.instrument_id=? AND c.timeframe='1d' AND c.adjustment_status='ADJUSTED')
+      AND NOT EXISTS(SELECT 1 FROM market_candles c WHERE c.instrument_id=? AND c.timeframe='1d'
+        AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+        AND c.candle_time<(?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+    ON CONFLICT(instrument_id,timeframe,candle_time) DO NOTHING
+    """,args);
+  int count=0;
+  for(int result:written){if(result!=0&&result!=1)throw new IllegalStateException("ARCHIVE_WRITE_UNCONFIRMED");count+=result;}
+  jdbc.update("""
+    UPDATE ingestion_runs SET status='SUCCESS',finished_at=now(),records_seen=?,records_written=?,failure_count=0 WHERE id=?
+    """,bars.size(),count,run);
+  if(jdbc.update("""
+    UPDATE exchange_archive_attempts SET status='SUCCESS',artifact_sha256=?,rows_seen=?,rows_matched=?,rows_written=?,
+      next_attempt_at=now(),error_code=NULL,venue_blocked=false
+    WHERE exchange_code=? AND session_date=? AND claim_token=? AND status='RUNNING'
+    """,artifact.sha(),bars.size(),matched,count,work.venue(),work.day(),work.token())!=1)
+    throw new IllegalStateException("ARCHIVE_CLAIM_LOST");
+ }
+}
