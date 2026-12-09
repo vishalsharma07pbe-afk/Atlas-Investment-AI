@@ -77,3 +77,42 @@ docker compose ps
 python3 scripts/local_research_acceptance.py --qualification-audit
 ```
 Stop on any failure; commands may be joined with &&. The updated audit verifies current exact intraday company identities, review/qualification count and withheld decision contract. Redacted coverage now includes aggregate company acquisition, annual archive, per-section coverage, prospective matched index and close paths, and replay counts. Null is unknown; no raw source rows or account data are printed. Green contract checks do not certify investment quality. The six original acceptance categories remain open until actual evidence verifies them: authorized source coverage, qualified investment research, populated portfolio accuracy, actual local upgrade/recovery, representative resources/UX, and actual privacy. Use the existing disaster recovery runbook for an isolated real-data drill, never the guarded synthetic CI script on operator data. During a regular session rerun with --require-live. Compare actual holdings, transactions and reports privately, verify scheduler recovery and source coverage, inspect populated Safari/mobile layouts and notifications, and observe CPU/memory over a representative session. No additional feature packages are planned; address only evidenced defects or original acceptance gaps. Do not report product complete until those checks are independently met.
+
+
+### Stock Batch 1 — source and review acceptance
+
+The bulk final-day raw history, official corporate-action observations and dated
+provider roster are separate evidence layers. Do not enable a source merely
+because a public download exists. Confirm rights, exact dataset scope, and
+live response schema independently for each venue before enabling
+`ATLAS_NSE_DAILY_FINAL_ENABLED`, `ATLAS_BSE_DAILY_FINAL_ENABLED` or
+`ATLAS_NSE_CORPORATE_ACTIONS_ENABLED`. Both compose profiles default them
+to false. The official NSE All Reports and BSE Bhav Copy pages describe UDiFF;
+the candidate adapters still require authorized live response acceptance.
+
+- The bulk raw store is separate from PostgreSQL adjusted candles. Current
+  exact final close can supply a price-date valuation reference, but a
+  contradictory Upstox raw close blocks the reference. A revised receipt
+  invalidates any dependent published sweep; it is never silently stitched.
+- The master import retains dated exact provider rosters and source hashes
+  with permission, and reports observed additions, absences and symbol
+  changes. Absence is not proof of delisting; this is not historic index
+  membership or a certification of the historical investable universe.
+- Same-venue adjusted/raw price-factor arithmetic and positive known action
+  checks are diagnostics only. BSE adjusted acquisition still requires its
+  separate Upstox entitlement; dividend-reinvested TRI requires independently
+  verified authorized return data. No factor match creates a qualified series.
+- Masked shareholding alternatives remain research-only unless an independently
+  signed issuer basis explicitly binds the alternate document hash, original
+  masked directory URL and hash, period, verified publisher revision
+  equivalence and complete reviewed capital bridge. Native current aggregate
+  evidence takes precedence. Do not generate a reviewer signature on behalf
+  of the engine or infer missing financing/cash/debt movements.
+- Use `python scripts/local_research_acceptance.py --stock-batch-one-audit`
+  after the consolidated branch passes CI and is deployed. The script checks
+  current exchange scans and one exact signed nonfinancial stock path, and
+  reports roster counts, adjusted entitlement/depth and price-factor review
+  counts separately. A single-stock observation does not establish full-market
+  coverage, financial-sector valuation, historical TRI, elapsed outcomes or
+  investment qualification. Confirm a subsequent real filing revision and
+  repeat restart/recovery acceptance separately.

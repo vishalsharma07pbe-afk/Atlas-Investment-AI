@@ -1099,7 +1099,7 @@ def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
         "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
         "notice":"Observed contracts and bounded research outputs only. Independent statutory tax, complete source rights and coverage, mature effectiveness, exact-release CI and authenticated deployment/recovery remain separate gates. No private values or identifiers."}
 
-def stock_batch_one_audit(overview,instant=None):
+def stock_batch_one_audit(overview,instant=None,*,data_health=None,history=None):
     """Observe one exact stock input-to-reviewed-model path without fund gates.
 
     Counts only; a passing observation is neither broad market coverage nor
@@ -1123,7 +1123,11 @@ def stock_batch_one_audit(overview,instant=None):
         markets[venue]={"status":"CURRENT_LOCAL_SCAN_OBSERVED" if complete else "AWAITING_CURRENT_SCAN",
             "selected_histories":selected,"eligible_histories":eligible,
             "session_mismatch":_bounded_count(_obj(result.get("skipped")).get("SESSION_MISMATCH"),20000),
-            "corporate_action_withheld":_bounded_count(_obj(result.get("corporate_action_review")).get("withheld_count"),20000)}
+            "corporate_action_withheld":_bounded_count(_obj(result.get("corporate_action_review")).get("withheld_count"),20000),
+            "official_raw_fallback_count":_bounded_count(coverage.get("official_raw_fallback_count"),20000),
+            "adjusted_raw_matches":_bounded_count(_obj(_obj(coverage.get("adjusted_raw_reconciliation")).get("status_counts")).get("PRICE_FACTOR_ARITHMETIC_MATCHED"),20000),
+            "adjusted_raw_review_required":_bounded_count(_obj(_obj(coverage.get("adjusted_raw_reconciliation")).get("status_counts")).get("REVIEW_REQUIRED"),20000),
+            "total_return_verified":False}
     def digest(value):
         return isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) is not None
     analyst=_obj(overview.get("investment_analyst"))
@@ -1197,6 +1201,22 @@ def stock_batch_one_audit(overview,instant=None):
         if row.get("valuation_reference_status")=="CHANGED_FILING_REVIEW_REQUIRED" and not row.get("valuation_scenario"):
             counts["revision_withdrawals"]+=1
     observed=counts["signed_fcff_fcfe"]>0
+    # Aggregate provider-roster observations only, never expose listing IDs.
+    for venue in ("NSE","BSE"):
+        master=[r for r in _list(_obj(data_health).get("listingMasterHistory")) if isinstance(r,dict) and r.get("exchange")==venue]
+        roster=master[0] if len(master)==1 else {}
+        day=_date(roster.get("observed_on"))
+        markets[venue]["listing_master_status"]="CURRENT_PROVIDER_ROSTER_OBSERVED" if day and 0<=(today-day).days<=4 and roster.get("basis")=="PROVIDER_ROSTER_OBSERVATIONS_ONLY" and roster.get("historical_universe_verified") is False else "AWAITING_CURRENT_ROSTER"
+        markets[venue]["observed_roster_keys"]=_bounded_count(roster.get("observed_count"),20000)
+        markets[venue]["mapped_roster_keys"]=_bounded_count(roster.get("mapped_count"),20000)
+        markets[venue]["retained_roster_days"]=_bounded_count(roster.get("observed_days"),1101)
+        markets[venue]["historical_universe_verified"]=False
+        rows=[r for r in _list(_obj(history).get("exchanges")) if isinstance(r,dict) and r.get("exchange")==venue]
+        recovery=rows[0] if len(rows)==1 else {}
+        flag=recovery.get("adjusted_acquisition_enabled")
+        markets[venue]["adjusted_acquisition_enabled"]=flag if type(flag) is bool else None
+        for key in ("mapped_listings","current_listings","adjusted_depth_listings"):
+            markets[venue][key]=_bounded_count(recovery.get(key),20000)
     return {"runtime":"PASS" if len(sessions)==2 else "BLOCKED","checks":{},
             "status":"SINGLE_STOCK_PATH_OBSERVED" if observed else "AWAITING_COMPLETE_STOCK_PATH",
             "market_scans":markets,"issuer_stage_counts":counts,"investment_qualification":"NOT_CERTIFIED",
@@ -1286,7 +1306,12 @@ def main():
         del login,token
         session.request("/api/v1/auth/me")
         if args.stock_batch_one_audit:
-            result=stock_batch_one_audit(session.request("/intelligence/api/v1/intelligence/research/overview"))
+            overview=session.request("/intelligence/api/v1/intelligence/research/overview")
+            try:data_health=session.request("/api/v1/data-health/summary")
+            except (RuntimeError,ValueError,TypeError):data_health={}
+            try:history=session.request("/api/v1/data-health/history-recovery")
+            except (RuntimeError,ValueError,TypeError):history={}
+            result=stock_batch_one_audit(overview,data_health=data_health,history=history)
         else:
             result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
     except EOFError:

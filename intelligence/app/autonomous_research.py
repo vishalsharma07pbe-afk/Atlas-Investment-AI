@@ -842,6 +842,9 @@ def job_status():
     result["company_acquisition"]=automatic_company_evidence.acquisition_status(read_market_snapshot(),_connect,current)
     result["fund_disclosure_acquisition"]=fund_disclosures.ingestion_coverage(current)
     result["official_company_acquisition"]=nse_pledge_filings.acquisition_diagnostics(_connect,current)
+    from . import official_equity_history,nse_corporate_actions
+    result["official_equity_acquisition"]={venue:official_equity_history.diagnostics(_connect,venue,current) for venue in ("NSE","BSE")}
+    result["official_corporate_action_acquisition"]=nse_corporate_actions.diagnostics(_connect,current)
     from . import audited_capital
     try:
         result["audited_share_acquisition"]=audited_capital.diagnostics(_connect,current)

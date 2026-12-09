@@ -279,6 +279,9 @@ def refresh_final_close(snapshot,connect,instant,loader=fetch_final_close):
         old=db.execute("SELECT * FROM nse_final_close WHERE session_date=?",(key,)).fetchone()
         block=db.execute("SELECT blocked_until FROM nse_final_close_cooldown WHERE singleton=1").fetchone()
         if block and block[0]>stamp:return False,False
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='official_daily_cooldown'").fetchone():
+            bulk=db.execute("SELECT blocked_until FROM official_daily_cooldown WHERE exchange='NSE'").fetchone()
+            if bulk and bulk[0]>stamp:return False,False
         if old and old["next_due"]>stamp:return False,old["status"]=="AVAILABLE"
         db.execute("INSERT OR REPLACE INTO nse_final_close VALUES(?,?,?,'RUNNING',NULL,NULL)",(key,stamp,(instant+timedelta(hours=1)).isoformat()))
     items=None;digest=None;block=None

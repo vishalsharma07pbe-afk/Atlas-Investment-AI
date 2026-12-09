@@ -171,3 +171,22 @@ def current(connect,identities,instant):
                 except (ValueError,TypeError,KeyError,AttributeError):continue
     except (sqlite3.Error,OSError):return {}
     return {i:capital_reconciliation.merge_events(rows,[],today) for i,rows in found.items()}
+
+
+def diagnostics(connect,instant):
+    out={"status":"DISABLED_OR_NOT_AUTHORIZED","available_windows":0,"failed_windows":0,
+         "observed_events":0,"publisher_cooldown_active":False,"action_completeness_verified":False}
+    if not permitted():return out
+    out["status"]="AWAITING_SOURCE"
+    try:
+        with closing(connect()) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nse_corporate_action_windows'").fetchone():return out
+            rows=dict(db.execute("SELECT status,count(*) FROM nse_corporate_action_windows WHERE attempted_at<=? GROUP BY status",(instant.isoformat(),)))
+            events=db.execute("""SELECT count(*) FROM (SELECT DISTINCT isin,event_date,kind FROM nse_corporate_action_events
+                WHERE observed_at<=? AND event_date<=?)""",(instant.isoformat(),instant.astimezone(IST).date().isoformat())).fetchone()[0]
+            blocked=db.execute("SELECT blocked_until FROM nse_corporate_action_cooldown WHERE singleton=1").fetchone()
+        out.update(status="POSITIVE_EVENTS_OBSERVED" if events else "AWAITING_POSITIVE_EVENTS",
+                   available_windows=rows.get("AVAILABLE",0),failed_windows=rows.get("UNAVAILABLE",0),
+                   observed_events=events,publisher_cooldown_active=bool(blocked and blocked[0]>instant.isoformat()))
+    except (sqlite3.Error,OSError,ValueError,TypeError):out["status"]="UNAVAILABLE"
+    return out

@@ -117,6 +117,9 @@ def refresh(connect,exchange,calendar,instant,loader=download):
         _table(db);db.execute("BEGIN IMMEDIATE")
         block=db.execute("SELECT blocked_until FROM official_daily_cooldown WHERE exchange=?",(exchange,)).fetchone()
         if block and block[0]>stamp:return False
+        if exchange=="NSE" and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nse_final_close_cooldown'").fetchone():
+            legacy=db.execute("SELECT blocked_until FROM nse_final_close_cooldown WHERE singleton=1").fetchone()
+            if legacy and legacy[0]>stamp:return False
         if db.execute("SELECT 1 FROM official_daily_receipts WHERE exchange=? AND (attempted_at>? OR (status='RUNNING' AND next_due>?)) LIMIT 1",
                       (exchange,(instant-timedelta(seconds=INTERVAL)).isoformat(),stamp)).fetchone():return False
         old={d:(due,status) for d,due,status in db.execute("SELECT day,next_due,status FROM official_daily_receipts WHERE exchange=?",(exchange,))}
@@ -259,3 +262,31 @@ def attach_current_closes(snapshot,connect,instant):
                     "source":exchange+"_UDIFF_FINAL","source_sha256":bar["source_sha256"],"acquisition_basis":"OFFICIAL_DAILY_HISTORY",
                     "price_inr":bar["close"],"price_date":day,"id":row["id"],"exchange":exchange,
                     "isin":row["isin"],"qualified":False})
+
+
+def diagnostics(connect,exchange,instant):
+    out={"status":"DISABLED_OR_NOT_AUTHORIZED","available_sessions":0,"failed_sessions":0,
+         "latest_available_session":None,"latest_session_listings":0,"distinct_observed_identities":0,
+         "publisher_cooldown_active":False,"historical_universe_verified":False,"total_return_verified":False}
+    if not permitted(exchange):return out
+    out["status"]="AWAITING_SOURCE"
+    try:
+        with closing(connect()) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='official_daily_receipts'").fetchone():return out
+            rows=dict(db.execute("SELECT status,count(*) FROM official_daily_receipts WHERE exchange=? AND attempted_at<=? GROUP BY status",(exchange,instant.isoformat())))
+            day=db.execute("SELECT max(day) FROM official_daily_receipts WHERE exchange=? AND status='AVAILABLE' AND attempted_at<=?",(exchange,instant.isoformat())).fetchone()[0]
+            block=db.execute("SELECT blocked_until FROM official_daily_cooldown WHERE exchange=?",(exchange,)).fetchone()
+            if day:
+                latest=db.execute("""SELECT count(*) FROM official_daily_bars b JOIN official_daily_receipts r
+                    ON r.exchange=b.exchange AND r.day=b.day AND r.digest=b.digest
+                    WHERE b.exchange=? AND b.day=? AND r.status='AVAILABLE' AND b.observed_at<=? AND r.attempted_at<=?""",
+                    (exchange,day,instant.isoformat(),instant.isoformat())).fetchone()[0]
+                identities=db.execute("""SELECT count(DISTINCT b.isin) FROM official_daily_bars b JOIN official_daily_receipts r
+                    ON r.exchange=b.exchange AND r.day=b.day AND r.digest=b.digest
+                    WHERE b.exchange=? AND r.status='AVAILABLE' AND b.observed_at<=? AND r.attempted_at<=?""",
+                    (exchange,instant.isoformat(),instant.isoformat())).fetchone()[0]
+                out.update(status="RAW_FILE_OBSERVED",latest_available_session=day,latest_session_listings=latest,distinct_observed_identities=identities)
+            out.update(available_sessions=rows.get("AVAILABLE",0),failed_sessions=rows.get("UNAVAILABLE",0),
+                       publisher_cooldown_active=bool(block and block[0]>instant.isoformat()))
+    except (sqlite3.Error,OSError,ValueError,TypeError):out["status"]="UNAVAILABLE"
+    return out
