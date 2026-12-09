@@ -56,6 +56,29 @@ class OfficialTRITest(unittest.TestCase):
                 path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"sources":[]}))
                 self.assertEqual(t.read(NOW,path=path,connect=connect)["indices"],{})
 
+    def test_invalid_direct_cache_row_does_not_suppress_other_benchmarks(self):
+        other="NIFTY 50 TRI"
+        other_url="https://www.niftyindices.com/second-example.csv"
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"sources.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"sources":[
+                {"benchmark":NAME,"url":URL},{"benchmark":other,"url":other_url}]}))
+            def connect():
+                db=sqlite3.connect(Path(d)/"cache.sqlite");db.row_factory=sqlite3.Row;return db
+            points=t.parse(csv_bytes(),NAME,NOW.date())
+            with connect() as db:
+                t._table(db)
+                db.execute("INSERT INTO official_tri_downloads VALUES(?,?,?,?,?,?)",
+                    (NAME,URL,NOW.isoformat(),"AVAILABLE","a"*64,json.dumps(points)))
+                db.execute("INSERT INTO official_tri_downloads VALUES(?,?,?,?,?,?)",
+                    (other,other_url,NOW.isoformat(),"AVAILABLE","b"*64,"invalid-json"))
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"website_permitted",return_value=False):
+                result=t.read(NOW,path=path,connect=connect)
+                self.assertEqual(result["status"],"CURRENT_TRI_AVAILABLE")
+                self.assertEqual(set(result["indices"]),{NAME})
+                self.assertEqual(result["invalid_cached_count"],1)
+                self.assertNotIn(other,result["provenance"])
+
     def test_failed_refresh_retains_archive_and_respects_shared_publisher_cooldown(self):
         import httpx
         with tempfile.TemporaryDirectory() as d:
