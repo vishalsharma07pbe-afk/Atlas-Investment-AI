@@ -441,6 +441,10 @@ def annual_lead(row,today,instant):
         stamp=datetime.fromisoformat(row["attempted_at"])
         if stamp.tzinfo is None or not timedelta(0)<=instant-stamp<=timedelta(days=30):return None
         e=json.loads(row["payload"]);lead=e["annual_document_lead"]
+        # A transient quarterly refresh failure may preserve a previously
+        # observed annual directory lead, but never renew its observation age.
+        observed=datetime.fromisoformat(e.get("index_observed_at",row["attempted_at"]))
+        if observed.tzinfo is None or not timedelta(0)<=instant-observed<=timedelta(days=30) or observed>stamp:return None
         day=date.fromisoformat(lead["period"]);url=lead["source_url"]
         if e["isin"]!=row["isin"] or e.get("acquisition_method")!=method or e.get("index_source")!=INDEX or not re.fullmatch(r"[a-f0-9]{64}",e.get("index_sha256","")) or not annual_period(day,today) or not valid_url(url):return None
         return day,url,e["index_sha256"]
@@ -671,6 +675,21 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             lead_only = error.lead
             error = error.failure
         reason=filing_failure(error)
+        # The annual directory receipt is independent of the quarter document.
+        # Preserve an already validated lead across transport failures only;
+        # denial, invalid/ambiguous index and explicit manifest changes fail
+        # closed. Do not imply a new observation or extend its 30-day lifetime.
+        if not annual and not manual and lead_only is None and reason in ("TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE"):
+            previous=old.get(isin)
+            lead=annual_lead(previous,today,instant) if previous is not None else None
+            if lead is not None and allow_index:
+                try:
+                    prior=json.loads(previous["payload"])
+                    lead_only={"isin":isin,"acquisition_method":ANNUAL_LEAD_METHOD,
+                        "index_source":INDEX,"index_sha256":lead[2],
+                        "index_observed_at":prior.get("index_observed_at",previous["attempted_at"]),
+                        "annual_document_lead":{"period":lead[0].isoformat(),"source_url":lead[1]}}
+                except (ValueError,TypeError,KeyError,AttributeError):pass
         if isinstance(error,httpx.HTTPStatusError) and error.response.status_code in (401,403,429,503):
             from email.utils import parsedate_to_datetime
             deadline=instant+timedelta(hours=6)

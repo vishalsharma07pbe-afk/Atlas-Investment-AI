@@ -563,3 +563,41 @@ class FinancialFilingTests(unittest.TestCase):
                          {"parent_dividends_paid_cr":-20})
         self.assertEqual(f.cash_components([["Dividends paid to owners of parent","(2000)"],
                                            ["Dividends paid to owners of parent","(1000)"]]),{})
+
+
+    def test_transient_quarter_failure_retains_annual_directory_without_renewing_age(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        import sqlite3,httpx
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        march=date(2026,3,31)
+        result={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,
+                "acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
+                "annual_document_lead":{"period":march.isoformat(),"source_url":URL}}
+        annual={**result,"period":march.isoformat(),"source_sha256":"c"*64,
+                "year_to_date_start":"2025-04-01","year_to_date_audit_status":"Audited",
+                "cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR","component_sign_basis":"AS_REPORTED",
+                                 "operating_cash_flow_cr":100}}
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"research.db");db.row_factory=sqlite3.Row;return db
+            path=Path(folder)/"missing.json"
+            snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True),patch.object(f,"_targets",return_value=({ISIN:"TEST"},{ISIN})):
+                self.assertTrue(f.refresh(snapshot,connect,instant,path=path,index_loader=lambda *a:result))
+                self.assertTrue(f.refresh(snapshot,connect,instant+timedelta(minutes=15),path=path,annual_loader=lambda *a:annual))
+                later=instant+timedelta(days=1)
+                def timeout(*args):raise httpx.ReadTimeout("synthetic")
+                self.assertFalse(f.refresh(snapshot,connect,later,path=path,index_loader=timeout))
+                with connect() as db:
+                    row=db.execute("SELECT * FROM nse_financial_filings WHERE isin=?",(ISIN,)).fetchone()
+                    self.assertEqual(row["status"],"UNAVAILABLE")
+                    self.assertEqual(f.annual_lead(row,TODAY,later),(march,URL,"b"*64))
+                    self.assertEqual(json.loads(row["payload"])["index_observed_at"],instant.isoformat())
+                    self.assertIsNone(f.annual_lead(row,TODAY,instant+timedelta(days=31)))
+                def invalid(*args):raise ValueError("INDEX_AMBIGUOUS_REVISION")
+                self.assertFalse(f.refresh(snapshot,connect,later+timedelta(hours=6),path=path,index_loader=invalid))
+                with connect() as db:
+                    row=db.execute("SELECT * FROM nse_financial_filings WHERE isin=?",(ISIN,)).fetchone()
+                    self.assertIsNone(f.annual_lead(row,TODAY,later+timedelta(hours=6)))
