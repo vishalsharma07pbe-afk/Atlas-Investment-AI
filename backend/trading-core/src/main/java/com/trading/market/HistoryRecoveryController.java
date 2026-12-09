@@ -37,7 +37,7 @@ public class HistoryRecoveryController {
         WITH params AS (SELECT CAST(? AS date) target,CAST(? AS date) floor,CAST(? AS integer) depth,
           CAST(? AS boolean) adjusted_lane),
         listings AS (
-          SELECT u.instrument_id,u.isin,p.target,p.depth,a.status,a.target_session,a.attempted_at,a.next_attempt_at,
+          SELECT u.instrument_id,u.isin,p.target,p.depth,a.status,a.target_session,a.attempted_at,a.next_attempt_at,a.adjusted_failure_code,
             coalesce(q.security_state,'UNKNOWN')='SUSPENDED_REPORTED' suspended,
             coalesce(h.has_adjusted,false) protected_adjusted,
             coalesce(h.current_candle,false) current_candle,h.daily_dates,h.adjusted_dates,
@@ -82,7 +82,8 @@ public class HistoryRecoveryController {
                   ELSE NOT protected_adjusted AND NOT current_candle END) AS recoverable,
             (target_session IS NULL OR target_session<=target)
               AND (next_attempt_at IS NULL OR next_attempt_at<=now()
-                OR (status='SUCCESS' AND (target_session IS NULL OR target_session<target))) AS claimable
+                OR (status='SUCCESS' AND (target_session IS NULL OR target_session<target))
+                OR (status='FAILED' AND target_session<target AND adjusted_failure_code IN ('RAW_MISSING_TARGET_SESSION','MISSING_TARGET_SESSION'))) AS claimable
           FROM listings
         )
         SELECT count(*) AS mapped_listings,count(DISTINCT isin) AS mapped_companies,

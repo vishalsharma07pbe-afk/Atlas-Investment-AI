@@ -81,7 +81,10 @@ public class DiscoveryHistoryScheduler {
         AND (discovery_history_attempts.next_attempt_at<=now()
           OR (discovery_history_attempts.status='SUCCESS' AND
             (discovery_history_attempts.target_session IS NULL
-              OR discovery_history_attempts.target_session<EXCLUDED.target_session)))
+              OR discovery_history_attempts.target_session<EXCLUDED.target_session))
+          OR (discovery_history_attempts.status='FAILED'
+            AND discovery_history_attempts.target_session<EXCLUDED.target_session
+            AND discovery_history_attempts.adjusted_failure_code IN ('RAW_MISSING_TARGET_SESSION','MISSING_TARGET_SESSION')))
       """,id,end,claim);
   }
 
@@ -173,7 +176,9 @@ public class DiscoveryHistoryScheduler {
         AND (h.candle_count<? OR h.latest_date IS NULL OR h.latest_date<? OR g.first_missing_date IS NOT NULL)
         AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
           OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<?)
-            AND (h.latest_date IS NULL OR h.latest_date<?)))
+            AND (h.latest_date IS NULL OR h.latest_date<?))
+          OR (a.status='FAILED' AND a.target_session<(SELECT max(session_date) FROM expected)
+            AND a.adjusted_failure_code='RAW_MISSING_TARGET_SESSION'))
       ), oldest AS (
         SELECT *,row_number() OVER (PARTITION BY workload ORDER BY attempted_at ASC NULLS FIRST,candle_count DESC,id) AS oldest_position
         FROM candidates
@@ -255,7 +260,10 @@ public class DiscoveryHistoryScheduler {
             OR EXISTS(SELECT 1 FROM market_candles c WHERE c.instrument_id=EXCLUDED.instrument_id AND c.timeframe='1d'
               AND c.adjustment_status='RAW_UNADJUSTED' AND c.quality_status='PROVIDER_VALIDATED'
               AND c.candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
-              AND c.candle_time<(EXCLUDED.target_session+1)::timestamp AT TIME ZONE 'Asia/Kolkata'))))
+              AND c.candle_time<(EXCLUDED.target_session+1)::timestamp AT TIME ZONE 'Asia/Kolkata')))
+          OR (discovery_history_attempts.status='FAILED'
+            AND discovery_history_attempts.target_session<EXCLUDED.target_session
+            AND discovery_history_attempts.adjusted_failure_code='MISSING_TARGET_SESSION'))
       """,id,end,claim,floor);
   }
 
@@ -366,7 +374,9 @@ public class DiscoveryHistoryScheduler {
             OR (h.managed_dates<253 AND i.listed_on IS NOT NULL AND i.listed_on<=?::date))
           AND (a.target_session IS NULL OR a.target_session<=?)
           AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
-            OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<? OR h.raw_dates>0)))
+            OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<? OR h.raw_dates>0))
+            OR (a.status='FAILED' AND a.target_session<(SELECT max(session_date) FROM expected)
+              AND a.adjusted_failure_code='MISSING_TARGET_SESSION'))
       ), oldest AS (
         SELECT *,row_number() OVER(PARTITION BY workload ORDER BY attempted_at ASC NULLS FIRST,id) oldest_position
         FROM candidates

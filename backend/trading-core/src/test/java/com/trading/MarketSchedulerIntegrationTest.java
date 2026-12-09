@@ -39,6 +39,28 @@ class MarketSchedulerIntegrationTest {
   assertThat(jdbc.queryForObject("SELECT status FROM market_worker_executions WHERE queue_id=?",String.class,id)).isEqualTo("FAILED");
   assertThat(jdbc.queryForObject("SELECT finished_at IS NOT NULL FROM market_worker_executions WHERE queue_id=?",Boolean.class,id)).isTrue();
  }
+ @Test void interruptedHistoricalArtifactIsReclaimedAndCompletedAtomically(){
+  long src=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='MANUAL_CSV'",Long.class);
+  String csv="exchange,session_date,session_type,is_trading_day,open_time,close_time,source_revision\n"+
+    "NSE,2020-01-04,REGULAR,false,,,RESTART-RECOVERY-TEST\n";
+  byte[] bytes=csv.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  String digest;
+  try{digest=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));}
+  catch(java.security.NoSuchAlgorithmException ex){throw new AssertionError(ex);}
+  long id=jdbc.queryForObject("""
+    INSERT INTO market_ingestion_queue(source_id,exchange_code,job_type,artifact_name,artifact_sha256,csv_payload,state,attempts,locked_at)
+    VALUES (?,'NSE','market-sessions','queued.csv',?,?,'RUNNING',1,now()-interval '31 minutes') RETURNING id
+    """,Long.class,src,digest,bytes);
+  jdbc.update("INSERT INTO market_worker_executions(queue_id,job_name,status,attempt) VALUES (?,'market-sessions','RUNNING',1)",id);
+  org.springframework.test.util.ReflectionTestUtils.setField(worker,"enabled",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(worker,"maxAttempts",5);
+  try{worker.poll();}finally{org.springframework.test.util.ReflectionTestUtils.setField(worker,"enabled",false);}
+  assertThat(jdbc.queryForMap("SELECT state,attempts,octet_length(csv_payload) AS bytes FROM market_ingestion_queue WHERE id=?",id))
+    .containsEntry("state","SUCCESS").containsEntry("attempts",2).containsEntry("bytes",0);
+  assertThat(jdbc.queryForList("SELECT status FROM market_worker_executions WHERE queue_id=? ORDER BY attempt",String.class,id))
+    .containsExactly("FAILED","SUCCESS");
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM ingestion_runs WHERE artifact_sha256=? AND status='SUCCESS'",Long.class,digest)).isEqualTo(1);
+ }
  @Test void seededHolidaysOverrideRegularSessions(){
   for(String ex:new String[]{"NSE","BSE"}){
    assertThat(calendar.isTradingDay(ex,LocalDate.of(2026,11,10))).isFalse();

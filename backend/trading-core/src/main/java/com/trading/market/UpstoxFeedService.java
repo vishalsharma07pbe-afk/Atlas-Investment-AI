@@ -406,9 +406,11 @@ import org.springframework.transaction.annotation.Transactional;
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision)
     VALUES (?,'upstox-v3-price-adjusted-window','RUNNING',now(),?) RETURNING id
     """,UUID.class,source,PRICE_BASIS);
-  int count=0;
-  for(var b:bars){
-   int written=jdbc.update("""
+  // Batch the already validated full window instead of issuing one JDBC
+  // round trip per daily bar. All row-level conflict predicates are retained.
+  var args=new ArrayList<Object[]>();
+  for(var b:bars)args.add(new Object[]{instrument,java.sql.Timestamp.from(b.time()),source,run,b.open(),b.high(),b.low(),b.close(),b.volume(),PRICE_BASIS});
+  int[] writtenRows=jdbc.batchUpdate("""
      INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status,source_revision)
      VALUES (?,'1d',?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','ADJUSTED',?)
      ON CONFLICT(instrument_id,timeframe,candle_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,
@@ -421,10 +423,10 @@ import org.springframework.transaction.annotation.Transactional;
          THEN market_candles.revision+1 ELSE market_candles.revision END
      WHERE market_candles.source_id=EXCLUDED.source_id AND market_candles.quality_status='PROVIDER_VALIDATED'
        AND (market_candles.adjustment_status='RAW_UNADJUSTED' OR market_candles.source_revision=EXCLUDED.source_revision)
-     """,instrument,java.sql.Timestamp.from(b.time()),source,run,b.open(),b.high(),b.low(),b.close(),b.volume(),PRICE_BASIS);
-   if(written!=1)throw new IllegalStateException("ADJUSTED_WINDOW_WRITE_CONFLICT");
-   count++;
-  }
+     """,args);
+  if(writtenRows.length!=bars.size()||Arrays.stream(writtenRows).anyMatch(n->n!=1))
+    throw new IllegalStateException("ADJUSTED_WINDOW_WRITE_CONFLICT");
+  int count=writtenRows.length;
   jdbc.update("UPDATE ingestion_runs SET status='SUCCESS',finished_at=now(),records_seen=?,records_written=?,failure_count=0 WHERE id=?",count,count,run);
   jdbc.update("INSERT INTO instrument_source_freshness(instrument_id,source_id,last_synced_at,latest_candle_at) VALUES (?,?,now(),(SELECT max(candle_time) FROM market_candles WHERE instrument_id=? AND timeframe='1d')) ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at",instrument,source,instrument);
   return count;

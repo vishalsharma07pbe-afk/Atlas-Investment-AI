@@ -918,6 +918,12 @@ class LiveFeedsDatabaseIntegrationTest {
   assertThat(db.queryForMap("SELECT status,rows_written,target_session FROM discovery_history_attempts WHERE instrument_id=?",id))
     .containsEntry("status","FAILED").containsEntry("rows_written",1);
   assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"targetPresent",id,LocalDate.of(1999,1,1))).isFalse();
+  // Missing publication is tied to its old target, not provider denial.
+  db.update("UPDATE discovery_history_attempts SET adjusted_failure_code='RAW_MISSING_TARGET_SESSION' WHERE instrument_id=?",id);
+  assertThat((Integer)org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"claimAttempt",id,next,first)).isZero();
+  assertThat((Integer)org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"claimAttempt",id,next.plusDays(1),first)).isEqualTo(1);
+  db.update("UPDATE discovery_history_attempts SET status='FAILED',adjusted_failure_code='RAW_PROVIDER_RATE_LIMITED' WHERE instrument_id=?",id);
+  assertThat((Integer)org.springframework.test.util.ReflectionTestUtils.invokeMethod(discovery,"claimAttempt",id,next.plusDays(2),second)).isZero();
  }
 
  @Test
