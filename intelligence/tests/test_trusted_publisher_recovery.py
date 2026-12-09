@@ -41,3 +41,16 @@ class TrustedPublisherRecoveryTests(unittest.TestCase):
     def test_bse_price_index_cannot_be_gross_tri(self):
         with self.assertRaises(ValueError):
             p.parse_tri(b"IndexName,Date,Close\nBSE 100,2026-12-08,5000\n",NOW.date())
+
+
+    def test_cross_publisher_fields_are_compared_without_upgrading_qualification(self):
+        def fee(digest,value,day="2026-12-08"):
+            return {"publisher":"DSP","objective":"SCHEME_TER","identity":"119250","sha256":digest,
+                    "qualified":False,"observation":{"scheme_code":119250,"isin_growth":"INF740K01PR3",
+                    "ter_date":day,"ter_percent":value}}
+        first=fee("a"*64,.7);same=fee("b"*64,.7001)
+        self.assertEqual(p.reconcile([first,same])[0]["status"],"MATCHED_REPORTED_FIELDS")
+        self.assertFalse(p.reconcile([first,same])[0]["qualified"])
+        self.assertEqual(p.reconcile([first,fee("c"*64,.8)])[0]["status"],"CONFLICT_REVIEW")
+        self.assertEqual(p.reconcile([first,fee("a"*64,.7)])[0]["status"],"AWAITING_COMPARABLE_SOURCE")
+        self.assertTrue(all(v["status"]=="AWAITING_COMPARABLE_SOURCE" for v in p.reconcile([first,fee("b"*64,.8,"2026-12-07")])))

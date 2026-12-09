@@ -698,7 +698,7 @@ def read_overview():
             fund_mandates.mark_unavailable(snapshot["investment_analyst"])
     from . import trusted_publisher_recovery,official_corporate_actions
     try:
-        snapshot["investment_analyst"]["trusted_publisher_recovery"]=trusted_publisher_recovery.current(_connect,instant)
+        trusted_publisher_recovery.attach(snapshot["investment_analyst"],snapshot,_connect,instant)
         snapshot["investment_analyst"]["official_corporate_action_recovery"]=official_corporate_actions.diagnostics(_connect,instant)
     except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
         snapshot["investment_analyst"]["trusted_publisher_recovery"]={"status":"UNAVAILABLE","qualified":False}

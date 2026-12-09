@@ -330,3 +330,110 @@ def current(connect,instant):
     if out["receipts"]:out["status"]="RESEARCH_RECEIPTS_AVAILABLE"
     out["receipts"]=out["receipts"][:30]
     return out
+
+
+def comparable(receipt):
+    """Compare identical economic fields, not byte hashes across publishers."""
+    from math import isfinite
+    def number(v):
+        return type(v) in (int,float) and isfinite(v) and abs(v)<=1e15
+    try:
+        v=receipt["observation"];o=receipt["objective"];i=receipt["identity"]
+        if receipt.get("qualified") is not False or not isinstance(v,dict):return None
+        if o in ("ANNUAL_AUDITED","QUARTERLY_FILING"):
+            if v["isin"]!=i or v["scope"]!="CONSOLIDATED" or v["units"]!="INR_CRORE":return None
+            block=v["year_to_date" if o=="ANNUAL_AUDITED" else "quarter"]
+            fields={k:block[k] for k in ("revenue","total_income","profit_before_tax","total_tax","net_profit","owners_profit") if number(block.get(k))}
+            return (i,o,local.day(v["period"]).isoformat()),fields,.02
+        if o=="SCHEME_TER":
+            if str(v["scheme_code"])!=i or not re.fullmatch(r"INF[A-Z0-9]{9}",v["isin_growth"]) or not number(v["ter_percent"]):return None
+            return (i,o,local.day(v["ter_date"]).isoformat(),v["isin_growth"]),{"ter_percent":v["ter_percent"]},.0002
+        if o=="SCHEME_HOLDINGS":
+            if str(v["scheme_code"])!=i:return None
+            fields={r["isin"]:r["weight_percent"] for r in v["holdings"] if number(r["weight_percent"])}
+            return (i,o,local.day(v["portfolio_date"]).isoformat(),v["isin_growth"]),fields,.0002
+        if o=="BENCHMARK_TRI" and v["benchmark"]==i:
+            fields={r["date"]:r["tri"] for r in v["points"] if number(r["tri"])}
+            return (i,o,"GROSS_TRI"),fields,.000001
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+    return None
+
+def reconcile(receipts,native=()):
+    """Only matched identity, basis and dated fields are comparable.
+
+    A matching subset is not a statement or portfolio completeness claim.
+    Identical document hashes never count as independent corroboration.
+    """
+    groups={}
+    for row in [*receipts,*native]:
+        item=comparable(row)
+        if item:
+            key,fields,tolerance=item
+            if fields:groups.setdefault(key,[]).append((row,fields,tolerance))
+    out=[]
+    for key,group in sorted(groups.items()):
+        # At least one alternate receipt must be present; native-only groups
+        # are already handled by the existing qualification pipeline.
+        if not any(row.get("publisher")!="NATIVE" for row,_,_ in group):continue
+        matched=set();conflicts=set();independent=set()
+        for index,(a,first,tolerance) in enumerate(group):
+            for b,second,_ in group[index+1:]:
+                if a.get("sha256")==b.get("sha256"):continue
+                for field in first.keys() & second.keys():
+                    allowed=max(tolerance,max(abs(first[field]),abs(second[field]))*1e-8) if key[1]=="BENCHMARK_TRI" else tolerance
+                    if abs(first[field]-second[field])>allowed:conflicts.add(field)
+                    else:matched.add(field)
+                    independent.update((a["sha256"],b["sha256"]))
+        status="CONFLICT_REVIEW" if conflicts else "MATCHED_REPORTED_FIELDS" if matched else "AWAITING_COMPARABLE_SOURCE"
+        out.append({"identity":key[0],"objective":key[1],"period":key[2],
+                    "status":status,"matched_fields":len(matched-conflicts),
+                    "conflicting_fields":sorted(conflicts)[:30],"distinct_comparable_document_hashes":len(independent),
+                    "qualified":False,"notice":"Reported-field comparison only; not independent audit, complete coverage or approval."})
+    return out
+
+def native_observations(report,snapshot,instant):
+    """Read existing already-authorized evidence, never initiate another fetch."""
+    from . import company_reports,nse_financial_filings
+    native=[]
+    if nse_financial_filings.permitted():
+        seen=set()
+        for _,row in company_reports.entries(snapshot):
+            for field,objective,age in (("independent_annual_financial_evidence","ANNUAL_AUDITED",30),
+                                        ("independent_financial_evidence","QUARTERLY_FILING",7)):
+                try:
+                    v=row[field];digest=v["source_sha256"];stamp=datetime.fromisoformat(v["retrieved_at"])
+                    if (v["isin"]!=row["isin"] or not re.fullmatch(r"[a-f0-9]{64}",digest)
+                        or stamp.tzinfo is None or not instant-timedelta(days=age)<=stamp<=instant
+                        or not nse_financial_filings.valid_url(v["source_url"])):continue
+                    key=(v["isin"],objective,digest)
+                    if key in seen:continue
+                    seen.add(key);native.append({"publisher":"NATIVE","identity":v["isin"],"objective":objective,
+                                              "sha256":digest,"qualified":False,"observation":v})
+                except (KeyError,ValueError,TypeError,AttributeError):continue
+    # Native fee evidence must retain an actual document hash before it can
+    # participate in this document-level comparison.
+    return native
+
+def attach(report,snapshot,connect,instant):
+    data=current(connect,instant)
+    observations=data["receipts"]
+    data["reconciliation"]=reconcile(observations,native_observations(report,snapshot,instant)) if observations else []
+    # Keep complete payloads in the evidence ledger. Expose bounded review
+    # summaries rather than thousands of historical points or holdings rows.
+    for value in observations:
+        v=value.get("observation")
+        if not isinstance(v,dict):continue
+        if "points" in v:
+            points=v["points"];value["observation"]={"benchmark":v["benchmark"],"point_count":len(points),
+                "first_date":points[0]["date"],"last_date":points[-1]["date"]}
+        elif "holdings" in v:
+            value["observation"]={k:item for k,item in v.items() if k!="holdings"}
+            value["observation"]["holding_count"]=len(v["holdings"])
+    report["trusted_publisher_recovery"]=data
+    for row in [*report.get("stocks",[]),*[r for g in report.get("funds",[]) for r in g.get("items",[])]]:
+        if not isinstance(row,dict):continue
+        identity=row.get("isin") or row.get("identifier")
+        if not identity:continue
+        rows=[v for v in data["reconciliation"] if v["identity"]==identity]
+        if rows:row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if any(v["status"]=="CONFLICT_REVIEW" for v in rows) else "RESEARCH_ONLY","findings":rows,"qualified":False}
+    return data

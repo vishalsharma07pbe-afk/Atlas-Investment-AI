@@ -44,3 +44,5 @@ official_corporate_action_recovery diagnostics. A document receipt is not a veri
 statement; typed candidates require native source reconciliation and independent review before
 qualification. Real publisher schemas, access permissions, live-source acceptance and
 coverage across issuer/AMC registries remain release gates.
+
+Current compatible typed candidates are compared on the exact identity, date and accounting/series basis. Identical bytes are not independent evidence; disagreements are displayed as conflict reviews, never silently averaged. Native filing observations participate only when current, authorized and provenance-bearing. This is a read-only analyst review; qualification gates and native decision paths remain unchanged.
