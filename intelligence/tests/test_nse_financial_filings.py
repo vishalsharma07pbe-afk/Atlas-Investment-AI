@@ -294,7 +294,8 @@ class FinancialFilingTests(unittest.TestCase):
         self.assertEqual(leads,{"2025-09-30":prior_url,"2025-12-31":target_url})
         current={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,
             "acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
-            "historical_document_leads":leads,"quarter":{"revenue":110,"net_profit":110}}
+            "historical_document_leads":leads,"audit_opinion":"NOT_ESTABLISHED",
+            "quarter":{"revenue":110,"net_profit":110}}
         with tempfile.TemporaryDirectory() as d:
             def connect():
                 db=sqlite3.connect(Path(d)/"history.db");db.row_factory=sqlite3.Row;return db
