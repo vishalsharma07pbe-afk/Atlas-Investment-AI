@@ -136,6 +136,7 @@ public class HistoryRecoveryController {
       """,java.sql.Timestamp.class));
     out.put("distinct_mapped_companies",jdbc.queryForObject("SELECT count(DISTINCT isin) FROM discovery_quote_universe",Long.class));
     out.put("depth_target",DiscoveryHistoryScheduler.REQUIRED_DAILY_CANDLES);
+    out.put("max_requests_per_venue_per_cycle",10*scheduler.recoveryBatches());
     out.put("exchanges",exchanges);
     return out;
   }

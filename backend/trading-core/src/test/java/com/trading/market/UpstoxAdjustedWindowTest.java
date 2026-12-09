@@ -23,6 +23,16 @@ class UpstoxAdjustedWindowTest {
       assertThrows(IllegalArgumentException.class,()->UpstoxFeedService.validatedPriceWindow(tree,first,last));
     }
   }
+  @Test void rawDailyWindowAllowsPartialButNotDuplicateDatesOrBadRows()throws Exception{
+    var partial=UpstoxFeedService.validatedDailyWindow(json.readTree(body(bar(first))),first,last,false);
+    assertEquals(1,partial.size());assertEquals(first,partial.getFirst().date());
+    assertTrue(UpstoxFeedService.validatedDailyWindow(json.readTree(body("")),first,last,false).isEmpty());
+    var duplicate=json.readTree(body(bar(first)+","+bar(first).replace("00:00:00","09:15:00")));
+    assertThrows(IllegalArgumentException.class,()->UpstoxFeedService.validatedDailyWindow(duplicate,first,last,false));
+    var malformed=json.readTree(body(bar(first)+","+bar(last).replace(",105,",",90,")));
+    assertThrows(IllegalArgumentException.class,()->UpstoxFeedService.validatedDailyWindow(malformed,first,last,false));
+  }
+
   @Test void requiresVenueSpecificPermissionAndUsageRights(){
     var service=new UpstoxFeedService(null,null,null);
     service.adjustedNse=true;

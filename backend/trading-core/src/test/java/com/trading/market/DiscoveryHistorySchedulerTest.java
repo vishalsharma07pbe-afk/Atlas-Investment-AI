@@ -17,6 +17,14 @@ class DiscoveryHistorySchedulerTest {
     verify(db).queryForList(argThat(sql->sql.contains("h.candle_count>=25 AND h.latest_date<?")&&sql.contains("workload=0 AND position<=8")&&sql.contains("workload=1 AND position<=2")&&sql.contains("workload,position LIMIT 10")),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end));
   }
 
+  @Test void recoveryBudgetIsBoundedAndDefaultsToExistingTenPerVenue(){
+    var scheduler=new DiscoveryHistoryScheduler(mock(JdbcTemplate.class),mock(UpstoxFeedService.class),mock(MarketCalendarService.class));
+    assertEquals(1,scheduler.recoveryBatches());
+    scheduler.batchesPerCycle=0;assertEquals(1,scheduler.recoveryBatches());
+    scheduler.batchesPerCycle=3;assertEquals(3,scheduler.recoveryBatches());
+    scheduler.batchesPerCycle=100;assertEquals(4,scheduler.recoveryBatches());
+  }
+
   @Test void requiresAllPermissionGates(){
     JdbcTemplate db=mock(JdbcTemplate.class);
     UpstoxFeedService stocks=mock(UpstoxFeedService.class);
@@ -51,10 +59,10 @@ class DiscoveryHistorySchedulerTest {
     when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
       Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",0L)));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
-    when(stocks.discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusMonths(15),end)).thenReturn(100);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusMonths(15)),eq(end))).thenReturn(100);
     when(db.queryForObject(contains("FROM market_candles"),eq(Boolean.class),eq(7L),eq(end),eq(end))).thenReturn(true);
     scheduler.refreshExchange("NSE",end);
-    verify(stocks).discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusMonths(15),end);
+    verify(stocks).discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusMonths(15)),eq(end));
     verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("SUCCESS"),eq(100),eq(720),eq(7L),any(UUID.class));
   }
 
@@ -69,9 +77,9 @@ class DiscoveryHistorySchedulerTest {
     when(db.queryForList(contains("h.candle_count<?"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
       Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",existingCount,"latest_date",end)));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
-    when(stocks.discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusMonths(15),end)).thenReturn(270);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusMonths(15)),eq(end))).thenReturn(270);
     scheduler.refreshExchange("NSE",end);
-    verify(stocks).discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusMonths(15),end);
+    verify(stocks).discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusMonths(15)),eq(end));
   }
 
   @Test void sufficientHistoryUsesIncrementalRefresh()throws Exception{
@@ -83,9 +91,9 @@ class DiscoveryHistorySchedulerTest {
     when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
       Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",253L,"latest_date",end.minusDays(2))));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
-    when(stocks.discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusDays(1),end)).thenReturn(2);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusDays(1)),eq(end))).thenReturn(2);
     scheduler.refreshExchange("NSE",end);
-    verify(stocks).discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusDays(1),end);
+    verify(stocks).discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusDays(1)),eq(end));
   }
 
   @Test void currentHistoryWithInteriorGapUsesEarliestMissingSession()throws Exception{
@@ -99,10 +107,10 @@ class DiscoveryHistorySchedulerTest {
       .thenReturn(List.of(Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",260L,
         "latest_date",end,"first_missing_date",java.sql.Date.valueOf(missing))));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
-    when(stocks.discoveryDailyCandles("test-only","NSE_EQ|TEST",missing,end)).thenReturn(1);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(missing),eq(end))).thenReturn(1);
     when(db.queryForObject(contains("FROM market_candles"),eq(Boolean.class),eq(7L),eq(end),eq(end))).thenReturn(true);
     scheduler.refreshExchange("NSE",end);
-    verify(stocks).discoveryDailyCandles("test-only","NSE_EQ|TEST",missing,end);
+    verify(stocks).discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(missing),eq(end));
     verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("SUCCESS"),eq(1),eq(720),eq(7L),any(UUID.class));
   }
 
@@ -115,9 +123,9 @@ class DiscoveryHistorySchedulerTest {
     when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
       Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",50L,"latest_date",end.minusDays(2),"first_missing_date",end.minusDays(20))));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
-    when(stocks.discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusDays(1),end)).thenReturn(1);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusDays(1)),eq(end))).thenReturn(1);
     scheduler.refreshExchange("NSE",end);
-    verify(stocks).discoveryDailyCandles("test-only","NSE_EQ|TEST",end.minusDays(1),end);
+    verify(stocks).discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusDays(1)),eq(end));
     // A partial response may write rows but the requested latest session is absent.
     verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("FAILED"),eq(1),eq("RAW_MISSING_TARGET_SESSION"),eq(360),eq(7L),any(UUID.class));
   }
@@ -142,10 +150,10 @@ class DiscoveryHistorySchedulerTest {
       .thenReturn(List.of(Map.of("id",7L,"instrument_key","NSE_EQ|FIRST","candle_count",0L),
         Map.of("id",8L,"instrument_key","NSE_EQ|SECOND","candle_count",0L)));
     when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
-    when(stocks.discoveryDailyCandles("test-only","NSE_EQ|FIRST",end.minusMonths(15),end))
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|FIRST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusMonths(15)),eq(end)))
       .thenThrow(new FeedHttp.ProviderHttpException(429,600));
     scheduler.refreshExchange("NSE",end);
-    verify(stocks,never()).discoveryDailyCandles(eq("test-only"),eq("NSE_EQ|SECOND"),any(),any());
+    verify(stocks,never()).discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|SECOND"),eq("NSE"),eq(8L),any(UUID.class),any(),any());
     verify(db).update(contains("INSERT INTO operator_feed_cooldown"),eq("PROVIDER_RATE_LIMITED"),eq(600L),eq(60));
   }
 

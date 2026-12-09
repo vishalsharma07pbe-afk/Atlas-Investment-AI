@@ -950,6 +950,12 @@ class LiveFeedsDatabaseIntegrationTest {
   when(http.text(contains(key),eq(token),anyInt())).thenReturn(
     "{\"status\":\"success\",\"data\":{\"candles\":[[\""+partial+"T09:15:00+05:30\",100,105,99,102,200]]}}");
   Object oldGap=org.springframework.test.util.ReflectionTestUtils.getField(discovery,"requestGapMs");
+  Object oldToken=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"analyticsToken");
+  Object oldRights=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketRights");
+  Object oldEntitlement=org.springframework.test.util.ReflectionTestUtils.getField(stocks,"marketEntitlement");
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",token);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",true);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken",token);
   org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",0L);
   try{
@@ -972,6 +978,9 @@ class LiveFeedsDatabaseIntegrationTest {
   }finally{
     org.springframework.test.util.ReflectionTestUtils.setField(discovery,"accessToken","");
     org.springframework.test.util.ReflectionTestUtils.setField(discovery,"requestGapMs",oldGap);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"analyticsToken",oldToken);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketRights",oldRights);
+    org.springframework.test.util.ReflectionTestUtils.setField(stocks,"marketEntitlement",oldEntitlement);
   }
  }
 

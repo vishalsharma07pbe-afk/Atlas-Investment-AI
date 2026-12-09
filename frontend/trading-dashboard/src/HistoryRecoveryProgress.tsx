@@ -11,7 +11,7 @@ type Venue={
 };
 type Progress={
  generated_at:string;configured:boolean;provider_blocked:boolean;provider_blocked_until:string|null;
- distinct_mapped_companies:number;depth_target:number;exchanges:Venue[];
+ distinct_mapped_companies:number;depth_target:number;max_requests_per_venue_per_cycle?:number;exchanges:Venue[];
 };
 type Observation={current:Progress;previous:Progress|null};
 const date=(s:string|null)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—";
@@ -53,6 +53,7 @@ export function RecoveryDetails(){
   {!data&&!error&&<p role="status">Checking acquisition ledger…</p>}
   {data&&<>
    <p role="status">{data.configured?"Automatic history collection configured":"Automatic history collection not configured"} · {data.provider_blocked?"Provider cooldown active":"No operator cooldown observed"}</p>
+   {data.max_requests_per_venue_per_cycle!=null&&<p>Configured maximum {data.max_requests_per_venue_per_cycle} sequential requests per venue per recovery cycle; actual completion depends on publisher and local evidence.</p>}
    {data.provider_blocked&&<p>Provider cooldown until {date(data.provider_blocked_until)} IST. Due counts do not override this block.</p>}
    <p><strong>{amount(data.distinct_mapped_companies)}</strong> distinct mapped ISINs across NSE and BSE · Observed {date(data.generated_at)} IST</p>
    <div className="research-visual-grid">
