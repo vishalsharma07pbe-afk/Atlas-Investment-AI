@@ -520,6 +520,11 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
     annual_links = annual_manifest_links or {}
     targets,priority=_targets(snapshot,instant,links)
     public = snapshot.get("scope") == "PUBLIC_MARKET_RESEARCH_ONLY"
+    if public:
+        from . import official_earnings_validation
+        # Only prioritize already authorized exact public acquisition targets.
+        # Never broaden the publisher scope to arbitrary historical identities.
+        priority.update(set(official_earnings_validation.due_identities(connect,instant)) & targets.keys())
     annual_candidates = targets
     if public and annual_links:
         extra_targets, annual_priority = _targets(snapshot, instant, annual_links)

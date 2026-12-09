@@ -312,6 +312,7 @@ def analyze(snapshot,today,instant=None):
     out["multi_strategy"]=obj(snapshot.get("multi_strategy"))
     out["forecast_model_review"]=obj(obj(snapshot.get("forward_earnings_validation")).get("model_review"))
     out["common_forecast_review"]=obj(obj(snapshot.get("forward_earnings_validation")).get("common_model_review"))
+    out["official_earnings_validation"]=obj(snapshot.get("official_earnings_validation"))
     out["long_history_validation"]=obj(snapshot.get("long_history_validation"))
     out["as_issued_policy_replay"]=obj(snapshot.get("as_issued_policy_replay"))
     official_cash=obj(obj(snapshot.get("independent_financial_filings")).get("reported_cash_flow_research"))

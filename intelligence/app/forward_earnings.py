@@ -49,7 +49,10 @@ def _series(report,instant):
 def baseline(report,instant):
     evidence=_series(report,instant)
     if evidence is None:return None
-    stamp,latest,series=evidence
+    return baseline_from_series(report["isin"],*evidence,instant)
+
+def baseline_from_series(isin,stamp,latest,series,instant):
+    """Shared fixed arithmetic; callers authenticate their own source basis."""
     today=instant.astimezone(IST).date();target=q.shift(latest,3)
     # No late or retrospective publication for a quarter already completed.
     if not latest<today<target:return None
@@ -84,7 +87,7 @@ def baseline(report,instant):
                         "previous_quarter":previous.isoformat(),"previous_prior_year_quarter":previous_base.isoformat(),
                         "previous_amount_cr":a,"previous_prior_year_amount_cr":b}
         challengers[metric]=models
-    return {"challenger_policy":"FIXED_CHALLENGERS_V1","challengers":challengers,"methodology":VERSION,"isin":report["isin"],"observed_quarter":latest.isoformat(),"target_quarter":target.isoformat(),
+    return {"challenger_policy":"FIXED_CHALLENGERS_V1","challengers":challengers,"methodology":VERSION,"isin":isin,"observed_quarter":latest.isoformat(),"target_quarter":target.isoformat(),
             "capture_at":stamp.isoformat(),"metrics":rows,"qualified":False}
 
 def _table(db):
@@ -100,7 +103,10 @@ def _table(db):
 def evaluate(row,report,instant):
     data=_series(report,instant)
     if not data or report.get("isin")!=row["isin"]:return None
-    stamp,latest,series=data;today=instant.astimezone(IST).date()
+    return evaluate_series(row,*data,instant)
+
+def evaluate_series(row,stamp,latest,series,instant):
+    today=instant.astimezone(IST).date()
     try:
         e=json.loads(row["evidence"]);target=date.fromisoformat(row["target_quarter"])
         published=datetime.fromisoformat(row["published_at"]);old=date.fromisoformat(e["observed_quarter"])
