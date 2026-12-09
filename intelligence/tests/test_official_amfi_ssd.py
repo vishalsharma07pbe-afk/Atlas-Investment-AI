@@ -110,6 +110,20 @@ class SSDTests(unittest.TestCase):
                 self.assertEqual(diagnostic["ssd_failure_counts"],{"EXTRACTION_FAILED":2})
                 self.assertTrue(diagnostic["publisher_cooldown_active"])
 
+    def test_pdf_reading_order_fallback_and_identity_conflict(self):
+        from unittest.mock import Mock
+        page=Mock()
+        pdf=Mock(is_encrypted=False,pages=[page])
+        with patch("pypdf.PdfReader",return_value=pdf):
+            page.extract_text.side_effect=lambda extraction_mode: TEXT if extraction_mode=="plain" else "Unusable layout"
+            self.assertEqual(s._extract(b"%PDF-test"),s.parse_text(TEXT))
+            changed=TEXT.replace("146549","146548").replace("INF174V01721","INF174V01720")
+            page.extract_text.side_effect=lambda extraction_mode: TEXT if extraction_mode=="layout" else changed
+            with self.assertRaisesRegex(ValueError,"SSD_DIRECT_IDENTITY"):
+                s._extract(b"%PDF-test")
+            page.extract_text.side_effect=lambda extraction_mode: TEXT if extraction_mode=="layout" else changed
+            self.assertEqual(s._extract(b"%PDF-test",expected={(146549,"INF174V01721")}),s.parse_text(TEXT))
+
     def test_bounded_parser_failure_is_classified_without_document_content(self):
         with tempfile.TemporaryDirectory() as folder:
             def connect():
