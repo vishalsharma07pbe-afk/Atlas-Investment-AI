@@ -513,7 +513,10 @@ def read_snapshot(include_ai=True):
     if include_ai and enabled:
         from . import publisher_integration
         alternate=publisher_integration.ledger(current,connect=_connect)
-        if alternate.get("receipts"):snapshot["_trusted_publisher_evidence"]=alternate
+        if alternate.get("receipts"):
+            snapshot["_trusted_publisher_evidence"]=alternate
+            from . import publisher_formats
+            snapshot["indian_macro"]=publisher_formats.macro_context(alternate,current)
     if include_ai:
         try:
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}

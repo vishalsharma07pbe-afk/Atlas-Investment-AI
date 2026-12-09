@@ -553,7 +553,7 @@ def financial_dividend_model(review,annual,common,policy,today):
     return model,None
 
 
-def calculate_financial(review,annual,share,price,events,today,assumption_policy,*,alternate=False):
+def calculate_financial(review,annual,share,price,events,today,assumption_policy,*,alternate=False,alternate_share=False):
     """Signed financial-sector residual income using an explicitly dated fiscal book.
 
     The book is not repriced to the current quote. Never infer common equity,
@@ -584,8 +584,9 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
                     (price.get("source")!="NSE_UDIFF_FINAL" or price.get("exchange")!="NSE" or not digest(price.get("source_sha256"))))):
             return blocked("CURRENT_RAW_PRICE_REQUIRED")
         if not ref<=reviewed<=today or (today-reviewed).days>30:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
-        if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")):
-            return blocked("EXACT_SHARE_FILING_REQUIRED")
+        share_valid=(publisher_integration.valid_share(share,today) if alternate_share else
+                     share.get("status")=="REPORTED_QUARTERLY_AGGREGATE" and pledge.archive_url(share.get("source_url")))
+        if not share_valid:return blocked("EXACT_SHARE_FILING_REQUIRED")
         hashes=[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]]
         if not all(digest(h) for h in hashes) or len(set(hashes))!=3:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
         note=obj(annual.get("audited_share_observation"));cap=obj(share.get("share_capital"))
@@ -621,7 +622,7 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
             "audited_common_equity_cr":basis["audited_common_equity_cr"],"clean_surplus_scope_reviewed":True,
             "regulatory_capital_basis_reviewed":True,"scenarios":obj(policy.get("scenarios")).get("RESIDUAL_INCOME")},today)
         if not scenario:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
-        scenario.update(source_hashes=hashes,source_basis="SIGNED_ALTERNATE_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY" if alternate else "SIGNED_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY",
+        scenario.update(source_hashes=hashes,source_basis="SIGNED_ALTERNATE_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY" if alternate or alternate_share else "SIGNED_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY",
                         book_reference_date=annual["period"])
         if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
             scenario.update(price_source="NSE_UDIFF_FINAL",price_source_sha256=price["source_sha256"])
@@ -643,12 +644,12 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
 
 
-def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None,alternate=False):
+def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None,alternate=False,alternate_share=False):
     if not review:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
-    if alternate and (review.get("_basis_version")!=SIGNED_VERSION or not digest(review.get("_signed_issuer_review_sha256"))):
+    if (alternate or alternate_share) and (review.get("_basis_version")!=SIGNED_VERSION or not digest(review.get("_signed_issuer_review_sha256"))):
         return blocked("INDEPENDENT_ISSUER_REVIEW_REQUIRED")
     if review.get("sector_type")=="FINANCIAL":
-        return calculate_financial(review,annual,share,price,events,today,assumption_policy,alternate=alternate)
+        return calculate_financial(review,annual,share,price,events,today,assumption_policy,alternate=alternate,alternate_share=alternate_share)
     if not price:return blocked("CURRENT_RAW_PRICE_REQUIRED")
     try:
         isin=review["isin"];period=date.fromisoformat(annual["period"]);ref=date.fromisoformat(price["price_date"])
@@ -658,7 +659,9 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
                       filings.annual_document_valid(annual,isin,period,annual["source_url"],today))
         if not annual_valid or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
         if annual.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"):return blocked("ANNUAL_FILING_REQUIRED")
-        if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
+        share_valid=(publisher_integration.valid_share(share,today) if alternate_share else
+                     share.get("status")=="REPORTED_QUARTERLY_AGGREGATE" and pledge.archive_url(share.get("source_url")))
+        if not share_valid or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
         if not 0<=(today-ref).days<=5 or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE") or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
         if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" and (price.get("source")!="NSE_UDIFF_FINAL" or price.get("exchange")!="NSE" or not digest(price.get("source_sha256"))):return blocked("CURRENT_RAW_PRICE_REQUIRED")
         hashes=[annual["source_sha256"],share["source_sha256"],review["basis_document"]["sha256"]]
@@ -714,7 +717,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE":
                 result["price_source"]="NSE_UDIFF_FINAL"
                 result["price_source_sha256"]=price["source_sha256"]
-            result["source_basis"]="SIGNED_ALTERNATE_PUBLISHER_AND_REVIEWED_SUPPLEMENT" if alternate else "RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
+            result["source_basis"]="SIGNED_ALTERNATE_PUBLISHER_AND_REVIEWED_SUPPLEMENT" if alternate or alternate_share else "RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
         return {"methodology":version,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
                 **capital_bridge_provenance(review),
@@ -817,6 +820,17 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                     interim=alt_quarter;alternate_interim=True
         share_allowed=(pledge.permitted() and bool(obj(share.get("share_capital")))
                        and current_source(share,7))
+        alternate_share=False
+        if alt_data.get("receipts"):
+            alt_share,sc=publisher_integration.latest_share(publisher_integration.select(alt_data,isin,"SHARE_CAPITAL",instant),today)
+            if sc or (share_allowed and alt_share and share.get("period")==alt_share["period"] and capital_counts(share["share_capital"])!=capital_counts(alt_share["share_capital"])):
+                row.pop("valuation_scenario",None)
+                row["automated_valuation"]={**blocked("CONFLICTING_DILUTED_SHARE_EVIDENCE"),"missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"]}
+                continue
+            if (alt_share and review and review.get("_basis_version")==SIGNED_VERSION and digest(review.get("_signed_issuer_review_sha256"))
+                and alt_share["source_sha256"]==review.get("share_sha256") and current_source(alt_share,1)
+                and (not share_allowed or alt_share["period"]>=share["period"])):
+                share=alt_share;share_allowed=True;alternate_share=True
         if not annual_allowed:
             gaps.append("ANNUAL_FILING_REQUIRED")
         if not share_allowed:gaps.append("EXACT_SHARE_FILING_REQUIRED")
@@ -844,7 +858,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             from . import issuer_cash_reconciliation
             worksheet=issuer_cash_reconciliation.reconcile(annual,interim,checkpoints)
             if worksheet:balance["issuer_cash_reconciliation"]=worksheet
-        if annual_allowed and share_allowed:
+        if annual_allowed and share_allowed and not alternate_share:
             capital=reported_share_checkpoints(annual,share,today)
             if capital:balance["reported_share_checkpoints"]=capital
         packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),
@@ -950,7 +964,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
         result=calculate(review,annual,share,price,issuer_events if issuer_events is not None else events.get(isin,[]),today,
-            checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy,alternate=alternate)
+            checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy,alternate=alternate,alternate_share=alternate_share)
         row["automated_valuation"]={**result,**balance}
         primary=primary_scenario(result)
         if primary is not None:

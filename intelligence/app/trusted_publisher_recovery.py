@@ -8,7 +8,7 @@ from datetime import date,datetime,timedelta
 from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin,urlsplit
+from urllib.parse import urljoin,urlsplit,unquote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from decimal import Decimal
@@ -25,45 +25,60 @@ OBJECTIVES={
  "ANNUAL_AUDITED":("annual report","integrated report","audited"),
  "QUARTERLY_FILING":("quarterly","financial results","integrated filing"),
  "VALUATION_CAPITAL":("annual report","integrated report"),
+ "SHARE_CAPITAL":("shareholding pattern","share capital","regulation 31"),
  "CORPORATE_ACTION":("corporate action","dividend","bonus","split","rights"),
  "SCHEME_TER":("expense ratio","ter "),
  "SCHEME_HOLDINGS":("portfolio","holdings"),
  "SCHEME_MANDATE":("benchmark","addendum","scheme information document"),
  "BENCHMARK_TRI":("total return","tri "),
  "MARKET_CONTEXT":("release","circular","announcement"),
+ "MACRO_NUMERIC":("monetary policy","consumer price index","cpi","inflation"),
 }
 HOSTS={
  "RELIANCE":("ril.com","www.ril.com"),
+ "TCS":("tcs.com","www.tcs.com"),
+ "INFOSYS":("infosys.com","www.infosys.com"),
+ "NSE":("nseindia.com","www.nseindia.com","nseindia.in","www.nseindia.in","nsearchives.nseindia.com","nsearchives.nseindia.in","archives.nseindia.com"),
  "BSE":("bseindia.com","www.bseindia.com"),
  "DSP":("dspim.com","www.dspim.com"),
  "ITI":("itiamc.com","www.itiamc.com"),
  "PPFAS":("amc.ppfas.com",),
+ "HDFC_MF":("hdfcfund.com","www.hdfcfund.com","files.hdfcfund.com"),
+ "AXIS_MF":("axisamc.com","www.axisamc.com"),
+ "NIPPON_MF":("mf.nipponindiaim.com",),
  "AMFI":("amfiindia.com","www.amfiindia.com","portal.amfiindia.com"),
  "BSE_INDEX":("bseindices.com","www.bseindices.com"),
  "SEBI":("sebi.gov.in","www.sebi.gov.in"),
  "RBI":("rbi.org.in","www.rbi.org.in"),
  "MOSPI":("mospi.gov.in","www.mospi.gov.in"),
 }
-STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION"}
+STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL"}
+ISSUERS={"RELIANCE":("INE002A01018","Reliance Industries Limited"),"TCS":("INE467B01029","Tata Consultancy Services Limited"),"INFOSYS":("INE009A01021","Infosys Limited")}
+AMCS={"DSP":"DSP","ITI":"ITI","PPFAS":"Parag Parikh","HDFC_MF":"HDFC","AXIS_MF":"Axis","NIPPON_MF":"Nippon India"}
 FUNDS={"SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"}
 
 def compatible(p,o,i):
     if o in STOCK:
-        return bool(re.fullmatch(r"INE[A-Z0-9]{9}",i)) and (p=="BSE" or p=="RELIANCE" and i=="INE002A01018")
+        return bool(re.fullmatch(r"INE[A-Z0-9]{9}",i)) and (p in ("NSE","BSE") or p in ISSUERS and i==ISSUERS[p][0])
     if o in FUNDS:
-        return p in ("DSP","ITI","PPFAS","AMFI") and bool(re.fullmatch(r"[1-9][0-9]{5,8}",i))
+        return (p in AMCS or p=="AMFI") and bool(re.fullmatch(r"[1-9][0-9]{5,8}",i))
     if o=="BENCHMARK_TRI":return p=="BSE_INDEX" and i=="BSE 100 TRI"
-    return o=="MARKET_CONTEXT" and p in ("BSE","SEBI","RBI","MOSPI") and i==p
+    return i==p and (o=="MARKET_CONTEXT" and p in ("BSE","NSE","SEBI","RBI","MOSPI") or o=="MACRO_NUMERIC" and p in ("RBI","MOSPI"))
 
 def enabled():
     return os.getenv("ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
 
 def valid_url(url,publisher):
-    if not isinstance(url,str) or len(url)>1000 or re.search(r"[\s\\%\x00-\x1f]",url):return False
+    if not isinstance(url,str) or len(url)>1000 or re.search(r"[\s\\\x00-\x1f]",url):return False
     try:
         u=urlsplit(url)
-        return (u.scheme=="https" and u.netloc in HOSTS.get(publisher,()) and not u.query and not u.fragment
-                and u.path.startswith("/") and not {".",".."}.intersection(u.path.split("/")))
+        # Only harmless encoded filename characters; never encoded separators,
+        # traversal, double decoding, or arbitrary query parameters.
+        if re.search(r"%(?!20|2[cC]|28|29|2[dD])",u.path):return False
+        path=unquote(u.path)
+        query_ok=not u.query or (publisher=="RBI" and u.path.casefold()=="/scripts/bs_pressreleasedisplay.aspx" and re.fullmatch(r"prid=[1-9][0-9]{0,9}",u.query))
+        return (u.scheme=="https" and u.netloc in HOSTS.get(publisher,()) and query_ok and not u.fragment
+                and path.startswith("/") and not {".",".."}.intersection(path.split("/")))
     except ValueError:return False
 
 def manifest(instant,path=None):
@@ -110,9 +125,9 @@ def discover(raw,row):
     out=[]
     for href,label in parser.links:
         if not isinstance(href,str) or len(href)>1000:continue
-        url=urljoin(row["url"],href)
+        url=urljoin(row["url"],href.replace(" ","%20"))
         if not valid_url(url,row["publisher"]):continue
-        path=urlsplit(url).path.lower()
+        path=unquote(urlsplit(url).path).lower()
         if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".rss",".aspx")):continue
         if not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
         if url!=row["url"] and url not in out:out.append(url)
@@ -154,6 +169,7 @@ def eligible(report,grants):
         if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("isin"),str):
             wanted.add((r["isin"],"CORPORATE_ACTION"))
             wanted.add((r["isin"],"VALUATION_CAPITAL"))
+            wanted.add((r["isin"],"SHARE_CAPITAL"))
     for group in report.get("funds",[]):
         for r in group.get("items",[]):
             if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("identifier"),str):
@@ -248,20 +264,41 @@ def receipt(raw,row,instant,report):
     try:
         if o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and u.lower().endswith((".html",".htm")):
             out.update(status="TYPED_STATEMENT_RESEARCH_ONLY",observation=statement(raw,i,o,today))
-        elif o=="VALUATION_CAPITAL" and p=="RELIANCE" and raw.startswith(b"%PDF-"):
-            from . import audited_capital
-            period=date(today.year if today.month>=7 else today.year-1,3,31)
-            note=audited_capital.parse_pdf(raw,"Reliance Industries Limited",period)
-            out.update(status="AUDITED_CAPITAL_CANDIDATE",observation=note)
+        elif o=="VALUATION_CAPITAL" and p in ISSUERS and raw.startswith(b"%PDF-"):
+            from . import audited_capital,nse_financial_filings
+            periods=[d for d in (date(today.year,3,31),date(today.year-1,3,31)) if nse_financial_filings.annual_period(d,today)]
+            for period in periods:
+                try:note=audited_capital.parse_pdf(raw,ISSUERS[p][1],period)
+                except ValueError:continue
+                out.update(status="AUDITED_CAPITAL_CANDIDATE",observation=note);break
+        elif o=="SHARE_CAPITAL" and u.lower().endswith((".html",".htm")):
+            from . import publisher_formats
+            out.update(status="TYPED_SHARE_CAPITAL_CANDIDATE",observation=publisher_formats.share_html(raw,i,today))
+        elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
+            from . import publisher_formats
+            out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
+        elif o=="MACRO_NUMERIC":
+            from . import publisher_formats
+            if p=="RBI" and not raw.startswith(b"%PDF-"):
+                values=publisher_formats.rbi_policy(raw,instant)
+            elif p=="MOSPI" and raw.startswith(b"%PDF-"):
+                values=publisher_formats.extract_document(raw,"MOSPI_CPI",today)
+                # Respect published 16:00 IST embargo; exact date is in the PDF.
+                if any(v["published_on"]==today.isoformat() for v in values) and instant.astimezone(IST).hour<16:raise ValueError("RELEASE_EMBARGO")
+            else:raise ValueError("MACRO_FORMAT")
+            out.update(status="TYPED_MACRO_OBSERVATIONS",observation={"events":values})
         elif o=="MARKET_CONTEXT" and (u.lower().endswith((".xml",".rss")) or raw.lstrip().startswith(b"<?xml")):
             from . import publisher_integration
             out.update(status="DATED_PUBLISHER_RELEASES",observation={"events":publisher_integration.parse_rss(raw,p,instant)})
         elif o=="BENCHMARK_TRI" and u.lower().endswith(".csv"):
             out.update(status="GROSS_TRI_CANDIDATE",observation={"benchmark":i,"points":parse_tri(raw,today)})
-        elif o in ("SCHEME_TER","SCHEME_HOLDINGS") and u.lower().endswith(".csv"):
-            targets=[r for g in report.get("funds",[]) for r in g.get("items",[]) if r.get("identifier")==i]
-            if len(targets)==1:
-                value=fund_csv(raw,o,i,targets[0].get("isin_growth"),today)
+        elif o in ("SCHEME_TER","SCHEME_HOLDINGS") and (u.lower().endswith((".csv",".xlsx")) or raw.startswith(b"PK\x03\x04")):
+            from . import publisher_formats
+            target=publisher_formats.scheme_identity(i,p,today)
+            if target:
+                if raw.startswith(b"PK\x03\x04"):
+                    value=publisher_formats.extract_document(raw,"FUND_XLSX",today,objective=o,target=target)
+                else:value=fund_csv(raw,o,i,target["isin_growth"],today)
                 out.update(status="TYPED_FUND_DISCLOSURE_CANDIDATE",observation=value)
         elif o=="SCHEME_MANDATE" and raw.startswith(b"%PDF-") and len(raw)<=2_000_000:
             from . import analyst_source_discovery as discovery
@@ -348,7 +385,13 @@ def comparable(receipt):
             if v["isin"]!=i or v["scope"]!="CONSOLIDATED" or v["units"]!="INR_CRORE":return None
             block=v["year_to_date" if o=="ANNUAL_AUDITED" else "quarter"]
             fields={k:block[k] for k in ("revenue","total_income","profit_before_tax","total_tax","net_profit","owners_profit") if number(block.get(k))}
-            return (i,o,local.day(v["period"]).isoformat()),fields,.02
+            tolerance=1.0 if receipt.get("status")=="ISSUER_PDF_QUARTER_RESEARCH_ONLY" else .02
+            return (i,o,local.day(v["period"]).isoformat()),fields,tolerance
+        if o=="SHARE_CAPITAL":
+            from .integrated_valuation import capital_counts
+            if v["isin"]!=i:return None
+            fields=capital_counts(v["share_capital"])
+            return (i,o,local.day(v["period"]).isoformat()),fields,0.0
         if o=="SCHEME_TER":
             if str(v["scheme_code"])!=i or not re.fullmatch(r"INF[A-Z0-9]{9}",v["isin_growth"]) or not number(v["ter_percent"]):return None
             return (i,o,local.day(v["ter_date"]).isoformat(),v["isin_growth"]),{"ter_percent":v["ter_percent"]},.0002
@@ -381,10 +424,10 @@ def reconcile(receipts,native=()):
         if not any(row.get("publisher")!="NATIVE" for row,_,_ in group):continue
         matched=set();conflicts=set();independent=set()
         for index,(a,first,tolerance) in enumerate(group):
-            for b,second,_ in group[index+1:]:
+            for b,second,other_tolerance in group[index+1:]:
                 if a.get("sha256")==b.get("sha256"):continue
                 for field in first.keys() & second.keys():
-                    allowed=max(tolerance,max(abs(first[field]),abs(second[field]))*1e-8) if key[1]=="BENCHMARK_TRI" else tolerance
+                    allowed=max(tolerance,max(abs(first[field]),abs(second[field]))*1e-8) if key[1]=="BENCHMARK_TRI" else max(tolerance,other_tolerance)
                     if abs(first[field]-second[field])>allowed:conflicts.add(field)
                     else:matched.add(field)
                     independent.update((a["sha256"],b["sha256"]))

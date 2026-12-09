@@ -217,6 +217,7 @@ def apply(report,snapshot,instant):
     data=snapshot.get("_trusted_publisher_evidence") or {};today=instant.astimezone(p.IST).date()
     if not data.get("receipts"):return report
     native=p.native_observations(report,snapshot,instant)
+    from . import publisher_formats
     # Revalidate current root scope even if the snapshot was assembled before a
     # local permission change. Never allow a stale root to authorize another.
     scoped=[]
@@ -227,14 +228,21 @@ def apply(report,snapshot,instant):
         identity=row["isin"];findings=[v for v in reviews if v["identity"]==identity]
         annual,ac=latest_statement(select(data,identity,"ANNUAL_AUDITED",instant),today)
         quarter,qc=latest_statement(select(data,identity,"QUARTERLY_FILING",instant),today)
-        conflict=ac or qc or any(v["status"]=="CONFLICT_REVIEW" for v in findings)
-        if not (annual or quarter or conflict or findings):continue
+        shares,sc=latest_share(select(data,identity,"SHARE_CAPITAL",instant),today)
+        pdfs=[r for r in select(data,identity,"QUARTERLY_FILING",instant) if r["status"]=="ISSUER_PDF_QUARTER_RESEARCH_ONLY"]
+        pdf,pdf_conflict=publisher_formats.latest_pdf_quarter(pdfs,identity,today)
+        conflict=ac or qc or sc or pdf_conflict or any(v["status"]=="CONFLICT_REVIEW" for v in findings)
+        if not (annual or quarter or shares or pdf or conflict or findings):continue
         row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if conflict else "RESEARCH_ONLY","findings":findings,"qualified":False}
         if conflict:
             row.pop("valuation_scenario",None);row["action"]="WATCH_FOR_CONFIRMATION"
             row["automated_valuation"]={"status":"AWAITING_EVIDENCE","reason":"CONFLICTING_ARCHIVE_FILING_EVIDENCE","qualified":False,
                                         "missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"]}
             continue
+        if shares:
+            row.setdefault("automated_valuation",{"status":"AWAITING_EVIDENCE","qualified":False})["alternate_share_capital"]={k:shares[k] for k in ("period","share_capital","source_url","source_sha256","qualified")}
+        if pdf and not quarter:
+            row["alternate_quarterly_statement"]=pdf
         if quarter:
             from . import research_synthesis
             row["alternate_quarterly_statement"]={"status":"REPORTED_CONSOLIDATED_QUARTER_RESEARCH_ONLY",
@@ -276,6 +284,7 @@ def apply(report,snapshot,instant):
                 market.extend({**v,"source_sha256":r["sha256"]} for v in r["observation"].get("events",[])[:50]
                               if isinstance(v,dict) and v.get("qualified") is False and isinstance(v.get("published_at"),str))
     report.setdefault("market_context",{})["publisher_releases"]=sorted(market,key=lambda v:v["published_at"],reverse=True)[:30]
+    report["market_context"]["indian_macro"]=publisher_formats.macro_context(data,instant)
     return report
 
 
@@ -305,3 +314,30 @@ def conflicts(native,alternate):
         return a!=b
     return any(different(native.get(k),alternate.get(k)) for k in
                ("quarter","year_to_date","cash_flow_ytd","annual_balance_sheet","interim_balance_sheet","reported_share_inputs"))
+
+
+def valid_share(v,today):
+    from . import nse_pledge_filings as pledge,integrated_valuation as iv
+    try:
+        period=local.day(v["period"])
+        return (v["status"]=="TRUSTED_PUBLISHER_SHARE_CAPITAL_RESEARCH_ONLY" and v["acquisition_method"]==VERSION
+            and v["qualified"] is False and p.compatible(v["publisher"],"SHARE_CAPITAL",v["isin"])
+            and p.valid_url(v["source_url"],v["publisher"]) and digest(v["source_sha256"])
+            and pledge.quarter(period.strftime("%d-%b-%Y"),today)==period
+            and v["share_capital"]["status"]=="REPORTED_FULL_CONVERSION_CAPITAL"
+            and iv.capital_counts(v["share_capital"]) is not None)
+    except (ValueError,TypeError,KeyError,AttributeError):return False
+
+def latest_share(receipts,today):
+    from .integrated_valuation import capital_counts
+    values=[]
+    for r in receipts:
+        if r.get("status")!="TYPED_SHARE_CAPITAL_CANDIDATE":continue
+        v={**r["observation"],"source_url":r["url"],"source_sha256":r["sha256"],
+           "publisher":r["publisher"],"retrieved_at":r["retrieved_at"],"qualified":False,
+           "status":"TRUSTED_PUBLISHER_SHARE_CAPITAL_RESEARCH_ONLY","acquisition_method":VERSION}
+        if v.get("isin")==r["identity"] and valid_share(v,today):values.append(v)
+    if not values:return None,False
+    day=max(v["period"] for v in values);values=[v for v in values if v["period"]==day]
+    if any(capital_counts(v["share_capital"])!=capital_counts(values[0]["share_capital"]) for v in values):return None,True
+    return max(values,key=lambda v:v["retrieved_at"]),False
