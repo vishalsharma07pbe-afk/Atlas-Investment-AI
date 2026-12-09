@@ -361,6 +361,17 @@ class FinancialFilingTests(unittest.TestCase):
                 self.assertEqual(item["independent_financial_evidence"]["period"],PERIOD.isoformat())
                 self.assertEqual(item["independent_annual_financial_evidence"]["period"],march.isoformat())
                 self.assertFalse(item["independent_annual_financial_evidence"]["qualified"])
+                # An old successful quarter remains a valid annual lead for
+                # 30 days, independently of its current quarter display.
+                old_quarter=instant-timedelta(days=8)
+                with connect() as db:
+                    db.execute("UPDATE nse_financial_filings SET attempted_at=? WHERE isin=?",
+                        (old_quarter.isoformat(),ISIN))
+                self.assertEqual(f.cached_current_quarters(connect,later,{ISIN},path=manifest),{})
+                self.assertEqual(f.cached_current_annuals(connect,later,{ISIN},path=manifest)[ISIN]["source_sha256"],"c"*64)
+                f.attach(snapshot,connect,later,path=manifest)
+                self.assertNotIn("independent_financial_evidence",item)
+                self.assertEqual(item["independent_annual_financial_evidence"]["period"],march.isoformat())
                 with connect() as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM nse_annual_financial_filings").fetchone()[0],1)
                 with patch.object(f,"index_permitted",return_value=False):
