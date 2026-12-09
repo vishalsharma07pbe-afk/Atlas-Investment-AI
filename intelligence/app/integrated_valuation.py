@@ -283,7 +283,7 @@ def cash_basis(review,annual):
         "depreciation_cr":reported["depreciation_cr"],"net_debt_cr":debt["reference_debt_cr"]-debt["reference_cash_cr"]}
 
 
-def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_research=False):
+def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_research=False,alternate=False):
     """Compare exact period-end balances, preserving the authority of each input.
 
     Recovered archive statements can support a research worksheet only. They
@@ -295,7 +295,11 @@ def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_rese
                 and value.get("acquisition_method")==filing_recovery.STATEMENT_VERSION
                 and value.get("qualified") is False)
     try:
+        from . import publisher_integration
         recovered_annual=archive(annual);recovered_interim=archive(interim)
+        alternate_annual=alternate and publisher_integration.valid_annual(annual,today)
+        alternate_interim=alternate and publisher_integration.valid_quarter(interim,today)
+        if alternate and not (alternate_annual or alternate_interim):return None
         if (recovered_annual or recovered_interim) and not allow_archive_research:return None
         if allow_archive_research and not (recovered_annual or recovered_interim):return None
         isin=price["isin"]
@@ -303,9 +307,9 @@ def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_rese
         fiscal=date.fromisoformat(annual["period"])
         quarter=date.fromisoformat(interim["period"])
         if not (exact_isin(isin) and isin==interim["isin"]
-                and filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today)
-                and (interim["status"]=="REPORTED_CONSOLIDATED_FILING" or recovered_interim)
-                and filings.valid_url(interim["source_url"])
+                and (alternate_annual or filings.annual_document_valid(annual,isin,fiscal,annual["source_url"],today))
+                and (alternate_interim or interim["status"]=="REPORTED_CONSOLIDATED_FILING" or recovered_interim)
+                and (alternate_interim or filings.valid_url(interim["source_url"]))
                 and interim["scope"]=="CONSOLIDATED" and interim["units"]=="INR_CRORE"
                 and interim["year_to_date_start"]==(fiscal+timedelta(days=1)).isoformat()
                 and filings.fresh_period(quarter,today) and fiscal<quarter<=reference<=today):return None
@@ -328,6 +332,9 @@ def reported_balance_checkpoints(annual,interim,price,today,*,allow_archive_rese
         if allow_archive_research:
             close["acquisition_basis"]=filing_recovery.STATEMENT_VERSION if recovered_annual else "NATIVE_ANNUAL"
             recent["acquisition_basis"]=filing_recovery.STATEMENT_VERSION if recovered_interim else "NATIVE_QUARTER"
+        if alternate:
+            close["acquisition_basis"]=publisher_integration.VERSION if alternate_annual else "NATIVE_ANNUAL"
+            recent["acquisition_basis"]=publisher_integration.VERSION if alternate_interim else "NATIVE_QUARTER"
         return {"status":status,"balance_basis":BALANCE_BASIS,
                 "units":"INR_CRORE","fiscal_close":close,"latest_interim":recent,
                 "reported_cash_change_cr":round(recent["cash_cr"]-close["cash_cr"],8),
@@ -546,7 +553,7 @@ def financial_dividend_model(review,annual,common,policy,today):
     return model,None
 
 
-def calculate_financial(review,annual,share,price,events,today,assumption_policy):
+def calculate_financial(review,annual,share,price,events,today,assumption_policy,*,alternate=False):
     """Signed financial-sector residual income using an explicitly dated fiscal book.
 
     The book is not repriced to the current quote. Never infer common equity,
@@ -561,9 +568,12 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
         reviewed=date.fromisoformat(review["review_date"])
         if not exact_isin(isin) or not all(x.get("isin")==isin for x in (annual,share,price)):
             return blocked("SCENARIO_INPUTS_INCOMPLETE")
-        if (not filings.annual_document_valid(annual,isin,period,annual["source_url"],today)
+        from . import publisher_integration
+        annual_valid=(publisher_integration.valid_annual(annual,today) if alternate else
+                      filings.annual_document_valid(annual,isin,period,annual["source_url"],today))
+        if (not annual_valid
                 or annual.get("source_sha256")!=review.get("annual_sha256")
-                or annual.get("status")!="REPORTED_ANNUAL_FILING"
+                or (not alternate and annual.get("status")!="REPORTED_ANNUAL_FILING")
                 or annual.get("audit_opinion")!="ISSUER_DECLARED_UNMODIFIED_NOT_SIGNED_REPORT_VERIFIED"
                 or not period<=date.fromisoformat(annual["board_approval_date"])<=ref):
             return blocked("ANNUAL_FILING_REQUIRED")
@@ -611,7 +621,7 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
             "audited_common_equity_cr":basis["audited_common_equity_cr"],"clean_surplus_scope_reviewed":True,
             "regulatory_capital_basis_reviewed":True,"scenarios":obj(policy.get("scenarios")).get("RESIDUAL_INCOME")},today)
         if not scenario:return blocked("REVIEWED_ASSUMPTIONS_REQUIRED")
-        scenario.update(source_hashes=hashes,source_basis="SIGNED_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY",
+        scenario.update(source_hashes=hashes,source_basis="SIGNED_ALTERNATE_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY" if alternate else "SIGNED_FINANCIAL_ISSUER_AND_FISCAL_COMMON_EQUITY",
                         book_reference_date=annual["period"])
         if price["status"]=="OFFICIAL_NSE_FINAL_CLOSE":
             scenario.update(price_source="NSE_UDIFF_FINAL",price_source_sha256=price["source_sha256"])
@@ -633,15 +643,20 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
 
 
-def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None):
+def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None,alternate=False):
     if not review:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
+    if alternate and (review.get("_basis_version")!=SIGNED_VERSION or not digest(review.get("_signed_issuer_review_sha256"))):
+        return blocked("INDEPENDENT_ISSUER_REVIEW_REQUIRED")
     if review.get("sector_type")=="FINANCIAL":
-        return calculate_financial(review,annual,share,price,events,today,assumption_policy)
+        return calculate_financial(review,annual,share,price,events,today,assumption_policy,alternate=alternate)
     if not price:return blocked("CURRENT_RAW_PRICE_REQUIRED")
     try:
         isin=review["isin"];period=date.fromisoformat(annual["period"]);ref=date.fromisoformat(price["price_date"])
         if not exact_isin(isin) or review.get("operator_reviewed") is not True or review.get("sector_type")!="NON_FINANCIAL" or not digest(obj(review.get("basis_document")).get("sha256")) or not all(v.get("isin")==isin for v in (annual,share,price)):return blocked("SCENARIO_INPUTS_INCOMPLETE")
-        if not filings.annual_document_valid(annual,isin,period,annual["source_url"],today) or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
+        from . import publisher_integration
+        annual_valid=(publisher_integration.valid_annual(annual,today) if alternate else
+                      filings.annual_document_valid(annual,isin,period,annual["source_url"],today))
+        if not annual_valid or annual.get("source_sha256")!=review.get("annual_sha256"):return blocked("ANNUAL_FILING_REQUIRED")
         if annual.get("audit_opinion") in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"):return blocked("ANNUAL_FILING_REQUIRED")
         if share.get("status")!="REPORTED_QUARTERLY_AGGREGATE" or not pledge.archive_url(share.get("source_url")) or not obj(share.get("share_capital")):return blocked("EXACT_SHARE_FILING_REQUIRED")
         if not 0<=(today-ref).days<=5 or price.get("status") not in ("PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE") or price.get("qualified") is not False:return blocked("CURRENT_RAW_PRICE_REQUIRED")
@@ -699,7 +714,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE":
                 result["price_source"]="NSE_UDIFF_FINAL"
                 result["price_source_sha256"]=price["source_sha256"]
-            result["source_basis"]="RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
+            result["source_basis"]="SIGNED_ALTERNATE_PUBLISHER_AND_REVIEWED_SUPPLEMENT" if alternate else "RECONCILED_ISSUER_AND_REVIEWED_SUPPLEMENT"
             models[model]=result
         return {"methodology":version,"status":"RECONCILED_CONDITIONAL_SCENARIOS","qualified":False,
                 **capital_bridge_provenance(review),
@@ -782,6 +797,24 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             except (ValueError,TypeError,KeyError):return False
         annual_allowed=(source_allowed and annual.get("status")=="REPORTED_ANNUAL_FILING"
                         and current_source(annual,30))
+        from . import publisher_integration
+        alt_data=snapshot.get("_trusted_publisher_evidence") or {}
+        alternate=False;alternate_interim=False
+        if alt_data.get("receipts") and review and review.get("_basis_version")==SIGNED_VERSION and digest(review.get("_signed_issuer_review_sha256")):
+            alt_annual,ac=publisher_integration.latest_statement(publisher_integration.select(alt_data,isin,"ANNUAL_AUDITED",instant),today)
+            alt_quarter,qc=publisher_integration.latest_statement(publisher_integration.select(alt_data,isin,"QUARTERLY_FILING",instant),today)
+            if ac or qc or publisher_integration.conflicts(annual,alt_annual) or publisher_integration.conflicts(interim,alt_quarter):
+                row.pop("valuation_scenario",None)
+                row["automated_valuation"]={**blocked("CONFLICTING_ARCHIVE_FILING_EVIDENCE"),"missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"]}
+                continue
+            if (not annual_allowed and alt_annual and publisher_integration.valid_annual(alt_annual,today)
+                    and alt_annual["source_sha256"]==review.get("annual_sha256") and current_source(alt_annual,1)
+                    and price and date.fromisoformat(alt_annual["board_approval_date"])<=date.fromisoformat(price["price_date"])):
+                annual=alt_annual;annual_allowed=True;alternate=True;method=publisher_integration.VERSION
+            if (not interim or not current_source(interim,7)) and alt_quarter and publisher_integration.valid_quarter(alt_quarter,today):
+                bridge=obj(review.get("reference_balance_bridge"))
+                if alt_quarter["source_sha256"]==bridge.get("interim_sha256") and current_source(alt_quarter,1):
+                    interim=alt_quarter;alternate_interim=True
         share_allowed=(pledge.permitted() and bool(obj(share.get("share_capital")))
                        and current_source(share,7))
         if not annual_allowed:
@@ -796,7 +829,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                 annual_stamp=datetime.fromisoformat(annual["retrieved_at"])
                 if (instant-timedelta(days=7)<=intermediate_stamp<=instant and
                         instant-timedelta(days=30)<=annual_stamp<=instant):
-                    checkpoints=reported_balance_checkpoints(annual,interim,price,today)
+                    checkpoints=reported_balance_checkpoints(annual,interim,price,today,alternate=alternate or alternate_interim)
             except (ValueError,TypeError,KeyError):
                 pass
         balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
@@ -815,7 +848,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             capital=reported_share_checkpoints(annual,share,today)
             if capital:balance["reported_share_checkpoints"]=capital
         packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),
-            balances=checkpoints) if annual_allowed else None
+            balances=checkpoints,alternate=alternate) if annual_allowed else None
         if packet:
             packet["acquisition_basis"]=method
             packet["annual_retrieved_at"]=annual["retrieved_at"]
@@ -917,7 +950,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
         result=calculate(review,annual,share,price,issuer_events if issuer_events is not None else events.get(isin,[]),today,
-            checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy)
+            checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy,alternate=alternate)
         row["automated_valuation"]={**result,**balance}
         primary=primary_scenario(result)
         if primary is not None:

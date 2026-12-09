@@ -277,3 +277,31 @@ def apply(report,snapshot,instant):
                               if isinstance(v,dict) and v.get("qualified") is False and isinstance(v.get("published_at"),str))
     report.setdefault("market_context",{})["publisher_releases"]=sorted(market,key=lambda v:v["published_at"],reverse=True)[:30]
     return report
+
+
+def valid_quarter(v,today):
+    from . import nse_financial_filings as f
+    try:
+        period=local.day(v["period"])
+        return (v["acquisition_method"]==VERSION and v["status"]=="TRUSTED_PUBLISHER_STATEMENT_RESEARCH_ONLY"
+            and v["qualified"] is False and v["parser_revision"]==f.PARSER_REVISION
+            and p.compatible(v["publisher"],"QUARTERLY_FILING",v["isin"])
+            and p.valid_url(v["source_url"],v["publisher"]) and digest(v["source_sha256"])
+            and f.fresh_period(period,today) and v["scope"]=="CONSOLIDATED" and v["units"]=="INR_CRORE"
+            and period<=local.day(v["board_approval_date"])<=today
+            and v["year_to_date_audit_status"] in ("Audited","Unaudited"))
+    except (ValueError,TypeError,KeyError,AttributeError):return False
+
+def conflicts(native,alternate):
+    if not native or not alternate or native.get("period")!=alternate.get("period"):return False
+    if any(native.get(k)!=alternate.get(k) for k in ("isin","scope","units","year_to_date_audit_status","audit_opinion")):return True
+    # Reconciled leaves are in crore; tolerate at most the same 2-lakh
+    # rounding used by the native parser, never merge absent fields.
+    def different(a,b):
+        if isinstance(a,dict) and isinstance(b,dict):
+            return any(different(a[k],b[k]) for k in a.keys()&b.keys())
+        if number(a) and number(b):return abs(a-b)>.020001
+        if a is None or b is None:return False
+        return a!=b
+    return any(different(native.get(k),alternate.get(k)) for k in
+               ("quarter","year_to_date","cash_flow_ytd","annual_balance_sheet","interim_balance_sheet","reported_share_inputs"))
