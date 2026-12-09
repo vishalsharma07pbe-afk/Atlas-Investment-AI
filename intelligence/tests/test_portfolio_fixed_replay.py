@@ -28,6 +28,42 @@ class FixedReplayTests(unittest.TestCase):
         self.assertGreaterEqual(union[-1]["minimum_spendable_cash"],0)
         self.assertEqual(result["lanes"]["VCP_PROXY"][0]["net_return_percent"],0)
         self.assertFalse(result["qualified"])
+        self.assertEqual(result["chronological_validation"]["status"],"INSUFFICIENT_DISJOINT_WINDOWS")
+
+    def test_chronological_validation_preserves_full_history_and_frozen_selection(self):
+        a=fixture("INE002A01018",size=500);b=fixture("INE467B01029",size=500)
+        today=date.fromisoformat(a["_portfolio_fixed_signal_trace"]["test_end"])+timedelta(days=1)
+        report=p.from_cache([a,b],today)
+        validation=report["chronological_validation"]
+        self.assertEqual(validation["status"],"DESCRIPTIVE_FROZEN_POLICY_EVALUATION")
+        self.assertEqual(validation["complete_windows"],3)
+        self.assertEqual(len(validation["evaluation"]),2)
+        self.assertEqual(validation["unused_tail_sessions"],11)
+        self.assertLess(validation["selection"]["end"],validation["evaluation"][0]["start"])
+        self.assertEqual(len(report["cohort_input_sha256"]),64)
+        before=validation["selected_policy"]
+        # Change only later prices. First selection window ends at index 362.
+        for row in (a,b):
+            for candle in row["_portfolio_channel_history"][363:]:
+                candle[2]=max(candle[2],120);candle[4]=120
+        later=p.from_cache([a,b],today)["chronological_validation"]
+        self.assertEqual(later["selected_policy"],before)
+        self.assertEqual(later["selection"],validation["selection"])
+        self.assertFalse(later["qualified"])
+
+    def test_family_ablation_and_controls_do_not_double_count_signals(self):
+        a=fixture("INE002A01018",("FIP","MEAN_REVERSION"),size=500)
+        b=fixture("INE467B01029",("FIP","MEAN_REVERSION"),size=500)
+        today=date.fromisoformat(a["_portfolio_fixed_signal_trace"]["test_end"])+timedelta(days=1)
+        validation=p.from_cache([a,b],today)["chronological_validation"]
+        selection=validation["selection"]
+        self.assertEqual(selection["policies"]["ALL_PRICE_LANES"],selection["policies"]["MOMENTUM"])
+        self.assertEqual(selection["policies"]["ALL_PRICE_LANES"],selection["policies"]["REVERSAL"])
+        self.assertTrue(all(row["union_minus_momentum_pp"]==0 and row["union_minus_reversal_pp"]==0
+            for row in selection["family_ablation"]))
+        self.assertEqual(selection["policies"]["CASH"][1]["net_return_percent"],0)
+        self.assertGreaterEqual(selection["matched_buy_hold"][0]["net_return_percent"],
+            selection["matched_buy_hold"][-1]["net_return_percent"])
 
     def test_incomplete_duplicate_and_mismatched_history_are_withheld(self):
         a=fixture("INE002A01018");b=fixture("INE467B01029")
