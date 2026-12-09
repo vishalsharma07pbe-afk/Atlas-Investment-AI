@@ -1,5 +1,5 @@
 import unittest,json,sqlite3,tempfile
-from datetime import datetime,timezone,timedelta
+from datetime import date,datetime,timezone,timedelta
 from pathlib import Path
 from unittest.mock import patch
 from app import forward_earnings as f
@@ -26,6 +26,13 @@ class ForwardEarningsTest(unittest.TestCase):
         self.assertEqual(f.evaluate(row,report(later,True,True),later)["status"],"REVISED_BASE_EVIDENCE")
         self.assertIsNone(f.baseline(report(later),later))
         self.assertIsNone(f.baseline(report(),NOW+timedelta(hours=25)))
+    def test_partial_metric_series_cannot_publish_or_crash_projection(self):
+        raw=report()
+        raw["sections"]["quarterly_income"]["data"]["series"].pop("net_profit")
+        self.assertIsNone(f.baseline(raw,NOW))
+        self.assertIsNone(f.baseline_from_series(ISIN,NOW,date(2026,9,30),
+            {"revenue":{}},NOW))
+
     def test_immutable_and_private_scope(self):
         with tempfile.TemporaryDirectory() as d:
             def connect():

@@ -61,6 +61,19 @@ class OfficialEarningsTests(unittest.TestCase):
             self.assertIsNone(o.freeze(db,{**r,"source_sha256":"0"*64},NOW))
         finally:db.close()
 
+    def test_current_native_projection_reuses_exact_receipt_without_publication(self):
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                return sqlite3.connect(Path(d)/"native.db")
+            with connect() as db:r=seed(db)
+            with patch.object(o,"permitted",return_value=True),patch.object(f,"current_identities",return_value=[ISIN]),patch.object(filings,"cached_current_quarters",return_value={ISIN:r}):
+                result=o.current_baselines({},connect,NOW)
+                self.assertEqual(result[ISIN]["official_basis"],o.VERSION)
+                self.assertEqual(result[ISIN]["metrics"]["revenue"]["persistence_amount_cr"],132)
+                self.assertFalse(result[ISIN]["qualified"])
+            with connect() as db:
+                self.assertFalse(o._exists(db,"official_earnings_experiment"))
+
     def test_worker_public_scope_immutable_publication_and_maturity(self):
         with tempfile.TemporaryDirectory() as d:
             def connect():

@@ -12,8 +12,9 @@ GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLI
     "AUDITED_EBIT_WORKING_CAPITAL_TAX_REVIEW_REQUIRED","INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED",
     "NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED","INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED",
     "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED","EXACT_SHARE_FILING_REQUIRED"))
-FIELDS=("reported_share_checkpoints","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
-        "annual_fcfe_cash_flow_arithmetic_candidate_cr","reported_annual_income","reported_operating_candidates","raw_close")
+FIELDS=("reported_share_checkpoints","reported_quarterly_capital","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
+        "annual_fcfe_cash_flow_arithmetic_candidate_cr","reported_annual_income","reported_operating_candidates","raw_close",
+    "annual_fcff_arithmetic_candidate")
 def obj(v):return v if isinstance(v,dict) else {}
 def digest(v):return isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v) is not None
 def public_url(v):
@@ -32,10 +33,15 @@ NUMERIC_FIELDS=frozenset(("audited_weighted_diluted_shares","audited_fiscal_clos
     "capex_cr","net_borrowing_cr","operating_cash_cr","depreciation_cr","closing_cash_cr","cash_movement_cr",
     "revenue","other_income","total_income","expenses","profit_before_tax","total_tax","continuing_profit","net_profit",
     "finance_cost_cr","operating_ebit_arithmetic_candidate_cr","working_capital_cash_adjustment_cr",
-    "working_capital_increase_arithmetic_candidate_cr","price_inr"))
+    "working_capital_increase_arithmetic_candidate_cr","price_inr",
+    "outstanding_shares","fully_paid_shares","partly_paid_shares","depositary_receipt_shares",
+    "convertible_shares","warrant_shares","esop_shares","fully_diluted_shares",
+    "reported_cash_change_cr","reported_debt_change_cr","reported_net_debt_change_cr","tail_days",
+    "cash_flow_cr","historical_effective_tax_percent"))
 DATE_FIELDS=frozenset(("date","period","audited_period","quarterly_period","reference_date"))
 STATUS_VALUES=frozenset(("CONFLICTING_REPORTED_PERIOD_CAPITAL","DATED_REPORTED_CAPITAL_CHECKPOINTS",
     "RECONCILED_REPORTED_PERIOD_CHECKPOINTS","RECONCILED_ARCHIVE_PERIOD_CHECKPOINTS",
+    "RESEARCH_ONLY_ARCHIVE_PERIOD_CHECKPOINTS","REPORTED_FULL_CONVERSION_CAPITAL","REPORTED_BORROWINGS_PLUS_LEASES",
     "PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","DESCRIPTIVE_SHARED_CASH_REPLAY",
     "Audited","Unaudited","INR_CRORE","POSITIVE_MAGNITUDE","NEGATIVE_CASH_FLOW"))
 def numeric(v):

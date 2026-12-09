@@ -116,6 +116,18 @@ class IntegratedValuationTests(unittest.TestCase):
             self.assertNotIn("operating_ebit_arithmetic_candidate_cr",
                              v.source_bound_input_packet(unsupported,share,price,DAY)["reported_operating_candidates"])
 
+    def test_quarterly_capital_retained_without_audited_note(self):
+        from unittest.mock import patch
+        _,annual,share,price=inputs()
+        with patch.object(v.filings,"annual_document_valid",return_value=True):
+            packet=v.source_bound_input_packet(annual,share,price,DAY)
+            self.assertEqual(packet["reported_quarterly_capital"]["fully_diluted_shares"],100000000)
+            self.assertEqual(packet["sources"][1]["sha256"],share["source_sha256"])
+            self.assertIn("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED",packet["missing_reviews"])
+            self.assertFalse(packet["qualified"])
+            bad={**share,"isin":"INE009A01021"}
+            self.assertIsNone(v.source_bound_input_packet(annual,bad,price,DAY)["reported_quarterly_capital"])
+
     def test_shared_reviewed_scenario_policy_requires_exact_issuer_pin(self):
         from unittest.mock import patch
         review,annual,share,price=inputs()

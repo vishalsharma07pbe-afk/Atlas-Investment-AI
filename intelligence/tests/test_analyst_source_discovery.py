@@ -355,6 +355,34 @@ class SourceDiscoveryTests(unittest.TestCase):
             self.assertTrue(research_documents.finish_search(connect,first[0],now,"NO_OFFICIAL_CITATIONS",[]))
             self.assertEqual(research_documents.claim_search_batch(connect,targets,now)[0][1],"QUARTERLY_FILING")
 
+    def test_native_document_receipt_uses_current_typed_cache_without_search(self):
+        from app import nse_financial_filings as filings,company_reports,automatic_company_evidence as company
+        instant=datetime(2026,11,28,1,tzinfo=timezone.utc)
+        isin="INE002A01018"
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-11-28",
+                "stocks":[{"isin":isin,"as_of":"2026-11-27","qualified":False}]}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":"2026-11-28","sections":[]}
+        filing={"isin":isin,"scope":"CONSOLIDATED","units":"INR_CRORE","period":"2026-09-30",
+                "source_sha256":"b"*64,"source_url":"https://nsearchives.nseindia.in/corporate/ixbrl/INTEGRATED_FILING_INDAS_1_01012026101010_iXBRL_WEB.html",
+                "retrieved_at":instant.isoformat()}
+        with TemporaryDirectory() as tmp:
+            def connect():return sqlite3.connect(Path(tmp)/"receipt.sqlite")
+            with (patch.object(filings,"permitted",return_value=True),
+                  patch.object(filings,"annual_manifest",return_value={}),
+                  patch.object(filings,"cached_current_quarters",return_value={isin:filing}),
+                  patch.object(company_reports,"entries",return_value=[]),
+                  patch.object(company,"identify_priority",return_value=[]),
+                  patch.object(d,"enabled",return_value=False)):
+                d.attach(report,connect,instant,snapshot)
+                receipts=report["source_discovery"]["document_receipts"]
+                self.assertEqual(len(receipts),1)
+                self.assertEqual(receipts[0]["origin"],"NATIVE_FILING_ADAPTER")
+                self.assertEqual(receipts[0]["sha256"],filing["source_sha256"])
+                self.assertFalse(receipts[0]["financial_facts_verified"])
+                filing["retrieved_at"]=(instant-timedelta(days=8)).isoformat()
+                self.assertEqual(d.native_document_receipts(report,snapshot,connect,instant),[])
+                self.assertEqual(d.native_document_receipts(report,{**snapshot,"scope":"PRIVATE"},connect,instant),[])
+
     def test_official_cross_check_withholds_same_period_document_variants(self):
         from app import company_reports,nse_financial_filings
         instant=datetime(2026,11,28,1,tzinfo=timezone.utc)

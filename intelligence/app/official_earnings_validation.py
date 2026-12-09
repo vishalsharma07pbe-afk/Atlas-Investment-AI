@@ -118,6 +118,23 @@ def freeze(db,receipt,instant):
     result["anchor_hashes"]={d.isoformat():hashes[d.isoformat()] for d in sorted(anchors)}
     return result
 
+def current_baselines(snapshot,connect,instant):
+    """Project only currently authorized, exact-version native observations."""
+    from . import nse_financial_filings as filings
+    if not permitted():return {}
+    ids=f.current_identities(snapshot,instant)
+    if not ids:return {}
+    receipts=filings.cached_current_quarters(connect,instant,set(ids))
+    result={}
+    with closing(connect()) as db:
+        for isin in ids:
+            receipt=receipts.get(isin)
+            if receipt and receipt.get("isin")==isin:
+                value=freeze(db,receipt,instant)
+                if value:result[isin]=value
+    return result
+
+
 def evaluate(db,row,receipt,instant):
     data=series(db,receipt,instant)
     if data is None:return None
