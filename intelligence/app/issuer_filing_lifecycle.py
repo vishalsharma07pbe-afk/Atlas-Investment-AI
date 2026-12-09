@@ -35,7 +35,7 @@ def _stamp(v):
 def _number(v):
     return v if type(v) in (int,float) and isfinite(v) and abs(v)<=1e12 else None
 
-def observation(receipt,lane,instant):
+def observation(receipt,lane,instant,*,historical=False):
     from . import nse_financial_filings as f
     try:
         if (lane not in LANES or not exact_isin(receipt["isin"]) or receipt["scope"]!="CONSOLIDATED"
@@ -44,7 +44,8 @@ def observation(receipt,lane,instant):
         period=date.fromisoformat(receipt["period"]);approved=date.fromisoformat(receipt["board_approval_date"])
         today=instant.astimezone(f.IST).date()
         if not period<=approved<=today:return None
-        if not (f.annual_period(period,today) if lane=="ANNUAL" else f.fresh_period(period,today)):return None
+        if historical and lane!="QUARTER":return None
+        if not (f.annual_period(period,today) if lane=="ANNUAL" else f.historical_period(period,today) if historical else f.fresh_period(period,today)):return None
         basis=receipt["year_to_date"] if lane=="ANNUAL" else receipt["quarter"]
         facts={k:_number(basis.get(k)) for k in METRICS}
         if facts["revenue"] is None or facts["net_profit"] is None:return None
@@ -91,6 +92,34 @@ def retain(db,receipt,lane,instant):
         ((instant-timedelta(days=RETENTION_DAYS)).isoformat(),))
     return True
 
+def retain_historical(db,receipt,instant,index_hash):
+    """Record a newly acquired old anchor at its actual observation time.
+
+    The historical lane does not alter the native current filing cache, create
+    announcement alerts, or backdate evidence to the original reporting day.
+    """
+    from . import nse_financial_filings as f
+    if not f.index_permitted() or not isinstance(index_hash,str) or not re.fullmatch(r"[a-f0-9]{64}",index_hash):return False
+    item=observation(receipt,"QUARTER",instant,historical=True)
+    if item is None:return False
+    table(db)
+    prior=db.execute("""SELECT payload FROM issuer_filing_versions WHERE isin=? AND lane='QUARTER'
+        AND period=? ORDER BY observed_at DESC LIMIT 1""",(item["isin"],item["period"])).fetchone()
+    old=json.loads(prior[0]) if prior else None
+    if old:
+        if _stamp(old["observed_at"])>=instant:return False
+        if old["source_sha256"]==item["source_sha256"] and old.get("parser_revision")==item["parser_revision"]:
+            return old.get("facts")==item["facts"] and old.get("source_url")==item["source_url"]
+    item.update(status="HISTORICAL_ANCHOR_OBSERVED",historical_index_sha256=index_hash,changes=[],
+                previous_source_sha256=old["source_sha256"] if old else None,
+                previous_period=item["period"] if old else None)
+    item["event_id"]="filing-"+sha256(json.dumps([item["isin"],item["period"],item["source_sha256"],
+        item["observed_at"],index_hash],separators=(",",":")).encode()).hexdigest()[:40]
+    db.execute("INSERT INTO issuer_filing_versions VALUES(?,?,?,?,?,?)",
+        (item["isin"],"QUARTER",item["period"],item["observed_at"],item["source_sha256"],json.dumps(item,allow_nan=False,sort_keys=True)))
+    return True
+
+
 def current(db,receipt,lane,instant):
     """Project only a retained event matching the currently accepted receipt."""
     try:
@@ -99,7 +128,7 @@ def current(db,receipt,lane,instant):
             ORDER BY period DESC,observed_at DESC LIMIT 1""",(receipt["isin"],lane)).fetchone()
         if not row:return None
         item=json.loads(row[0])
-        if (item["methodology"]!=VERSION or item["qualified"] is not False or item["period"]!=receipt["period"]
+        if (item["methodology"]!=VERSION or item["qualified"] is not False or item.get("status")=="HISTORICAL_ANCHOR_OBSERVED" or item["period"]!=receipt["period"]
             or item["source_sha256"]!=receipt["source_sha256"] or item["source_url"]!=receipt["source_url"]
             or item["isin"]!=receipt["isin"] or item["lane"]!=lane
             or not timedelta(0)<=instant-_stamp(item["observed_at"])<=timedelta(days=30)):return None
