@@ -41,6 +41,35 @@ def balance_inputs():
 
 
 class IntegratedValuationTests(unittest.TestCase):
+    def test_attach_reconciles_native_period_cash_before_independent_review(self):
+        from datetime import datetime,timezone
+        from unittest.mock import patch
+        from app import issuer_cash_reconciliation
+        _,annual,interim,share,price=balance_inputs()
+        instant=datetime(2026,11,29,5,tzinfo=timezone.utc)
+        annual.update(status="REPORTED_ANNUAL_FILING",retrieved_at=instant.isoformat(),
+                      acquisition_method=v.filings.ANNUAL_ARCHIVE_METHOD)
+        interim["retrieved_at"]=instant.isoformat()
+        share["retrieved_at"]=instant.isoformat()
+        row={"isin":ISIN,"as_of":"2026-11-27"}
+        evidence=[(None,{**row,"independent_annual_financial_evidence":annual,
+            "independent_financial_evidence":interim,"independent_pledge_evidence":share})]
+        with (patch.object(v.iv,"permitted",return_value=True),
+              patch.object(v.filings,"permitted",return_value=True),
+              patch.object(v.pledge,"permitted",return_value=True),
+              patch.object(v,"reviews",return_value={}),
+              patch.object(v.company_venues,"valuation_price",return_value=price),
+              patch.object(v.reviewed_valuation_assumptions,"read",return_value=None)):
+            v.attach([row],evidence,{},instant)
+        automated=row["automated_valuation"]
+        worksheet=automated["issuer_cash_reconciliation"]
+        self.assertEqual(worksheet["methodology"],issuer_cash_reconciliation.VERSION)
+        self.assertEqual(worksheet["status"],"PARTIAL_REPORTED_RECONCILIATION")
+        self.assertIn("INTERIM_CASH_FLOW_TOTALS_REQUIRED",worksheet["missing_components"])
+        self.assertEqual(automated["source_bound_input_packet"]["issuer_cash_reconciliation"],worksheet)
+        self.assertFalse(worksheet["qualified"])
+        self.assertNotIn("valuation_scenario",row)
+
     def test_official_issuer_input_packet_is_reusable_but_never_promoted(self):
         from unittest.mock import patch
         _,annual,interim,share,price=balance_inputs()

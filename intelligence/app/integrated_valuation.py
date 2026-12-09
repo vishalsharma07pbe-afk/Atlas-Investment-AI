@@ -785,6 +785,10 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             except (ValueError,TypeError,KeyError):
                 pass
         balance={"reported_cash_debt_checkpoints":checkpoints} if checkpoints else {}
+        if checkpoints:
+            from . import issuer_cash_reconciliation
+            worksheet=issuer_cash_reconciliation.reconcile(annual,interim,checkpoints)
+            if worksheet:balance["issuer_cash_reconciliation"]=worksheet
         if annual_allowed and share_allowed:
             capital=reported_share_checkpoints(annual,share,today)
             if capital:balance["reported_share_checkpoints"]=capital
@@ -837,6 +841,24 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
                     archive_packet["missing_reviews"].append("NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED")
                     packet=archive_packet
         if packet:
+            if "issuer_cash_reconciliation" in balance:
+                packet["issuer_cash_reconciliation"]=balance["issuer_cash_reconciliation"]
+            # A deterministic arithmetic candidate is not a reviewed discount
+            # rate, statutory tax rate, or completed FCFF valuation. Use only
+            # the exact annual income, working-capital and cash inputs.
+            cash=obj(packet.get("reported_annual_cash_inputs"))
+            operating=obj(packet.get("reported_operating_candidates"))
+            income=obj(packet.get("reported_annual_income"))
+            pbt=income.get("profit_before_tax");tax=income.get("total_tax")
+            if (amount(pbt) and pbt>0 and amount(tax) and 0<=tax<=pbt
+                    and all(amount(operating.get(k)) for k in ("operating_ebit_arithmetic_candidate_cr","working_capital_increase_arithmetic_candidate_cr"))
+                    and all(amount(cash.get(k)) for k in ("capex_cr","depreciation_cr"))):
+                rate=tax/pbt
+                candidate=operating["operating_ebit_arithmetic_candidate_cr"]*(1-rate)+cash["depreciation_cr"]-cash["capex_cr"]-operating["working_capital_increase_arithmetic_candidate_cr"]
+                if amount(candidate):
+                    packet["annual_fcff_arithmetic_candidate"]={"cash_flow_cr":round(candidate,8),
+                        "historical_effective_tax_percent":round(rate*100,8),"qualified":False,
+                        "notice":"Historical effective tax and reported operating leaves; sector, accounting adjustments and forward tax assumptions require independent review."}
             if annual_allowed:
                 equity=financial_equity(annual)
                 if equity:
