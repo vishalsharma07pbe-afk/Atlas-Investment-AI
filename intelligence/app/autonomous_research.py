@@ -802,6 +802,8 @@ def read_overview():
     from . import autonomous_workflow
     report["autonomous_workflow"]=autonomous_workflow.assess(snapshot,report,instant)
     snapshot.pop("_trusted_publisher_evidence",None)
+    snapshot.pop("_provider_earnings_baselines",None)
+    snapshot.pop("_official_earnings_baselines",None)
     return snapshot
 
 

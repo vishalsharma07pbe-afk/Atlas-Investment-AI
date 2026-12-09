@@ -1,5 +1,5 @@
 import unittest,json,sqlite3,tempfile
-from datetime import datetime,timezone,timedelta
+from datetime import date,datetime,timezone,timedelta
 from pathlib import Path
 from unittest.mock import patch
 from app import forward_earnings as f

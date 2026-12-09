@@ -277,6 +277,69 @@ def official_cross_checks(report,snapshot,instant):
     return [checks[k] for k in sorted(checks)][:12]
 
 
+def native_document_receipts(report,snapshot,connect,instant):
+    """Reuse actual native filing hashes; do not download delegated URLs again.
+
+    Native typed receipts and generic search receipts remain distinct origins.
+    Neither is independently verified financial advice or an approval.
+    """
+    from . import company_reports,nse_financial_filings as filings,automatic_company_evidence as company
+    from zoneinfo import ZoneInfo
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if (not filings.permitted() or snapshot.get("enabled") is not True
+            or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
+            or snapshot.get("research_date")!=today.isoformat()
+            or report.get("research_date")!=today.isoformat()
+            or report.get("status")!="RESEARCH_AVAILABLE"):return []
+    active={(r["isin"],r["as_of"]) for r in rows(report.get("stocks"))
+            if isinstance(r,dict) and r.get("qualified") is False
+            and isinstance(r.get("isin"),str) and re.fullmatch(r"INE[A-Z0-9]{9}",r["isin"])
+            and isinstance(r.get("as_of"),str)}
+    if not active:return []
+    ids={i for i,_ in active}
+    quarters=filings.cached_current_quarters(connect,instant,ids)
+    manifest=filings.annual_manifest(today) or {}
+    records={};conflicts=set()
+    def add(isin,filing,role,max_days):
+        try:
+            period=date.fromisoformat(filing["period"])
+            stamp=datetime.fromisoformat(filing["retrieved_at"])
+            url=filing["source_url"];h=filing["source_sha256"]
+            if (filing["isin"]!=isin or filing["scope"]!="CONSOLIDATED" or filing["units"]!="INR_CRORE"
+                    or not filings.valid_url(url) or not re.fullmatch(r"[a-f0-9]{64}",h)
+                    or stamp.tzinfo is None or not instant-timedelta(days=max_days)<=stamp<=instant):return
+            if role=="ANNUAL_AUDITED":
+                method=filing.get("acquisition_method")
+                if (filing.get("status")!="REPORTED_ANNUAL_FILING" or filing.get("qualified") is not False
+                        or not filings.annual_document_valid(filing,isin,period,url,today)):return
+                if method==filings.ANNUAL_ARCHIVE_METHOD:
+                    if manifest.get(isin)!=(period,url):return
+                elif (method!=filings.ANNUAL_INDEX_METHOD or not filings.index_permitted()
+                        or filing.get("index_source")!=filings.INDEX
+                        or not re.fullmatch(r"[a-f0-9]{64}",filing.get("index_sha256",""))):return
+            elif not filings.fresh_period(period,today):return
+            key=(isin,role,period.isoformat())
+            previous=records.get(key)
+            if previous and (previous["sha256"],previous["url"])!=(h,url):
+                conflicts.add(key);return
+            receipt={"identity":isin,"period":period.isoformat(),"role":role,
+                     "url":url,"sha256":h,"retrieved_at":stamp.isoformat(),
+                     "status":"NATIVE_TYPED_FILING_RECEIPT","origin":"NATIVE_FILING_ADAPTER",
+                     "financial_facts_verified":False,"qualified":False}
+            if previous is None or previous["retrieved_at"]<receipt["retrieved_at"]:records[key]=receipt
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return
+    for isin in sorted(ids):
+        if isin in quarters:add(isin,quarters[isin],"QUARTERLY_FILING",7)
+    evidence=list(company_reports.entries(snapshot))
+    evidence.extend(("PRIORITY",r) for r,_ in company.identify_priority(snapshot))
+    for _,row in evidence:
+        isin=row.get("isin")
+        if (isin,row.get("as_of")) in active:
+            annual=row.get("independent_annual_financial_evidence")
+            if isinstance(annual,dict):add(isin,annual,"ANNUAL_AUDITED",30)
+    return [records[key] for key in sorted(records) if key not in conflicts][:20]
+
+
 def recovered_filings(receipts,official,ids):
     from . import filing_recovery,nse_financial_filings
     if not nse_financial_filings.permitted():
@@ -334,8 +397,14 @@ def attach(report,connect,instant,snapshot=None):
     ids=sorted({*(i for i,_ in plan),*research_documents.document_identities(connect,instant)})
     out={"status":"AWAITING_SEARCH" if ids else "DISABLED_OR_NO_EVIDENCE","links":[],"notice":NOTICE}
     report["source_discovery"]=out
+    native=[]
     if snapshot is not None:
         out["official_cross_checks"]=official_cross_checks(report,snapshot,instant)
+        native=native_document_receipts(report,snapshot,connect,instant)
+    if native:
+        out["native_document_receipts"]=native
+        out["document_receipts"]=list(native)
+        out["document_status"]="NATIVE_DOCUMENT_RETRIEVED_NOT_INDEPENDENTLY_VERIFIED"
     if out["status"]!="AWAITING_SEARCH":return
     searches=research_documents.search_status(connect,plan,instant)
     out["search_objectives"]=[{"identity":i,"objective":o,"status":s,
@@ -365,8 +434,10 @@ def attach(report,connect,instant,snapshot=None):
                 receipts.append(receipt)
         out["recovered_filings"]=recovered_filings(receipts,out.get("official_cross_checks",[]),ids=ids)
         out["mandate_observations"]=linked_mandates(receipts,report,connect,instant)
-        out["document_receipts"]=[{k:v for k,v in receipt.items() if k not in ("official_extraction","normalized_statement")} for receipt in receipts[:3]]
-        out["document_status"]="DOCUMENT_RETRIEVED_NOT_FACT_VERIFIED" if receipts else "AWAITING_DOCUMENT_RECEIPT"
+        generic=[{k:v for k,v in receipt.items() if k not in ("official_extraction","normalized_statement")} for receipt in receipts[:3]]
+        seen={(r.get("url"),r.get("sha256")) for r in generic}
+        out["document_receipts"]=generic+[r for r in native if (r["url"],r["sha256"]) not in seen]
+        out["document_status"]="DOCUMENT_RETRIEVED_NOT_FACT_VERIFIED" if receipts else "NATIVE_DOCUMENT_RETRIEVED_NOT_INDEPENDENTLY_VERIFIED" if native else "AWAITING_DOCUMENT_RECEIPT"
         out["workflow"]={"pending":sum(r[2]=="PENDING" and not delegated(r[0]) for r in candidates),
                          "retrying":sum(r[2]=="RETRY_PENDING" for r in candidates),
                          "publisher_blocked":sum(r[7]>instant.timestamp() for r in candidates),

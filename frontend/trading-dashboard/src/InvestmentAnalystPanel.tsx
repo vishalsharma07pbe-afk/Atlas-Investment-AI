@@ -19,6 +19,7 @@ type RecoveredStatement={identity:string;period:string;qualified:false}&(
 type OfficialDocumentSearch={
  status:string;links:string[];notice:string;document_status?:string;
  document_receipts?:{status:string;financial_facts_verified:false}[];
+ native_document_receipts?:{identity:string;period:string;role:string;url:string;sha256:string;origin:string;qualified:false;financial_facts_verified:false}[];
  recovered_filings?:RecoveredStatement[];
  mandate_observations?:{scheme_code:string;isin_growth:string;scheme_name:string;old_benchmark:string;new_benchmark:string;published_on:string;effective_on:string;source_url:string;status:string;qualified:false}[];
  search_objectives?:{identity:string;objective:string;status:string;last_attempt_at:string|null}[];
@@ -111,9 +112,11 @@ function OfficialDocuments({search}:{search:OfficialDocumentSearch}){
  const statements=search.recovered_filings??[];
  const mandates=search.mandate_observations??[];
  const objectives=search.search_objectives??[];
- if(!sources.length&&!statements.length&&!mandates.length&&!objectives.length)return null;
+ const native=(search.native_document_receipts??[]).filter(value=>value.origin==="NATIVE_FILING_ADAPTER"&&value.qualified===false&&value.financial_facts_verified===false&&/^https:\/\/nsearchives\.nseindia\.(?:in|com)\//i.test(value.url));
+ if(!sources.length&&!statements.length&&!mandates.length&&!objectives.length&&!native.length)return null;
  return <details className="research-action">
-   <summary>Official document leads ({sources.length})</summary>
+   <summary>Official document leads ({sources.length}){native.length>0?" · Retrieved filings ("+native.length+")":""}</summary>
+   {native.length>0&&<><h4>Retrieved native filings</h4><ul>{native.map(value=><li key={value.identity+"-"+value.role+"-"+value.period+"-"+value.sha256}>{value.identity} · {value.period} · {value.role.replace(/_/g," ").toLowerCase()} · <a href={value.url} target="_blank" rel="noopener noreferrer">View retrieved source</a></li>)}</ul><small>Original publisher receipt; independent financial verification and valuation review remain required.</small></>}
    {objectives.length>0&&<ul>{objectives.map(value=><li key={value.identity+"-"+value.objective}>
      {value.identity} · {value.objective.replace(/_/g," ").toLowerCase()} · {value.status.replace(/_/g," ").toLowerCase()}
    </li>)}</ul>}
