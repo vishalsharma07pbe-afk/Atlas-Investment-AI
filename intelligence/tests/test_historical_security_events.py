@@ -21,6 +21,11 @@ class HistoricalSecurityEventsTest(unittest.TestCase):
         # No guarantee of trading availability for an unreviewed security.
         events.assert_tradable("INE999A01010", date(2024, 1, 1))
 
+    def test_as_issued_replay_rejects_post_suspension_execution_marks(self):
+        from app import policy_replay
+        with self.assertRaisesRegex(ValueError, "KNOWN_SUSPENDED_SECURITY_TRADE"):
+            policy_replay._mark("S:INE018I01017", {}, date(2022, 11, 23))
+
     def test_share_swap_does_not_assume_cash_or_settlement(self):
         cases = [
             ("INE018I01017", 101, 73, 73, 100),
