@@ -32,6 +32,24 @@ class SourceReviewPacketTests(unittest.TestCase):
         v["sources"][0]["url"]="https://evil.example/a.pdf"
         self.assertEqual(prepare(overview)["issuer_packets"],[])
 
+    def test_alternate_share_review_requirement_and_financial_inputs_are_not_dropped(self):
+        v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],
+           "missing_reviews":["INDEPENDENTLY_REVIEWED_ALTERNATE_SHARE_BASIS_REQUIRED"],
+           "financial_sector_missing_reviews":["REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED"],
+           "reported_parent_equity":{"parent_equity_cr":100,"noncontrolling_equity_cr":20,"total_equity_cr":120,
+               "basis":"REPORTED_PARENT_EQUITY_NOT_COMMON_EQUITY","unknown":"do not output"},
+           "reported_parent_dividends_cash_flow_cr":-10}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1",
+            "stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
+        packet=prepare(overview)["issuer_packets"][0]
+        self.assertEqual(len(packet["missing_reviews"]),3)
+        self.assertEqual(packet["reported_inputs"]["reported_parent_equity"]["total_equity_cr"],120)
+        self.assertEqual(packet["reported_inputs"]["reported_parent_equity"]["basis"],"REPORTED_PARENT_EQUITY_NOT_COMMON_EQUITY")
+        self.assertEqual(packet["reported_inputs"]["reported_parent_dividends_cash_flow_cr"],-10)
+        self.assertNotIn("do not output",json.dumps(packet))
+        self.assertFalse(packet["qualified"])
+
     def test_exact_quarterly_capital_and_cash_checkpoint_arithmetic_survive_projection(self):
         from source_review_packet import project
         raw={"status":"REPORTED_FULL_CONVERSION_CAPITAL","period":"2026-09-30",
