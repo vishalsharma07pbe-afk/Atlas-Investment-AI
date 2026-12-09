@@ -427,13 +427,19 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
     reason = None
     pagination_shape = None
     retain_pages=True
+    scope_drift=False
     rejected={}
     try:
         pages=[_page(raw,num) for num,raw in enumerate(saved,1)]
         raw=loader(amc,month) if requested==1 else loader(amc,month,requested)
         page=_page(raw,requested)
-        if (pages and any(prior.scope!=page.scope for prior in pages)
-                or len(raw)+sum(map(len,saved))>MAX_COLLECTION_BYTES):
+        if pages and any(prior.scope!=page.scope for prior in pages):
+            # Two individually valid responses disagree on the mutable AMC
+            # monthly snapshot. Discard this AMC's pages, but do not impose
+            # a publisher-wide outage on unrelated AMCs.
+            scope_drift=True
+            raise PaginationIncomplete(page.rows,page.diagnostics())
+        if len(raw)+sum(map(len,saved))>MAX_COLLECTION_BYTES:
             raise PaginationIncomplete(page.rows,page.diagnostics())
         pages.append(page)
         items=_items(pages,amc,month,today,mapping,rejected=rejected)
@@ -445,7 +451,10 @@ def refresh(instant=None,loader=_download,path=PATH,*,preferred_codes=()):
             delay=86400
         block=0
     except (OSError,httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError) as error:
-        items={};status="UNAVAILABLE";delay=21600;block=ts+delay
+        items={};status="UNAVAILABLE";delay=21600;block=0 if scope_drift else ts+delay
+        # The existing global INTERVAL lease is retained even on drift.
+        # Only this AMC receives the six-hour retry delay. All access,
+        # transport and malformed-page failures keep the original cooldown.
         reason = failure_reason(error)
         retain_pages=isinstance(error,(OSError,httpx.HTTPError))
         if isinstance(error,PaginationIncomplete):pagination_shape=error.shape

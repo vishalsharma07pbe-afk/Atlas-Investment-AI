@@ -56,8 +56,11 @@ def baseline_from_series(isin,stamp,latest,series,instant):
     today=instant.astimezone(IST).date();target=q.shift(latest,3)
     # No late or retrospective publication for a quarter already completed.
     if not latest<today<target:return None
+    if not isinstance(series,dict) or set(series)!=set(METRICS):return None
+    if any(not isinstance(series[k],dict) for k in METRICS):return None
     rows={}
-    for metric,p in series.items():
+    for metric in METRICS:
+        p=series[metric]
         prior=q.shift(latest,-12);target_prior=q.shift(target,-12)
         a,b,c=(p.get(d) for d in (latest,prior,target_prior))
         if any(type(x) not in (int,float) or not isfinite(x) or not 0<x<=1e12 for x in (a,b,c)):return None
@@ -89,6 +92,36 @@ def baseline_from_series(isin,stamp,latest,series,instant):
         challengers[metric]=models
     return {"challenger_policy":"FIXED_CHALLENGERS_V1","challengers":challengers,"methodology":VERSION,"isin":isin,"observed_quarter":latest.isoformat(),"target_quarter":target.isoformat(),
             "capture_at":stamp.isoformat(),"metrics":rows,"qualified":False}
+
+def current_identities(snapshot,instant):
+    """Bounded current public issuer identities shared by read-only scenarios."""
+    if (snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
+            or snapshot.get("research_date")!=instant.astimezone(IST).date().isoformat()):
+        return []
+    venues=collect(snapshot,instant)
+    return sorted({isin for item,isin in company.identify_priority(snapshot,instant)
+        if any(r.get("as_of")==item.get("as_of") and r.get("id")==item.get("id")
+               and r.get("exchange")==item.get("exchange") and item.get("as_of") is not None
+               for r in venues.get(isin,[]))})[:100]
+
+
+def current_baselines(snapshot,connect,instant):
+    """Reuse exact fresh provider cache for selected issuers across venues.
+
+    This is a read-only view, not publication of an immutable experiment.
+    """
+    if not company.permitted():return {}
+    ids=current_identities(snapshot,instant)
+    if not ids:return {}
+    reports=company.cached_action_reports(connect,ids,instant)
+    result={}
+    for isin in ids:
+        report=reports.get(isin)
+        if report and report.get("isin")==isin:
+            candidate=baseline(report,instant)
+            if candidate:result[isin]=candidate
+    return result
+
 
 def _table(db):
     db.execute("""CREATE TABLE IF NOT EXISTS earnings_persistence(

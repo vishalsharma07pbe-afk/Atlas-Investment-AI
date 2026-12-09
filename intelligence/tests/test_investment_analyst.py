@@ -49,6 +49,29 @@ class AnalystTest(unittest.TestCase):
         result["venue_observations"][0]["valuation_reference_price"]={**raw,"id":2}
         self.assertNotIn("valuation_reference_price",a.analyze(s,TODAY,now)["stocks"][0])
 
+    def test_missing_row_growth_uses_current_exact_issuer_cache(self):
+        from app import forward_earnings as f
+        now=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        s=snapshot()
+        points={date(2025,9,30):100,date(2025,12,31):120,date(2026,9,30):110}
+        b=f.baseline_from_series("INE002A01018",now,date(2026,9,30),
+            {k:dict(points) for k in f.METRICS},now)
+        s["_provider_earnings_baselines"]={b["isin"]:b}
+        row=a.analyze(s,TODAY,now)["stocks"][0]
+        self.assertEqual(row["growth_outlook"]["source_basis"],"UPSTOX_REPORTED_QUARTERS")
+        self.assertEqual(row["growth_outlook"]["amount_scenarios"][1]["revenue_amount_cr"],132)
+        self.assertFalse(row["growth_outlook"]["qualified"])
+        s["_provider_earnings_baselines"]={}
+        from app import official_earnings_validation as official
+        native={**b,"official_basis":official.VERSION,"anchor_hashes":{d.isoformat():"a"*64 for d in points}}
+        s["_official_earnings_baselines"]={b["isin"]:native}
+        with patch.object(official,"permitted",return_value=True):
+            row=a.analyze(s,TODAY,now)["stocks"][0]
+            self.assertEqual(row["growth_outlook"]["source_basis"],official.VERSION)
+            self.assertFalse(row["growth_outlook"]["qualified"])
+            native["anchor_hashes"]={}
+            self.assertIsNone(a.analyze(s,TODAY,now)["stocks"][0]["growth_outlook"])
+
     def test_fund_driver_join_does_not_certify(self):
         s=snapshot();s["sections"].append(fund())
         p=a.analyze(s,TODAY)["funds"][0]["items"][0]

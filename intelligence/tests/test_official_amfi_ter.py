@@ -198,6 +198,40 @@ class OfficialTerTest(unittest.TestCase):
                 self.assertEqual(report["items"],{})
                 self.assertEqual(report["failure_counts"],{"RESPONSE_PAGINATION_OVERLAP":1})
 
+    def test_mutable_scope_drift_does_not_block_other_amcs_beyond_global_spacing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);path=root/"map.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"schemes":[
+                {"amc_id":9,"nsdl_scheme_code":KEY[1],"verified_date":"2026-11-27",**MAPPING[KEY]},
+                {"amc_id":10,"nsdl_scheme_code":"OTHER/10","verified_date":"2026-11-27",
+                 "scheme_code":123457,"isin_growth":"INF123456789","plan":"DIRECT","option":"GROWTH"}]}))
+            def connect():
+                db=sqlite3.connect(root/"test.sqlite");db.row_factory=sqlite3.Row;return db
+            def first(amc,month):
+                packet=response();packet["meta"].update(pageCount=2,pageSize=1,total=2)
+                return json.dumps(packet).encode()
+            def drift(amc,month,page):
+                packet=response();packet["meta"].update(page=page,pageCount=3,pageSize=1,total=3)
+                return json.dumps(packet).encode()
+            with patch.object(t,"permitted",return_value=True),patch.object(t.nav_catalog,"_connect",side_effect=connect):
+                # Make AMC 9 the only initially due lane; then resume it.
+                self.assertEqual(t.refresh(NOW,first,path),0)
+                with connect() as db:
+                    db.execute("INSERT INTO official_amfi_ter_attempt VALUES(?,?,?,'UNAVAILABLE')",
+                        (10,NOW.timestamp(),(NOW+timedelta(minutes=30)).timestamp()))
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=15),drift,path),0)
+                self.assertEqual(t.refresh(NOW+timedelta(minutes=20),lambda *a:self.fail("global spacing"),path),0)
+                with connect() as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM official_amfi_ter_pages WHERE amc_id=9").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM official_amfi_ter_cache").fetchone()[0],0)
+                    self.assertGreater(db.execute("SELECT next_due FROM official_amfi_ter_attempt WHERE amc_id=9").fetchone()[0],(NOW+timedelta(hours=6)).timestamp())
+                calls=[]
+                def next_amc(amc,month):
+                    calls.append(amc)
+                    return json.dumps({"data":[],"meta":{"page":1,"pageCount":0,"total":0}}).encode()
+                t.refresh(NOW+timedelta(minutes=30),next_amc,path)
+                self.assertEqual(calls,[10])
+
     def test_delayed_rollover_uses_last_outcome_not_day_parity(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"map.json"

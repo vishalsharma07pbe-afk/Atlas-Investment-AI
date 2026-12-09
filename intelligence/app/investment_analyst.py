@@ -58,6 +58,35 @@ def baseline_growth(baseline):
         "forecast_challengers":research_synthesis.forecast_challengers(baseline),
         "notice":"Quarterly persistence scenario, not consensus earnings or stock return forecast."}
 
+def current_issuer_growth(row,snapshot,instant):
+    """Fallback from authenticated current issuer caches, not a price forecast.
+
+    Native and provider amounts retain distinct provenance. Never join their
+    anchors or use a conflicting filing to fill a missing provider quarter.
+    """
+    if instant is None:return None
+    isin=row["isin"]
+    provider=obj(obj(snapshot.get("_provider_earnings_baselines")).get(isin))
+    native=obj(obj(snapshot.get("_official_earnings_baselines")).get(isin))
+    if research_synthesis.current_baseline(provider,isin,instant):
+        return {**baseline_growth(provider),"source_basis":"UPSTOX_REPORTED_QUARTERS","qualified":False}
+    from . import official_earnings_validation as official
+    try:
+        hashes=native.get("anchor_hashes")
+        if (official.permitted() and native.get("official_basis")==official.VERSION
+                and research_synthesis.current_baseline(native,isin,instant)
+                and isinstance(hashes,dict) and 3<=len(hashes)<=5
+                and all(re.fullmatch(r"[a-f0-9]{64}",h) for h in hashes.values())
+                and all(date.fromisoformat(d).isoformat()==d for d in hashes)
+                and {native["observed_quarter"],
+                     quarterly_financials.shift(date.fromisoformat(native["observed_quarter"]),-12).isoformat(),
+                     quarterly_financials.shift(date.fromisoformat(native["target_quarter"]),-12).isoformat()}<=set(hashes)):
+            return {**baseline_growth(native),"source_basis":official.VERSION,"anchor_hashes":dict(hashes),
+                    "qualified":False,"notice":"Fixed native consolidated filing amount scenario; not EPS, consensus or a qualified forecast."}
+    except (ValueError,TypeError,KeyError,AttributeError):pass
+    return None
+
+
 def fund_growth(driver,today):
     e=obj(driver.get("experimental_forward"))
     try:
@@ -289,6 +318,14 @@ def analyze(snapshot,today,instant=None):
             if any(c.get("status")=="CONFLICT_REVIEW" for c in contexts) or len({(c.get("period"),c.get("source_sha256"),c.get("revenue_comparison"),c.get("profit_comparison")) for c in contexts})>1:
                 row["filing_context"]={"status":"CONFLICT_REVIEW","qualified":False,"notice":"Conflicting exact-listing filing comparisons."}
             else:row["filing_context"]=contexts[0]
+        # Reuse current, exact-issuer caches only if the ordinary row lacked
+        # a quarterly scenario. A known filing conflict must withhold it.
+        if (obj(row.get("filing_context")).get("status")=="CONFLICT_REVIEW"
+                or any(r.get("recovered_filing_conflict") is True for _,r in evidence
+                       if r.get("isin")==row["isin"] and r.get("as_of")==row["as_of"])):
+            row["growth_outlook"]=None
+        elif row.get("growth_outlook") is None:
+            row["growth_outlook"]=current_issuer_growth(row,snapshot,instant)
         # A strict FIP row must also inherit a current FIP performance caution,
         # even if the independent multi-strategy list omitted this company.
         regime=obj(snapshot.get("market_regime"));adaptive=obj(obj(snapshot.get("multi_strategy")).get("adaptive_priority"))

@@ -658,6 +658,13 @@ def read_snapshot(include_ai=True):
             snapshot["multi_strategy"]["ranking_comparison"]=ranking_challenger.summary(_connect,current) if enabled else {"status":"DISABLED"}
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError,sqlite3.Error):
             snapshot["multi_strategy"]["ranking_comparison"]={"status":"UNAVAILABLE"}
+        # Read-only exact issuer cache projections for the analyst. A shortlist
+        # can be created after the first horizon/company attachment pass.
+        # Never publish a new frozen experiment or call a provider here.
+        try:
+            snapshot["_provider_earnings_baselines"]=forward_earnings.current_baselines(snapshot,_connect,current)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError,sqlite3.Error):
+            snapshot["_provider_earnings_baselines"]={}
         try:
             snapshot["forward_earnings_validation"]=forward_earnings.summary(_connect,current) if enabled else {"status":"DISABLED"}
         except (ValueError,TypeError,OSError,sqlite3.Error):
@@ -665,8 +672,10 @@ def read_snapshot(include_ai=True):
         try:
             from . import official_earnings_validation
             snapshot["official_earnings_validation"]=official_earnings_validation.summary(_connect,current) if enabled else {"status":"DISABLED"}
+            snapshot["_official_earnings_baselines"]=official_earnings_validation.current_baselines(snapshot,_connect,current)
         except (ValueError,TypeError,OSError,sqlite3.Error):
             snapshot["official_earnings_validation"]={"status":"UNAVAILABLE","qualified":False}
+            snapshot["_official_earnings_baselines"]={}
         try:
             snapshot["unified_decision"]=unified_decision.summarize(snapshot,current.astimezone(ZoneInfo("Asia/Kolkata")).date())
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):

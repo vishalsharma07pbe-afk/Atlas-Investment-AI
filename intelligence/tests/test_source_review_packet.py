@@ -32,6 +32,19 @@ class SourceReviewPacketTests(unittest.TestCase):
         v["sources"][0]["url"]="https://evil.example/a.pdf"
         self.assertEqual(prepare(overview)["issuer_packets"],[])
 
+    def test_exact_quarterly_capital_and_cash_checkpoint_arithmetic_survive_projection(self):
+        from source_review_packet import project
+        raw={"status":"REPORTED_FULL_CONVERSION_CAPITAL","period":"2026-09-30",
+             "fully_diluted_shares":100,"outstanding_shares":90,"source_sha256":"b"*64,
+             "source_url":"https://nsearchives.nseindia.com/corporate/a.html","unknown":"ignored"}
+        result=project(raw)
+        self.assertEqual(result["fully_diluted_shares"],100)
+        self.assertEqual(result["source_sha256"],"b"*64)
+        self.assertNotIn("unknown",result)
+        self.assertEqual(project({"reported_cash_change_cr":-5,"tail_days":12,
+            "balance_basis":"REPORTED_BORROWINGS_PLUS_LEASES"})["reported_cash_change_cr"],-5)
+        self.assertEqual(project({"cash_flow_cr":10,"historical_effective_tax_percent":25})["cash_flow_cr"],10)
+
     def test_reliance_combined_capital_stays_research_only(self):
         cover="L17110MH1973PLC019786 500325 RELIANCE Reliance Industries Limited Shareholding Pattern as on September 30, 2026"
         identity="Regulation 31(1)(b) As on September 30, 2026"

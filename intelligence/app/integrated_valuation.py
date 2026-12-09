@@ -399,14 +399,28 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
                   "url":annual["source_url"]}]
         missing=[]
         if capital is None:missing.append("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED")
-        else:
-            if capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL":
-                missing.append("CONFLICTING_REPORTED_PERIOD_CAPITAL")
-            if (share.get("isin")!=isin or not digest(share.get("source_sha256"))
-                    or share["source_sha256"]==annual["source_sha256"]
-                    or not pledge.archive_url(share.get("source_url"))):return None
+        elif capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL":
+            missing.append("CONFLICTING_REPORTED_PERIOD_CAPITAL")
+        # An independently reported quarterly capital checkpoint is useful
+        # even when the separate audited capital note is not yet available.
+        # Retain the exact source and counts without clearing any review gate.
+        quarterly_capital=None
+        counts=capital_counts(share.get("share_capital"))
+        if (share.get("isin")==isin and counts is not None
+                and obj(share.get("share_capital")).get("status")=="REPORTED_FULL_CONVERSION_CAPITAL"
+                and share.get("status")=="REPORTED_QUARTERLY_AGGREGATE"
+                and digest(share.get("source_sha256"))
+                and pledge.archive_url(share.get("source_url"))
+                and pledge.quarter(date.fromisoformat(share["period"]).strftime("%d-%b-%Y"),today)==date.fromisoformat(share["period"])
+                and period<=date.fromisoformat(share["period"])<=today):
+            if share["source_sha256"]==annual["source_sha256"]:return None
             sources.append({"role":"QUARTERLY_CAPITAL","period":share["period"],
                             "sha256":share["source_sha256"],"url":share["source_url"]})
+            quarterly_capital={"status":"REPORTED_FULL_CONVERSION_CAPITAL","period":share["period"],
+                "source_sha256":share["source_sha256"],"source_url":share["source_url"],**counts,"qualified":False}
+        elif capital is not None:
+            # A combined reconciliation cannot survive an invalid source.
+            return None
         cash=reported_cash_inputs(annual)
         if cash is None:missing.append("COMPLETE_RECONCILED_ANNUAL_CASH_FLOW_REQUIRED")
         fcfe_cash_candidate=(round(cash["operating_cash_cr"]-cash["capex_cr"]+cash["net_borrowing_cr"],8)
@@ -461,6 +475,7 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
                         "INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED"))
         return {"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":isin,
                 "annual_period":period.isoformat(),"sources":sources,"reported_share_checkpoints":capital,
+                "reported_quarterly_capital":quarterly_capital,
                 "reported_cash_debt_checkpoints":balances,"reported_annual_cash_inputs":cash,
                 "annual_fcfe_cash_flow_arithmetic_candidate_cr":fcfe_cash_candidate,
                 "reported_annual_income":audited_income,
@@ -861,7 +876,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         if annual_allowed and share_allowed and not alternate_share:
             capital=reported_share_checkpoints(annual,share,today)
             if capital:balance["reported_share_checkpoints"]=capital
-        packet=source_bound_input_packet(annual,share,price,today,capital=balance.get("reported_share_checkpoints"),
+        packet=source_bound_input_packet(annual,share if share_allowed and not alternate_share else {},price,today,capital=balance.get("reported_share_checkpoints"),
             balances=checkpoints,alternate=alternate) if annual_allowed else None
         if packet:
             packet["acquisition_basis"]=method
