@@ -1141,7 +1141,7 @@ def stock_batch_one_audit(overview,instant=None,*,data_health=None,history=None)
             candidates[ref[2]]=row
     for isin in conflicts:candidates.pop(isin,None)
     counts={k:0 for k in ("current_watches","official_annual","audited_and_quarterly_capital",
-                         "native_period_balances","cash_debt_worksheet","complete_input_packets","signed_fcff_fcfe","revision_withdrawals")}
+                         "native_period_balances","cash_debt_worksheet","complete_input_packets","signed_fcff_fcfe","document_bound_price_date","revision_withdrawals")}
     for isin,row in candidates.items():
         counts["current_watches"]+=1
         v=_obj(row.get("automated_valuation"));packet=_obj(v.get("source_bound_input_packet"))
@@ -1197,7 +1197,20 @@ def stock_batch_one_audit(overview,instant=None,*,data_health=None,history=None)
                 and digest(_obj(v.get("assumption_policy")).get("sha256")) and all(h in source_hashes for h in hashes)
                 and row.get("valuation_reference_status") not in ("CHANGED_FILING_REVIEW_REQUIRED","CONFLICTING_REVIEWED_PRICE")
                 and all(model_observed(k) for k in ("FCFF","FCFE")))
-        if signed:counts["signed_fcff_fcfe"]+=1
+        if signed:
+            counts["signed_fcff_fcfe"]+=1
+            bridge=_obj(v.get("price_date_document_reconciliation"))
+            if (bridge.get("methodology")=="DOCUMENT-BOUND-PRICE-DATE-1"
+                and bridge.get("status")=="DOCUMENT_BOUND_PRICE_DATE_RECONCILED"
+                and bridge.get("qualified") is False and bridge.get("isin")==isin
+                and bridge.get("price_date")==row.get("as_of") and bridge.get("source_hashes")==hashes
+                and bridge.get("signed_issuer_review_sha256")==v.get("signed_issuer_review_sha256")
+                and digest(bridge.get("reconciliation_sha256")) and bool(_list(bridge.get("movement_document_hashes")))
+                and all(digest(h) for h in _list(bridge.get("movement_document_hashes")))
+                and type(bridge.get("fully_diluted_shares")) is int and bridge["fully_diluted_shares"]>0
+                and all(type(bridge.get(k)) in (int,float) and isfinite(bridge[k]) and bridge[k]>=0
+                    for k in ("reference_cash_cr","reference_debt_cr"))):
+                counts["document_bound_price_date"]+=1
         if row.get("valuation_reference_status")=="CHANGED_FILING_REVIEW_REQUIRED" and not row.get("valuation_scenario"):
             counts["revision_withdrawals"]+=1
     observed=counts["signed_fcff_fcfe"]>0
@@ -1328,7 +1341,7 @@ def main():
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
     if args.stock_batch_one_audit:
-        return 0 if result["runtime"]=="PASS" and result["status"]=="SINGLE_STOCK_PATH_OBSERVED" else 1
+        return 0 if result["runtime"]=="PASS" and result["status"]=="SINGLE_STOCK_PATH_OBSERVED" and result["issuer_stage_counts"]["document_bound_price_date"]>0 else 1
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1
