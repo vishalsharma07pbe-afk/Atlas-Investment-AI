@@ -221,6 +221,9 @@ def stock_price_experiment(instrument_id:int):
     calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+exchange) if exchange in ("NSE","BSE") else None
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
     result=report(raw,calendar,today,instrument_id)
+    if result.get("status")=="CONDITIONAL_PRICE_DISTRIBUTIONS" and exchange=="NSE":
+        from . import finsight_expiry,publisher_integration
+        result["expiry_context"]=finsight_expiry.study(raw["candles"],publisher_integration.ledger(datetime.now(timezone.utc)),datetime.now(timezone.utc))
     from .valuation_multiple_experiment import read as read_multiple
     from . import reviewed_joint_forecast
     if result.get("isin") and result.get("exchange"):
@@ -228,6 +231,30 @@ def stock_price_experiment(instrument_id:int):
         result["valuation_multiple_experiment"]=read_multiple(result["isin"],result["exchange"],today,prepared=prepared)
         result["reviewed_joint_forecast"]=reviewed_joint_forecast.report(prepared)
     return result
+
+
+@app.get("/api/v1/intelligence/research/stock-comparison")
+def stock_comparison(instrument_ids:str):
+    """Bounded local historical comparison, no external data requests."""
+    import re
+    from zoneinfo import ZoneInfo
+    from . import finsight_comparison
+    if not re.fullmatch(r"[1-9][0-9]{0,17}(?:,[1-9][0-9]{0,17}){1,4}",instrument_ids):
+        raise HTTPException(status_code=422,detail="Select two to five distinct registry IDs")
+    ids=[int(v) for v in instrument_ids.split(",")]
+    if len(set(ids))!=len(ids):raise HTTPException(status_code=422,detail="Duplicate instrument IDs")
+    loaded={};calendars={}
+    for n in ids:
+        try:
+            raw=backend_json(f"/api/v1/market-data/instruments/{n}/candles?limit=100")
+            exchange=raw.get("instrument",{}).get("exchange")
+            if exchange not in ("NSE","BSE"):continue
+            if exchange not in calendars:
+                calendars[exchange]=backend_json("/api/v1/market-data/strategy-calendar?exchange="+exchange)
+            loaded[n]=raw
+        except (HTTPException,OSError,ValueError,TypeError,KeyError,AttributeError):
+            continue
+    return finsight_comparison.compare(ids,loaded,calendars,datetime.now(ZoneInfo("Asia/Kolkata")).date())
 
 
 @app.get("/api/v1/intelligence/technical/{instrument_id}/summary")

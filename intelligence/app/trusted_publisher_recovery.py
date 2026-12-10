@@ -291,6 +291,9 @@ def receipt(raw,row,instant,report):
         elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
             from . import publisher_formats
             out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
+        elif o=="EXPIRY_CONTEXT" and p=="NSE" and u.lower().endswith(".csv.zip"):
+            from . import finsight_expiry
+            out.update(status=finsight_expiry.STATUS,observation=finsight_expiry.parse(raw,u,today))
         elif o=="COMPANY_ANNOUNCEMENT" and p=="NSE" and u.lower().endswith(".csv"):
             from . import official_announcement_leads
             out.update(status=official_announcement_leads.STATUS,observation=official_announcement_leads.parse(raw,i,instant))

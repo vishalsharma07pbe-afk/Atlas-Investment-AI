@@ -1,4 +1,5 @@
 import StockPriceExperiment from "./StockPriceExperiment";
+import StockComparison from "./StockComparison";
 import {useEffect,useRef,useState} from "react";
 import type {EliteTarget} from "./SteadyMomentumCard";
 import BacktestPanel from "./BacktestPanel";
@@ -140,6 +141,7 @@ export default function StockExplorer({initialTarget}:{initialTarget?:EliteTarge
       <section className="panel glass"><small className="section-kicker">EXPLAINABLE DETECTIONS</small><h2>Patterns & levels</h2><div className="levels"><div><span>Support</span><strong>{technical.levels?.support.join(", ")||"—"}</strong></div><div><span>Resistance</span><strong>{technical.levels?.resistance.join(", ")||"—"}</strong></div></div><div className="pattern-list">{technical.patterns.slice(-8).reverse().map((p,i)=><article key={i}><div><strong>{p.pattern_type.replace(/_/g," ")}</strong><span className={p.confirmation_status==="CONFIRMED"?"positive":"muted"}>{p.confirmation_status}</span></div><small>{p.detection_timestamp}</small><p>{p.explanation}</p><p className="muted tiny">Invalidation: {p.invalidation_conditions}</p></article>)}{!technical.patterns.length&&<p>No rule-based pattern detected in available history.</p>}</div></section></div></>:
       <section className="panel glass emptyfeature compact-empty"><div className="featureicon">∅</div><h2>No validated candles</h2><p>This instrument has no eligible completed daily candles. Import market sessions and lawful OHLCV records through Data Health.</p></section>}
     {selected&&<StockPriceExperiment key={selected.id} instrumentId={selected.id} isin={selected.isin} exchange={selected.exchange}/>}
+    {selected&&<StockComparison key={"comparison-"+selected.id} anchor={selected}/> }
     {selected&&<section className="panel glass terminal-company-link"><div className="sectionhead"><div><small className="section-kicker">COMPANY INTELLIGENCE</small><h2>Fundamentals &amp; company news</h2><p className="muted tiny">Authorized provider evidence, financial statements and institutional context.</p></div><button type="button" className="secondary" aria-expanded={companyOpen} onClick={()=>setCompanyOpen(v=>!v)}>{companyOpen?"Hide company research":"Open company research"}</button></div>{companyOpen&&<>{selected.isin&&/^INE[A-Z0-9]{9}$/.test(selected.isin)&&<UnifiedCompanyReport key={selected.isin} isin={selected.isin}/>}<details><summary>Additional provider research</summary><EquityResearchDashboard key={selected.id} initialQuery={selected.symbol}/></details></>}</section>}
   </div>;
 }

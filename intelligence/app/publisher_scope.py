@@ -13,6 +13,7 @@ OBJECTIVES={
  "QUARTERLY_FILING":("quarterly","financial results","integrated filing"),
  "VALUATION_CAPITAL":("annual report","integrated report"),
  "SHARE_CAPITAL":("shareholding pattern","share capital","regulation 31"),
+ "EXPIRY_CONTEXT":("f&o","derivatives","bhavcopy"),
  "COMPANY_ANNOUNCEMENT":("announcement","disclosure","regulation 30"),
  "CORPORATE_ACTION":("corporate action","dividend","bonus","split","rights"),
  "SCHEME_TER":("expense ratio","ter "),
@@ -49,7 +50,7 @@ SUCCESS_PACE_SECONDS=300
 MAX_WATCH_LINKS=60
 
 def group_scope(p,o,i,k):
-    return i==WATCH_SCOPE and k=="INDEX" and (p in ("NSE","BSE") and o in STOCK or (p in AMCS or p=="AMFI") and o in FUNDS)
+    return i==WATCH_SCOPE and k=="INDEX" and (p=="NSE" and o=="COMPANY_ANNOUNCEMENT" or p in ("NSE","BSE") and o in STOCK and o!="COMPANY_ANNOUNCEMENT" or (p in AMCS or p=="AMFI") and o in FUNDS)
 
 def compatible(p,o,i):
     if o=="COMPANY_ANNOUNCEMENT":return p=="NSE" and bool(re.fullmatch(r"INE[A-Z0-9]{9}",i))
@@ -57,6 +58,7 @@ def compatible(p,o,i):
         return bool(re.fullmatch(r"INE[A-Z0-9]{9}",i)) and (p in ("NSE","BSE") or p in ISSUERS and i==ISSUERS[p][0])
     if o in FUNDS:
         return (p in AMCS or p=="AMFI") and bool(re.fullmatch(r"[1-9][0-9]{5,8}",i))
+    if o=="EXPIRY_CONTEXT":return p=="NSE" and i=="NSE"
     if o=="BENCHMARK_TRI":return p=="BSE_INDEX" and i=="BSE 100 TRI"
     return i==p and (o=="MARKET_CONTEXT" and p in ("BSE","NSE","SEBI","RBI","MOSPI") or o=="MACRO_NUMERIC" and p in ("RBI","MOSPI"))
 
