@@ -629,6 +629,15 @@ def dashboard(category:str="LARGE_CAP",horizon_months:int=60,risk_tolerance:str=
         code=str(row["scheme_code"])
         if code in source_ids:duplicates.add(code)
         source_ids[code]=row.get("isin_growth")
+    # Retain exact public identities of the eligible cohort for fee recovery.
+    # The five displayed watches are not the entire category acquisition scope.
+    fee_targets=[]
+    for f in official[:40]:
+        code=f.identifier;isin=source_ids.get(code)
+        if (code not in duplicates and f.plan=="DIRECT" and f.option=="GROWTH"
+                and f.category_verified is True and isinstance(isin,str)
+                and re.fullmatch(r"INF[A-Z0-9]{9}",isin)):
+            fee_targets.append({"identifier":code,"isin_growth":isin,"nav_date":f.nav_date})
     matched_ter={c:v for c,v in website_ter["items"].items()
         if c in official_ids and c not in duplicates and source_ids.get(c)==v["isin_growth"]}
     reconciled_ter={c:_reconcile_website_ter(local_reports.get(c),v) for c,v in matched_ter.items()}
@@ -706,6 +715,7 @@ def dashboard(category:str="LARGE_CAP",horizon_months:int=60,risk_tolerance:str=
       "suitability":ranked["suitability"],"blockers":blockers,
       "qualification_summary":{"evaluated_count":len(official),"top_eligible_count":ranked["top_eligible_count"],
           "growth_eligible_count":ranked["growth_eligible_count"],"excluded":ranked["excluded"]},
+      "fee_research_targets":fee_targets,
       "automatic_amfi_ter_coverage":{"status":website_ter["status"],"matched_schemes":ter_matches,"conflicting_schemes":len(reconciled_ter)-ter_matches,"notice":official_amfi_ter.NOTICE},
       "official_amc_coverage":{"status":"PUBLISHER_MATCHES" if publisher_reports else "AWAITING_MATCHED_SOURCE" if official_amc_factsheet.permitted() else "DISABLED_OR_NOT_AUTHORIZED",
           "matched_schemes":len(publisher_reports),"notice":official_amc_factsheet.NOTICE},
