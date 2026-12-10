@@ -7,7 +7,7 @@ from app import historical_security_events as events
 class HistoricalSecurityEventsTest(unittest.TestCase):
     def test_reviewed_exit_boundaries_and_distinct_equity_ids(self):
         events.validate_catalog()
-        self.assertEqual(len(events.BY_ISIN), 4)
+        self.assertEqual(len(events.BY_ISIN), 6)
         for item in events.EVENTS:
             start = date.fromisoformat(item.suspended_from)
             events.assert_tradable(item.isin, start - timedelta(days=1))
@@ -31,6 +31,8 @@ class HistoricalSecurityEventsTest(unittest.TestCase):
             ("INE018I01017", 101, 73, 73, 100),
             ("INE312H01016", 11, 3, 3, 10),
             ("INE001A01036", 26, 43, 17, 25),
+            ("INE824B01021", 16, 1, 1, 15),
+            ("INE674A01014", 11, 73, 7, 10),
         ]
         for isin, quantity, whole, numerator, denominator in cases:
             result = events.share_entitlement(isin, quantity)
@@ -58,6 +60,10 @@ class HistoricalSecurityEventsTest(unittest.TestCase):
         self.assertFalse(row["terminal_mark_verified"])
         self.assertFalse(out["qualified"])
         report = events.research_report()
+        self.assertEqual(report["merger_count"], 5)
+        self.assertEqual(report["insolvency_delisting_count"], 1)
+        self.assertEqual(events.share_entitlement("INE824B01021", 15)["successor_isin"], "INE081A01012")
+        self.assertEqual(events.share_entitlement("INE674A01014", 10)["successor_isin"], "INE081A01020")
         self.assertEqual(report["verified_terminal_return_marks"], 0)
         self.assertEqual(report["verified_daily_price_histories"], 0)
         self.assertFalse(report["qualified"])
