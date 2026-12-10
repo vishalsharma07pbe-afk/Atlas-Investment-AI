@@ -1197,6 +1197,19 @@ def groww_raw_recovery(request:FastAPIRequest,instrument_id:int,from_date:date,t
     except ProviderFailure:raise HTTPException(status_code=503,detail="Reviewed raw evidence unavailable") from None
     except ValueError:raise HTTPException(status_code=422,detail="Invalid recovery range") from None
 
+@app.get("/api/v1/internal/groww/adjusted-recovery")
+def groww_adjusted_recovery(request:FastAPIRequest,instrument_id:int,from_date:date,to_date:date):
+    _require_internal_service(request)
+    from .groww_adjusted_recovery import fetch
+    from .provider_router import ProviderFailure
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    identity=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=1").get("instrument",{})
+    if identity.get("id")!=instrument_id or identity.get("exchange") not in ("NSE","BSE"):raise HTTPException(status_code=422,detail="Identity mismatch")
+    calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+identity["exchange"])
+    try:return fetch(identity,from_date,to_date,calendar)
+    except ProviderFailure:raise HTTPException(status_code=503,detail="Reviewed adjusted evidence unavailable") from None
+    except ValueError:raise HTTPException(status_code=422,detail="Invalid adjusted range") from None
+
 @app.get("/api/v1/intelligence/data-hub/groww/daily-preview")
 def groww_daily_preview(instrument_id:int,from_date:str,to_date:str):
     from datetime import date
