@@ -85,6 +85,49 @@ class DurableResearchJobsTests(unittest.TestCase):
         self.assertTrue(jobs.finish(self.connect,job,new,expiry+1,300,"PASS_COMPLETED"))
         self.assertEqual(self.states(definitions,expiry+1)["ONLY"]["interrupted_attempts"],1)
 
+    def test_local_scan_restart_recovers_only_orphaned_local_claim(self):
+        from pathlib import Path
+        path=Path(os.environ["ATLAS_RESEARCH_SNAPSHOT_DB"])
+        defs={"SECTION:NSE":1,"SECTION:BSE":2,"COMPANY_EVIDENCE":3}
+        with jobs.local_scan_guard(path) as locked:
+            if locked is None:self.skipTest("POSIX local scan guard unavailable")
+            self.assertTrue(locked)
+            job,old=jobs.claim(self.connect,defs,self.clock,"LOCAL_SCANS")
+            self.assertEqual(job,"SECTION:NSE")
+            provider=jobs.claim(self.connect,defs,self.clock,"RESEARCH")
+            with jobs.local_scan_guard(path) as duplicate:
+                self.assertFalse(duplicate)
+            with patch.object(research,"_execute_job") as execute:
+                self.assertFalse(research.run_one_job(900,"LOCAL_SCANS"))
+                execute.assert_not_called()
+            self.assertEqual(self.states(defs)["SECTION:NSE"]["status"],"RUNNING")
+        # Simulate process exit: OS lock is gone, durable claim remains.
+        with patch.object(research,"now",return_value=datetime.fromtimestamp(self.clock+10,timezone.utc)), \
+             patch.object(research,"_execute_job",return_value="PASS_COMPLETED") as execute:
+            self.assertTrue(research.run_one_job(900,"LOCAL_SCANS"))
+            execute.assert_called_once_with("SECTION:BSE")
+            state=self.states(defs,self.clock+10)
+            self.assertEqual(state["SECTION:NSE"]["status"],"INTERRUPTED")
+            self.assertEqual(state["SECTION:NSE"]["interrupted_attempts"],1)
+            self.assertEqual(state["SECTION:NSE"]["error_code"],"LOCAL_SCAN_OWNER_EXITED")
+            self.assertEqual(state["COMPANY_EVIDENCE"]["status"],"RUNNING")
+            self.assertFalse(jobs.finish(self.connect,"SECTION:NSE",old,self.clock+10,900,"PASS_COMPLETED"))
+            self.assertTrue(research.run_one_job(900,"LOCAL_SCANS"))
+            self.assertEqual(execute.call_args.args,("SECTION:NSE",))
+        self.assertTrue(jobs.finish(self.connect,*provider,self.clock+11,900,"PASS_COMPLETED"))
+
+    def test_local_scan_guard_does_not_change_failure_backoff(self):
+        defs={"SECTION:NSE":1}
+        job,token=jobs.claim(self.connect,defs,self.clock,"LOCAL_SCANS")
+        jobs.finish(self.connect,job,token,self.clock,900,"FAILED")
+        with jobs.local_scan_guard(os.environ["ATLAS_RESEARCH_SNAPSHOT_DB"]) as locked:
+            if locked is None:self.skipTest("POSIX local scan guard unavailable")
+            self.assertEqual(jobs.recover_local_scan_claims(self.connect,self.clock+1),0)
+        state=self.states(defs,self.clock+1)["SECTION:NSE"]
+        self.assertEqual(state["status"],"FAILED")
+        self.assertEqual(state["consecutive_failures"],1)
+        self.assertIsNone(jobs.claim(self.connect,defs,self.clock+59,"LOCAL_SCANS"))
+
     def test_failure_backoff_and_independent_jobs(self):
         definitions={"A":0,"B":1}
         job,token=jobs.claim(self.connect,definitions,self.clock)

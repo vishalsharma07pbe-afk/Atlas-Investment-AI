@@ -5,7 +5,9 @@ attempts; this is a local coordinator, not a distributed exactly-
 once execution guarantee. Existing provider-specific claims remain authoritative.
 No private identities, inputs, results, or raw exception messages are stored.
 """
-from contextlib import closing
+from contextlib import closing,contextmanager
+from pathlib import Path
+import os,stat
 from datetime import datetime, timezone
 from uuid import uuid4
 import json
@@ -168,6 +170,51 @@ def finish(connect,job,token,instant,interval,status):
             (status,instant+delay,instant,status,instant,failures,
              "RESEARCH_JOB_FAILED" if status=="FAILED" else None,job,token))
         return True
+
+
+@contextmanager
+def local_scan_guard(database_path):
+    """Serialize cooperating local scan processes on the same local volume.
+
+    The kernel releases the lock when a process dies, unlike the durable
+    SQLite claim. Never unlink the lock file: its inode is the shared guard.
+    On unsupported platforms retain existing lease recovery without early
+    reclamation. The managed deployment is Linux/macOS, not a distributed
+    filesystem or a concurrent mixed-version deployment.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        yield None
+        return
+    path=Path(database_path).resolve()
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd=os.open(str(path)+".local-scans.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError("INVALID_LOCAL_SCAN_LOCK")
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
+def recover_local_scan_claims(connect,instant):
+    """Call only while exclusively holding local_scan_guard.
+
+    No provider, AI or private job is accelerated. Preserve completed states,
+    failure backoff, stored research payloads and ordinary lease checks.
+    """
+    with closing(connect()) as db,db:
+        _table(db)
+        db.execute("BEGIN IMMEDIATE")
+        return db.execute("""UPDATE research_job_state
+            SET status='INTERRUPTED',claim_id=NULL,lease_until=NULL,
+                next_due=?,interrupted=interrupted+1,error_code='LOCAL_SCAN_OWNER_EXITED'
+            WHERE job IN ('SECTION:NSE','SECTION:BSE') AND status='RUNNING'
+              AND attempted_at<=?""",(instant,instant)).rowcount
 
 
 def request_action_rescan(connect,exchanges,instant):

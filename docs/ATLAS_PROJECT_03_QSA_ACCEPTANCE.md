@@ -27,3 +27,7 @@ The existing redacted report at `data/filing-reports/source-acceptance-redacted.
 ## Engineering gate
 
 Regression tests cover duplicate representation conflicts, audit-opinion contradictions, quarterly conflict withholding, exact per-venue/horizon factor evidence, conservative decision projection and stock-only acceptance. Require hosted application, security and native CI for the final PR head; exact-release deployment and owner-local acceptance remain distinct. No real source or deployment is verified by this document.
+
+## Restart recovery
+
+Local NSE/BSE scans now hold a POSIX exclusive lock alongside the persistent research database throughout claim, scan and finish. A new cooperating worker that acquires the lock can reclaim an interrupted local scan immediately rather than wait for its 30-minute SQLite lease. Other job groups, source cooldowns, failure backoff, action reconciliation and stored research snapshots remain unchanged. Deploy by replacing the existing single intelligence service, not by running old and new workers against the same volume concurrently. The redacted `project3_diagnostics` section separates current scan depth, action exclusions, strict calendar-matched adjusted features, replay hints and actual holdouts from the eight evidence gates. A populated funnel does not qualify an investment.
