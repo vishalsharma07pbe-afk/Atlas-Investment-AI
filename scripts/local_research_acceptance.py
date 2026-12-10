@@ -38,8 +38,11 @@ class LocalSession:
             data=json.dumps(body).encode() if body is not None else None)
         try:
             with self.opener.open(request,timeout=20) as response:
-                raw=response.read(8_000_001)
-                if len(raw)>8_000_000:raise ValueError("RESPONSE_TOO_LARGE")
+                # The authenticated public overview includes bounded research histories.
+                # Keep all other routes at their existing limit.
+                limit=64_000_000 if method=="GET" and path=="/intelligence/api/v1/intelligence/research/overview" else 8_000_000
+                raw=response.read(limit+1)
+                if len(raw)>limit:raise ValueError("RESPONSE_TOO_LARGE")
                 value=json.loads(raw)
                 if not isinstance(value,dict):raise ValueError("INVALID_RESPONSE")
                 return value
