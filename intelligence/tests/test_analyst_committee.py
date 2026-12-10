@@ -29,6 +29,17 @@ class CommitteeTest(unittest.TestCase):
                 result=ai_failover.local_committee_selection("Review evidence",{"S1:LIMITED_EVIDENCE":{}})
             self.assertEqual(result["attempts"][0]["reason"],"UNSUPPORTED_CITATION")
 
+    def test_model_change_invalidates_cached_committee_identity(self):
+        import os
+        from unittest.mock import patch
+        evidence={"S1":{"tier":"TECHNICAL_LEAD"}}
+        providers=["GROQ"]
+        with patch.dict(os.environ,{"ATLAS_GROQ_MODEL":"first-model"}):
+            first=c.key(evidence,providers,"2026-12-10")
+            self.assertEqual(first,c.key(evidence,providers,"2026-12-10"))
+        with patch.dict(os.environ,{"ATLAS_GROQ_MODEL":"second-model"}):
+            self.assertNotEqual(first,c.key(evidence,providers,"2026-12-10"))
+
     def test_model_cannot_invent_evidence_or_promote_adverse_fund(self):
         e={"S1":{"tier":"ADJUSTED_JOINT","allowed_reasons":["JOINT_SCREEN","LIMITED_EVIDENCE"]},
            "F1":{"tier":"DRIVER_REVIEW","allowed_reasons":["HISTORICAL_PEERS","DRIVER_RISK"]}}
