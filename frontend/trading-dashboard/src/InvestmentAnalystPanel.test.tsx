@@ -144,3 +144,11 @@ it("distinguishes recorded review coverage and historical stress from future for
  expect(screen.getByText(/2\/5 candidates reviewed/)).toBeTruthy();
  expect(screen.getByText("TOKEN_REQUIRED")).toBeTruthy();
 });
+
+it("shows historical risk and chronological forecast diagnostics without certification",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",long_history_validation:{status:"OPERATOR_ATTESTED_BASELINE_COMPARISON",historical_diagnostics:{momentum:{status:"OBSERVED_HISTORICAL_DIAGNOSTICS",qualified:false,notice:"Historical only",ulcer_index_percent:4,monthly_returns:[{month:"2025-02",return_percent:2}]}},probabilistic_walk_forward:{momentum:{status:"DESCRIPTIVE_WALK_FORWARD",qualified:false,notice:"Historical experiment",test_windows:20,observed_interval_coverage_percent:75,median_forecast_mae_pp:2,zero_return_baseline_mae_pp:3,loss_event_brier:.2}}}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("Historical risk and monthly returns")).toBeTruthy();
+ expect(screen.getByText("Probabilistic walk-forward validation")).toBeTruthy();
+ expect(screen.getByText(/20 nonoverlapping test windows/)).toBeTruthy();
+});

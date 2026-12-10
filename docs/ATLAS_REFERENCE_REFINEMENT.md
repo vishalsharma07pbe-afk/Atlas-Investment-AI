@@ -42,3 +42,10 @@ Engineering remaining: actual publisher-taxonomy normalization (units, scope, au
 External acceptance: actual source-specific permissions and receipts, complete adjusted histories and corporate actions, exact issuer valuation inputs and independent review, exact TER and mandate-matched TRI (use existing three-year datasets where valid), actual four-provider responses and local runtime acceptance, and optional owner-local records for portfolio reconciliation. Do not weaken gates or ask for secrets or private records in chat.
 
 No external runtime, paid API, broker action or external repository integration. Seven identifiable external references are linked above; ATLAS is the implementation codebase. No separate eighth external repository has been identified.
+
+## Additional standalone quantitative implementation
+
+- Peer samples now include reported cash/profit and liabilities/assets where matching annual periods and units exist; no universal favorable grade.
+- Native Omega, Ulcer index, empirical lower-tail return and worst-tail mean, tail ratio and completed-month return observations.
+- Fixed 252-session training and nonoverlapping 21-session historical predictive challenger; observed interval coverage, median forecast absolute error against zero-return baseline and loss-event Brier. This is descriptive historical validation, not a calibrated live price forecast.
+- UI exposes these analytics on the existing analyst report. No new dependency.

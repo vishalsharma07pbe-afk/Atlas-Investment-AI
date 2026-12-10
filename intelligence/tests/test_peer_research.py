@@ -161,3 +161,19 @@ class PeerResearchTests(unittest.TestCase):
         self.assertEqual(rows["REVENUE_GROWTH"]["distribution"]["peer_percentile"],50)
         self.assertEqual(rows["REVENUE"]["peer_count"],3)
         self.assertFalse(summarize(target,peers)["valuation_research"]["valuation_eligible"])
+
+    def test_cash_and_balance_peer_metrics_require_exact_reported_basis(self):
+        def company(isin,ratio):
+            row=report(isin)
+            base=row["financial_trends"]["items"][0]
+            row["financial_trends"]["items"].extend([{**base,"metric":"OPERATING_CASH_FLOW"},{**base,"metric":"TOTAL_LIABILITIES"},{**base,"metric":"TOTAL_ASSETS"}])
+            row["fundamental_quality"]["derived_metrics"].extend([
+                {"metric":"OPERATING_CASH_TO_PROFIT","latest_period":"2026-03","unit":"RATIO","latest_value":ratio},
+                {"metric":"REPORTED_LIABILITIES_TO_ASSETS","latest_period":"2026-03","unit":"PERCENT","latest_value":40}])
+            return row
+        target=company(TARGET,1.1);peers={p:company(p,v) for p,v in zip(PEERS,(.8,1,1.2))}
+        rows={v["metric"]:v for v in summarize(target,peers)["metrics"]}
+        self.assertEqual(rows["OPERATING_CASH_TO_PROFIT"]["peer_median"],1)
+        self.assertEqual(rows["REPORTED_LIABILITIES_TO_ASSETS"]["peer_median"],40)
+        peers[PEERS[0]]["financial_trends"]["items"][-1]["statement_type"]="standalone"
+        self.assertNotIn("REPORTED_LIABILITIES_TO_ASSETS",{v["metric"] for v in summarize(target,peers)["metrics"]})

@@ -20,7 +20,7 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-8"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-9"
 # Bounds allow genuine broad-index snapshots and temporary corporate-action
 # additions without treating a member count as independently certified.
 MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
@@ -167,7 +167,11 @@ def _replay(parsed,root,cost,*,include_stress=False):
         "trade_mark_events":{"momentum":turnover[0],"equal_weight":turnover[1]},"notice":NOTICE}
     if include_stress:
         # Omit the synthetic pre-cost initial mark; preserve actual consecutive session returns.
-        result["resampled_path_stress"]={k:block_stress(v[1:]) for k,v in (("momentum_top10",paths[0]),("equal_weight_eligible",paths[1]),("benchmark_tri",index))}
+        from . import historical_diagnostics
+        baselines=(("momentum_top10",paths[0]),("equal_weight_eligible",paths[1]),("benchmark_tri",index))
+        result["resampled_path_stress"]={k:block_stress(v[1:]) for k,v in baselines}
+        result["historical_diagnostics"]={k:historical_diagnostics.diagnostics(v[1:],dates[1:]) for k,v in baselines}
+        result["probabilistic_walk_forward"]={k:historical_diagnostics.walk_forward(v[1:]) for k,v in baselines}
     # Predeclared chronological halves, with original portfolio path carried
     # forward. No parameter fitting or choosing the best period.
     cut=len(dates)//2

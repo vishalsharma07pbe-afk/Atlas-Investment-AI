@@ -50,8 +50,16 @@ def selected(report):
     return result
 
 
+DERIVED_PEER_METRICS={
+    "NET_MARGIN":("NET_PROFIT","REVENUE","PERCENT"),
+    "OPERATING_MARGIN":("OPERATING_PROFIT","REVENUE","PERCENT"),
+    "OPERATING_CASH_TO_PROFIT":("OPERATING_CASH_FLOW","NET_PROFIT","RATIO"),
+    "REPORTED_LIABILITIES_TO_ASSETS":("TOTAL_LIABILITIES","TOTAL_ASSETS","PERCENT"),
+}
+PEER_METRICS=("REVENUE","REVENUE_GROWTH",*DERIVED_PEER_METRICS)
+
 def _metric(report,key):
-    if key in ("NET_MARGIN","OPERATING_MARGIN"):
+    if key in DERIVED_PEER_METRICS:
         items=(report.get("fundamental_quality") or {}).get("derived_metrics",[])
     else:
         items=(report.get("financial_trends") or {}).get("items",[])
@@ -62,19 +70,20 @@ def _metric(report,key):
     period=row.get("latest_period")
     if not isinstance(period,str) or not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])",period):
         return None
-    if key in ("NET_MARGIN","OPERATING_MARGIN"):
-        if row.get("unit")!="PERCENT":
+    if key in DERIVED_PEER_METRICS:
+        numerator,denominator,expected_unit=DERIVED_PEER_METRICS[key]
+        if row.get("unit")!=expected_unit:
             return None
         # The derived margin must come from current same-period consolidated
         # source trends, not just a coincidentally matching displayed label.
-        source_keys=("REVENUE","NET_PROFIT" if key=="NET_MARGIN" else "OPERATING_PROFIT")
+        source_keys=(numerator,denominator)
         source_rows=(report.get("financial_trends") or {}).get("items",[])
         for source_key in source_keys:
             source=[r for r in source_rows if r.get("metric")==source_key]
             if len(source)!=1 or source[0].get("statement_type")!="consolidated" or source[0].get("latest_period_may_be_stale") is not False or source[0].get("period_basis")!="DECLARED_ANNUAL_MONTH_END" or source[0].get("latest_period")!=period:
                 return None
         value=row.get("latest_value")
-        unit="PERCENT"
+        unit=expected_unit
     else:
         if row.get("period_basis")!="DECLARED_ANNUAL_MONTH_END" or row.get("statement_type")!="consolidated" or row.get("latest_period_may_be_stale") is not False:
             return None
@@ -199,7 +208,7 @@ def summarize(report,reports):
         if peer and peer.get("isin")==isin and sector(peer)==sector(report):
             compatible.append((isin,key,peer))
     metrics=[]
-    for key in ("REVENUE","REVENUE_GROWTH","NET_MARGIN","OPERATING_MARGIN"):
+    for key in PEER_METRICS:
         target=_metric(report,key)
         if not target:
             continue
@@ -266,7 +275,7 @@ def _classification_sample(report,cohort,instant,*,industry):
                 matches.append((isin,key,peer))
     selected=matches[:INDUSTRY_SAMPLE_LIMIT]
     metrics=[]
-    for key in ("REVENUE","REVENUE_GROWTH","NET_MARGIN","OPERATING_MARGIN"):
+    for key in PEER_METRICS:
         target=_metric(report,key)
         if not target:
             continue
