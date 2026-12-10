@@ -51,6 +51,22 @@ class AuthIsolationIntegrationTest {
       .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     return "Bearer "+mapper.readTree(response).path("access_token").asText();
   }
+  @Test void casImportIsOwnerScopedAtomicAndIdempotent()throws Exception{
+    String a=create("cas-owner-"+UUID.randomUUID()+"@example.test"),b=create("cas-other-"+UUID.randomUUID()+"@example.test");
+    jdbc.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,isin_growth) VALUES (99001999,'Synthetic CAS test','INF999999999') ON CONFLICT DO NOTHING");
+    var row=Map.of("isin","INF999999999","date","2025-01-01","type","BUY","amount","1000","units","10","nav","100","balance","10");
+    String payload=mapper.writeValueAsString(Map.of("confirmed",true,"rows",java.util.List.of(row)));
+    String endpoint="/api/v1/portfolio/history/cas-transactions";
+    mvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isUnauthorized());
+    mvc.perform(post(endpoint).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isOk()).andExpect(jsonPath("$.saved").value(1));
+    mvc.perform(post(endpoint).header("Authorization",a).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isOk()).andExpect(jsonPath("$.alreadyRecorded").value(1));
+    mvc.perform(get("/api/v1/portfolio/history/transactions").header("Authorization",b)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    mvc.perform(get("/api/v1/portfolio/history/transactions").header("Authorization",a)).andExpect(status().isOk()).andExpect(jsonPath("$[0].symbol").value("99001999"));
+    var unknown=new java.util.HashMap<String,String>(row);unknown.put("isin","INF999999998");
+    String invalid=mapper.writeValueAsString(Map.of("confirmed",true,"rows",java.util.List.of(row,unknown)));
+    mvc.perform(post(endpoint).header("Authorization",b).contentType(MediaType.APPLICATION_JSON).content(invalid)).andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v1/portfolio/history/transactions").header("Authorization",b)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+  }
   @Test void liveMarketCacheRefreshIsOwnerScopedAndDoesNotOverwriteNewerPrices()throws Exception{
     String email="live-owner-"+UUID.randomUUID()+"@example.test";
     String a=create(email),b=create("live-other-"+UUID.randomUUID()+"@example.test");

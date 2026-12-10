@@ -1,5 +1,5 @@
 // Narrow local statement grammar; no network, storage, raw identity output or inferred cost.
-export type CasTrade={isin:string;date:string;type:"BUY"|"SELL";amount:string;units:string;nav:string};
+export type CasTrade={isin:string;date:string;type:"BUY"|"SELL";amount:string;units:string;nav:string;balance:string};
 export type CasReview={trades:CasTrade[];issues:{line:number;code:string}[];status:"REVIEWABLE"|"WITHHELD"};
 const months=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 function dateOf(text:string){
@@ -22,7 +22,7 @@ export function parseCasText(text:string,today:string):CasReview{
  const fail=(line:number,code:string)=>issues.push({line,code});
  if(text.length>500000||!/\bConsolidated Account Statement\b/i.test(text))return {trades:[],issues:[{line:0,code:"STATEMENT_FORMAT_OR_SIZE"}],status:"WITHHELD"};
  let isin:string|null=null,folio=0;
- const folios=new Map<string,number>(),seen=new Set<string>();
+ const folios=new Map<string,number>(),seen=new Set<string>(),balances=new Map<string,bigint>(),dates=new Map<string,string>();
  const lines=text.split(/\r?\n/);
  for(let i=0;i<lines.length;i++){
   const line=lines[i].trim();if(!line)continue;
@@ -49,7 +49,11 @@ export function parseCasText(text:string,today:string):CasReview{
   if(diff>10000000000n||diff< -10000000000n){fail(i+1,"AMOUNT_UNITS_NAV_MISMATCH");continue;}
   const type=buy?"BUY":"SELL",key=[isin,date,type,amount.scaled,units.scaled,nav.scaled].join("|");
   if(seen.has(key)){fail(i+1,"AMBIGUOUS_DUPLICATE");continue;}seen.add(key);
-  trades.push({isin,date,type,amount:amount.plain,units:units.plain,nav:nav.plain});
+  const opening=balances.get(isin)??0n;
+  const closing=opening+(buy?units.scaled:-units.scaled);
+  if(closing<0n||closing!==balance.scaled||(dates.get(isin)??"")>date){fail(i+1,"INCOMPLETE_OR_UNRECONCILED_UNIT_HISTORY");continue;}
+  balances.set(isin,closing);dates.set(isin,date);
+  trades.push({isin,date,type,amount:amount.plain,units:units.plain,nav:nav.plain,balance:balance.plain});
  }
  if(!trades.length)fail(0,"NO_SUPPORTED_TRANSACTIONS");
  if(trades.length>2000)fail(0,"ROW_LIMIT");

@@ -17,3 +17,8 @@ it("rejects inconsistent arithmetic and future dates",()=>{
   expect(parseCasText(head+row,"2026-12-10").status).toBe("WITHHELD");
  }
 });
+
+it("rejects incomplete opening balances and discontinuous units",()=>{
+ expect(parseCasText(head+"01-Jan-2025 Purchase 1000 10 100 20","2026-12-10").status).toBe("WITHHELD");
+ expect(parseCasText(head+"01-Jan-2025 Purchase 1000 10 100 10\n02-Jan-2025 Redemption (500) (5) 100 6","2026-12-10").status).toBe("WITHHELD");
+});
