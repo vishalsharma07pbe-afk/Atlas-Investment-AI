@@ -10,11 +10,12 @@ from .publisher_scope import IST,valid_url
 PIT="NSE_PIT_REPORTED_EQUITY_ROWS"
 BSE="BSE_EXACT_ISIN_PDF_LEAD"
 DEALS="OFFICIAL_DEAL_SIDES_EXACT_ISIN"
+SHARED_DEALS="OFFICIAL_SHARED_DEAL_FILE"
 NOTICE="Reported public disclosures only. No inferred institutional intent, adverse verdict, or complete disclosure coverage. Revised or conflicting observations require review."
 def norm(s):
     return " ".join(s.split()).casefold()
 def day(s):
-    for fmt in ("%d-%m-%Y","%d-%b-%Y","%Y-%m-%d"):
+    for fmt in ("%d-%m-%Y","%d-%b-%Y","%Y-%m-%d","%d/%m/%Y","%d %b %Y"):
         try:return datetime.strptime(s,fmt).date()
         except ValueError:pass
     raise ValueError("DISCLOSURE_DATE")
@@ -115,19 +116,23 @@ def deals_csv(raw,isin,today,kind,bindings=None):
     bindings=bindings or {}
     if not exact_isin(isin) or kind not in ("BULK","BLOCK") or not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000:raise ValueError("DEAL_INPUT")
     reader=csv.reader(io.StringIO(raw.decode("utf-8-sig"),newline=""))
-    fields=[norm(v) for v in next(reader,[])]
+    # Exact historical circular and modern public report headers. Reject
+    # duplicates after canonicalization, and never use client code or remarks.
+    aliases={"date":"date of trade","security name":"scrip name","buy/sell":"buy (b) / sell (s)","buy / sell":"buy (b) / sell (s)",
+             "trade price / wght. avg. price":"trade price / weighted average trade price","trade price / wght.avg. price":"trade price / weighted average trade price"}
+    fields=[aliases.get(norm(v),norm(v)) for v in next(reader,[])]
     required={"date of trade","symbol","scrip name","client name","buy (b) / sell (s)","quantity traded","trade price / weighted average trade price"}
-    if len(fields)!=len(set(fields)) or set(fields) not in (required,required|{"isin"}):raise ValueError("DEAL_EXPORT_SCHEMA")
+    if len(fields)!=len(set(fields)) or not required<=set(fields) or set(fields)-required-{"isin","remarks"}:raise ValueError("DEAL_EXPORT_SCHEMA")
     rows=[];seen=set();unbound=0
     for index,values in enumerate(reader):
         if index>=10000 or len(values)!=len(fields):raise ValueError("DEAL_EXPORT_LIMIT")
         r=dict(zip(fields,values))
         explicit=r.get("isin","").strip()
         if explicit and explicit!=isin:continue
-        d=day(r["date of trade"]);symbol=r["symbol"]
+        d=day(r["date of trade"].strip());symbol=r["symbol"].strip()
         binding=bindings.get((d.isoformat(),symbol))
         if not explicit and not binding:unbound+=1;continue
-        side=r["buy (b) / sell (s)"].upper();q=qty(r["quantity traded"]);p=amount(r["trade price / weighted average trade price"])
+        side=r["buy (b) / sell (s)"].strip().upper();q=qty(r["quantity traded"].strip());p=amount(r["trade price / weighted average trade price"].strip())
         if not today-timedelta(days=120)<=d<today or side not in ("B","S","BUY","SELL") or q<=0 or p<=0 or not re.fullmatch(r"[A-Z0-9._&-]{1,50}",symbol):raise ValueError("DEAL_EXPORT_ROW")
         side="BUY" if side in ("B","BUY") else "SELL"
         client=r["client name"]
@@ -140,8 +145,9 @@ def deals_csv(raw,isin,today,kind,bindings=None):
 
 def current(data,isin,instant):
     from .publisher_integration import select
+    from . import finsight_governance
     groups={};bindings=None
-    for objective,status in (("INSIDER_DISCLOSURE",PIT),("COMPANY_ANNOUNCEMENT",BSE),("BULK_DEALS",DEALS),("BLOCK_DEALS",DEALS)):
+    for objective,status in (("GOVERNANCE_FILING",finsight_governance.STATUS),("INSIDER_DISCLOSURE",PIT),("COMPANY_ANNOUNCEMENT",BSE),("BULK_DEALS",DEALS),("BLOCK_DEALS",DEALS)):
         selected=[]
         for r in select(data,isin,objective,instant):
             v=r.get("observation") or {}

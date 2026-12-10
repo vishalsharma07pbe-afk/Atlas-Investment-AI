@@ -23,6 +23,10 @@ def assess(isin,announcements,disclosures,news,instant):
         for r in group.get("receipts",[])[:20]:
             if r.get("isin")!=isin or r.get("qualified") is not False:continue
             if objective=="COMPANY_ANNOUNCEMENT" and set(r.get("topics",[]))&RISK:flags.add("OFFICIAL_DISCLOSURE_TOPIC_REVIEW")
+            if objective=="GOVERNANCE_FILING":
+                try:recent=0<=(instant.astimezone(IST).date()-date.fromisoformat(r["period"])).days<=180
+                except (ValueError,TypeError,KeyError):recent=False
+                if recent and r.get("review_codes"):flags.add("OFFICIAL_GOVERNANCE_DECLARATION_REVIEW")
             if objective=="INSIDER_DISCLOSURE":
                 try:recent=0<=(instant.astimezone(IST).date()-date.fromisoformat(r["filing_date"])).days<=30
                 except (ValueError,TypeError,KeyError):recent=False

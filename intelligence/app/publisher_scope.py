@@ -14,6 +14,7 @@ OBJECTIVES={
  "VALUATION_CAPITAL":("annual report","integrated report"),
  "SHARE_CAPITAL":("shareholding pattern","share capital","regulation 31"),
  "EXPIRY_CONTEXT":("f&o","derivatives","bhavcopy"),
+ "GOVERNANCE_FILING":("integrated filing governance","integrated_filing_governance","corporate governance"),
  "INSIDER_DISCLOSURE":("insider trading","pit disclosure","regulation 7"),
  "BULK_DEALS":("bulk deal",),
  "BLOCK_DEALS":("block deal",),
@@ -44,13 +45,18 @@ HOSTS={
  "RBI":("rbi.org.in","www.rbi.org.in"),
  "MOSPI":("mospi.gov.in","www.mospi.gov.in"),
 }
-STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL","COMPANY_ANNOUNCEMENT","INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS"}
+STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL","COMPANY_ANNOUNCEMENT","INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS","GOVERNANCE_FILING"}
 ISSUERS={"RELIANCE":("INE002A01018","Reliance Industries Limited"),"TCS":("INE467B01029","Tata Consultancy Services Limited"),"INFOSYS":("INE009A01021","Infosys Limited")}
 AMCS={"DSP":"DSP","ITI":"ITI","PPFAS":"Parag Parikh","HDFC_MF":"HDFC","AXIS_MF":"Axis","NIPPON_MF":"Nippon India"}
 FUNDS={"SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"}
 WATCH_SCOPE="PUBLIC_WATCH"
 SUCCESS_PACE_SECONDS=300
 MAX_WATCH_LINKS=60
+
+def shared_deal_scope(p,o,i,k,url):
+    return (p=="NSE" and i==WATCH_SCOPE and k=="DOCUMENT" and o in ("BULK_DEALS","BLOCK_DEALS")
+        and url in ("https://nsearchives.nseindia.com/content/equities/"+o.split("_")[0].lower()+".csv",
+                    "https://archives.nseindia.com/content/equities/"+o.split("_")[0].lower()+".csv"))
 
 def group_scope(p,o,i,k):
     return i==WATCH_SCOPE and k=="INDEX" and (p=="NSE" and o in STOCK or p=="BSE" and o in STOCK and o not in ("INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS") or (p in AMCS or p=="AMFI") and o in FUNDS)
@@ -102,7 +108,7 @@ def validate_scope(row):
     if not isinstance(row,dict) or set(row)!=FIELDS:raise ValueError("MANIFEST_FIELDS")
     p,o,i,u,k=(row[key] for key in ("publisher","objective","identity","url","kind"))
     if (not all(isinstance(v,str) for v in (p,o,i,u,k)) or o not in OBJECTIVES or k not in ("INDEX","DOCUMENT")
-        or not (compatible(p,o,i) or group_scope(p,o,i,k)) or not valid_url(u,p)):raise ValueError("MANIFEST_SCOPE")
+        or not (compatible(p,o,i) or group_scope(p,o,i,k) or shared_deal_scope(p,o,i,k,u)) or not valid_url(u,p)):raise ValueError("MANIFEST_SCOPE")
     return p,o,i,u,k
 
 def validate_manifest(obj,instant):
