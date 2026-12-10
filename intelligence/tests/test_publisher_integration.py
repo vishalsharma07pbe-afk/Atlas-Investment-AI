@@ -34,6 +34,23 @@ class PublisherIntegrationTests(unittest.TestCase):
         row={"alternate_source_review":{"status":"CONFLICT_REVIEW"}}
         self.assertIn("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE",q.stock(row,NOW.date())["adverse_findings"])
         self.assertIn("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE",q.fund(row,NOW.date())["adverse_findings"])
+    def test_alternate_filing_conflict_withholds_stale_financial_outputs(self):
+        isin="INE002A01018"
+        row={"isin":isin,"growth_outlook":{"status":"UNCALIBRATED_EARNINGS_SCENARIO"},
+             "valuation_scenario":{"status":"OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO"},
+             "personal_cash_scenarios":{"status":"HISTORICAL_CASH_INPUT_SENSITIVITY"}}
+        report={"stocks":[row],"funds":[]}
+        snapshot={"_trusted_publisher_evidence":{"receipts":[{"identity":isin,"objective":"ANNUAL_AUDITED"}]}}
+        with patch.object(p,"select",return_value=[]),patch.object(p.p,"native_observations",return_value=[]), \
+                patch.object(p.p,"reconcile",return_value=[]),patch.object(p,"latest_statement",return_value=(None,True)), \
+                patch.object(p,"latest_share",return_value=(None,False)), \
+                patch("app.publisher_formats.latest_pdf_quarter",return_value=(None,False)), \
+                patch("app.publisher_formats.macro_context",return_value={}):
+            p.apply(report,snapshot,NOW)
+        self.assertIsNone(row["growth_outlook"])
+        self.assertNotIn("personal_cash_scenarios",row);self.assertNotIn("valuation_scenario",row)
+        self.assertEqual(row["alternate_source_review"]["status"],"CONFLICT_REVIEW")
+
     def test_feed_parser_only_dated_official_headline(self):
         raw=b"<rss><channel><item><title>Policy release</title><link>https://www.rbi.org.in/a?x=1</link><pubDate>Tue, 08 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>"
         rows=p.parse_rss(raw,"RBI",NOW)

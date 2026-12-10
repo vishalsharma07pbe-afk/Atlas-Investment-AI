@@ -96,6 +96,27 @@ class TrustedPublisherRecoveryTests(unittest.TestCase):
         self.assertFalse(p.active(child,[{**root,"url":"https://www.bseindia.com/other"}]))
         self.assertFalse(p.active(child,[]))
 
+    def test_scoped_announcement_csv_index_routes_exact_pdf_attachments(self):
+        root={"publisher":"NSE","objective":"COMPANY_ANNOUNCEMENT","identity":p.WATCH_SCOPE,
+              "url":"https://www.nseindia.com/authorized-announcement-export.csv",
+              "kind":"INDEX","valid_until":"2027-01-01T00:00:00Z"}
+        other="INE009A01021";url="https://nsearchives.nseindia.com/corporate/exact.pdf"
+        raw=("SYMBOL,COMPANY NAME,SUBJECT,DETAILS,ATTACHMENT,XBRL,BROADCAST DATE/TIME,ISIN\n"
+            f"RELIANCE,Reliance,Auditor update,,{url},,08-Dec-2026 12:00:00,{ISIN}\n"
+            f"INFY,Infosys,Financial results,,https://evil.example/no.pdf,,08-Dec-2026 12:00:00,{other}\n"
+            "TEST,Test,Other,,https://www.nseindia.com/unbound.pdf,,08-Dec-2026 12:00:00,\n").encode()
+        report={"stocks":[{"isin":ISIN,"symbol":"RELIANCE","qualified":False},
+                          {"isin":other,"symbol":"INFY","qualified":False}],"funds":[]}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(p,"manifest",return_value=[root]), \
+                patch("app.dated_source_identity.read",return_value={}):
+            connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
+            self.assertTrue(p.refresh(report,connect,NOW,loader=lambda *_:raw))
+            work=p.claim(connect,[root],NOW+timedelta(minutes=6))
+            self.assertEqual((work["identity"],work["url"],work["root_url"],work["kind"]),(ISIN,url,root["url"],"DOCUMENT"))
+            with connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM trusted_publisher_work").fetchone()[0],2)
+            self.assertFalse(p.active(work,[]))
+
     def test_revoked_receipts_do_not_hide_current_authorized_evidence(self):
         root={**ROOT,"kind":"DOCUMENT","url":"https://www.ril.com/annual.pdf"}
         with tempfile.TemporaryDirectory() as tmp,patch.object(p,"manifest",return_value=[root]):

@@ -273,6 +273,10 @@ def apply(report,snapshot,instant):
         row["alternate_source_review"]={"status":"CONFLICT_REVIEW" if conflict else "RESEARCH_ONLY","findings":findings,"qualified":False}
         if conflict:
             row.pop("valuation_scenario",None);row["action"]="WATCH_FOR_CONFIRMATION"
+            # A newly reconciled alternate filing can contradict the provider
+            # scenario assembled earlier in the same report.
+            row["growth_outlook"]=None
+            row.pop("personal_cash_scenarios",None)
             row["automated_valuation"]={"status":"AWAITING_EVIDENCE","reason":"CONFLICTING_ARCHIVE_FILING_EVIDENCE","qualified":False,
                                         "missing_dependencies":["CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE"]}
             continue

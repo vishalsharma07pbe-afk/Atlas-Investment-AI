@@ -360,6 +360,19 @@ class PolicyReplayTests(TestCase):
             self.assertNotEqual(old["trace_input_sha256"],new["trace_input_sha256"])
             self.assertFalse(new["qualified"])
 
+    def test_replaced_corpus_is_not_published_under_old_input_key(self):
+        file=self.path.with_suffix(".json")
+        data=corpus();file.write_text(json.dumps(data))
+        now=datetime.combine(FIRST+timedelta(days=7),datetime.min.time(),tzinfo=timezone.utc)
+        real=replay.replay
+        def changed(*args):
+            value=real(*args)
+            file.write_text(json.dumps(data)+" ")
+            return value
+        with patch.object(replay.history,"permitted",return_value=True),patch.object(replay,"replay",side_effect=changed):
+            self.assertFalse(replay.refresh(self.connect,now,file))
+            self.assertEqual(replay.read(self.connect,file)["status"],"AWAITING_REPLAY")
+
     def test_final_close_only_trace_does_not_claim_executable_replay(self):
         data=corpus()
         last=date.fromisoformat(data["sessions"][-1]["date"])

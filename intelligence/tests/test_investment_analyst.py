@@ -72,6 +72,44 @@ class AnalystTest(unittest.TestCase):
             native["anchor_hashes"]={}
             self.assertIsNone(a.analyze(s,TODAY,now)["stocks"][0]["growth_outlook"])
 
+    def test_native_quarter_freshness_matches_filing_cache_not_provider_window(self):
+        from datetime import timedelta
+        from app import forward_earnings as f,official_earnings_validation as official
+        now=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        s=snapshot()
+        points={date(2025,9,30):100,date(2025,12,31):120,date(2026,9,30):110}
+        b=f.baseline_from_series("INE002A01018",now-timedelta(days=3),date(2026,9,30),
+            {k:dict(points) for k in f.METRICS},now)
+        s["_provider_earnings_baselines"]={b["isin"]:b}
+        self.assertIsNone(a.analyze(s,TODAY,now)["stocks"][0]["growth_outlook"])
+        native={**b,"official_basis":official.VERSION,"anchor_hashes":{d.isoformat():"a"*64 for d in points}}
+        s["_official_earnings_baselines"]={b["isin"]:native}
+        with patch.object(official,"permitted",return_value=True):
+            self.assertEqual(a.analyze(s,TODAY,now)["stocks"][0]["growth_outlook"]["source_basis"],official.VERSION)
+            native["capture_at"]=(now-timedelta(days=8)).isoformat()
+            self.assertIsNone(a.analyze(s,TODAY,now)["stocks"][0]["growth_outlook"])
+        with patch.object(official,"permitted",return_value=False):
+            native["capture_at"]=(now-timedelta(days=3)).isoformat()
+            self.assertIsNone(a.analyze(s,TODAY,now)["stocks"][0]["growth_outlook"])
+
+    def test_financial_only_watch_can_show_separate_adjusted_risk_sensitivity(self):
+        s=snapshot()
+        risk={"method":"ADJUSTED_ATR_RESEARCH_SENSITIVITY_V1","reference":100,
+              "stop_scenario":96,"target_scenario":108,"reward_risk":2,"n_or_atr":2,
+              "risk_per_share":4,"qualified":False,"notice":"Research sensitivity only"}
+        row={"id":1,"isin":"INE002A01018","symbol":"RELIANCE","exchange":"NSE","as_of":"2026-11-27",
+             "close":100,"qualified":False,"adjustment_verified_for_screen":True,"strategies":["QUALITY_PROXY"],
+             "families":["QUALITY"],"observed_facts":{},"price_plan":None,"risk_sensitivity":risk}
+        s["multi_strategy"]={"methodology":"MULTI-STRATEGY-1","items":[row]}
+        pick=a.analyze(s,TODAY)["stocks"][0]
+        self.assertEqual(pick["price_plan"]["method"],risk["method"])
+        self.assertEqual(pick["action"],"WATCH_FOR_CONFIRMATION")
+        self.assertFalse(pick["qualified"])
+        risk["target_scenario"]=120
+        self.assertIsNone(a.analyze(s,TODAY)["stocks"][0]["price_plan"])
+        risk["target_scenario"]=108;row["adjustment_verified_for_screen"]=False
+        self.assertIsNone(a.analyze(s,TODAY)["stocks"][0]["price_plan"])
+
     def test_fund_driver_join_does_not_certify(self):
         s=snapshot();s["sections"].append(fund())
         p=a.analyze(s,TODAY)["funds"][0]["items"][0]

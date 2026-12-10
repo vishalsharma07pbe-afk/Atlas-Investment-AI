@@ -62,7 +62,11 @@ def pack(report):
             facts["conditional_valuation_upside_percent"]=base[0]["upside_downside_percent"]
             if facts["conditional_valuation_upside_percent"]<0:allowed.append("CONDITIONAL_VALUE_DOWNSIDE")
         if group=="EQUITY":
-            if obj(row.get("filing_context")).get("status")=="CONFLICT_REVIEW":allowed.append("FILING_CONFLICT")
+            if (obj(row.get("filing_context")).get("status")=="CONFLICT_REVIEW"
+                    or obj(row.get("alternate_source_review")).get("status")=="CONFLICT_REVIEW"
+                    or obj(row.get("automated_valuation")).get("reason") in
+                        ("CONFLICTING_EXACT_ISSUER_EVIDENCE","CONFLICTING_ARCHIVE_FILING_EVIDENCE","CONFLICTING_DILUTED_SHARE_EVIDENCE")):
+                allowed.append("FILING_CONFLICT")
             if row.get("regime_priority")=="CAUTION":allowed.append("REGIME_CAUTION")
         if group!="EQUITY":
             if fund.get("ter_status")=="CONFLICTING_SAME_DATE_TER":allowed.append("CONFLICTING_TER")
