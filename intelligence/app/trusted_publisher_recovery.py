@@ -303,9 +303,9 @@ def receipt(raw,row,instant,report):
         elif o=="INSIDER_DISCLOSURE" and p=="NSE" and u.lower().endswith((".html",".htm")):
             from . import finsight_disclosures as d
             out.update(status=d.PIT,observation=d.pit_html(raw,i,today))
-        elif o=="COMPANY_ANNOUNCEMENT" and p=="BSE" and raw.startswith(b"%PDF-"):
+        elif o=="COMPANY_ANNOUNCEMENT" and p in ("BSE","NSE") and raw.startswith(b"%PDF-"):
             from . import finsight_disclosures as d,publisher_formats
-            out.update(status=d.BSE,observation=publisher_formats.extract_document(raw,"BSE_ANNOUNCEMENT",today,isin=i))
+            out.update(status=d.BSE if p=="BSE" else d.NSE_PDF,observation=publisher_formats.extract_document(raw,p+"_ANNOUNCEMENT",today,isin=i))
         elif o in ("BULK_DEALS","BLOCK_DEALS") and p=="NSE" and u.lower().endswith(".csv"):
             from . import finsight_disclosures as d
             from . import dated_source_identity

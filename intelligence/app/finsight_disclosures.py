@@ -9,6 +9,7 @@ from .publisher_scope import IST,valid_url
 
 PIT="NSE_PIT_REPORTED_EQUITY_ROWS"
 BSE="BSE_EXACT_ISIN_PDF_LEAD"
+NSE_PDF="NSE_EXACT_ISIN_PDF_LEAD"
 DEALS="OFFICIAL_DEAL_SIDES_EXACT_ISIN"
 SHARED_DEALS="OFFICIAL_SHARED_DEAL_FILE"
 NOTICE="Reported public disclosures only. No inferred institutional intent, adverse verdict, or complete disclosure coverage. Revised or conflicting observations require review."
@@ -74,13 +75,14 @@ def pit_html(raw,isin,today):
     return {"isin":isin,"symbol":symbol,"filing_date":filed.isoformat(),"revised":revised=="yes","rows":rows,
             "non_equity_or_unsupported_rows":skipped,"qualified":False,"notice":NOTICE}
 
-def bse_pdf_text(text,isin,today):
+def bse_pdf_text(text,isin,today,publisher="BSE"):
     """Only exact ISIN on a dated cover and explicit subject. No guessed scrip mapping."""
-    if not exact_isin(isin) or not isinstance(text,str) or len(text)>200000:raise ValueError("BSE_COVER")
+    if publisher not in ("NSE","BSE") or not exact_isin(isin) or not isinstance(text,str) or len(text)>200000:raise ValueError("BSE_COVER")
     from .official_announcement_leads import TOPICS
     identities=set(re.findall(r"\bINE[A-Z0-9]{9}\b",text))
-    if identities!={isin} or not re.search(r"\bISIN(?:\s+Code)?\s*[:\-]?\s*"+re.escape(isin)+r"\b",text,re.I) or not re.search(r"\b(?:BSE Limited|BSE Ltd\.?|Bombay Stock Exchange)\b",text,re.I):raise ValueError("BSE_IDENTITY")
-    subjects=list(re.finditer(r"(?im)^\s*(?:subject|sub)[ \t]*[:\-][ \t]*",text))
+    addressee=r"\b(?:BSE Limited|BSE Ltd\.?|Bombay Stock Exchange)\b" if publisher=="BSE" else r"\b(?:National Stock Exchange of India|NSE Limited|NSE Ltd\.?)\b"
+    if identities!={isin} or not re.search(r"\bISIN(?:\s+Code)?\s*[:\-]?\s*"+re.escape(isin)+r"\b",text,re.I) or not re.search(addressee,text,re.I):raise ValueError("BSE_IDENTITY")
+    subjects=list(re.finditer(r"(?im)^\s*(?:subject|sub\.?)[ \t]*[:\-][ \t]*",text))
     if len(subjects)!=1:raise ValueError("BSE_SUBJECT")
     # Header date only: never confuse a date mentioned in the body or the
     # outgoing auditor's letter with the filing cover date.
@@ -109,6 +111,9 @@ def bse_pdf_text(text,isin,today):
     if "AUDITOR" in topics and re.search(r"\bresign(?:ation|ed|s)?\b",subject,re.I):
         scope="SUBSIDIARY" if re.search(r"\bsubsidiar(?:y|ies)\b",subject,re.I) else "SCOPE_UNVERIFIED"
         semantics.append({"kind":"AUDITOR_RESIGNATION_SUBJECT","scope":scope})
+    # Explicit scoped topic phrases are leads even when the body is ambiguous.
+    for topic,kind,pattern in (("GOING_CONCERN","GOING_CONCERN_SUBJECT",r"\bgoing concern\b"),("RELATED_PARTY","RELATED_PARTY_TRANSACTION_SUBJECT",r"\brelated party\s+transactions?\b"),("REGULATORY","REGULATORY_ORDER_SUBJECT",r"\b(?:penalty|regulatory order|show cause)\b")):
+        if topic in topics and re.search(pattern,subject,re.I):semantics.append({"kind":kind,"scope":"SCOPE_UNVERIFIED"})
     return {"isin":isin,"document_date":next(iter(recent)).isoformat(),"subject":subject,"topics":topics,"semantic_leads":semantics,
             "publication_time":None,"qualified":False,"notice":NOTICE+" Document date is not exchange broadcast time."}
 
@@ -151,7 +156,7 @@ def current(data,isin,instant):
         selected=[]
         for r in select(data,isin,objective,instant):
             v=r.get("observation") or {}
-            if r.get("status")!=status or v.get("isin")!=isin or v.get("qualified") is not False:continue
+            if (r.get("status")!=status and not (objective=="COMPANY_ANNOUNCEMENT" and r.get("status")==NSE_PDF)) or v.get("isin")!=isin or v.get("qualified") is not False:continue
             if status==DEALS:
                 valid=[]
                 for item in v.get("rows",[]):
@@ -162,7 +167,7 @@ def current(data,isin,instant):
                             bindings=dated_source_identity.read(isin,instant.astimezone(IST).date())
                         if bindings.get((item["trade_date"],item["symbol"]))==item.get("identity_source_sha256"):valid.append(item)
                 v={**v,"rows":valid,"matched_count":len(valid)}
-            selected.append({**v,"source_url":r["url"],"source_sha256":r["sha256"]})
+            selected.append({**v,"source_url":r["url"],"source_sha256":r["sha256"],"publisher":r["publisher"]})
         # Do not aggregate revisions or duplicate source rows.
         unique={r["source_sha256"]:r for r in selected}
         groups[objective]={"status":"REPORTED_OBSERVATIONS" if unique else "AWAITING_AUTHORIZED_EVIDENCE",

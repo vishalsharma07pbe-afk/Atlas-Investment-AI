@@ -36,6 +36,9 @@ def assess(isin,announcements,disclosures,news,instant):
     if (news or {}).get("isin")==isin:
         for v in news.get("articles",[])[:100]:
             if v.get("url") in refs and isinstance(v.get("id"),str):linked.append(v["id"])
+    from . import finsight_reviewed_events
+    independent=finsight_reviewed_events.assess(isin,disclosures,news,instant)
+    if any(v["assessment"] in ("ADVERSE","MIXED") for v in independent["assessments"]):flags.add("INDEPENDENT_MATERIAL_EVENT_REVIEW")
     return {"methodology":VERSION,"isin":isin,"status":"REVIEW_REQUIRED" if flags else "INCOMPLETE_EVIDENCE",
             "review_codes":sorted(flags),"exact_source_linked_news_ids":sorted(set(linked)),
-            "sentiment_status":"NOT_INDEPENDENTLY_ESTABLISHED","qualified":False,"notice":NOTICE}
+            "sentiment_status":"INDEPENDENT_EVENT_ASSESSMENT_AVAILABLE" if independent["assessments"] else "NOT_INDEPENDENTLY_ESTABLISHED","independent_event_review":independent,"qualified":False,"notice":NOTICE}

@@ -367,9 +367,9 @@ def _worker(raw,kind,today,params):
     if not raw.startswith(b"%PDF-"):raise ValueError("PDF_SIGNATURE")
     pdf=PdfReader(io.BytesIO(raw),strict=True)
     if pdf.is_encrypted or not 1<=len(pdf.pages)<=500:raise ValueError("PDF_PAGES")
-    if kind=="BSE_ANNOUNCEMENT":
+    if kind in ("BSE_ANNOUNCEMENT","NSE_ANNOUNCEMENT"):
         from .finsight_disclosures import bse_pdf_text
-        return bse_pdf_text(pdf.pages[0].extract_text() or "",params["isin"],today)
+        return bse_pdf_text(pdf.pages[0].extract_text() or "",params["isin"],today,kind.split("_")[0])
     if kind=="RELIANCE_SHARE_AGGREGATE":
         if len(pdf.pages)<3:raise ValueError("PDF_PAGES")
         return reliance_aggregate_capital([pdf.pages[0].extract_text() or "",pdf.pages[1].extract_text() or "",pdf.pages[2].extract_text(extraction_mode="layout") or ""],today)
