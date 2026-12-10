@@ -1,6 +1,6 @@
 {
   "schema": "ATLAS-PUBLISHER-REVIEW-CANDIDATES-1",
-  "reviewed_on": "2026-12-09",
+  "reviewed_on": "2026-12-10",
   "authorization_attested": false,
   "notice": "Non-executable candidates only. Index discovery and document formats are not certified. Never treat this as a permission grant.",
   "sources": [
@@ -189,6 +189,24 @@
       "objective": "MACRO_NUMERIC",
       "identity": "MOSPI",
       "url": "https://mospi.gov.in/latest-releases",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "NSE",
+      "objective": "SHARE_CAPITAL",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.nseindia.in/companies-listing/corporate-filings-shareholding-pattern",
+      "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "NSE",
+      "objective": "QUARTERLY_FILING",
+      "identity": "PUBLIC_WATCH",
+      "url": "https://www.nseindia.com/companies-listing/corporate-filings-financial-results",
       "kind": "INDEX",
       "valid_until": null,
       "permission_reference": null

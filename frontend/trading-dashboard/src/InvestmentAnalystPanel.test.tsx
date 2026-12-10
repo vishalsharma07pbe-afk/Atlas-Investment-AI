@@ -167,3 +167,11 @@ it("renders descriptive daily adjusted evidence separately from strict technical
  expect(screen.getByText("EVIDENCE REQUIRED")).toBeTruthy();
  expect(screen.getByText(/2 regular \/ 3 special/)).toBeTruthy();
 });
+
+it("shows imported Yahoo daily research without treating it as qualified or exchange OHLCV",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",supplementary_history:{methodology:"YAHOO-LOCAL-DAILY-RESEARCH-1",status:"REPORTED_HISTORY_AVAILABLE",qualified:false,notice:"Not independently verified exchange OHLCV",items:[{isin:"INE002A01018",instrument_id:1,exchange:"BSE",symbol:"RELIANCE",as_of:"2026-12-09",observations:253,adjusted_return_252_sessions_percent:12.3,annualized_observed_volatility_percent:20,above_200_session_mean:true,qualified:false}]}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText(/Yahoo Finance · supplementary adjusted-close research/)).toBeTruthy();
+ expect(screen.getByText("12.30%")).toBeTruthy();
+ expect(screen.getByText("Not independently verified exchange OHLCV")).toBeTruthy();
+});
