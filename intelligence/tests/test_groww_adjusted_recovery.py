@@ -9,12 +9,18 @@ class AdjustedRecoveryTest(unittest.TestCase):
         today=date(2026,12,10);start=today-timedelta(days=400);end=today-timedelta(days=1)
         identity={"id":1,"exchange":"BSE","isin":"INE002A01018","symbol":"RELIANCE","active":True,"series":"EQ","listing_status":"ACTIVE","instrument_type":"EQ"}
         days=[start+timedelta(days=i) for i in range(400)]
-        calendar={"exchange":"BSE","through":end.isoformat(),"days":[{"trade_date":d.isoformat(),"state":"REGULAR" if d.weekday()<5 else "CLOSED"} for d in days]}
-        def parse(body,lo,hi,**kw):return [{"date":d.isoformat(),"open":100,"high":101,"low":99,"close":100,"volume":10} for d in days if lo<=d<=hi and d.weekday()<5]
+        special=date(2026,2,1)
+        calendar={"exchange":"BSE","through":end.isoformat(),"days":[{"trade_date":d.isoformat(),"state":"SPECIAL_SESSION_UNSUPPORTED" if d==special else "REGULAR" if d.weekday()<5 else "CLOSED"} for d in days]}
+        def parse(body,lo,hi,**kw):return [{"date":d.isoformat(),"open":100,"high":101,"close":100,"low":99,"volume":10} for d in days if lo<=d<=hi and (d.weekday()<5 or d==special)]
         def basis(v,t,**kw):return "a"*64 if kw.get("adjusted") else None
         with patch.dict("os.environ",{"ATLAS_GROWW_ADJUSTED_RECOVERY_ENABLED":"true","ATLAS_GROWW_RAW_RECOVERY_ENABLED":"false"}),patch.object(a.review,"basis",side_effect=basis),patch.object(a.g,"resolve",return_value=("BSE",identity["isin"],"BSE-RELIANCE")),patch.object(a.g,"_request",return_value={}) as req,patch.object(a.g,"parse_daily",side_effect=parse):
             out=a.fetch(identity,start,end,calendar,today=today,sleep=lambda _:None)
             self.assertEqual(out["status"],"REVIEWED_PROVIDER_ADJUSTED_CANDIDATES");self.assertEqual(req.call_count,3)
+            self.assertIn(special.isoformat(),[row["date"] for row in out["rows"]])
+            # An omitted documented live special session must fail the full-window audit.
+            with patch.object(a.g,"parse_daily",side_effect=lambda *args,**kw:[row for row in parse(*args,**kw) if row["date"]!=special.isoformat()]):
+                with self.assertRaisesRegex(ProviderFailure,"ADJUSTED_WINDOW_CALENDAR_CONFLICT"):
+                    a.fetch(identity,start,end,calendar,today=today,sleep=lambda _:None)
             calendar["days"][0]["state"]="UNKNOWN"
             with self.assertRaises(ProviderFailure):a.fetch(identity,start,end,calendar,today=today,sleep=lambda _:None)
         with patch.dict("os.environ",{"ATLAS_GROWW_ADJUSTED_RECOVERY_ENABLED":"true","ATLAS_GROWW_RAW_RECOVERY_ENABLED":"true"}),patch.object(a.g,"_request") as req:
