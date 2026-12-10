@@ -45,3 +45,18 @@ class GrowwSourceTests(unittest.TestCase):
             self.assertFalse(g.permitted("BSE","EQUITY_DAILY",now))
             grant["revoked"]=True
             self.assertFalse(g.permitted("NSE","EQUITY_DAILY",now))
+
+    def test_official_transport_blocks_trade_and_redirect(self):
+        from app import multi_provider_quotes as multi
+        with patch.object(multi.httpx,"get") as get:
+            with self.assertRaises(multi.ProviderFailure):multi._request("https://api.groww.in/v1/orders/create",{})
+            get.assert_not_called()
+    def test_fallback_is_same_market_and_uses_exact_mapping(self):
+        from app import multi_provider_quotes as multi
+        from datetime import datetime,timezone
+        with patch.dict("os.environ",{"ATLAS_UPSTOX_SYMBOL_MAP":'{"RELIANCE":"NSE_EQ|INE002A01018"}',"UPSTOX_ACCESS_TOKEN":"fixture","ATLAS_UPSTOX_QUOTES_AUTHORIZED":"true","ATLAS_POLYGON_US_SYMBOLS":""}),patch.object(g,"quote_mapping",return_value={"RELIANCE":KEY}),patch.object(multi,"upstox_quote",side_effect=multi.ProviderFailure("PROVIDER_REQUEST_FAILED")),patch.object(g,"quote",return_value=multi.Quote("RELIANCE","100",datetime.now(timezone.utc),"GROWW")),patch.object(multi,"quote_breaker",multi.CircuitBreaker()):
+            out=multi.quote_status("RELIANCE")
+            self.assertEqual(out["status"],"VALIDATED")
+            self.assertEqual(out["quote"]["instrument_key"],KEY)
+            self.assertEqual(out["route"]["status"],"SAME_MARKET_FALLBACK")
+            self.assertFalse(out["live_feed_verified"])

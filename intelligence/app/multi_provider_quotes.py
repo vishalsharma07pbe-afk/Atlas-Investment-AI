@@ -318,9 +318,9 @@ def provider_status():
          "authorization_gate":os.getenv("ATLAS_POLYGON_QUOTES_AUTHORIZED", "false").lower()=="true"},
         {"code":"DHAN","configured":dhan_configured,"authorization_gate":dhan_gate,
          "mapped_symbol_count":len(dhan_mapping),"naive_timestamp_ist_confirmed":os.getenv("ATLAS_DHAN_QUOTE_IST_CONFIRMED","false").lower()=="true"}],
-        "automatic_fallback_available": False, "same_market_fallback_configured":dhan_configured and dhan_gate,
+        "automatic_fallback_available": False, "same_market_fallback_configured":bool(dhan_configured and dhan_gate or groww["quotes_authorized_venues"] and groww["master_available"]),
         "streaming_verified": False,
         "http_recovery":quote_recovery.status(),
         "fallback_observation":quote_recovery.fallback_status(),
-        "circuits":[quote_breaker.status(name) for name in ("UPSTOX","POLYGON","DHAN")],
+        "circuits":[quote_breaker.status(name) for name in ("UPSTOX","POLYGON","DHAN")+(("GROWW",) if groww["quotes_authorized_venues"] else ())],
         "notice":"Optional same-market Dhan HTTP fallback requires independently verified mappings, quote entitlement and timestamp semantics. Configuration does not prove live availability. Indian and US instruments cannot substitute for one another."}
