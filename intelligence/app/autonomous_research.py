@@ -44,8 +44,12 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def _snapshot_path():
+    return Path(os.getenv("ATLAS_RESEARCH_SNAPSHOT_DB", "/app/ingestion-data/research_snapshots.sqlite3"))
+
+
 def _connect():
-    path = Path(os.getenv("ATLAS_RESEARCH_SNAPSHOT_DB", "/app/ingestion-data/research_snapshots.sqlite3"))
+    path = _snapshot_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=10)
     db.row_factory = sqlite3.Row
@@ -1371,6 +1375,16 @@ def company_success_interval(interval):
 
 
 def run_one_job(interval, group=None):
+    """Local scans are guarded for their entire claim/work/finish lifetime."""
+    if group in (None,"LOCAL_SCANS"):
+        with research_jobs.local_scan_guard(_snapshot_path()) as locked:
+            if locked is False:return False
+            if locked is True:research_jobs.recover_local_scan_claims(_connect,now().timestamp())
+            return _run_claimed_job(interval,group)
+    return _run_claimed_job(interval,group)
+
+
+def _run_claimed_job(interval,group):
     """Claim one due job, run it outside the transaction, persist its result."""
     claimed=research_jobs.claim(_connect,research_jobs.definitions(SECTIONS),now().timestamp(),group=group)
     if claimed is None:

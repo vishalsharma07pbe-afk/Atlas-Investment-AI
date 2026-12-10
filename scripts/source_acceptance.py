@@ -19,6 +19,44 @@ MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLA
 def obj(v):return v if isinstance(v,dict) else {}
 def rows(v):return [r for r in v if isinstance(r,dict)] if isinstance(v,list) else []
 def count(v):return int(v) if type(v) is int and 0<=v<=10**12 else 0
+def project3_diagnostics(overview,readiness):
+    """Redacted scan funnel; current data depth is not adjusted-history acceptance."""
+    venues={}
+    for venue in ("NSE","BSE"):
+        sections=[r for r in rows(overview.get("sections")) if r.get("section")==venue]
+        section=sections[0] if len(sections)==1 else {}
+        result=obj(section.get("result"));coverage=obj(result.get("discovery_coverage"))
+        status=next((v for v in ("READY","STALE","FAILED","PENDING","DISABLED") if section.get("status")==v),"UNAVAILABLE")
+        skipped=obj(result.get("skipped"))
+        # No identities, provider payloads, dates, errors or arbitrary keys.
+        universe=rows(result.get("company_research_universe")) if status=="READY" else []
+        hints=rows(result.get("replay_research_universe")) if status=="READY" else []
+        features=[obj(r.get("multi_strategy_price")) for r in universe]
+        venues[venue]={"section_status":status,
+            "action_rescan_required":section.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED",
+            "matching_sessions":count(coverage.get("expected_session_count")),
+            "annual_depth":count(result.get("annual_depth_count")),
+            "current_company_candidates":len(universe),
+            "current_replay_history_hints":len(hints),
+            "adjusted_price_feature_samples":sum(f.get("adjustment_status")=="ADJUSTED" for f in features),
+            "strict_calendar_matched_adjusted_features":sum(f.get("adjustment_status")=="ADJUSTED" and f.get("calendar_matched") is True for f in features),
+            "action_exclusions":{k:count(skipped.get(k)) for k in
+                ("RAW_CORPORATE_ACTION","ADJUSTED_ACTION_RECONCILIATION","POST_MARK_CORPORATE_ACTION")}}
+    job_rows=rows(obj(readiness.get("research_jobs")).get("jobs"))
+    jobs={}
+    for key in ("SECTION:NSE","SECTION:BSE","STRATEGY_REPLAY","NSE_PLEDGE_FILINGS","NSE_FINANCIAL_FILINGS"):
+        match=[x for x in job_rows if x.get("job")==key]
+        row=match[0] if len(match)==1 else {}
+        jobs[key]={"state":next((v for v in ("PENDING","RUNNING","PASS_COMPLETED","WAITING_EVIDENCE","DISABLED_OR_NOT_AUTHORIZED","FAILED","INTERRUPTED") if row.get("status")==v),"UNAVAILABLE"),
+                   "interrupted_attempts":count(row.get("interrupted_attempts")),
+                   "overdue_seconds":count(row.get("overdue_seconds"))}
+    replay=obj(overview.get("strategy_validation"));model=obj(replay.get("price_model_diagnostics"))
+    return {"venues":venues,"jobs":jobs,"replay_sample_count":count(replay.get("sample_count")),
+            "replay_new_action_withheld":count(replay.get("new_action_withheld_count")),
+            "price_model_holdout_listings":count(model.get("observed_listings")),
+            "qualified":False}
+
+
 def project3_acceptance(capabilities,valid):
     """Stock-only sample acceptance; unrelated fund and owner gaps never gate QSA.
 
@@ -189,6 +227,7 @@ def assess_sources(readiness,overview,archive):
             "status":"CAPABILITY_AUDIT_COMPLETED" if valid else "SOURCE_DIAGNOSTIC_FAILED",
             "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
             "capabilities":capabilities,"project3_acceptance":project3_acceptance(capabilities,valid),
+            "project3_diagnostics":project3_diagnostics(overview,readiness) if valid else {},
             "finsight_observations":finsight,"fund_tri_funnel":fund_tri_funnel,"worker_states":worker_states,
             "prospective_sampling_diagnostics":{k:count(obj(obj(overview.get("finsight_prospective")).get("sampling_diagnostics")).get(k)) for k in ("IDENTITY_MISMATCH","INSUFFICIENT_HISTORY","ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED","SESSION_RECONCILIATION_REQUIRED","ACTION_RECONCILIATION_REQUIRED","INVALID_HISTORY_RESPONSE","BACKEND_UNAVAILABLE","CURRENT_ANCHOR_REQUIRED","MODEL_SAMPLE_REQUIRED","VERIFIED","VERIFIED_WITH_OFFICIAL_SPECIAL")} if valid else {},
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),

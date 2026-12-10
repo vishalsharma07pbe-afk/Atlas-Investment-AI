@@ -27,6 +27,22 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertFalse(result["adjusted_history_verified"])
         self.assertEqual(result["status"],"CAPABILITY_AUDIT_COMPLETED")
         self.assertEqual(result["independent_source_coverage"],"NOT_ALL_LANE_SAMPLES_OBSERVED")
+    def test_project3_diagnostics_separate_depth_calendar_and_stale_samples(self):
+        from source_acceptance import project3_diagnostics
+        result={"discovery_coverage":{"expected_session_count":100},"annual_depth_count":70,
+                "company_research_universe":[{"isin":"INE002A01018","multi_strategy_price":{"adjustment_status":"ADJUSTED","calendar_matched":False}},
+                    {"isin":"INE467B01029","multi_strategy_price":{"adjustment_status":"ADJUSTED","calendar_matched":True}}],
+                "replay_research_universe":[{}],"skipped":{"ADJUSTED_ACTION_RECONCILIATION":12}}
+        overview={"sections":[{"section":"NSE","status":"READY","result":result},
+                    {"section":"BSE","status":"STALE","error_code":"NEW_REPORTED_ACTION_RESCAN_REQUIRED","result":result}]}
+        out=project3_diagnostics(overview,{})
+        self.assertEqual(out["venues"]["NSE"]["adjusted_price_feature_samples"],2)
+        self.assertEqual(out["venues"]["NSE"]["strict_calendar_matched_adjusted_features"],1)
+        self.assertEqual(out["venues"]["BSE"]["current_company_candidates"],0)
+        self.assertTrue(out["venues"]["BSE"]["action_rescan_required"])
+        self.assertNotIn("INE002A01018",str(out))
+        self.assertFalse(out["qualified"])
+
     def test_project3_checks_are_stock_only_and_never_certify(self):
         from source_acceptance import project3_acceptance
         positive={"state":"RESEARCH_SAMPLE_OBSERVED","observations":1,"conflicts":0,"qualified":False}

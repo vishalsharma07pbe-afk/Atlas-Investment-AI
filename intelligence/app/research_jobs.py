@@ -5,7 +5,9 @@ attempts; this is a local coordinator, not a distributed exactly-
 once execution guarantee. Existing provider-specific claims remain authoritative.
 No private identities, inputs, results, or raw exception messages are stored.
 """
-from contextlib import closing
+from contextlib import closing,contextmanager
+from pathlib import Path
+import os,stat
 from datetime import datetime, timezone
 from uuid import uuid4
 import json
@@ -170,6 +172,51 @@ def finish(connect,job,token,instant,interval,status):
         return True
 
 
+@contextmanager
+def local_scan_guard(database_path):
+    """Serialize cooperating local scan processes on the same local volume.
+
+    The kernel releases the lock when a process dies, unlike the durable
+    SQLite claim. Never unlink the lock file: its inode is the shared guard.
+    On unsupported platforms retain existing lease recovery without early
+    reclamation. The managed deployment is Linux/macOS, not a distributed
+    filesystem or a concurrent mixed-version deployment.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        yield None
+        return
+    path=Path(database_path).resolve()
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd=os.open(str(path)+".local-scans.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError("INVALID_LOCAL_SCAN_LOCK")
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
+def recover_local_scan_claims(connect,instant):
+    """Call only while exclusively holding local_scan_guard.
+
+    No provider, AI or private job is accelerated. Preserve completed states,
+    failure backoff, stored research payloads and ordinary lease checks.
+    """
+    with closing(connect()) as db,db:
+        _table(db)
+        db.execute("BEGIN IMMEDIATE")
+        return db.execute("""UPDATE research_job_state
+            SET status='INTERRUPTED',claim_id=NULL,lease_until=NULL,
+                next_due=?,interrupted=interrupted+1,error_code='LOCAL_SCAN_OWNER_EXITED'
+            WHERE job IN ('SECTION:NSE','SECTION:BSE') AND status='RUNNING'
+              AND attempted_at<=?""",(instant,instant)).rowcount
+
+
 def request_action_rescan(connect,exchanges,instant):
     """Advance only successful local market scans, with a two-minute floor.
     Do not override failed-job backoff, running leases, or existing earlier due times.
@@ -213,7 +260,8 @@ def status(connect,jobs,instant):
     for job in jobs:
         row=indexed.get(job)
         state=row["status"] if row else "PENDING"
-        if state=="RUNNING" and row["lease_until"]<=instant:
+        lease_expired=state=="RUNNING" and row["lease_until"]<=instant
+        if lease_expired:
             state="INTERRUPTED"
         items.append({"job":job,"status":state,
             "processing_group":_group(job),
@@ -225,6 +273,6 @@ def status(connect,jobs,instant):
             "recovery_candidate_count":demand.get(job,0),
             "consecutive_failures":row["failures"] if row else 0,
             "interrupted_attempts":row["interrupted"] if row else 0,
-            "error_code":"LEASE_EXPIRED" if state=="INTERRUPTED" else row["error_code"] if row else None})
+            "error_code":"LEASE_EXPIRED" if lease_expired else row["error_code"] if row else None})
     return {"status":"PERSISTED_LOCAL_JOB_LEDGER","jobs":items,
             "notice":"PASS_COMPLETED means the scheduled function returned, not that a provider supplied evidence. Source readiness and provider-specific states remain authoritative. Expired claims are retried. Stored equity scans and other research have separate bounded workers."}
