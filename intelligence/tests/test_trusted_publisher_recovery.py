@@ -96,6 +96,40 @@ class TrustedPublisherRecoveryTests(unittest.TestCase):
         self.assertFalse(p.active(child,[{**root,"url":"https://www.bseindia.com/other"}]))
         self.assertFalse(p.active(child,[]))
 
+    def test_revoked_queue_rows_do_not_starve_authorized_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
+            with connect() as db:
+                p.table(db)
+                db.executemany("""INSERT INTO trusted_publisher_work
+                    (publisher,objective,identity,url,root_url,kind,due,status)
+                    VALUES(?,?,?,?,?,?,?,'PENDING')""",
+                    [("RELIANCE","ANNUAL_AUDITED",ISIN,
+                      f"https://www.ril.com/a{i:05d}.pdf",
+                      "https://www.ril.com/revoked","DOCUMENT",0)
+                     for i in range(4001)])
+            work=p.claim(connect,[ROOT],NOW)
+            self.assertEqual(work["root_url"],ROOT["url"])
+            self.assertEqual(work["kind"],"INDEX")
+
+    def test_rejected_document_does_not_delay_other_authorized_documents(self):
+        roots=[{**ROOT,"kind":"DOCUMENT","url":f"https://www.ril.com/{name}.pdf"}
+               for name in ("a","b")]
+        report={"status":"RESEARCH_AVAILABLE","stocks":[],"funds":[]}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(p,"manifest",return_value=roots), \
+                patch.object(p,"receipt",side_effect=[ValueError("DOCUMENT_REJECTED"),
+                    {"sha256":"a"*64,"qualified":False,"status":"DOCUMENT_RECEIPT_ONLY"}]):
+            connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
+            self.assertFalse(p.refresh(report,connect,NOW,loader=lambda *_:b"fixture"))
+            self.assertFalse(p.refresh(report,connect,NOW+timedelta(minutes=1),
+                loader=lambda *_:self.fail("pace ignored")))
+            self.assertTrue(p.refresh(report,connect,NOW+timedelta(minutes=6),
+                loader=lambda *_:b"fixture"))
+            with connect() as db:
+                states=dict(db.execute("SELECT url,status FROM trusted_publisher_work"))
+            self.assertEqual(states[roots[0]["url"]],"UNAVAILABLE")
+            self.assertEqual(states[roots[1]["url"]],"AVAILABLE")
+
     def test_success_pacing_does_not_block_other_authorized_documents_for_six_hours(self):
         html=b'<a href="/annual-report.pdf">Annual Report</a>'
         report={"status":"RESEARCH_AVAILABLE","stocks":[{"isin":ISIN,"qualified":False}],"funds":[]}
