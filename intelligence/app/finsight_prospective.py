@@ -9,6 +9,7 @@ from datetime import datetime,date,timedelta
 from math import isfinite
 from statistics import mean
 import json,sqlite3
+from hashlib import sha256
 from . import finsight_research as model,replay_evidence as evidence
 from .publisher_scope import IST
 from .market_client import backend_json
@@ -117,7 +118,7 @@ def refresh(snapshot,connect,instant,loader=backend_json):
     for _,r in company_reports.entries(snapshot):
         key=(r["isin"],r["exchange"])
         if key not in candidates:candidates[key]=r
-        elif candidates[key]["id"]!=r["id"]:candidates[key]=None
+        elif candidates[key] is None or candidates[key]["id"]!=r["id"]:candidates[key]=None
     eligible=[]
     for key,r in candidates.items():
         if r is None:continue
@@ -125,7 +126,10 @@ def refresh(snapshot,connect,instant,loader=backend_json):
         if prior and (prior[1]=="PENDING" or prior[0]>=r["as_of"]):continue
         if prior and prior[1]=="OBSERVED" and json.loads(prior[2])["outcome_date"]>r["as_of"]:continue
         eligible.append((prior[0] if prior else "",key,r))
-    for _,(isin,exchange),r in sorted(eligible,key=lambda v:(v[0],v[1]))[:1]:
+    # Rotate unresolved identities within the same last-sample bucket; a
+    # missing series must not permanently starve every later ticker.
+    rotation=instant.astimezone(IST).strftime("%Y-%m-%dT%H")
+    for _,(isin,exchange),r in sorted(eligible,key=lambda v:(v[0],sha256((rotation+"|"+v[1][0]+"|"+v[1][1]).encode()).hexdigest()))[:1]:
         rows=load(isin,exchange,r["id"])
         if not rows or rows[-1]["trade_date"]!=r["as_of"]:continue
         frozen=freeze(rows,today)
@@ -133,7 +137,8 @@ def refresh(snapshot,connect,instant,loader=backend_json):
         with closing(connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             # Another worker cannot publish overlapping pending forecasts.
-            if db.execute("SELECT 1 FROM finsight_prospective WHERE version=? AND isin=? AND exchange=? AND status='PENDING'",(VERSION,isin,exchange)).fetchone():continue
+            prior=db.execute("SELECT anchor,status,outcome FROM finsight_prospective WHERE version=? AND isin=? AND exchange=? ORDER BY anchor DESC LIMIT 1",(VERSION,isin,exchange)).fetchone()
+            if prior and (prior[1]=="PENDING" or prior[0]>=frozen["anchor"] or prior[1]=="OBSERVED" and json.loads(prior[2])["outcome_date"]>frozen["anchor"]):continue
             db.execute("""INSERT OR IGNORE INTO finsight_prospective VALUES(?,?,?,?,?,?,NULL,'PENDING',?,NULL)""",
                 (VERSION,isin,exchange,r["id"],frozen["anchor"],instant.isoformat(),json.dumps(frozen,allow_nan=False)))
 

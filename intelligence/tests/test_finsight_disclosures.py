@@ -26,6 +26,10 @@ class DisclosureTests(unittest.TestCase):
         result=d.bse_pdf_text(cover,ISIN,TODAY)
         self.assertEqual(result["topics"],["AUDITOR"])
         self.assertIsNone(result["publication_time"])
+        multiline="Dated: 08.12.2026\nBSE Limited\nEquity ISIN "+ISIN+"\nSubject: Resignation of Statutory Auditor of\nMaterial Subsidiary of the Company\nDear Sir,\nLetter dated 07-12-2026"
+        parsed=d.bse_pdf_text(multiline,ISIN,TODAY)
+        self.assertEqual(parsed["document_date"],"2026-12-08")
+        self.assertEqual(parsed["semantic_leads"],[{"kind":"AUDITOR_RESIGNATION_SUBJECT","scope":"SUBSIDIARY"}])
         with self.assertRaises(ValueError):d.bse_pdf_text(cover.replace(ISIN,""),ISIN,TODAY)
     def test_deal_exact_identity(self):
         header="Date of Trade,Symbol,Scrip Name,Client Name,Buy (B) / Sell (S),Quantity Traded,Trade Price / Weighted average trade price"

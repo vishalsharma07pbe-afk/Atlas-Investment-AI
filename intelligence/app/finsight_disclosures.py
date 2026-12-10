@@ -78,19 +78,37 @@ def bse_pdf_text(text,isin,today):
     if not exact_isin(isin) or not isinstance(text,str) or len(text)>200000:raise ValueError("BSE_COVER")
     from .official_announcement_leads import TOPICS
     identities=set(re.findall(r"\bINE[A-Z0-9]{9}\b",text))
-    if identities!={isin} or not re.search(r"\b(?:BSE Limited|BSE Ltd\.?|Bombay Stock Exchange)\b",text,re.I):raise ValueError("BSE_IDENTITY")
+    if identities!={isin} or not re.search(r"\bISIN(?:\s+Code)?\s*[:\-]?\s*"+re.escape(isin)+r"\b",text,re.I) or not re.search(r"\b(?:BSE Limited|BSE Ltd\.?|Bombay Stock Exchange)\b",text,re.I):raise ValueError("BSE_IDENTITY")
+    subjects=list(re.finditer(r"(?im)^\s*(?:subject|sub)[ \t]*[:\-][ \t]*",text))
+    if len(subjects)!=1:raise ValueError("BSE_SUBJECT")
+    # Header date only: never confuse a date mentioned in the body or the
+    # outgoing auditor's letter with the filing cover date.
+    header=text[:subjects[0].start()]
     dates=set()
-    for match in re.findall(r"\b(?:[0-9]{1,2}[-/][0-9]{1,2}[-/]20[0-9]{2}|[0-9]{1,2}\s+[A-Za-z]{3,9}\s+20[0-9]{2}|[A-Za-z]{3,9}\s+[0-9]{1,2},\s+20[0-9]{2})\b",text[:2500]):
-        for fmt in ("%d-%m-%Y","%d/%m/%Y","%d %B %Y","%d %b %Y","%B %d, %Y","%b %d, %Y"):
+    pattern=r"(?:[0-9]{1,2}[-/.][0-9]{1,2}[-/.]20[0-9]{2}|[0-9]{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\s+20[0-9]{2}|[A-Za-z]{3,9}\s+[0-9]{1,2},\s+20[0-9]{2})"
+    for match in re.findall(r"(?im)^[ \t]*(?:(?:date|dated)[ \t]*:?[ \t]*)?("+pattern+r")[ \t]*$",header):
+        match=re.sub(r"(?<=\d)(?:st|nd|rd|th)\b","",match,flags=re.I)
+        for fmt in ("%d-%m-%Y","%d/%m/%Y","%d.%m.%Y","%d %B %Y","%d %b %Y","%B %d, %Y","%b %d, %Y"):
             try:dates.add(datetime.strptime(match,fmt).date())
             except ValueError:pass
     recent={d for d in dates if today-timedelta(days=30)<=d<=today}
     if len(recent)!=1:raise ValueError("BSE_DATE_AMBIGUOUS")
-    subjects=re.findall(r"(?im)^\s*(?:subject|sub)\s*[:\-]\s*([^\n]{4,250})",text)
-    if len(subjects)!=1:raise ValueError("BSE_SUBJECT")
-    subject=" ".join(subjects[0].split())
+    remainder=text[subjects[0].end():].lstrip()
+    lines=[]
+    for line in remainder.splitlines()[:5]:
+        line=line.strip()
+        if not line or re.match(r"(?i)^(?:ref\b|dear\b|pursuant\b|this is\b|with reference\b|we wish\b)",line):break
+        lines.append(line)
+    subject=" ".join(" ".join(lines).split())
+    if not 4<=len(subject)<=250:raise ValueError("BSE_SUBJECT")
     topics=sorted(k for k,v in TOPICS.items() if re.search(v,subject,re.I))
-    return {"isin":isin,"document_date":next(iter(recent)).isoformat(),"subject":subject,"topics":topics,
+    # Literal subject semantics only; a resignation at a subsidiary is not
+    # a resignation at the listed issuer. No misconduct or sentiment inference.
+    semantics=[]
+    if "AUDITOR" in topics and re.search(r"\bresign(?:ation|ed|s)?\b",subject,re.I):
+        scope="SUBSIDIARY" if re.search(r"\bsubsidiar(?:y|ies)\b",subject,re.I) else "SCOPE_UNVERIFIED"
+        semantics.append({"kind":"AUDITOR_RESIGNATION_SUBJECT","scope":scope})
+    return {"isin":isin,"document_date":next(iter(recent)).isoformat(),"subject":subject,"topics":topics,"semantic_leads":semantics,
             "publication_time":None,"qualified":False,"notice":NOTICE+" Document date is not exchange broadcast time."}
 
 def deals_csv(raw,isin,today,kind,bindings=None):

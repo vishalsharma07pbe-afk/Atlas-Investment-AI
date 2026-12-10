@@ -2,7 +2,7 @@
 
 The public table documents the columns, not a stable programmatic export
 contract. Accept only bounded recognized CSV shapes under existing publisher
-grants; symbol-only rows remain unattributed. No undocumented endpoints.
+grants; symbol-only rows require independently retained same-date cash archive identity. No undocumented endpoints.
 """
 import csv
 import io

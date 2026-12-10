@@ -1,5 +1,6 @@
 """Conservative exact-issuer disclosure review and source-linked news status."""
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
+from .publisher_scope import IST
 from .official_announcement_leads import RISK
 from .replay_evidence import exact_isin
 
@@ -23,8 +24,10 @@ def assess(isin,announcements,disclosures,news,instant):
             if r.get("isin")!=isin or r.get("qualified") is not False:continue
             if objective=="COMPANY_ANNOUNCEMENT" and set(r.get("topics",[]))&RISK:flags.add("OFFICIAL_DISCLOSURE_TOPIC_REVIEW")
             if objective=="INSIDER_DISCLOSURE":
-                if r.get("revised") is True:flags.add("REVISED_INSIDER_DISCLOSURE_REVIEW")
-                if any(v.get("market_transaction") is True and v.get("side")=="SELL" for v in r.get("rows",[])):flags.add("REPORTED_INSIDER_MARKET_DISPOSAL_REVIEW")
+                try:recent=0<=(instant.astimezone(IST).date()-date.fromisoformat(r["filing_date"])).days<=30
+                except (ValueError,TypeError,KeyError):recent=False
+                if recent and r.get("revised") is True:flags.add("REVISED_INSIDER_DISCLOSURE_REVIEW")
+                if recent and any(v.get("market_transaction") is True and v.get("side")=="SELL" for v in r.get("rows",[])):flags.add("REPORTED_INSIDER_MARKET_DISPOSAL_REVIEW")
             if isinstance(r.get("source_url"),str):refs.add(r["source_url"])
     if (news or {}).get("isin")==isin:
         for v in news.get("articles",[])[:100]:
