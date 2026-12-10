@@ -6,14 +6,14 @@ from . import fund_mandates
 def obj(v):return v if isinstance(v,dict) else {}
 def num(v,lo,hi):return type(v) in (int,float) and isfinite(v) and lo<=v<=hi
 
-def current_baseline(b,isin,instant):
+def current_baseline(b,isin,instant,*,max_age=timedelta(hours=24)):
     if instant is None or b.get("methodology")!="QUARTER-PERSISTENCE-1" or b.get("qualified") is not False or b.get("isin")!=isin:return False
     try:
         stamp=datetime.fromisoformat(b["capture_at"])
         observed=date.fromisoformat(b["observed_quarter"]);target=date.fromisoformat(b["target_quarter"])
         from zoneinfo import ZoneInfo
         today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
-        return (stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant
+        return (stamp.tzinfo is not None and instant-max_age<=stamp<=instant
             and observed<today<target and 89<=(target-observed).days<=92 and bool(quarter_scenarios(b)))
     except (ValueError,TypeError,KeyError):return False
 
