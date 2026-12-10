@@ -39,7 +39,7 @@ def _number(value):
 
 def summarize(report,today):
     result={"status":"UNAVAILABLE","latest_period":None,"previous_period":None,
-            "categories":[],"review_prompts":[],"notice":NOTICE,
+            "categories":[],"review_prompts":[],"velocity":{"status":"INSUFFICIENT_CONTIGUOUS_QUARTERS","categories":[]},"notice":NOTICE,
             "blockers":["PROMOTER_PLEDGE_DATA_UNVERIFIED","BULK_BLOCK_DEAL_FEED_UNAVAILABLE",
                         "STOCK_LEVEL_TRANSACTION_DATA_UNVERIFIED"]}
     section=report.get("sections",{}).get("shareholding",{})
@@ -107,4 +107,24 @@ def summarize(report,today):
         if comparable and key in ("promoters","fii","other_dii","mutual_funds") and change<=Decimal("-1"):
             result["review_prompts"].append({"category":key,"change_pp":float(change),
                 "reason":"REPORTED_OWNERSHIP_DECLINE_AT_LEAST_ONE_PP"})
+    # Finite differences in percentage points, not transactions or forecasts.
+    # Require three consecutive independently reconciled reported quarters.
+    prior_month=prior.month-3
+    prior_year=prior.year
+    if prior_month<=0:
+        prior_month+=12
+        prior_year-=1
+    older=date(prior_year,prior_month,calendar.monthrange(prior_year,prior_month)[1])
+    if comparable and reconciled(older):
+        velocity=[]
+        for key in CATEGORIES:
+            current,previous,first=(series[key][q] for q in (latest,prior,older))
+            recent=current-previous
+            earlier=previous-first
+            velocity.append({"category":key,"latest_change_pp":float(recent),
+                             "previous_change_pp":float(earlier),
+                             "acceleration_pp":float(recent-earlier),
+                             "two_quarter_change_pp":float(current-first)})
+        result["velocity"]={"status":"THREE_RECONCILED_QUARTERS","periods":[older.isoformat(),prior.isoformat(),latest.isoformat()],
+                            "categories":velocity}
     return result

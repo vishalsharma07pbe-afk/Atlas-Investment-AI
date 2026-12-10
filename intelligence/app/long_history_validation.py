@@ -11,6 +11,7 @@ from math import isfinite,sqrt
 from statistics import mean,median,pstdev
 from pathlib import Path
 import json,os,stat
+from random import Random
 from .replay_evidence import exact_isin
 from . import historical_security_events
 from .independent_valuation import bounded_read
@@ -19,7 +20,7 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-6"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-9"
 # Bounds allow genuine broad-index snapshots and temporary corporate-action
 # additions without treating a member count as independently certified.
 MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
@@ -62,22 +63,63 @@ def parse(root,today):
     if start is None or not 1825<=(days[-1]-days[start]).days<=3660:raise ValueError("FIVE_TO_TEN_YEAR_TEST_SPAN")
     return days,marks,members,terminal,benchmark,start
 
-def metrics(path,days):
-    if len(path)!=len(days) or any(not num(x,0,1e15) for x in path) or path[0]<=0:raise ValueError("PORTFOLIO_PATH")
+def metrics(path,days,*,initial_same_session=False):
+    # The replay's explicit pre-cost initial mark is on the first execution
+    # date, not an additional session. All subsequent dates must increase.
+    if len(path)!=len(days) or len(path)<2 or any(not num(x,0,1e15) for x in path) or path[0]<=0 or days[-1]<=days[0] or any(b<=a and not (initial_same_session and i==0 and b==a) for i,(a,b) in enumerate(zip(days,days[1:]))):raise ValueError("PORTFOLIO_PATH")
+    # A fully depleted portfolio cannot subsequently recover without external
+    # capital; these paths describe self-financing simulations only.
+    if any(a==0 and b>0 for a,b in zip(path,path[1:])):raise ValueError("PORTFOLIO_PATH")
     changes=[b/a-1 for a,b in zip(path,path[1:]) if a>0]
     years=(days[-1]-days[0]).days/365.2425
     peak=path[0];drawdown=0
+    underwater=longest=0
     for value in path:
         peak=max(peak,value);drawdown=min(drawdown,value/peak-1)
+        underwater=underwater+1 if value<peak else 0
+        longest=max(longest,underwater)
     sd=pstdev(changes) if changes else 0
     downside=sqrt(mean([min(0,x)**2 for x in changes])) if changes else 0
-    return {"total_return_percent":round(100*(path[-1]/path[0]-1),4),"cagr_percent":round(100*((path[-1]/path[0])**(1/years)-1),4),
+    cagr=(path[-1]/path[0])**(1/years)-1
+    gains=sum(x for x in changes if x>0)
+    losses=-sum(x for x in changes if x<0)
+    return {"total_return_percent":round(100*(path[-1]/path[0]-1),4),"cagr_percent":round(100*cagr,4),
+        "max_underwater_sessions":longest,"current_underwater_sessions":underwater,
+        "calmar_ratio":round(cagr/-drawdown,4) if drawdown else None,
+        "positive_return_periods":sum(x>0 for x in changes),"negative_return_periods":sum(x<0 for x in changes),
+        "flat_return_periods":sum(x==0 for x in changes),"observed_return_periods":len(changes),
+        "period_profit_factor":round(gains/losses,4) if losses else None,
         "max_drawdown_percent":round(100*drawdown,4),"annualized_volatility_percent":round(100*sd*sqrt(252),4),
         "annualized_downside_deviation_percent":round(100*downside*sqrt(252),4),
         "annualized_sharpe_rf_zero":round(mean(changes)/sd*sqrt(252),4) if sd else None,
         "annualized_sortino_rf_zero":round(mean(changes)/downside*sqrt(252),4) if downside else None}
 
-def _replay(parsed,root,cost):
+def block_stress(path):
+    """Resample contiguous observed daily-return blocks, not a forward forecast."""
+    notice="Historical block resampling only; not a calibrated forecast or probability of future loss."
+    unavailable={"status":"INSUFFICIENT_OR_INVALID_OBSERVED_PATH","qualified":False,"notice":notice}
+    if not 127<=len(path)<=3000 or any(not num(x,1e-12,1e15) for x in path):return unavailable
+    changes=[b/a for a,b in zip(path,path[1:])]
+    if any(not num(x,1e-6,100) for x in changes):return unavailable
+    rng=Random(362);horizon=60;block=5;count=512
+    returns=[];drawdowns=[]
+    for _ in range(count):
+        wealth=peak=1.;drawdown=0.
+        for _ in range(horizon//block):
+            start=rng.randrange(len(changes)-block+1)
+            for factor in changes[start:start+block]:
+                wealth*=factor;peak=max(peak,wealth);drawdown=min(drawdown,wealth/peak-1)
+        returns.append(100*(wealth-1));drawdowns.append(100*drawdown)
+    def percentile(values,q):
+        ordered=sorted(values);index=(len(ordered)-1)*q;lower=int(index)
+        return round(ordered[lower]+(ordered[min(lower+1,len(ordered)-1)]-ordered[lower])*(index-lower),4)
+    return {"status":"HISTORICAL_BLOCK_STRESS","qualified":False,"observed_return_periods":len(changes),
+        "horizon_sessions":horizon,"block_sessions":block,"resamples":count,
+        "terminal_return_p05_percent":percentile(returns,.05),"terminal_return_p50_percent":percentile(returns,.5),
+        "terminal_return_p95_percent":percentile(returns,.95),"drawdown_p05_percent":percentile(drawdowns,.05),
+        "negative_terminal_resamples_percent":round(100*sum(x<0 for x in returns)/count,4),"notice":notice}
+
+def _replay(parsed,root,cost,*,include_stress=False):
     days,marks,members,terminal,benchmark,start=parsed
     cash=[1.,1.];held=[{},{}];paths=[[1.],[1.]];turnover=[0,0];rebalance=0;candidate_counts=[]
     for i in range(start,len(days)):
@@ -121,8 +163,15 @@ def _replay(parsed,root,cost):
     index=[1.,*[v/benchmark[start] for v in benchmark[start:]]]
     result={"methodology":VERSION,"status":"OPERATOR_ATTESTED_BASELINE_COMPARISON","qualified":False,"start":days[start].isoformat(),"end":days[-1].isoformat(),
         "sessions":len(days)-start,"monthly_rebalances":rebalance,"min_eligible_companies":min(candidate_counts),"terminal_events_in_corpus":sum(map(len,terminal)),"cost_bps_per_side":round(10000*cost),"benchmark":root["benchmark"],
-        "momentum_top10":metrics(paths[0],dates),"equal_weight_eligible":metrics(paths[1],dates),"benchmark_tri":metrics(index,dates),
+        "momentum_top10":metrics(paths[0],dates,initial_same_session=True),"equal_weight_eligible":metrics(paths[1],dates,initial_same_session=True),"benchmark_tri":metrics(index,dates,initial_same_session=True),
         "trade_mark_events":{"momentum":turnover[0],"equal_weight":turnover[1]},"notice":NOTICE}
+    if include_stress:
+        # Omit the synthetic pre-cost initial mark; preserve actual consecutive session returns.
+        from . import historical_diagnostics
+        baselines=(("momentum_top10",paths[0]),("equal_weight_eligible",paths[1]),("benchmark_tri",index))
+        result["resampled_path_stress"]={k:block_stress(v[1:]) for k,v in baselines}
+        result["historical_diagnostics"]={k:historical_diagnostics.diagnostics(v[1:],dates[1:]) for k,v in baselines}
+        result["probabilistic_walk_forward"]={k:historical_diagnostics.walk_forward(v[1:]) for k,v in baselines}
     # Predeclared chronological halves, with original portfolio path carried
     # forward. No parameter fitting or choosing the best period.
     cut=len(dates)//2
@@ -130,15 +179,15 @@ def _replay(parsed,root,cost):
     for a,b in ((0,cut+1),(cut,len(dates))):
         # A total loss is an observed result, not an invalid corpus. A later
         # subperiod starting at zero has undefined CAGR; never invent capital.
-        window={"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"benchmark":metrics(index[a:b],dates[a:b])}
+        window={"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"benchmark":metrics(index[a:b],dates[a:b],initial_same_session=a==0)}
         for j,label in enumerate(("momentum","equal_weight")):
-            window[label]=metrics(paths[j][a:b],dates[a:b]) if paths[j][a]>0 else None
+            window[label]=metrics(paths[j][a:b],dates[a:b],initial_same_session=a==0) if paths[j][a]>0 else None
         result["chronological_windows"].append(window)
     return result
 
 def replay(root,today):
     parsed=parse(root,today)
-    result=_replay(parsed,root,COST)
+    result=_replay(parsed,root,COST,include_stress=True)
     result["replay_version"]=REPLAY_VERSION
     result["historical_security_review"]=historical_security_events.review_corpus(parsed)
     result["cost_sensitivity"]=[]

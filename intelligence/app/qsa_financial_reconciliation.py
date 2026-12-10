@@ -1,0 +1,124 @@
+"""Same-period source reconciliation and a complete conditional factor score.
+
+Source-only observations remain distinct. These weights and thresholds are
+research heuristics, not validated selection policy or probabilities.
+"""
+from datetime import date,timedelta
+from pathlib import Path
+from math import isfinite
+import json,re
+from . import quant_stock_review as q, publisher_integration as pub
+from . import nse_financial_filings as filings
+from .independent_valuation import bounded_read
+from .reviewed_valuation_assumptions import verify_envelope,_unique
+
+VERSION="QSA-SOURCE-RECONCILIATION-1"
+NOTICE="Issuer and provider observations are separately attributed. Same-period arithmetic agreement is not audit or source certification; incompatible definitions are not combined."
+def valid_annual(value,isin,today):
+    try:
+        if value.get("isin")!=isin or value.get("qualified") is not False or value.get("scope")!="CONSOLIDATED" or value.get("units")!="INR_CRORE" or value.get("year_to_date_audit_status")!="Audited" or not re.fullmatch(r"[a-f0-9]{64}",value.get("source_sha256","")):return False
+        period=date.fromisoformat(value["period"])
+        return pub.valid_annual(value,today) if value.get("acquisition_method")==pub.VERSION else filings.annual_document_valid(value,isin,period,value["source_url"],today)
+    except (TypeError,ValueError,KeyError,AttributeError):return False
+
+def facts(annual):
+    income=q.obj(annual.get("year_to_date"));cash=q.obj(annual.get("cash_flow_ytd"));balance=q.obj(annual.get("annual_balance_sheet"));parent=q.obj(annual.get("reported_parent_equity"))
+    result={k:income.get(v) for k,v in (("REVENUE","revenue"),("TOTAL_INCOME","total_income"),("NET_PROFIT","net_profit"),("OWNERS_PROFIT","owners_profit"))}
+    if cash.get("period_basis")=="FULL_FISCAL_YEAR":result["OPERATING_CASH_FLOW"]=cash.get("operating_cash_flow_cr")
+    if balance.get("basis")=="REPORTED_BORROWINGS_PLUS_LEASES" and balance.get("period")==annual.get("period"):
+        result.update({k:balance.get(v) for k,v in (("TOTAL_ASSETS","total_assets_cr"),("TOTAL_LIABILITIES","total_liabilities_cr"),("TOTAL_EQUITY","total_equity_cr"),("BORROWINGS_PLUS_LEASES","borrowings_plus_leases_cr"),("CASH_EQUIVALENTS","cash_equivalents_cr"))})
+    if parent.get("basis")=="REPORTED_PARENT_EQUITY_NOT_COMMON_EQUITY" and parent.get("period")==annual.get("period") and parent.get("audit_status")=="Audited":
+        result["PARENT_EQUITY"]=parent.get("parent_equity_cr")
+    return {k:v for k,v in result.items() if q.num(v)}
+
+def reconcile(report,annuals,isin,today,*,structured=()):
+    result={"methodology":VERSION,"status":"NO_CURRENT_ISSUER_ANNUAL","qualified":False,"comparisons":[],"issuer_facts":{},"sources":[],"notice":NOTICE}
+    values=[{**r,"facts":facts(r)} for r in annuals if isinstance(r,dict) and valid_annual(r,isin,today)]
+    # Structured inputs come only from the scoped receipt + signed review reader.
+    values.extend(r for r in structured if r.get("isin")==isin and r.get("qualified") is False and (r.get("methodology")=="ATLAS-QSA-XBRL-ANNUAL-1" or r.get("methodology")=="ATLAS-QSA-XBRL-STATEMENT-2" and r.get("period_basis")=="ANNUAL"))
+    if not values:return result
+    period=max(r["period"] for r in values);values=[r for r in values if r["period"]==period]
+    known={}
+    duplicate_conflicts=[]
+    for row in values:
+        prev=known.get(row["source_sha256"])
+        if prev is not None:
+            duplicate_conflicts.extend(k for k in prev["facts"].keys()&row["facts"].keys() if abs(prev["facts"][k]-row["facts"][k])>.000001)
+            if len(prev["facts"])>len(row["facts"]):continue
+        known[row["source_sha256"]]=row
+    sets=[row["facts"] for row in known.values()]
+    conflicts=list(duplicate_conflicts)
+    for i,a in enumerate(sets):
+        for b in sets[i+1:]:
+            conflicts.extend(k for k in a.keys()&b.keys() if abs(a[k]-b[k])>(0 if k.endswith("_SHARES") else .000001 if k.endswith("_EPS") else .020001))
+    result.update(period=period,sources=[{"sha256":r["source_sha256"],"url":r["source_url"],"period":period} for r in known.values()])
+    if conflicts:return {**result,"status":"ISSUER_SOURCE_CONFLICT","conflicting_metrics":sorted(set(conflicts))}
+    # Select a whole source, never splice different audited documents.
+    chosen=max(known.values(),key=lambda r:(len(r["facts"]),r["source_sha256"]));data=chosen["facts"]
+    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],issuer_units={k:chosen.get("units",{}).get(k,"INR_CRORE") for k in data},status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
+    for metric,aliases in (("REVENUE",("REVENUE","TOTAL_INCOME")),("NET_PROFIT",("NET_PROFIT","OWNERS_PROFIT")),("OPERATING_CASH_FLOW",("OPERATING_CASH_FLOW",)),("TOTAL_ASSETS",("TOTAL_ASSETS",))):
+        r=q.annual(report,metric);refs=[(k,data[k]) for k in aliases if k in data]
+        if not refs or not r or r.get("latest_period")!=period[:7]:continue
+        v=r["latest_value"];options=[]
+        for key,actual in refs:
+            diff=v-actual;tolerance=max(.1,abs(actual)*.01)
+            options.append({"concept":key,"issuer_value_cr":actual,"difference_cr":round(diff,6),"within_tolerance":abs(diff)<=tolerance})
+        matches=[x["concept"] for x in options if x["within_tolerance"]]
+        result["comparisons"].append({"metric":metric,"provider_value_cr":v,"provider_source":r.get("source"),"references":options,"status":"ARITHMETIC_MATCH_NOT_SCOPE_PROOF" if matches else "DIFFERENCE_REVIEW","matching_concepts":matches})
+    if result["comparisons"]:
+        result["status"]="PROVIDER_DIFFERENCE_REVIEW" if any(x["status"]=="DIFFERENCE_REVIEW" for x in result["comparisons"]) else "COMPARISON_AVAILABLE"
+    return result
+
+def sector_review(isin,today,directory=Path("/app/filing-reports")):
+    """Sector thresholds are explicit signed inputs, not guessed from names."""
+    try:
+        if not q.exact_isin(isin):return None
+        body=verify_envelope(json.loads(bounded_read(directory/f"qsa-sector-{isin}.json",24000),object_pairs_hook=_unique),directory/"valuation-review-public-key.bin")
+        if not isinstance(body,dict) or set(body)!={"schema","isin","sector","reviewed_on","expires_on","period","annual_source_sha256","regulatory_criteria"} or body["schema"]!="ATLAS-QSA-SECTOR-1" or body["isin"]!=isin:return None
+        reviewed,expires=date.fromisoformat(body["reviewed_on"]),date.fromisoformat(body["expires_on"])
+        if not reviewed<=today<=expires<=reviewed+timedelta(days=90) or not re.fullmatch(r"[a-f0-9]{64}",body["annual_source_sha256"]):return None
+        keys={"NON_FINANCIAL":set(),"BANK":{"CET1_PERCENT","TOTAL_CAPITAL_RATIO_PERCENT","NET_NPA_PERCENT"},"NBFC":{"CAPITAL_ADEQUACY_PERCENT","NET_NPA_PERCENT"},"INSURANCE":{"SOLVENCY_RATIO"}}
+        expected=keys.get(body["sector"]);criteria=body["regulatory_criteria"]
+        if expected is None or not isinstance(criteria,dict) or set(criteria)!=expected:return None
+        for k,item in criteria.items():
+            if not isinstance(item,dict) or set(item)!={"observed","reviewed_threshold","direction","source_sha256"} or not all(q.num(item[x]) and 0<=item[x]<=1000 for x in ("observed","reviewed_threshold")) or item["direction"]!=("AT_MOST" if k=="NET_NPA_PERCENT" else "AT_LEAST") or not re.fullmatch(r"[a-f0-9]{64}",item["source_sha256"]):return None
+        return body
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):return None
+
+def complete(base,reconciliation,report,observations,today,sector,read_multiple):
+    """One 100-point conditional review per exact listing/horizon, never a pooled rank."""
+    facts=reconciliation.get("issuer_facts",{});out=[];multiples={}
+    valid=bool(sector and reconciliation.get("status") in ("COMPARISON_AVAILABLE","ISSUER_REPORTED_ONLY") and sector.get("annual_source_sha256")==reconciliation.get("issuer_source_sha256") and sector.get("period")==reconciliation.get("period"))
+    for venue in base["venue_technical_criteria"]:
+        if not venue.get("horizon"):continue
+        domains={d["domain"]:d for d in base["domains"]}
+        equity=facts.get("TOTAL_EQUITY")
+        if valid and sector["sector"]=="NON_FINANCIAL":
+            debt=facts.get("BORROWINGS_PLUS_LEASES");cash=facts.get("OPERATING_CASH_FLOW")
+            leverage=debt/equity if q.num(debt) and q.num(equity) and equity>0 else None
+            solvency=[q._test("REPORTED_TOTAL_EQUITY_POSITIVE",equity,q.num(equity) and equity>0,"RECONCILED_ISSUER_BALANCE"),q._test("DEBT_TO_EQUITY_AT_MOST_ONE",leverage,leverage is not None and leverage<=1,"CONDITIONAL_NON_FINANCIAL_HEURISTIC"),q._test("OPERATING_CASH_POSITIVE",cash,q.num(cash) and cash>0,"AUDITED_FISCAL_CASH_FLOW")]
+        elif valid:
+            solvency=[q._test(k,item["observed"],item["observed"]<=item["reviewed_threshold"] if item["direction"]=="AT_MOST" else item["observed"]>=item["reviewed_threshold"],"SIGNED_SECTOR_SPECIFIC_THRESHOLD") for k,item in sector["regulatory_criteria"].items()]
+        else:solvency=[q._test("CURRENT_SECTOR_AND_ISSUER_REVIEW_REQUIRED",None,False,"NOT_ESTABLISHED")]
+        domains["SOLVENCY"]=q._domain("SOLVENCY",25,solvency)
+        # Financial businesses cannot be scored on industrial cash conversion.
+        if valid and sector["sector"]!="NON_FINANCIAL":
+            p=facts.get("OWNERS_PROFIT");parent=facts.get("PARENT_EQUITY")
+            roe=p/parent*100 if q.num(p) and q.num(parent) and parent>0 else None
+            growth=q.annual(report,"NET_PROFIT").get("change_percent")
+            quality=[q._test("PARENT_PROFIT_POSITIVE",p,q.num(p) and p>0,"AUDITED_REPORTED_OWNER_PROFIT"),
+                q._test("REPORTED_PROFIT_TO_CLOSING_PARENT_EQUITY_POSITIVE",roe,roe is not None and roe>0,"NOT_AVERAGE_EQUITY_ROE"),
+                q._test("REPORTED_PROFIT_GROWTH_POSITIVE",growth if q.num(growth) else None,q.num(growth) and growth>0,"REPORTED_ANNUAL")]
+            domains["BUSINESS_QUALITY"]=q._domain("BUSINESS_QUALITY",20,quality)
+        if venue["exchange"] not in multiples:multiples[venue["exchange"]]=read_multiple(report.get("isin"),venue["exchange"],today)
+        val=multiples[venue["exchange"]]
+        # Only the exact as-of dated, reviewed multiple is a valuation criterion.
+        current=val.get("current_multiple");median=val.get("historical_median_multiple")
+        exact=val.get("status")=="CONDITIONAL_MULTIPLE_EXPERIMENT" and val.get("as_of")==venue["as_of"] and q.num(current) and q.num(median) and median>0
+        domains["VALUATION"]=q._domain("VALUATION",20,[q._test("REVIEWED_PE_AT_OR_BELOW_OWN_HISTORICAL_MEDIAN",current if exact else None,exact and current<=median,"DATED_MULTIPLE_RELATIVE_TO_OWN_HISTORY_NOT_INTRINSIC_VALUE")])
+        domains["TECHNICAL"]=q._domain("TECHNICAL",20,venue["criteria"])
+        # Missing sector, reconciliation conflict or audit concern always withholds the total.
+        all_domains=list(domains.values())
+        complete=valid and reconciliation.get("audit_opinion") not in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION") and all(d["points"] is not None for d in all_domains)
+        out.append({"exchange":venue["exchange"],"instrument_id":venue["id"],"as_of":venue["as_of"],"horizon":venue["horizon"],"sector_type":sector["sector"] if valid else None,"domains":all_domains,"total_score":round(sum(d["points"] for d in all_domains),4) if complete else None,"status":"COMPLETE_CONDITIONAL_SCORE" if complete else "WITHHELD_MISSING_OR_CONFLICTING_INPUT","qualified":False})
+    return out

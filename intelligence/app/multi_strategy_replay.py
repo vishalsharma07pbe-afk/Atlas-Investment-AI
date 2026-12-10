@@ -47,9 +47,11 @@ def metrics(candles,start,end,positions,bps):
                 trades.append(equity/before-1);shares=0.
         path.append(equity)
     changes=[b/a-1 for a,b in zip(path,path[1:])]
-    peak=1.;dd=0.
+    peak=1.;dd=0.;underwater=longest=0
     for v in path:
         peak=max(peak,v);dd=min(dd,v/peak-1)
+        underwater=underwater+1 if v<peak else 0
+        longest=max(longest,underwater)
     sigma=pstdev(changes) if len(changes)>=2 else 0.
     downside=sqrt(mean([min(0,r)**2 for r in changes])) if changes else 0.
     days=(date.fromisoformat(candles[end].date)-date.fromisoformat(candles[start].date)).days+1
@@ -62,6 +64,10 @@ def metrics(candles,start,end,positions,bps):
         "annualized_sharpe_rf_zero":rounded(mean(changes)/sigma*sqrt(252)) if sigma else None,
         "annualized_sortino_rf_zero":rounded(mean(changes)/downside*sqrt(252)) if downside else None,
         "max_drawdown_percent":rounded(dd*100),"win_rate_percent":rounded(100*sum(x>0 for x in trades)/len(trades)) if trades else None,
+        "max_underwater_sessions":longest,"current_underwater_sessions":underwater,
+        "calmar_ratio":rounded(cagr/(-dd*100)) if dd and cagr is not None else None,
+        "positive_return_periods":sum(x>0 for x in changes),"negative_return_periods":sum(x<0 for x in changes),
+        "flat_return_periods":sum(x==0 for x in changes),
         "profit_factor":rounded(gain/loss) if loss else None,"trade_returns_percent":[rounded(x*100) for x in trades]}
 
 def positions_for(signal_map,lane,start,end):

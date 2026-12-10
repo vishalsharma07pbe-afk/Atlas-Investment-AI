@@ -375,7 +375,7 @@ public class DiscoveryHistoryScheduler {
                   SELECT 1 FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
                   WHERE obs.instrument_id=c.instrument_id AND obs.session_date=(c.candle_time AT TIME ZONE 'Asia/Kolkata')::date
                     AND obs.source_id=c.source_id AND obs.ingestion_run_id=c.ingestion_run_id
-                    AND ds.source_code=u.exchange||'_BHAVCOPY' AND c.source_revision=u.exchange||'_UDIFF_RAW_V1'
+                    AND ((ds.source_code=u.exchange||'_BHAVCOPY' AND c.source_revision=u.exchange||'_UDIFF_RAW_V1') OR (ds.source_code='GROWW' AND c.source_revision='GROWW_REVIEWED_RAW_V1'))
                     AND (obs.open,obs.high,obs.low,obs.close,obs.volume)=(c.open,c.high,c.low,c.close,c.volume))))
               OR c.quality_status<>'PROVIDER_VALIDATED'
               OR (c.adjustment_status='ADJUSTED' AND c.source_revision IS DISTINCT FROM 'UPSTOX_V3_PRICE_ADJUSTED_V1')) protected,

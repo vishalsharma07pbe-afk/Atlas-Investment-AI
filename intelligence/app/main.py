@@ -209,6 +209,27 @@ def technical_analysis(instrument_id:int,limit:int=1000):
             "missing_data":(["MIXED_ADJUSTMENT_STATUS"] if mixed else [])+(["TRUE_INTRADAY_VWAP_UNAVAILABLE_FROM_DAILY_CANDLES"]),
             "calculation_version":"M2-DAILY-1","notice":"Observations only; no forecast, target price, BUY or SELL recommendation."}
 
+@app.get("/api/v1/intelligence/technical/{instrument_id}/price-experiment")
+def stock_price_experiment(instrument_id:int):
+    """On-demand local experiment. No external provider calls or decision changes."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from .stock_price_experiment import report
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=500")
+    exchange=raw.get("instrument",{}).get("exchange")
+    calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+exchange) if exchange in ("NSE","BSE") else None
+    today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    result=report(raw,calendar,today,instrument_id)
+    from .valuation_multiple_experiment import read as read_multiple
+    from . import reviewed_joint_forecast
+    if result.get("isin") and result.get("exchange"):
+        prepared=reviewed_joint_forecast.load(result["isin"],result["exchange"],today)
+        result["valuation_multiple_experiment"]=read_multiple(result["isin"],result["exchange"],today,prepared=prepared)
+        result["reviewed_joint_forecast"]=reviewed_joint_forecast.report(prepared)
+    return result
+
+
 @app.get("/api/v1/intelligence/technical/{instrument_id}/summary")
 def technical_summary(instrument_id:int,limit:int=1000):
     data=technical_analysis(instrument_id,limit)
@@ -1158,6 +1179,57 @@ def multi_provider_equity_quote(symbol: str, max_age_seconds: int = 60):
 def multi_provider_adapter_status():
     from .multi_provider_quotes import provider_status
     return provider_status()
+
+@app.get("/api/v1/intelligence/data-hub/groww/status")
+def groww_source_status():
+    from .groww_source import status
+    return status()
+
+@app.get("/api/v1/internal/groww/raw-recovery")
+def groww_raw_recovery(request:FastAPIRequest,instrument_id:int,from_date:date,to_date:date):
+    _require_internal_service(request)
+    from .groww_raw_recovery import fetch
+    from .provider_router import ProviderFailure
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    identity=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=1").get("instrument",{})
+    if identity.get("id")!=instrument_id:raise HTTPException(status_code=422,detail="Identity mismatch")
+    try:return fetch(identity,from_date,to_date)
+    except ProviderFailure:raise HTTPException(status_code=503,detail="Reviewed raw evidence unavailable") from None
+    except ValueError:raise HTTPException(status_code=422,detail="Invalid recovery range") from None
+
+@app.get("/api/v1/internal/groww/adjusted-recovery")
+def groww_adjusted_recovery(request:FastAPIRequest,instrument_id:int,from_date:date,to_date:date):
+    _require_internal_service(request)
+    from .groww_adjusted_recovery import fetch
+    from .provider_router import ProviderFailure
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    identity=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=1").get("instrument",{})
+    if identity.get("id")!=instrument_id or identity.get("exchange") not in ("NSE","BSE"):raise HTTPException(status_code=422,detail="Identity mismatch")
+    calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+identity["exchange"])
+    try:return fetch(identity,from_date,to_date,calendar)
+    except ProviderFailure:raise HTTPException(status_code=503,detail="Reviewed adjusted evidence unavailable") from None
+    except ValueError:raise HTTPException(status_code=422,detail="Invalid adjusted range") from None
+
+@app.get("/api/v1/intelligence/data-hub/groww/daily-preview")
+def groww_daily_preview(instrument_id:int,from_date:str,to_date:str):
+    from datetime import date
+    from .groww_source import daily
+    from .provider_router import ProviderFailure
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=500")
+    identity=raw.get("instrument",{})
+    if identity.get("id")!=instrument_id or identity.get("exchange") not in ("NSE","BSE") or identity.get("active") is not True or identity.get("series")!="EQ" or identity.get("listing_status")!="ACTIVE":
+        raise HTTPException(status_code=422,detail="Exact active equity required")
+    try:
+        start,end=date.fromisoformat(from_date),date.fromisoformat(to_date)
+        preview=daily(identity.get("symbol"),identity["exchange"]+"_EQ|"+str(identity.get("isin")),start,end)
+        from .history_source_comparison import compare
+        try:calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+identity["exchange"])
+        except HTTPException:calendar={}
+        preview["reconciliation"]=compare(raw,preview,calendar,start,end)
+        return preview
+    except ValueError as exc:raise HTTPException(status_code=422,detail="Invalid historical range") from exc
+    except ProviderFailure as exc:raise HTTPException(status_code=503,detail="Authorized Groww evidence unavailable") from exc
 
 @app.get("/api/v1/intelligence/data-hub/ohlcv/{market}/{symbol}")
 def ohlcv_history(market: str, symbol: str, limit: int = 365):

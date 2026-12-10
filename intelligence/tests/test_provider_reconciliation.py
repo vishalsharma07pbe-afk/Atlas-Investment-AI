@@ -41,6 +41,10 @@ class ReconciliationTests(unittest.TestCase):
         self.assertIn("DUPLICATE_CANDLE_DATE",result["blockers"])
         self.assertIn("FUTURE_CANDLES",result["blockers"])
 
+    def test_exact_embedded_isin_required(self):
+        data=sample();data["mapping"]["instrument_key"]="NSE_EQ|INE002A01018"
+        self.assertIn("PROVIDER_EXACT_EQUITY_IDENTITY_MISMATCH",reconcile(ReconciliationRequest.model_validate(data),as_of=date(2026,11,13))["blockers"])
+
     def test_invalid_price_rejected(self):
         data=sample()
         data["candles"][0]["high"]=90

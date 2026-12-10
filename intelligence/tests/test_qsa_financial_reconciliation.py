@@ -1,0 +1,28 @@
+import unittest
+from datetime import date
+from unittest.mock import patch
+from app import qsa_financial_reconciliation as f
+from app import quant_stock_review as q
+
+class QsaFinancialTest(unittest.TestCase):
+    def test_no_splice_and_conflict(self):
+        a={"isin":"INE002A01018","period":"2026-03-31","source_sha256":"a"*64,"source_url":"https://example.test/a","year_to_date":{"revenue":100,"net_profit":20}}
+        b={**a,"source_sha256":"b"*64,"year_to_date":{"revenue":110,"net_profit":20}}
+        with patch.object(f,"valid_annual",return_value=True):
+            self.assertEqual(f.reconcile({},[a,b],a["isin"],date(2026,12,10))["status"],"ISSUER_SOURCE_CONFLICT")
+            b["year_to_date"]={"revenue":100,"net_profit":20}
+            out=f.reconcile({},[a,b],a["isin"],date(2026,12,10))
+            self.assertEqual(out["issuer_facts"]["REVENUE"],100)
+            self.assertEqual(len(out["sources"]),2)
+    def test_complete_conditional_score_and_withholding(self):
+        domains=[q._domain(k,w,[q._test("OBSERVED",1,True,"TEST")]) for k,w in (("SOLVENCY",25),("VALUATION",20),("BUSINESS_QUALITY",20),("TECHNICAL",20),("OWNERSHIP",15))]
+        base={"domains":domains,"venue_technical_criteria":[{"id":1,"exchange":"NSE","as_of":"2026-12-09","horizon":120,"criteria":[q._test("MOMENTUM",2,True,"TEST")]}]}
+        rec={"status":"ISSUER_REPORTED_ONLY","issuer_source_sha256":"a"*64,"period":"2026-03-31","issuer_facts":{"TOTAL_EQUITY":100,"BORROWINGS_PLUS_LEASES":50,"OPERATING_CASH_FLOW":20}}
+        sector={"sector":"NON_FINANCIAL","period":rec["period"],"annual_source_sha256":"a"*64}
+        def read(*args):return {"status":"CONDITIONAL_MULTIPLE_EXPERIMENT","as_of":"2026-12-09","current_multiple":15,"historical_median_multiple":20}
+        args=(base,rec,{"isin":"INE002A01018"},[],date(2026,12,10))
+        out=f.complete(*args,sector,read)[0]
+        self.assertEqual(out["total_score"],100);self.assertFalse(out["qualified"])
+        self.assertIsNone(f.complete(*args,None,read)[0]["total_score"])
+        rec["status"]="ISSUER_SOURCE_CONFLICT"
+        self.assertIsNone(f.complete(*args,sector,read)[0]["total_score"])

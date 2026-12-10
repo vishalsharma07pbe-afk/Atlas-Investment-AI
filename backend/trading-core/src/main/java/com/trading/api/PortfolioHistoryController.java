@@ -1,6 +1,10 @@
 package com.trading.api;
 
 import java.math.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import com.trading.market.MarketCalendarService;
 import com.trading.market.PortfolioFlowAdjustedPerformance;
@@ -25,6 +29,80 @@ public class PortfolioHistoryController {
                                  String sourceCode,String sourceReference,String notes){}
   private record CashFlow(LocalDate date,double amount){}
 
+  private static final String CAS_SOURCE="OWNER_CAS_REVIEWED";
+  public record CasRow(String isin,LocalDate date,String type,BigDecimal amount,BigDecimal units,BigDecimal nav,BigDecimal balance){}
+  public record CasImport(Boolean confirmed,List<CasRow> rows){}
+  private record CasEntry(CasRow row,String reference){}
+  private void lockOwner(UUID owner){
+    jdbc.queryForObject("SELECT id FROM atlas_users WHERE id=? FOR UPDATE",UUID.class,owner);
+  }
+  private static boolean casNumber(BigDecimal value,boolean zero){
+    return value!=null&&value.scale()<=6&&value.scale()>=-12&&value.compareTo(new BigDecimal("1000000000000"))<=0&&(zero?value.signum()>=0:value.signum()>0);
+  }
+  private static String canonical(BigDecimal value){return value.stripTrailingZeros().toPlainString();}
+  private static String casReference(CasRow row){
+    String material=String.join("|",row.isin(),row.date().toString(),row.type(),canonical(row.amount()),canonical(row.units()),canonical(row.nav()),canonical(row.balance()));
+    try{return "CAS1:"+HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8)));}
+    catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+  }
+  /** A narrow, owner-confirmed bootstrap only. Never merge uncertain folios or
+   * certify an imported record as broker or statutory evidence. */
+  @PostMapping("/cas-transactions")
+  @Transactional
+  public Map<String,Object> importCas(@RequestBody CasImport input){
+    if(input==null||!Boolean.TRUE.equals(input.confirmed())||input.rows()==null||input.rows().isEmpty()||input.rows().size()>2000)bad("Reviewed CAS rows required");
+    Map<String,List<CasEntry>> groups=new LinkedHashMap<>();
+    Map<String,BigDecimal> balances=new HashMap<>();
+    Map<String,LocalDate> dates=new HashMap<>();
+    Set<String> refs=new HashSet<>();
+    LocalDate today=LocalDate.now(MarketCalendarService.IST);
+    for(CasRow row:input.rows()){
+      if(row==null||row.isin()==null||!row.isin().matches("INF[A-Z0-9]{9}")||row.date()==null||row.date().isBefore(LocalDate.of(1970,1,1))||row.date().isAfter(today)
+          ||row.type()==null||!Set.of("BUY","SELL").contains(row.type())||!casNumber(row.amount(),false)||!casNumber(row.units(),false)||!casNumber(row.nav(),false)||!casNumber(row.balance(),true)
+          ||row.amount().subtract(row.units().multiply(row.nav())).abs().compareTo(new BigDecimal("0.01"))>0)bad("Invalid CAS transaction");
+      String isin=row.isin();BigDecimal opening=balances.getOrDefault(isin,BigDecimal.ZERO);
+      BigDecimal closing=opening.add("BUY".equals(row.type())?row.units():row.units().negate());
+      if(closing.signum()<0||closing.compareTo(row.balance())!=0||dates.containsKey(isin)&&row.date().isBefore(dates.get(isin)))bad("Incomplete CAS unit history");
+      String reference=casReference(row);if(!refs.add(reference))bad("Ambiguous duplicate CAS transaction");
+      balances.put(isin,closing);dates.put(isin,row.date());
+      groups.computeIfAbsent(isin,key->new ArrayList<>()).add(new CasEntry(row,reference));
+    }
+    UUID owner=AuthSecurity.currentUser();lockOwner(owner);
+    int saved=0,already=0;Set<String> schemes=new HashSet<>();
+    for(var group:groups.entrySet()){
+      // Exact registry identity, not a guessed scheme name or approximate match.
+      var codes=jdbc.queryForList("SELECT scheme_code FROM mutual_fund_schemes WHERE isin_growth=? OR isin_reinvestment=?",Long.class,group.getKey(),group.getKey());
+      if(codes.size()!=1)bad("Unique AMFI scheme identity required");
+      String symbol=codes.get(0).toString();if(!schemes.add(symbol))bad("Multiple ISINs resolve to one scheme");
+      var existing=jdbc.queryForList("SELECT source_code,source_reference,transaction_date,transaction_type,quantity,unit_price,cash_amount FROM portfolio_transactions WHERE user_id=? AND asset_type='MUTUAL_FUND' AND (symbol=? OR symbol=?) LIMIT 2001",owner,symbol,group.getKey());
+      if(!existing.isEmpty()){
+        // Only an exactly repeated complete import is idempotent. A partial
+        // overlap or manually recorded history must not be silently overwritten.
+        Map<String,CasRow> expected=new HashMap<>();
+        for(CasEntry entry:group.getValue())expected.put(entry.reference(),entry.row());
+        boolean same=existing.size()==expected.size();
+        for(var old:existing){
+          CasRow row=expected.remove(String.valueOf(old.get("source_reference")));
+          if(row==null||!CAS_SOURCE.equals(old.get("source_code"))||!row.type().equals(old.get("transaction_type"))
+            ||!row.date().toString().equals(String.valueOf(old.get("transaction_date")))
+            ||!sameDecimal(row.units(),old.get("quantity"))||!sameDecimal(row.nav(),old.get("unit_price"))||!sameDecimal(row.amount(),old.get("cash_amount")))same=false;
+        }
+        if(!same||!expected.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"Existing fund history requires reconciliation");
+        already+=existing.size();continue;
+      }
+      for(CasEntry entry:group.getValue()){
+        CasRow row=entry.row();
+        saved+=jdbc.update("""
+          INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,
+            quantity,unit_price,cash_amount,source_code,source_reference)
+          VALUES (?,?,'MUTUAL_FUND',?,?,?,?,?,?,?)
+          """,owner,symbol,row.type(),row.date(),row.units(),row.nav(),row.amount(),CAS_SOURCE,entry.reference());
+      }
+    }
+    return Map.of("saved",saved,"alreadyRecorded",already,"qualified",false);
+  }
+  private static boolean sameDecimal(BigDecimal expected,Object observed){return observed instanceof BigDecimal value&&expected.compareTo(value)==0;}
+
   @GetMapping("/transactions")
   public List<Map<String,Object>> transactions(){
     return jdbc.queryForList("""
@@ -34,6 +112,7 @@ public class PortfolioHistoryController {
       """,AuthSecurity.currentUser());
   }
   @PostMapping("/transactions")
+  @Transactional
   public Map<String,Object> saveTransaction(@RequestBody TransactionInput input){
     if(input==null||input.symbol()==null||!input.symbol().trim().matches("[A-Za-z0-9._&-]{1,50}"))bad("Invalid symbol");
     String asset=upper(input.assetType()),type=upper(input.transactionType());
@@ -45,20 +124,23 @@ public class PortfolioHistoryController {
     if(input.unitPrice()!=null&&input.unitPrice().signum()<0)bad("Unit price cannot be negative");
     if(Set.of("BUY","SELL").contains(type)&&(input.quantity()==null||input.unitPrice()==null))bad("Buy and sell transactions require quantity and unit price");
     String source=input.sourceCode()==null||input.sourceCode().isBlank()?"MANUAL":input.sourceCode().trim().toUpperCase(Locale.ROOT);
-    if(!source.matches("[A-Z0-9_.-]{1,60}"))bad("Invalid source code");
+    if(!source.matches("[A-Z0-9_.-]{1,60}")||CAS_SOURCE.equals(source))bad("Invalid source code");
     if(input.sourceReference()!=null&&input.sourceReference().length()>180)bad("Source reference too long");
     if(input.notes()!=null&&input.notes().length()>500)bad("Notes too long");
+    UUID owner=AuthSecurity.currentUser();lockOwner(owner);
     UUID id=jdbc.queryForObject("""
       INSERT INTO portfolio_transactions(user_id,symbol,asset_type,transaction_type,transaction_date,
       quantity,unit_price,cash_amount,source_code,source_reference,notes)
       VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
-      """,UUID.class,AuthSecurity.currentUser(),input.symbol().trim().toUpperCase(Locale.ROOT),asset,type,
+      """,UUID.class,owner,input.symbol().trim().toUpperCase(Locale.ROOT),asset,type,
       input.transactionDate(),input.quantity(),input.unitPrice(),input.cashAmount(),source,input.sourceReference(),input.notes());
     return Map.of("saved",true,"id",id);
   }
   @DeleteMapping("/transactions/{id}")
+  @Transactional
   public Map<String,Boolean> deleteTransaction(@PathVariable UUID id){
-    if(jdbc.update("DELETE FROM portfolio_transactions WHERE id=? AND user_id=?",id,AuthSecurity.currentUser())==0)
+    UUID owner=AuthSecurity.currentUser();lockOwner(owner);
+    if(jdbc.update("DELETE FROM portfolio_transactions WHERE id=? AND user_id=?",id,owner)==0)
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     return Map.of("deleted",true);
   }

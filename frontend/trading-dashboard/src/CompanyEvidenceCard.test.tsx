@@ -35,10 +35,12 @@ it("renders bounded peer comparisons without implying sector leadership",()=>{
  const evidence:CompanyEvidence={isin:"INE002A01018",retrieved_at:"2026-11-24T10:00:00Z",available_sections:1,total_sections:8,notice:"Provider reported.",sections:{profile:missing,ratios:missing,income_statement:missing,cash_flow:missing,balance_sheet:missing,shareholding:missing,corporate_actions:missing,competitors:missing},peer_research:{
  status:"SAMPLED_PEER_COMPARISON",selected_peer_count:3,cached_same_sector_count:3,minimum_peers_per_metric:3,sample_limit:3,
  valuation_research:{status:"UNDATED_PEER_MULTIPLES",same_industry_cached_count:3,metrics:[{metric:"PE",company_value:8,peer_median:20,peer_min:10,peer_max:30,peer_count:3,premium_discount_percent:-60,company_retrieved_at:"2026-11-25T10:00:00Z",observation_period:"UNVERIFIED",peers:[]}],review_prompt:"DISCOUNT_WITH_REPORTED_DETERIORATION_REVIEW",notice:"Not matched valuation dates."},
- metrics:[{metric:"REVENUE",period:"2026-03",unit:"INR_CRORE",company_value:100,peer_median:120,peer_count:3,peers_above:2,peers_below:1,peers:[]}],
+ metrics:[{metric:"REVENUE",period:"2026-03",unit:"INR_CRORE",company_value:100,peer_median:120,peer_count:3,peers_above:2,peers_below:1,distribution:{method:"EMPIRICAL_PEER_MIDRANK",peer_percentile:33.3333,peer_q1:90,peer_q3:135,peer_min:80,peer_max:150,peers_equal:0},peers:[]}],
  notice:"Sample only; not market share."}};
  render(<CompanyEvidenceCard evidence={evidence}/>);
  expect(screen.getByText("2 above · 1 below · 3 peers")).toBeTruthy();
+ expect(screen.getByRole("meter",{name:"Position in comparable sample"}).getAttribute("aria-valuenow")).toBe("33.3333");
+ expect(screen.getByText(/Sample percentile: 33.3%/)).toBeTruthy();
  expect(screen.getByText("120 Cr")).toBeTruthy();
  expect(screen.getByText("60% discount")).toBeTruthy();
  expect(screen.getByText(/discount coincides with reported financial deterioration/)).toBeTruthy();
@@ -48,13 +50,14 @@ it("renders bounded peer comparisons without implying sector leadership",()=>{
 it("shows reported quarterly ownership changes without treating them as trades",()=>{
  const missing={status:"UNAVAILABLE",data:null,source:null};
  const evidence:CompanyEvidence={isin:"INE002A01018",retrieved_at:"2026-11-24T10:00:00Z",available_sections:1,total_sections:8,notice:"Provider reported.",sections:{profile:missing,ratios:missing,income_statement:missing,cash_flow:missing,balance_sheet:missing,shareholding:missing,corporate_actions:missing,competitors:missing},
- ownership_research:{status:"COMPARABLE_QUARTERS",latest_period:"2026-09-30",previous_period:"2026-06-30",
+ ownership_research:{velocity:{status:"THREE_RECONCILED_QUARTERS",periods:["2026-03-31","2026-06-30","2026-09-30"],categories:[{category:"promoters",latest_change_pp:-2,previous_change_pp:-1,acceleration_pp:-1,two_quarter_change_pp:-3}]},status:"COMPARABLE_QUARTERS",latest_period:"2026-09-30",previous_period:"2026-06-30",
  categories:[{category:"promoters",latest_percent:48,previous_percent:50,change_pp:-2}],
  review_prompts:[{category:"promoters",change_pp:-2,reason:"REPORTED_OWNERSHIP_DECLINE_AT_LEAST_ONE_PP"}],
  notice:"Quarterly ownership changes are not proof of buying or selling.",blockers:["PROMOTER_PLEDGE_DATA_UNVERIFIED"]}};
  render(<CompanyEvidenceCard evidence={evidence}/>);
+ expect(screen.getByText("Three-quarter ownership trend")).toBeTruthy();
  expect(screen.getByText("48%")).toBeTruthy();
- expect(screen.getByText("-2 pp")).toBeTruthy();
+ expect(screen.getAllByText("-2 pp")).toHaveLength(2);
  expect(screen.getByText(/Review reported declines/)).toBeTruthy();
  expect(screen.getByText(/not proof of buying or selling/)).toBeTruthy();
 });

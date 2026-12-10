@@ -11,6 +11,9 @@ class ReplayTests(unittest.TestCase):
         self.assertAlmostEqual(v["net_return_percent"],100*(1.1*(1-.003)**2-1),places=5)
         self.assertIsNone(v["profit_factor"])
         self.assertIsNone(v["cagr_percent"])
+        self.assertIsNone(v["calmar_ratio"])
+        self.assertEqual(v["positive_return_periods"]+v["negative_return_periods"]+v["flat_return_periods"],v["sessions"])
+        self.assertGreater(v["max_underwater_sessions"],0)
         self.assertEqual(r.positions_for({0:{"FIP"},1:{"FIP"},20:{"FIP"}},"FIP",1,21),[0])
     def test_correlation_requires_independent_folds(self):
         self.assertIsNone(r.pearson([1,2,3],[1,2,3]))

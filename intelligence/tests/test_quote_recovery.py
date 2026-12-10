@@ -82,3 +82,11 @@ class QuoteRecoveryTests(unittest.TestCase):
         self.assertIsNone(recovery.claim("UPSTOX",3702))
         self.assertIsNone(recovery.claim("UPSTOX",86500))
         self.assertTrue(recovery.claim("UPSTOX",86501))
+
+    def test_optional_groww_is_reported_only_after_configuration_or_observation(self):
+        self.assertNotIn("GROWW",[p["provider"] for p in recovery.status(100)["providers"]])
+        token=recovery.claim("GROWW",100)
+        self.assertTrue(token)
+        self.assertTrue(recovery.finish("GROWW",token,now=101))
+        self.assertEqual(self.state("GROWW",102)["state"],"CLOSED")
+        self.assertIsNone(recovery.claim("GROWW",101.5))

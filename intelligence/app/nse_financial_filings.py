@@ -217,7 +217,8 @@ def reported_balance_sheet(tables,start,end,audit_status):
         debt=sum(v for k,v in amounts.items() if k!="cash_equivalents_cr")
         if abs(liability_total-liabilities)>2 or min(amounts.values())<0 or debt>liabilities+2 or amounts["cash_equivalents_cr"]>assets+2:return None
         return {"period":end.isoformat(),"basis":"REPORTED_BORROWINGS_PLUS_LEASES","units":"INR_CRORE",
-                **{k:float(v/100) for k,v in amounts.items()},"borrowings_plus_leases_cr":float(debt/100)}
+                **{k:float(v/100) for k,v in amounts.items()},"borrowings_plus_leases_cr":float(debt/100),
+                "total_assets_cr":float(assets/100),"total_liabilities_cr":float(liabilities/100),"total_equity_cr":float(equity/100)}
     except (ValueError,StopIteration):return None
 
 

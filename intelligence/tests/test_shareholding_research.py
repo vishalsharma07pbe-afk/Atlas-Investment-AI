@@ -50,3 +50,14 @@ class ShareholdingResearchTests(unittest.TestCase):
             row["history"][1]["period"]="Mar 2026"
         self.assertEqual(research.summarize(value,TODAY)["status"],"LATEST_QUARTER_ONLY")
         self.assertEqual(research.summarize(value,date(2027,3,1))["status"],"STALE_QUARTER")
+
+    def test_velocity_requires_three_reconciled_adjacent_quarters(self):
+        value=report()
+        for row,older in zip(value["sections"]["shareholding"]["data"],[51,18,10,10,11]):
+            row["history"].append({"period":"Mar 2026","value":older})
+        result=research.summarize(value,TODAY)["velocity"]
+        self.assertEqual(result["status"],"THREE_RECONCILED_QUARTERS")
+        self.assertEqual(result["categories"][0]["acceleration_pp"],-1)
+        self.assertEqual(result["categories"][0]["two_quarter_change_pp"],-3)
+        value["sections"]["shareholding"]["data"][0]["history"][-1]["value"]=80
+        self.assertEqual(research.summarize(value,TODAY)["velocity"]["status"],"INSUFFICIENT_CONTIGUOUS_QUARTERS")

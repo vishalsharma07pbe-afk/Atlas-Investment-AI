@@ -46,6 +46,8 @@ def reconcile(request:ReconciliationRequest,as_of=None):
     expected_exchange=m.instrument_key.split("|",1)[0].split("_",1)[0]
     if m.instrument_key.count("|")!=1 or expected_exchange not in ("NSE","BSE") or m.exchange!=expected_exchange:
         blockers.append("PROVIDER_EXCHANGE_KEY_MISMATCH")
+    if m.instrument_key!=m.exchange+"_EQ|"+m.isin or m.series!="EQ":
+        blockers.append("PROVIDER_EXACT_EQUITY_IDENTITY_MISMATCH")
     if (m.exchange,m.symbol,m.series,m.isin)!=(request.registry_exchange,request.registry_symbol,request.registry_series,request.registry_isin):
         blockers.append("REGISTRY_MAPPING_MISMATCH")
     dates=[x.trade_date for x in request.candles]

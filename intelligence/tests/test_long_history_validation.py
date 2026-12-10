@@ -34,6 +34,7 @@ class LongHistoryTest(unittest.TestCase):
         self.assertGreater(costs[1]["momentum_cagr_percent"],costs[2]["momentum_cagr_percent"])
         self.assertEqual(len({x["benchmark_cagr_percent"] for x in costs}),1)
         self.assertEqual(out["replay_version"],l.REPLAY_VERSION)
+        self.assertEqual(out["resampled_path_stress"]["momentum_top10"]["observed_return_periods"],out["sessions"]-1)
         self.assertEqual(out["fundamental_validation"]["status"],"AWAITING_AUTHORIZED_FUNDAMENTAL_VINTAGES")
         self.assertFalse(out["fundamental_validation"]["qualified"])
 
@@ -78,3 +79,40 @@ class LongHistoryTest(unittest.TestCase):
             l.parse(root,date(2027,1,1))
         row["observations"][key]=[0,0];row["terminal"]=[key]
         self.assertIn(key,l.parse(root,date(2027,1,1))[3][root["sessions"].index(row)])
+
+    def test_return_period_diagnostics_and_drawdown_duration(self):
+        days=[date(2026,1,1)+timedelta(days=i) for i in range(6)]
+        out=l.metrics([100,110,100,95,110,110],days)
+        self.assertEqual(out["max_underwater_sessions"],2)
+        self.assertEqual(out["current_underwater_sessions"],0)
+        self.assertEqual(out["positive_return_periods"],2)
+        self.assertEqual(out["negative_return_periods"],2)
+        self.assertEqual(out["flat_return_periods"],1)
+        self.assertEqual(out["observed_return_periods"],5)
+        self.assertGreater(out["period_profit_factor"],1)
+        self.assertIsNotNone(out["calmar_ratio"])
+        rising=l.metrics([100,101,102],days[:3])
+        self.assertIsNone(rising["calmar_ratio"])
+        self.assertIsNone(rising["period_profit_factor"])
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,0,1],days[:3])
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100],days[:1])
+
+    def test_only_explicit_initial_same_session_baseline_is_allowed(self):
+        first=date(2026,1,1);last=first+timedelta(days=365)
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,99,110],[first,first,last])
+        self.assertEqual(l.metrics([100,99,110],[first,first,last],initial_same_session=True)["max_underwater_sessions"],1)
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,99,110,111],[first,first,last,last],initial_same_session=True)
+
+    def test_block_stress_is_reproducible_and_not_a_forecast(self):
+        growing=[1.01**i for i in range(130)]
+        out=l.block_stress(growing)
+        self.assertEqual(out,l.block_stress(growing))
+        self.assertFalse(out["qualified"])
+        self.assertEqual(out["resamples"],512)
+        self.assertAlmostEqual(out["terminal_return_p05_percent"],100*(1.01**60-1),places=3)
+        self.assertEqual(out["negative_terminal_resamples_percent"],0)
+        falling=l.block_stress([.99**i for i in range(130)])
+        self.assertEqual(falling["negative_terminal_resamples_percent"],100)
+        self.assertAlmostEqual(falling["drawdown_p05_percent"],100*(.99**60-1),places=3)
+        for bad in ([1]*126,[1]*129+[0],[1]*129+[float("nan")]):
+            self.assertEqual(l.block_stress(bad)["status"],"INSUFFICIENT_OR_INVALID_OBSERVED_PATH")

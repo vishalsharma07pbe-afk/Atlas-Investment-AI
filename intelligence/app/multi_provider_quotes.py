@@ -41,12 +41,14 @@ def _unique_keys(pairs):
 
 def _request(url, headers, *, payload=None):
     parsed=urlsplit(url)
-    if parsed.scheme!="https" or parsed.netloc not in ("api.upstox.com","api.polygon.io","api.dhan.co") or parsed.fragment:
+    if parsed.scheme!="https" or parsed.netloc not in ("api.upstox.com","api.polygon.io","api.dhan.co","api.groww.in") or parsed.fragment:
         raise ProviderFailure("PROVIDER_REQUEST_FAILED")
-    provider={"api.upstox.com":"UPSTOX","api.polygon.io":"POLYGON","api.dhan.co":"DHAN"}.get(urlsplit(url).hostname)
+    provider={"api.upstox.com":"UPSTOX","api.polygon.io":"POLYGON","api.dhan.co":"DHAN","api.groww.in":"GROWW"}.get(urlsplit(url).hostname)
     # The only POST supported by this market-data transport is this fixed
     # read-only quote endpoint. Never forward arbitrary paths or order requests.
     if provider=="DHAN" and (url!="https://api.dhan.co/v2/marketfeed/quote" or payload is None) or provider!="DHAN" and payload is not None:
+        raise ProviderFailure("PROVIDER_REQUEST_FAILED")
+    if provider=="GROWW" and parsed.path not in ("/v1/live-data/quote","/v1/historical/candles","/v1/historical/candle/range"):
         raise ProviderFailure("PROVIDER_REQUEST_FAILED")
     if provider is None:
         raise ProviderFailure("PROVIDER_REQUEST_FAILED")
@@ -263,6 +265,10 @@ def configured_router():
     # Disabled-by-default preserves the existing two-provider response contract.
     if dhan_allowed:
         adapters.insert(1,("DHAN",lambda s:dhan_quote(s,mapping[s],dhan_mapping[s],dhan_token,dhan_client,confirmed_ist=dhan_ist),True))
+    from . import groww_source
+    groww_mapping=groww_source.quote_mapping(mapping)
+    if groww_mapping:
+        adapters.insert(len(adapters)-1,("GROWW",lambda s:groww_source.quote(s,groww_mapping[s]),True))
     # Route eligibility is checked per requested symbol, not merely per provider.
     class SymbolScopedRouter(ReadOnlyRouter):
         def quote(self, symbol, max_age_seconds=60):
@@ -271,22 +277,24 @@ def configured_router():
                 return {"status":"UNAVAILABLE","live":False,"quote":None,"attempts":[],
                         "notice":"Ambiguous Indian/US symbol mapping; use an unambiguous instrument identity.","reason":"AMBIGUOUS_MARKET_IDENTITY"}
             self.adapters = [(name,fetch,enabled and (symbol in mapping and bool(EQ_KEY_RE.fullmatch(mapping[symbol])) if name=="UPSTOX"
-                              else symbol in dhan_mapping if name=="DHAN" else symbol in us_symbols))
+                              else symbol in dhan_mapping if name=="DHAN" else symbol in groww_mapping if name=="GROWW" else symbol in us_symbols))
                              for name,fetch,enabled in adapters]
             result=super().quote(symbol,max_age_seconds)
             if result["status"]=="VALIDATED":
                 source=result["quote"]["source"]
-                if source in ("UPSTOX","DHAN"):
+                if source in ("UPSTOX","DHAN","GROWW"):
                     result["quote"].update(market=mapping[symbol].split("|")[0],instrument_key=mapping[symbol],currency="INR")
                 elif source=="POLYGON":
                     result["quote"].update(market="US",currency="USD")
                 # A Dhan quote with an unconfigured primary is an alternate,
                 # not an observed failover. A blocked primary circuit counts.
-                failover=source=="DHAN" and any(a["provider"]=="UPSTOX" and a["status"] in ("FAILED_OR_INVALID","CIRCUIT_OPEN") for a in result["attempts"])
+                failover=source in ("DHAN","GROWW") and any(a["provider"]=="UPSTOX" and a["status"] in ("FAILED_OR_INVALID","CIRCUIT_OPEN") for a in result["attempts"])
                 result["route"]={"status":"SAME_MARKET_FALLBACK" if failover else "DIRECT_PROVIDER",
                                  "source":source,"historical_or_streaming_eligible":False}
-                if failover:
+                if failover and source=="DHAN":
                     result["route"]["aggregate_observation_recorded"]=quote_recovery.record_fallback()
+                if source=="GROWW":
+                    result["route"]["identity_basis"]="PINNED_MASTER_AND_SCOPED_REQUEST"
             return result
     return SymbolScopedRouter(adapters, breaker=quote_breaker,strict_provider=True)
 
@@ -301,16 +309,18 @@ def provider_status():
     dhan_mapping=_dhan_mapping(_mapping())
     dhan_configured=bool(os.getenv("ATLAS_DHAN_ACCESS_TOKEN","").strip() and os.getenv("ATLAS_DHAN_CLIENT_ID","").strip() and dhan_mapping)
     dhan_gate=os.getenv("ATLAS_DHAN_QUOTES_AUTHORIZED","false").lower()=="true"
-    return {"providers": [
+    from . import groww_source
+    groww=groww_source.status()
+    return {"groww":groww,"providers": [
         {"code":"UPSTOX","configured":bool(os.getenv("UPSTOX_ACCESS_TOKEN")) and bool(_mapping()),
          "authorization_gate":os.getenv("ATLAS_UPSTOX_QUOTES_AUTHORIZED", "false").lower()=="true"},
         {"code":"POLYGON","configured":bool(os.getenv("ATLAS_POLYGON_API_KEY")),
          "authorization_gate":os.getenv("ATLAS_POLYGON_QUOTES_AUTHORIZED", "false").lower()=="true"},
         {"code":"DHAN","configured":dhan_configured,"authorization_gate":dhan_gate,
          "mapped_symbol_count":len(dhan_mapping),"naive_timestamp_ist_confirmed":os.getenv("ATLAS_DHAN_QUOTE_IST_CONFIRMED","false").lower()=="true"}],
-        "automatic_fallback_available": False, "same_market_fallback_configured":dhan_configured and dhan_gate,
+        "automatic_fallback_available": False, "same_market_fallback_configured":bool(dhan_configured and dhan_gate or groww["quotes_authorized_venues"] and groww["master_available"]),
         "streaming_verified": False,
         "http_recovery":quote_recovery.status(),
         "fallback_observation":quote_recovery.fallback_status(),
-        "circuits":[quote_breaker.status(name) for name in ("UPSTOX","POLYGON","DHAN")],
+        "circuits":[quote_breaker.status(name) for name in ("UPSTOX","POLYGON","DHAN")+(("GROWW",) if groww["quotes_authorized_venues"] else ())],
         "notice":"Optional same-market Dhan HTTP fallback requires independently verified mappings, quote entitlement and timestamp semantics. Configuration does not prove live availability. Indian and US instruments cannot substitute for one another."}

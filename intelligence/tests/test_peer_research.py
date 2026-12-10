@@ -148,3 +148,32 @@ class PeerResearchTests(unittest.TestCase):
         self.assertEqual(industry_sample(target,cohort,instant)["metrics"],[])
         cohort[PEERS[0]][1]["sections"]["profile"]["source"]["retrieved_at"]=(instant-timedelta(hours=25)).isoformat()
         self.assertEqual(sector_sample(target,cohort,instant)["metrics"],[])
+
+    def test_peer_distribution_is_descriptive_and_tie_aware(self):
+        target=report(TARGET,100)
+        peers={p:report(p,r) for p,r in zip(PEERS,(80,100,120))}
+        rows={r["metric"]:r for r in summarize(target,peers)["metrics"]}
+        distribution=rows["REVENUE"]["distribution"]
+        self.assertEqual(distribution["peer_percentile"],50)
+        self.assertEqual(distribution["peer_q1"],90)
+        self.assertEqual(distribution["peer_q3"],110)
+        self.assertEqual(distribution["peers_equal"],1)
+        self.assertEqual(rows["REVENUE_GROWTH"]["distribution"]["peer_percentile"],50)
+        self.assertEqual(rows["REVENUE"]["peer_count"],3)
+        self.assertFalse(summarize(target,peers)["valuation_research"]["valuation_eligible"])
+
+    def test_cash_and_balance_peer_metrics_require_exact_reported_basis(self):
+        def company(isin,ratio):
+            row=report(isin)
+            base=row["financial_trends"]["items"][0]
+            row["financial_trends"]["items"].extend([{**base,"metric":"OPERATING_CASH_FLOW"},{**base,"metric":"TOTAL_LIABILITIES"},{**base,"metric":"TOTAL_ASSETS"}])
+            row["fundamental_quality"]["derived_metrics"].extend([
+                {"metric":"OPERATING_CASH_TO_PROFIT","latest_period":"2026-03","unit":"RATIO","latest_value":ratio},
+                {"metric":"REPORTED_LIABILITIES_TO_ASSETS","latest_period":"2026-03","unit":"PERCENT","latest_value":40}])
+            return row
+        target=company(TARGET,1.1);peers={p:company(p,v) for p,v in zip(PEERS,(.8,1,1.2))}
+        rows={v["metric"]:v for v in summarize(target,peers)["metrics"]}
+        self.assertEqual(rows["OPERATING_CASH_TO_PROFIT"]["peer_median"],1)
+        self.assertEqual(rows["REPORTED_LIABILITIES_TO_ASSETS"]["peer_median"],40)
+        peers[PEERS[0]]["financial_trends"]["items"][-1]["statement_type"]="standalone"
+        self.assertNotIn("REPORTED_LIABILITIES_TO_ASSETS",{v["metric"] for v in summarize(target,peers)["metrics"]})

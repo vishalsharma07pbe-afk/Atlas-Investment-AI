@@ -10,6 +10,7 @@ import time
 from uuid import uuid4
 
 PROVIDERS=("UPSTOX","POLYGON","DHAN")
+OPTIONAL_PROVIDERS=("GROWW",)
 GLOBAL_PROVIDERS=("FRED","EIA","US_TREASURY","TWELVE_DATA","ECB","FED","BLS")
 LEASE=30
 CODES={"PROVIDER_ACCESS_REJECTED":900,"PROVIDER_RATE_LIMITED":60,
@@ -34,7 +35,7 @@ def _connect():
 
 
 def claim(provider,now=None):
-    if provider not in PROVIDERS+GLOBAL_PROVIDERS:
+    if provider not in PROVIDERS+OPTIONAL_PROVIDERS+GLOBAL_PROVIDERS:
         raise ValueError("INVALID_PROVIDER")
     now=time.time() if now is None else now
     with closing(_connect()) as db,db:
@@ -56,7 +57,7 @@ def finish(provider,token,reason=None,retry_after=None,now=None):
         if not row:
             return False
         failures=row["failures"]+1 if reason in CODES else 0
-        delay=1 if provider=="DHAN" else 0
+        delay=1 if provider in ("DHAN","GROWW") else 0
         if reason in CODES:
             delay=min(3600,CODES[reason]*2**min(failures-1,5))
             if provider in GLOBAL_PROVIDERS:
@@ -85,7 +86,8 @@ def status(now=None,*,global_sources=False):
                 db.row_factory=sqlite3.Row
                 rows={r["provider"]:r for r in db.execute("SELECT * FROM quote_recovery")}
         results=[]
-        for provider in GLOBAL_PROVIDERS if global_sources else PROVIDERS:
+        optional=tuple(p for p in OPTIONAL_PROVIDERS if p in rows or os.getenv("ATLAS_"+p+"_QUOTES_AUTHORIZED","false").lower()=="true" or os.getenv("ATLAS_"+p+"_HISTORY_AUTHORIZED","false").lower()=="true")
+        for provider in GLOBAL_PROVIDERS if global_sources else PROVIDERS+optional:
             r=rows.get(provider)
             state="CLOSED" if r else "NOT_OBSERVED"
             wait=0
