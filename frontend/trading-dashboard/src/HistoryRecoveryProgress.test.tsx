@@ -34,3 +34,11 @@ it("does not present failure as zero coverage",async()=>{
  expect(await screen.findByRole("alert")).toBeTruthy();
  expect(screen.queryByRole("meter")).toBeNull();
 });
+
+it("exposes stored recovery failure causes without inventing coverage",async()=>{
+ const next={...snapshot,exchanges:[{...venue,adjusted_acquisition_enabled:false,raw_current_without_managed_adjustment:7,raw_failure_counts:[{reason:"RAW_MISSING_TARGET_SESSION",listings:3}]},snapshot.exchanges[1]]};
+ vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>next})));
+ render(<RecoveryDetails/>);
+ expect(await screen.findByText(/Adjusted acquisition: not enabled/)).toBeTruthy();
+ expect(screen.getByText("Raw · RAW MISSING TARGET SESSION")).toBeTruthy();
+});

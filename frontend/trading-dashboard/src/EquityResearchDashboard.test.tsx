@@ -21,8 +21,22 @@ describe("EquityResearchDashboard",()=>{
   fireEvent.click(await screen.findByText("RELIANCE"));
   expect(await screen.findByText("Reliance Industries")).toBeTruthy();
   expect(screen.getByText("P/E")).toBeTruthy();
-  expect(screen.getByText("Company update")).toBeTruthy();
-  expect(screen.getByText(/Net buying/)).toBeTruthy();
+  expect(await screen.findByText("Company update")).toBeTruthy();
+  expect(await screen.findByText(/Net buying/)).toBeTruthy();
   await waitFor(()=>expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining("instrument_key=NSE_EQ%7CINE002A01018")));
  });
+});
+
+it("keeps company research available when optional providers fail",async()=>{
+ vi.spyOn(globalThis,"fetch").mockImplementation(async input=>{
+  const url=String(input);
+  if(url.includes("/instruments/search"))return json([{instrument_key:"NSE_EQ|INE002A01018",exchange_code:"NSE",isin:"INE002A01018",trading_symbol:"RELIANCE"}]);
+  if(url.includes("/p1/companies/"))return json({isin:"INE002A01018",instrument_key:"NSE_EQ|INE002A01018",coverage:{available_sections:1,total_sections:8},sections:{profile:{data:{sector:"Refineries"}},shareholding:{status:"UNAVAILABLE"},corporate_actions:{status:"UNAVAILABLE"},competitors:{status:"UNAVAILABLE"}},notice:"Evidence only"});
+  throw Error("Optional lane unavailable");
+ });
+ render(<EquityResearchDashboard/>);
+ fireEvent.change(screen.getByLabelText("Company research search"),{target:{value:"rel"}});
+ fireEvent.click(await screen.findByText("RELIANCE"));
+ expect(await screen.findByText("1/8 evidence sections available")).toBeTruthy();
+ expect(screen.queryByRole("alert")).toBeNull();
 });

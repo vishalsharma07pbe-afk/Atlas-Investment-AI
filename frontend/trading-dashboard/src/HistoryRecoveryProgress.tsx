@@ -7,6 +7,8 @@ type Venue={
  adjusted_depth_listings:number|null;recoverable_missing:number|null;due_missing:number|null;
  active_claims:number;expired_claims:number;failed_last_attempts:number;never_attempted:number;
  suspended_listings:number;protected_adjusted_listings:number;last_attempt_at:string|null;
+ adjusted_acquisition_enabled?:boolean;managed_adjusted_listings?:number;independently_protected_adjusted_listings?:number;raw_current_without_managed_adjustment?:number|null;
+ adjusted_failure_counts?:{reason:string;listings:number}[];raw_failure_counts?:{reason:string;listings:number}[];
  last_successful_attempt_started_at:string|null;next_deferred_missing_attempt_at:string|null;
 };
 type Progress={
@@ -67,6 +69,8 @@ export function RecoveryDetails(){
      {delta!==null&&<p>Net change since previous observation: {delta>0?"+":""}{delta} listing(s)</p>}
      <dl className="research-status-line"><div><dt>Latest-session backlog eligible for recovery</dt><dd>{amount(v.recoverable_missing)}</dd></div><div><dt>Due missing listings (ledger)</dt><dd>{amount(v.due_missing)}</dd></div></dl>
      <p>{amount(v.deep_listings)} with at least {data.depth_target} validated dates · {amount(v.adjusted_depth_listings)} with at least {data.depth_target} adjusted dates</p>
+     {v.adjusted_acquisition_enabled!==undefined&&<p>Adjusted acquisition: {v.adjusted_acquisition_enabled?"enabled":"not enabled"} · {amount(v.raw_current_without_managed_adjustment??null)} current raw-only listings without protected adjustment.</p>}
+     {((v.adjusted_failure_counts?.length??0)+(v.raw_failure_counts?.length??0)>0)&&<details><summary>Observed recovery failure reasons</summary><dl>{[...(v.raw_failure_counts??[]).map(x=>({...x,lane:"Raw"})),...(v.adjusted_failure_counts??[]).map(x=>({...x,lane:"Adjusted"}))].filter(x=>typeof x.reason==="string"&&/^[A-Z0-9_]{1,100}$/.test(x.reason)&&Number.isSafeInteger(x.listings)&&x.listings>0).map(x=><div key={x.lane+":"+x.reason}><dt>{x.lane} · {x.reason.replace(/_/g," ")}</dt><dd>{amount(x.listings)} listings</dd></div>)}</dl></details>}
      <details><summary>Attempt ledger &amp; exclusions</summary>
       <p>{amount(v.active_claims)} unexpired claims · {amount(v.expired_claims)} expired claims · {amount(v.failed_last_attempts)} failed last attempts · {amount(v.never_attempted)} never attempted</p>
       <p>{amount(v.suspended_listings)} reported suspended · {amount(v.protected_adjusted_listings)} adjusted-series protected (may overlap)</p>

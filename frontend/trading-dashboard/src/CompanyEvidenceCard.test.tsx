@@ -50,11 +50,12 @@ it("renders bounded peer comparisons without implying sector leadership",()=>{
 it("shows reported quarterly ownership changes without treating them as trades",()=>{
  const missing={status:"UNAVAILABLE",data:null,source:null};
  const evidence:CompanyEvidence={isin:"INE002A01018",retrieved_at:"2026-11-24T10:00:00Z",available_sections:1,total_sections:8,notice:"Provider reported.",sections:{profile:missing,ratios:missing,income_statement:missing,cash_flow:missing,balance_sheet:missing,shareholding:missing,corporate_actions:missing,competitors:missing},
- ownership_research:{status:"COMPARABLE_QUARTERS",latest_period:"2026-09-30",previous_period:"2026-06-30",
+ ownership_research:{velocity:{status:"THREE_RECONCILED_QUARTERS",periods:["2026-03-31","2026-06-30","2026-09-30"],categories:[{category:"promoters",latest_change_pp:-2,previous_change_pp:-1,acceleration_pp:-1,two_quarter_change_pp:-3}]},status:"COMPARABLE_QUARTERS",latest_period:"2026-09-30",previous_period:"2026-06-30",
  categories:[{category:"promoters",latest_percent:48,previous_percent:50,change_pp:-2}],
  review_prompts:[{category:"promoters",change_pp:-2,reason:"REPORTED_OWNERSHIP_DECLINE_AT_LEAST_ONE_PP"}],
  notice:"Quarterly ownership changes are not proof of buying or selling.",blockers:["PROMOTER_PLEDGE_DATA_UNVERIFIED"]}};
  render(<CompanyEvidenceCard evidence={evidence}/>);
+ expect(screen.getByText("Three-quarter ownership trend")).toBeTruthy();
  expect(screen.getByText("48%")).toBeTruthy();
  expect(screen.getByText("-2 pp")).toBeTruthy();
  expect(screen.getByText(/Review reported declines/)).toBeTruthy();
