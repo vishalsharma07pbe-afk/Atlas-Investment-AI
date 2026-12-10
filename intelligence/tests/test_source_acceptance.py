@@ -84,3 +84,22 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
             publisher["manifest_status"]="ACTIVE_DECLARATIONS"
             self.assertEqual(run(Session(),directory=Path(d)),(False,True))
             self.assertEqual(json.loads(path.read_text())["manifest_status"],"ACTIVE_DECLARATIONS")
+
+    def test_failed_current_request_replaces_stale_positive_report(self):
+        class Session:
+            token="PRIVATE_TOKEN"
+            def request(self,path,method="GET"):
+                if path.endswith("/overview"):
+                    raise RuntimeError("PRIVATE_ERROR")
+                return {}
+        with TemporaryDirectory() as d:
+            directory=Path(d)
+            path=directory/REPORT_NAME
+            path.write_text(json.dumps({"runtime":"PASS","lanes":{"stale":1}}))
+            self.assertEqual(run(Session(),directory=directory),(False,True))
+            report=json.loads(path.read_text())
+            self.assertEqual(report["runtime"],"BLOCKED")
+            self.assertEqual(report["status"],"SOURCE_DIAGNOSTIC_FAILED")
+            self.assertEqual(report["lanes"],{})
+            self.assertIn("generated_at",report)
+            self.assertNotIn("PRIVATE",path.read_text())

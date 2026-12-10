@@ -290,3 +290,13 @@ class OfficialTRITest(unittest.TestCase):
                     t.refresh_website(NOW+timedelta(minutes=15*step),connect=connect,loader=loader,
                         preferred_names=(names[1],names[2]),exclude=(names[2],))
                 self.assertEqual(called,[names[1],names[1],names[0],names[1]])
+
+    def test_compatible_shorter_same_end_tri_does_not_replace_deeper_history(self):
+        start=NOW.date()-timedelta(days=6)
+        days=[start+timedelta(days=i) for i in range(5)]
+        full={days[i]:100+i for i in (0,1,3,4)}
+        short={days[i]:100+i for i in (2,3,4)}
+        result=t.combine({"indices":{NAME:full}},
+                         {"indices":{NAME:short},"provenance":{NAME:{}}})
+        self.assertEqual(result["indices"][NAME],full)
+        self.assertEqual(result["tri_conflicts"],[])

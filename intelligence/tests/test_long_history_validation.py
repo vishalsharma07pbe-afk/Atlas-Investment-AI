@@ -52,3 +52,14 @@ class LongHistoryTest(unittest.TestCase):
         import json
         with self.assertRaisesRegex(ValueError,"DUPLICATE_HISTORICAL_FIELD"):
             json.loads('{"known_on":"2020-01-01","known_on":"2021-01-01"}',object_pairs_hook=l._unique)
+
+    def test_broad_index_membership_is_supported_without_certifying_coverage(self):
+        root=fixture()
+        first=root["sessions"][0]
+        first["members"]=["INE"+str(i).zfill(9) for i in range(500)]
+        first["observations"]={k:[100,10] for k in first["members"]}
+        parsed=l.parse(root,date(2027,1,1))
+        self.assertEqual(len(parsed[2][0]),500)
+        root["benchmark"]="NIFTY 50 TRI"
+        with self.assertRaisesRegex(ValueError,"MEMBERSHIP"):
+            l.parse(root,date(2027,1,1))

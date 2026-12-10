@@ -19,7 +19,11 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-4"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-5"
+# Bounds allow genuine broad-index snapshots and temporary corporate-action
+# additions without treating a member count as independently certified.
+MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
+               "NIFTY SMALLCAP 250 TRI":300,"NIFTY 500 TRI":550}
 NOTICE="Operator-attested historical membership, adjusted total-return marks and terminal events. Fixed monthly momentum versus equal-weight eligible universe and gross TRI; next-session closing mark, fractional return-index units, full turnover friction at 15/30/60 bps per side, including terminal proceeds. No point-in-time financial inputs, execution, tax, independent source certification or qualification."
 
 def permitted():
@@ -29,7 +33,8 @@ def num(x,a,b):return type(x) in (int,float) and isfinite(x) and a<=x<=b
 
 def parse(root,today):
     if root.get("methodology")!=VERSION or not all(root.get(k) is True for k in ("authorization_attested","historical_membership_attested","total_return_and_terminal_events_attested")):raise ValueError("ATTESTATION")
-    if root.get("benchmark") not in ("NIFTY 100 TRI","NIFTY MIDCAP 150 TRI","NIFTY SMALLCAP 250 TRI","NIFTY 500 TRI","NIFTY 50 TRI"):raise ValueError("BENCHMARK")
+    if root.get("benchmark") not in MEMBER_LIMITS:raise ValueError("BENCHMARK")
+    member_limit=MEMBER_LIMITS[root["benchmark"]]
     rows=root.get("sessions")
     if not isinstance(rows,list) or not 1250<=len(rows)<=3000:raise ValueError("SESSION_COUNT")
     days=[];marks=[];members=[];terminal=[];benchmark=[];ended=set()
@@ -37,9 +42,13 @@ def parse(root,today):
         day=date.fromisoformat(row["date"]);known=date.fromisoformat(row["membership_known_on"])
         if day>=today or known>day or days and not 1<=(day-days[-1]).days<=7:raise ValueError("DATE")
         universe=row["members"];obs=row["observations"];end=row.get("terminal",[])
-        if not isinstance(universe,list) or not 10<=len(universe)<=150 or len(set(universe))!=len(universe) or any(not exact_isin(k) or k in ended for k in universe):raise ValueError("MEMBERSHIP")
-        if not isinstance(obs,dict) or not len(universe)<=len(obs)<=250 or any(not exact_isin(k) or k in ended for k in obs) or not set(universe)<=set(obs):raise ValueError("OBSERVATIONS")
+        if not isinstance(universe,list) or not 10<=len(universe)<=member_limit or len(set(universe))!=len(universe) or any(not exact_isin(k) or k in ended for k in universe):raise ValueError("MEMBERSHIP")
+        if not isinstance(obs,dict) or not len(universe)<=len(obs)<=member_limit+250 or any(not exact_isin(k) or k in ended for k in obs) or not set(universe)<=set(obs):raise ValueError("OBSERVATIONS")
         if not isinstance(end,list) or len(set(end))!=len(end) or not set(end)<=set(obs) or set(end)&set(universe):raise ValueError("TERMINAL")
+        # A suspended predecessor may still have an entitlement valuation,
+        # but must not remain a tradable constituent on subsequent sessions.
+        for k in universe:
+            historical_security_events.assert_tradable(k,day)
         for k,v in obs.items():
             if not isinstance(v,list) or len(v)!=2 or not num(v[0],0 if k in end else .00000001,1e12) or not num(v[1],0,1e12):raise ValueError("MARK")
         if not num(row["benchmark_tri"],.000001,1e12):raise ValueError("TRI")

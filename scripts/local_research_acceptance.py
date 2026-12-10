@@ -1134,7 +1134,7 @@ def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
         "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
         "notice":"Observed contracts and bounded research outputs only. Independent statutory tax, complete source rights and coverage, mature effectiveness, exact-release CI and authenticated deployment/recovery remain separate gates. No private values or identifiers."}
 
-def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False,include_final_engine_audit=False):
+def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False,include_final_engine_audit=False,include_source_audit=False):
     readiness=request("/intelligence/api/v1/intelligence/data-readiness")
     overview=request("/intelligence/api/v1/intelligence/research/overview")
     review=request("/api/v1/portfolio/review")
@@ -1166,6 +1166,15 @@ def collect(request,include_qualification_audit=False,include_advanced_audit=Fal
         history=request("/api/v1/data-health/history-recovery")
         providers=request("/intelligence/api/v1/intelligence/data-hub/provider-adapters")
         result["recovery_audit"]=recovery_audit(history,readiness,overview,providers)
+    if include_source_audit:
+        # Reuse the authenticated readiness and overview already collected.
+        # An independent archive failure must not erase the main report.
+        try:
+            from source_acceptance import assess_sources
+            archive=request("/api/v1/data-health/exchange-archive")
+            result["source_audit"]=assess_sources(readiness,overview,archive)
+        except (RuntimeError,ValueError,TypeError,KeyError,AttributeError,ImportError):
+            result["source_audit"]={"runtime":"BLOCKED","status":"SOURCE_DIAGNOSTIC_FAILED"}
     if include_final_engine_audit:
         # The existing owner acceptance POST is a read-only owner-authorized
         # diagnostic; it neither changes the portfolio nor contacts a broker.
@@ -1213,7 +1222,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
+        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit,include_source_audit=args.full_acceptance)
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1

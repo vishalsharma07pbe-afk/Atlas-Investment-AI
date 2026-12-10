@@ -347,7 +347,13 @@ def combine(loaded,downloaded,operator_csv=None):
                 indices.pop(name,None);provenance.pop(name,None);local_provenance.pop(name,None);conflicts.add(name);continue
             # Preserve the full compatible local series when the new source
             # simply returns a shorter strict subset. Never splice histories.
-            if old.keys() > series.keys():
+            if not series or old.keys() > series.keys():
+                continue
+            # At the same last observation, do not discard a longer history
+            # merely because another transport has a different missing date.
+            # Keep each series intact; never fill gaps from another vintage.
+            if old and max(old)==max(series) and (min(old)<min(series) or
+                    min(old)==min(series) and len(old)>len(series)):
                 continue
             indices[name]=series
             local_provenance.pop(name,None)
