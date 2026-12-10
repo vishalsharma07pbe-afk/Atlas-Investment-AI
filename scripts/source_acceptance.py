@@ -32,7 +32,9 @@ def assess_sources(readiness,overview,archive):
                 totals["matched_rows"]+=count(item.get("matched"))
                 totals["written_rows"]+=count(item.get("written"))
             elif item.get("status")=="FAILED":totals["failed_sessions"]+=count(item.get("sessions"))
+        totals["raw_overlap_conflict_sessions"]=sum(count(item.get("sessions")) for item in rows(r.get("failures")) if item.get("error_code")=="ARCHIVE_RAW_OVERLAP_CONFLICT")
         state=("DIAGNOSTIC_UNAVAILABLE" if not r else "AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if r.get("configured") is not True
+               else "RAW_PRICE_RECONCILIATION_REQUIRED" if totals["raw_overlap_conflict_sessions"] 
                else "ACCESS_OR_TRANSPORT_FAILURE" if r.get("blocked") is True
                else "RAW_SESSION_SAMPLE_OBSERVED" if totals["successful_sessions"] and totals["matched_rows"]
                else "ACQUISITION_FAILURE" if totals["failed_sessions"] else "AWAITING_ACQUISITION")
