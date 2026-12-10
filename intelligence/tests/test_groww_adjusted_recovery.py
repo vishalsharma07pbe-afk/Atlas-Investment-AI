@@ -20,3 +20,10 @@ class AdjustedRecoveryTest(unittest.TestCase):
         with patch.dict("os.environ",{"ATLAS_GROWW_ADJUSTED_RECOVERY_ENABLED":"true","ATLAS_GROWW_RAW_RECOVERY_ENABLED":"true"}),patch.object(a.g,"_request") as req:
             with self.assertRaises(ProviderFailure):a.fetch(identity,start,end,calendar,today=today)
             req.assert_not_called()
+
+    def test_internal_adjusted_route_requires_service_token(self):
+        from fastapi.testclient import TestClient
+        from app.main import app
+        with patch.dict("os.environ",{"INTERNAL_SERVICE_TOKEN":"a"*40}):
+            response=TestClient(app).get("/api/v1/internal/groww/adjusted-recovery?instrument_id=1&from_date=2024-06-01&to_date=2026-12-09")
+            self.assertEqual(response.status_code,401)

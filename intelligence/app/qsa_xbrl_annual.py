@@ -24,7 +24,7 @@ def normalize(receipt,review,today):
         reviewed=date.fromisoformat(review["reviewed_on"]);expires=date.fromisoformat(review["expires_on"])
         if not filings.annual_period(period,today) or not period<=reviewed<=today<=expires<=reviewed+timedelta(days=90):return None
         inventory=receipt["structured_filing_lead"]
-        if inventory["methodology"]!=structured_filing.VERSION or inventory["isin"]!=review["isin"] or inventory["qualified"] is not False:return None
+        if inventory["methodology"]!=structured_filing.VERSION or inventory["isin"]!=review["isin"] or inventory["qualified"] is not False or inventory.get("entity_selector") is not None:return None
         mapping=review["mappings"]
         if not isinstance(mapping,dict) or not REQUIRED<=set(mapping)<=DURATION|INSTANT:return None
         facts={};used=set()

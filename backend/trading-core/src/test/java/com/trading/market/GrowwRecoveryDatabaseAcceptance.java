@@ -47,4 +47,44 @@ public final class GrowwRecoveryDatabaseAcceptance {
    assertEquals(1,db.queryForObject("SELECT count(*)::int FROM exchange_archive_observations WHERE instrument_id=?",Integer.class,id));
   });
  }
+ public static void runAdjusted(JdbcTemplate db,TransactionTemplate tx){
+  var service=new GrowwHistoryRecovery(db,tx,mock(MarketCalendarService.class));
+  service.adjusted=true;service.rights=true;service.entitlement=true;service.token="test-only-internal-token-for-acceptance";
+  var to=LocalDate.of(2024,12,2);var from=to.minusMonths(30);
+  tx.executeWithoutResult(status->{
+   status.setRollbackOnly();
+   long id=db.queryForObject("INSERT INTO instruments(exchange_id,symbol,series,source,isin,active,listing_status,instrument_type) VALUES ((SELECT id FROM exchanges WHERE code='BSE'),'GROWWADJTEST','EQ','TEST','INE999Z01018',true,'ACTIVE','EQUITY') RETURNING id",Long.class);
+   db.update("""
+     INSERT INTO market_sessions(exchange_id,session_date,session_type,open_time,close_time,is_trading_day)
+     SELECT e.id,d::date,'REGULAR',(d::date+time '09:15') AT TIME ZONE 'Asia/Kolkata',(d::date+time '15:30') AT TIME ZONE 'Asia/Kolkata',true
+     FROM exchanges e CROSS JOIN generate_series(?::date,?::date,interval '1 day') d
+     WHERE e.code='BSE' AND extract(isodow from d) BETWEEN 1 AND 5
+     ON CONFLICT (exchange_id,session_date,session_type) DO UPDATE SET open_time=EXCLUDED.open_time,close_time=EXCLUDED.close_time,is_trading_day=true
+     """,from,to);
+   var dates=db.queryForList("""
+     SELECT ms.session_date FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
+     WHERE e.code='BSE' AND ms.session_date BETWEEN ? AND ? AND ms.session_type='REGULAR'
+       AND ms.is_trading_day AND ms.open_time<ms.close_time AND ms.close_time<now()
+       AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=ms.session_date)
+     ORDER BY ms.session_date
+     """,LocalDate.class,from,to);
+   assertTrue(dates.size()>=253);assertEquals(to,dates.getLast());
+   var bars=dates.stream().map(day->new GrowwHistoryRecovery.Bar(day,new BigDecimal("100"),new BigDecimal("102"),new BigDecimal("99"),new BigDecimal("101"),120)).toList();
+   UUID claim=UUID.randomUUID();
+   db.update("INSERT INTO groww_history_attempts(instrument_id,claim_token,status,attempted_at,next_attempt_at) VALUES (?,?,'RUNNING',now(),now()+interval '5 minutes')",id,claim);
+   var work=new GrowwHistoryRecovery.Work(id,"BSE","INE999Z01018","GROWWADJTEST",from,to,claim);
+   var batch=new GrowwHistoryRecovery.Batch("b".repeat(64),bars);
+   service.persistAdjusted(work,batch);
+   assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=? AND adjustment_status='ADJUSTED' AND source_revision='GROWW_REVIEWED_PRICE_ADJUSTED_V1'",Integer.class,id));
+   assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM groww_adjusted_observations WHERE instrument_id=?",Integer.class,id));
+   db.update("UPDATE groww_history_attempts SET status='RUNNING',next_attempt_at=now()+interval '5 minutes' WHERE instrument_id=?",id);
+   service.persistAdjusted(work,batch);
+   assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=? AND revision=1",Integer.class,id));
+   db.update("UPDATE groww_history_attempts SET status='RUNNING',next_attempt_at=now()+interval '5 minutes' WHERE instrument_id=?",id);
+   var incomplete=new java.util.ArrayList<>(bars);incomplete.remove(0);
+   assertThrows(IllegalStateException.class,()->service.persistAdjusted(work,new GrowwHistoryRecovery.Batch("b".repeat(64),incomplete)));
+   assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=?",Integer.class,id));
+   assertEquals(2*bars.size(),db.queryForObject("SELECT count(*)::int FROM groww_adjusted_observations WHERE instrument_id=?",Integer.class,id));
+  });
+ }
 }

@@ -255,7 +255,7 @@ public class GrowwHistoryRecovery {
     FROM market_candles c LEFT JOIN data_sources ds ON ds.id=c.source_id WHERE c.instrument_id=? AND c.timeframe='1d'
       AND (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ? AND ? FOR UPDATE OF c
     """,work.id(),work.from(),work.to());
-  var seen=new HashSet<LocalDate>();
+  var seen=new HashSet<LocalDate>();var revisions=new HashMap<LocalDate,Integer>();
   for(var row:existing){
     LocalDate date=day(row.get("session_date"));Bar bar=incoming.get(date);
     if(!seen.add(date)||bar==null||!Boolean.TRUE.equals(row.get("is_complete"))||!"PROVIDER_VALIDATED".equals(row.get("quality_status")))throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED");
@@ -267,11 +267,15 @@ public class GrowwHistoryRecovery {
       boolean managed="GROWW".equals(row.get("source_code"))&&ADJUSTED_REVISION.equals(row.get("source_revision"));
       if(!managed&&(!"UPSTOX".equals(row.get("source_code"))||!UpstoxFeedService.PRICE_BASIS.equals(row.get("source_revision"))||!matches(row,bar)))throw new IllegalStateException("ADJUSTED_SOURCE_CONFLICT");
     }else throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED");
+    int revision=((Number)row.get("revision")).intValue();
+    boolean unchanged="GROWW".equals(row.get("source_code"))&&ADJUSTED_REVISION.equals(row.get("source_revision"))&&matches(row,bar);
+    revisions.put(date,unchanged?revision:Math.addExact(revision,1));
   }
   UUID run=jdbc.queryForObject("""
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,source_revision,quality_summary)
     VALUES (?,'groww-reviewed-adjusted-recovery','RUNNING',now(),?,jsonb_build_object('basis_review_sha256',?::text)) RETURNING id
     """,UUID.class,source,ADJUSTED_REVISION,batch.review());
+  if(!incoming.lastKey().equals(work.to()))throw new IllegalStateException("ADJUSTED_TARGET_MISSING");
   // Preserve prior adjusted evidence with its source and revision, as well as
   // the new reviewed window. Raw observations remain in their original table.
   jdbc.update("""
@@ -289,10 +293,10 @@ public class GrowwHistoryRecovery {
     """,args);
   if(stored.length!=args.size()||Arrays.stream(stored).anyMatch(n->n!=1&&n!=java.sql.Statement.SUCCESS_NO_INFO))throw new IllegalStateException("ADJUSTED_EVIDENCE_WRITE_CONFLICT");
   var canonical=new ArrayList<Object[]>();
-  for(Bar b:incoming.values())canonical.add(new Object[]{work.id(),java.sql.Timestamp.from(b.day().atStartOfDay(MarketCalendarService.IST).toInstant()),source,run,ADJUSTED_REVISION,b.open(),b.high(),b.low(),b.close(),b.volume()});
+  for(Bar b:incoming.values())canonical.add(new Object[]{work.id(),java.sql.Timestamp.from(b.day().atStartOfDay(MarketCalendarService.IST).toInstant()),source,run,ADJUSTED_REVISION,b.open(),b.high(),b.low(),b.close(),b.volume(),revisions.getOrDefault(b.day(),1)});
   int[] written=jdbc.batchUpdate("""
-    INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,source_revision,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
-    VALUES (?,'1d',?,?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','ADJUSTED')
+    INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,source_revision,open,high,low,close,volume,is_complete,quality_status,adjustment_status,revision)
+    VALUES (?,'1d',?,?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','ADJUSTED',?)
     """,canonical);
   if(written.length!=canonical.size()||Arrays.stream(written).anyMatch(n->n!=1&&n!=java.sql.Statement.SUCCESS_NO_INFO))throw new IllegalStateException("ADJUSTED_WRITE_CONFLICT");
   jdbc.update("UPDATE ingestion_runs SET status='SUCCESS',finished_at=now(),records_seen=?,records_written=? WHERE id=?",written.length,written.length,run);

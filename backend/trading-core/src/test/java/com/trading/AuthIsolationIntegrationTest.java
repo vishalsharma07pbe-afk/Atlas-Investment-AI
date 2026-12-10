@@ -41,6 +41,7 @@ class AuthIsolationIntegrationTest {
   @Autowired ObjectMapper mapper;
   @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
   @Test void reviewedGrowwRecoveryPersistsAtomically(){com.trading.market.GrowwRecoveryDatabaseAcceptance.run(jdbc,transactions);}
+  @Test void reviewedGrowwAdjustedWindowPersistsAtomically(){com.trading.market.GrowwRecoveryDatabaseAcceptance.runAdjusted(jdbc,transactions);}
 
   @Autowired com.trading.market.PortfolioLiveValuationService liveValuations;
   @Autowired UserAlertEvaluator alertEvaluator;
