@@ -147,7 +147,7 @@ def assess_sources(readiness,overview,archive):
             "status":"CAPABILITY_AUDIT_COMPLETED" if valid else "SOURCE_DIAGNOSTIC_FAILED",
             "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
             "capabilities":capabilities,"finsight_observations":finsight,"fund_tri_funnel":fund_tri_funnel,"worker_states":worker_states,
-            "prospective_sampling_diagnostics":{k:count(obj(obj(overview.get("finsight_prospective")).get("sampling_diagnostics")).get(k)) for k in ("IDENTITY_MISMATCH","INSUFFICIENT_HISTORY","ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED","SESSION_RECONCILIATION_REQUIRED","ACTION_RECONCILIATION_REQUIRED","INVALID_HISTORY_RESPONSE","BACKEND_UNAVAILABLE","CURRENT_ANCHOR_REQUIRED","MODEL_SAMPLE_REQUIRED","VERIFIED")} if valid else {},
+            "prospective_sampling_diagnostics":{k:count(obj(obj(overview.get("finsight_prospective")).get("sampling_diagnostics")).get(k)) for k in ("IDENTITY_MISMATCH","INSUFFICIENT_HISTORY","ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED","SESSION_RECONCILIATION_REQUIRED","ACTION_RECONCILIATION_REQUIRED","INVALID_HISTORY_RESPONSE","BACKEND_UNAVAILABLE","CURRENT_ANCHOR_REQUIRED","MODEL_SAMPLE_REQUIRED","VERIFIED","VERIFIED_WITH_OFFICIAL_SPECIAL")} if valid else {},
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
             "lanes":lanes,"native_acquisition_observations":native,"decision_outputs":decisions,
             "adjusted_history_verified":False,"investment_qualification_verified":False,

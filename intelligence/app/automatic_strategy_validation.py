@@ -322,11 +322,13 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                             elif not regular_only:
                                 result["calendar_basis"]="DAILY_OFFICIAL_SPECIAL_SESSIONS"
                                 result["notice"]="Descriptive daily replay includes separately verified live special sessions; duration, volume and execution proxies may differ. Not eligible for strict regular-session matched replay."
-                            if regular_only and not bounded and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
-                                # Reuse already validated local candles. No provider call, no model promotion.
+                            if not bounded and (regular_only or continuity["status"]==DAILY_SPECIAL_MATCH) and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
+                                # Close-only descriptive holdouts may include verified live special dates.
+                                # Keep this cohort separate from strict regular-session replay.
                                 from . import stock_price_experiment
                                 try:
                                     result["price_model_holdouts"]=stock_price_experiment.holdout_diagnostics([float(row["close"]) for row in payload["candles"]])
+                                    result["price_model_calendar_basis"]="REGULAR_SESSIONS" if regular_only else "DAILY_OFFICIAL_SPECIAL_SESSIONS"
                                 except (ValueError,TypeError,KeyError,ArithmeticError):pass
                             if regular_only and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
                                 from . import bracket_research
@@ -524,20 +526,25 @@ def read(connect,instant=None,*,snapshot=None):
     from .stock_price_experiment import HORIZONS
     diagnostics={h:{k:0 for k in ("LOGNORMAL","JUMP_DIFFUSION")} for h in HORIZONS}
     observed_listings=0
+    special_holdout_listings=0
+    special_diagnostics={h:{k:0 for k in ("LOGNORMAL","JUMP_DIFFUSION")} for h in HORIZONS}
     for payload in full_payloads:
         try:
             if not 1<=(today-date.fromisoformat(payload["as_of"])).days<=5:continue
             models=payload.get("price_model_holdouts",{});observed=False
-            for h,totals in diagnostics.items():
+            special=payload.get("price_model_calendar_basis")=="DAILY_OFFICIAL_SPECIAL_SESSIONS"
+            if payload.get("calendar_basis")=="DAILY_OFFICIAL_SPECIAL_SESSIONS" and not special:continue
+            for h,totals in (special_diagnostics if special else diagnostics).items():
                 for model in totals:
                     sample=models.get(h,{}).get(model,{})
                     n=sample.get("windows")
                     if sample.get("qualified") is False and sample.get("status") in ("DESCRIPTIVE_SMALL_SAMPLE","DESCRIPTIVE_HOLDOUT") and type(n) is int and 0<n<=500:
                         totals[model]+=1;observed=True
             observed_listings+=int(observed)
+            special_holdout_listings+=int(observed and special)
         except (TypeError,ValueError,KeyError,AttributeError):continue
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
-        "price_model_diagnostics":{"observed_listings":observed_listings,"listings_with_holdouts_by_horizon":diagnostics,"qualified":False,"status":"DESCRIPTIVE_HOLDOUT_SAMPLES" if observed_listings else "AWAITING_HOLDOUT_EVIDENCE"},
+        "price_model_diagnostics":{"observed_listings":observed_listings,"listings_with_holdouts_by_horizon":diagnostics,"regular_session_observed_listings":observed_listings-special_holdout_listings,"official_special_observed_listings":special_holdout_listings,"official_special_holdouts_by_horizon":special_diagnostics,"qualified":False,"status":"DESCRIPTIVE_HOLDOUT_SAMPLES" if observed_listings else "AWAITING_HOLDOUT_EVIDENCE"},
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
         "new_action_withheld_count":withheld,
         "notice":"Bounded rotating current-registry sample alternating recent validated adjusted-history hints with general registry entries, not selected by current watch score. History availability selection bias remains. Delisted/suspended historical membership is not established; survivorship and selection bias remain. Individual replay results are not independent; separate bounded shared-capital samples are descriptive, not point-in-time portfolio validation. Nifty 50 price-index comparison and signal-date trend cohorts require matching observed dates; Repeated fixed-rule test windows are descriptive; no prospective validation. No recommendation gate is lifted."}
