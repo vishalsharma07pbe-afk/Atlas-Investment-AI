@@ -78,6 +78,7 @@ def reviews(path=PATH, *, today=None, key_path=None):
             loaded.pop("_financial_equity_basis",None)
             loaded.pop("_financial_dividend_basis",None)
             loaded.pop("_verified_capital_bridge",None)
+            loaded.pop("_verified_price_date_documents",None)
             if review_digest is not None:
                 loaded["_signed_issuer_review_sha256"]=review_digest
             if root["schema"] in (BRIDGE_VERSION,SIGNED_VERSION):
@@ -101,6 +102,19 @@ def reviews(path=PATH, *, today=None, key_path=None):
                         bridge=proof["reference_balance_bridge"]
                         if proof["schema"]!=BRIDGE_VERSION or not isinstance(bridge,dict):continue
                         loaded["reference_balance_bridge"]={**bridge,"movements_sha256":h}
+                        if "price_date_documents" in proof:
+                            from . import price_date_reconciliation
+                            if review_digest is None:continue
+                            evidence=proof["price_date_documents"]
+                            verified=True
+                            for file,pin in price_date_reconciliation.refs(evidence).items():
+                                if pin==h or file==name:verified=False;break
+                                remaining=iv.MAX_TOTAL_DOCUMENT_BYTES-size
+                                if remaining<=0:return {}
+                                data=iv.bounded_read(path.parent/file,min(iv.MAX_DOC,remaining));size+=len(data)
+                                if sha256(data).hexdigest()!=pin:verified=False;break
+                            if not verified:continue
+                            loaded["_verified_price_date_documents"]=evidence
                     if "capital_bridge" in proof:
                         if review_digest is None:continue
                         capital=proof["capital_bridge"]
@@ -662,7 +676,7 @@ def calculate_financial(review,annual,share,price,events,today,assumption_policy
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return blocked("SCENARIO_INPUTS_INCOMPLETE")
 
 
-def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None,alternate=False,alternate_share=False):
+def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumption_policy=None,alternate=False,alternate_share=False,interim=None):
     if not review:return blocked("REVIEWED_SOURCE_BASIS_REQUIRED")
     if (alternate or alternate_share) and (review.get("_basis_version")!=SIGNED_VERSION or not digest(review.get("_signed_issuer_review_sha256"))):
         return blocked("INDEPENDENT_ISSUER_REVIEW_REQUIRED")
@@ -706,6 +720,11 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
             review={**review,"debt_bridge":{**obj(review.get("debt_bridge")),**balances,
                                             "closing_debt_basis":BALANCE_BASIS}}
             hashes.append(checkpoints["latest_interim"]["source_sha256"])
+        document_reconciliation=None
+        if "_verified_price_date_documents" in review:
+            from . import price_date_reconciliation
+            document_reconciliation=price_date_reconciliation.validate(review,annual,share,price,events,checkpoints,interim)
+            if document_reconciliation is None:return blocked("DOCUMENT_BOUND_PRICE_DATE_RECONCILIATION_REQUIRED")
         cash=cash_basis(review,annual)
         if cash is None:return blocked("CASH_DEBT_RECONCILIATION_REQUIRED")
         date_review=date.fromisoformat(review["review_date"])
@@ -741,6 +760,7 @@ def calculate(review,annual,share,price,events,today,*,checkpoints=None,assumpti
                 **capital_bridge_provenance(review),
             "fully_diluted_shares":shares,"share_count_basis":"REVIEWED_FULL_CONVERSION_CAPITAL",
             "annual_period":period.isoformat(),"price_date":ref.isoformat(),"cash_reconciliation":cash,
+            **({"price_date_document_reconciliation":document_reconciliation} if document_reconciliation is not None else {}),
             **({"assumption_policy":{"policy_id":assumption_policy["policy_id"],"sha256":assumption_policy["sha256"]}} if policy_ref else {}),
             **({"signed_issuer_review_sha256":review["_signed_issuer_review_sha256"]} if version==SIGNED_VERSION else {}),
             **({"price_source":"NSE_UDIFF_FINAL","price_source_sha256":price["source_sha256"]} if price.get("status")=="OFFICIAL_NSE_FINAL_CLOSE" else {}),
@@ -1071,7 +1091,7 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         if not isinstance(events,dict):
             row["automated_valuation"]=blocked("SHARE_ACTION_RECONCILIATION_REQUIRED");continue
         result=calculate(review,annual,share,price,issuer_events if issuer_events is not None else events.get(isin,[]),today,
-            checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy,alternate=alternate,alternate_share=alternate_share)
+            checkpoints=checkpoints,assumption_policy=financial_policy if review.get("sector_type")=="FINANCIAL" else assumption_policy,alternate=alternate,alternate_share=alternate_share,interim=interim)
         row["automated_valuation"]={**result,**balance}
         primary=primary_scenario(result)
         if primary is not None:
