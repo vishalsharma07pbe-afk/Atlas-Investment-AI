@@ -51,3 +51,7 @@ No external runtime, paid API, broker action or external repository integration.
 - UI exposes these analytics on the existing analyst report. No new dependency.
 
 - Structured filing inventory now resolves explicit XBRL currency/share unit QNames and exposes exact decimal conversion candidates, refusing ambiguous prefix mappings, arbitrary unit names and inline scaling. Scope, taxonomy semantics and audit status remain unresolved; no change to qualification.
+
+## Project 01 price-model implementation
+
+Native on-demand conditional lognormal and empirical jump-diffusion distributions (six horizons, 4096 outcomes each). Exact active equity, single-source adjusted bars, matched stored sessions and recorded-action review required. No default growth, volatility or jump parameters. Includes chronological held-out interval/error/loss diagnostics and unchanged baseline; descriptive only. Stock Explorer exposes the models without altering selection or qualification.

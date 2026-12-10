@@ -209,6 +209,19 @@ def technical_analysis(instrument_id:int,limit:int=1000):
             "missing_data":(["MIXED_ADJUSTMENT_STATUS"] if mixed else [])+(["TRUE_INTRADAY_VWAP_UNAVAILABLE_FROM_DAILY_CANDLES"]),
             "calculation_version":"M2-DAILY-1","notice":"Observations only; no forecast, target price, BUY or SELL recommendation."}
 
+@app.get("/api/v1/intelligence/technical/{instrument_id}/price-experiment")
+def stock_price_experiment(instrument_id:int):
+    """On-demand local experiment. No external provider calls or decision changes."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from .stock_price_experiment import report
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=500")
+    exchange=raw.get("instrument",{}).get("exchange")
+    calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+exchange) if exchange in ("NSE","BSE") else None
+    return report(raw,calendar,datetime.now(ZoneInfo("Asia/Kolkata")).date(),instrument_id)
+
+
 @app.get("/api/v1/intelligence/technical/{instrument_id}/summary")
 def technical_summary(instrument_id:int,limit:int=1000):
     data=technical_analysis(instrument_id,limit)
