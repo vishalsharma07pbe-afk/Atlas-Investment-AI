@@ -49,3 +49,5 @@ No external runtime, paid API, broker action or external repository integration.
 - Native Omega, Ulcer index, empirical lower-tail return and worst-tail mean, tail ratio and completed-month return observations.
 - Fixed 252-session training and nonoverlapping 21-session historical predictive challenger; observed interval coverage, median forecast absolute error against zero-return baseline and loss-event Brier. This is descriptive historical validation, not a calibrated live price forecast.
 - UI exposes these analytics on the existing analyst report. No new dependency.
+
+- Structured filing inventory now resolves explicit XBRL currency/share unit QNames and exposes exact decimal conversion candidates, refusing ambiguous prefix mappings, arbitrary unit names and inline scaling. Scope, taxonomy semantics and audit status remain unresolved; no change to qualification.

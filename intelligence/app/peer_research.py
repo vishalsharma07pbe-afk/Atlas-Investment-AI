@@ -80,7 +80,7 @@ def _metric(report,key):
         source_rows=(report.get("financial_trends") or {}).get("items",[])
         for source_key in source_keys:
             source=[r for r in source_rows if r.get("metric")==source_key]
-            if len(source)!=1 or source[0].get("statement_type")!="consolidated" or source[0].get("latest_period_may_be_stale") is not False or source[0].get("period_basis")!="DECLARED_ANNUAL_MONTH_END" or source[0].get("latest_period")!=period:
+            if len(source)!=1 or source[0].get("statement_type")!="consolidated" or source[0].get("latest_period_may_be_stale") is not False or source[0].get("period_basis")!="DECLARED_ANNUAL_MONTH_END" or source[0].get("latest_period")!=period or str(source[0].get("unit","")).casefold().strip() not in ("crore","inr crore"):
                 return None
         value=row.get("latest_value")
         unit=expected_unit

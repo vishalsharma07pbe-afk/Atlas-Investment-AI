@@ -3,6 +3,8 @@
 Literal facts are leads, not normalized accounts or evidence qualification.
 """
 from datetime import date
+from decimal import Decimal,localcontext
+from io import StringIO
 import re
 from xml.etree import ElementTree as ET
 
@@ -22,8 +24,36 @@ def inventory(raw,isin,today):
     if not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000 or not re.fullmatch(r"INE[A-Z0-9]{9}",isin):raise ValueError("XBRL_INPUT")
     text=raw.decode("utf-8-sig")
     if "\x00" in text or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():raise ValueError("XBRL_UNSAFE")
-    try:root=ET.fromstring(text)
+    # Resolve lexical unit QNames only for globally unambiguous prefixes.
+    # Never infer currency from an arbitrary unit ID or the spelling "INR".
+    namespaces={};ambiguous=set()
+    try:
+        parser=ET.iterparse(StringIO(text),events=("start-ns","end"))
+        for event,value in parser:
+            if event!="start-ns":continue
+            prefix,uri=value
+            if prefix in namespaces and namespaces[prefix]!=uri:ambiguous.add(prefix)
+            namespaces[prefix]=uri
+        root=parser.root
     except ET.ParseError:raise ValueError("XBRL_PARSE") from None
+    def qname(node):
+        if node is None:return None
+        match=re.fullmatch(r"([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)",(node.text or "").strip())
+        if not match or match[1] in ambiguous or match[1] not in namespaces:return None
+        return namespaces[match[1]],match[2]
+    def unit_kind(unit):
+        money=("http://www.xbrl.org/2003/iso4217","INR")
+        shares=("http://www.xbrl.org/2003/instance","shares")
+        children=list(unit)
+        if len(children)!=1:return None
+        node=children[0]
+        if node.tag==NS+"measure":
+            value=qname(node)
+            return "INR" if value==money else "SHARES" if value==shares else None
+        if node.tag==NS+"divide":
+            numerator=node.find(NS+"unitNumerator");denominator=node.find(NS+"unitDenominator")
+            if len(node)==2 and numerator is not None and denominator is not None and len(numerator)==len(denominator)==1 and qname(numerator.find(NS+"measure"))==money and qname(denominator.find(NS+"measure"))==shares:return "INR_PER_SHARE"
+        return None
     if root.tag!=NS+"xbrl" or sum(1 for _ in root.iter())>20_000:raise ValueError("XBRL_ROOT_OR_SIZE")
     contexts={};seen=set()
     for ctx in root.findall(NS+"context"):
@@ -45,11 +75,11 @@ def inventory(raw,isin,today):
         dimensional=ctx.find(".//"+NS+"segment") is not None or ctx.find(".//"+NS+"scenario") is not None
         contexts[key]={"start":begin.isoformat() if begin else None,"end":through.isoformat(),"dimensional_context":dimensional}
     if not contexts:raise ValueError("XBRL_EXACT_CONTEXT_UNAVAILABLE")
-    units=set()
+    units={}
     for unit in root.findall(NS+"unit"):
         key=unit.get("id")
         if not key or len(key)>128 or key in units:raise ValueError("XBRL_UNIT")
-        units.add(key)
+        units[key]=unit_kind(unit)
     facts=[];keys=set();conflicts=set()
     for fact in root:
         if not isinstance(fact.tag,str) or not fact.tag.startswith("{") or "}" not in fact.tag:continue
@@ -63,11 +93,22 @@ def inventory(raw,isin,today):
             conflicts.add(key);continue
         keys.add(key)
         if len(facts)>=120:raise ValueError("XBRL_FACT_LIMIT")
-        facts.append({"namespace":namespace,"concept":name,"context_id":ctx,"unit_id":unit,
-                      "reported_lexical_value":value,"period":contexts[ctx]})
+        item={"namespace":namespace,"concept":name,"context_id":ctx,"unit_id":unit,
+              "reported_lexical_value":value,"period":contexts[ctx]}
+        # Unit normalization is orthogonal to concept/scope/audit semantics.
+        # This is an XBRL instance, not inline XBRL: no scaling attributes.
+        kind=units[unit]
+        if kind and not any(k.rsplit("}",1)[-1] in ("scale","sign","format") for k in fact.attrib):
+            with localcontext() as context:
+                context.prec=60
+                number=Decimal(value)
+                if kind=="INR":
+                    item.update(unit_candidate="INR_CRORE",normalized_lexical_value=format(number/Decimal(10_000_000),"f"))
+                else:item.update(unit_candidate=kind,normalized_lexical_value=format(number,"f"))
+        facts.append(item)
     facts=[f for f in facts if (f["namespace"],f["concept"],f["context_id"],f["unit_id"]) not in conflicts]
     if not facts:raise ValueError("XBRL_NO_UNAMBIGUOUS_CONCEPTS")
     return {"methodology":VERSION,"isin":isin,"context_count":len(contexts),"concept_candidates":facts,
-            "duplicate_concept_contexts":len(conflicts),"normalized_units_verified":False,
+            "duplicate_concept_contexts":len(conflicts),"explicit_unit_candidate_count":sum("unit_candidate" in f for f in facts),"normalized_units_verified":False,
             "scope_verified":False,"qualified":False,
             "notice":"Literal XBRL concepts only. Unit, scope, taxonomy semantics and audit status are not reconciled. Not valuation inputs."}

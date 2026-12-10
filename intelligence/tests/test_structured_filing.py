@@ -27,3 +27,13 @@ class StructuredFilingTest(unittest.TestCase):
         with self.assertRaises(ValueError):s.inventory(fixture("INE009A01021"),ISIN,TODAY)
         with self.assertRaises(ValueError):s.inventory(b'<!DOCTYPE x [<!ENTITY a "1">]>'+fixture(),ISIN,TODAY)
         with self.assertRaises(ValueError):s.inventory(fixture(extra='<ind:RevenueFromOperations contextRef="annual" unitRef="money">7</ind:RevenueFromOperations>'),ISIN,TODAY)
+
+    def test_explicit_currency_namespace_not_unit_label_controls_conversion(self):
+        raw=fixture().replace(b'xmlns:ind="urn:test:ind-as"',b'xmlns:ind="urn:test:ind-as" xmlns:iso="http://www.xbrl.org/2003/iso4217"').replace(b'>INR</xbrli:measure>',b'>iso:INR</xbrli:measure>').replace(b'>12345</ind:',b'>10000000</ind:')
+        lead=s.inventory(raw,ISIN,TODAY)
+        self.assertEqual(lead["explicit_unit_candidate_count"],1)
+        fact=lead["concept_candidates"][0]
+        self.assertEqual((fact["unit_candidate"],fact["normalized_lexical_value"]),("INR_CRORE","1"))
+        self.assertFalse(lead["normalized_units_verified"])
+        self.assertEqual(s.inventory(raw.replace(b'http://www.xbrl.org/2003/iso4217',b'urn:fake'),ISIN,TODAY)["explicit_unit_candidate_count"],0)
+        self.assertEqual(s.inventory(fixture(),ISIN,TODAY)["explicit_unit_candidate_count"],0)
