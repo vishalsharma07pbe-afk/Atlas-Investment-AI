@@ -24,6 +24,21 @@ class FipTests(unittest.TestCase):
         self.assertIsNone(f.observe(raw[:-1],dates,TODAY))
         c["days"][0]["state"]="UNKNOWN";self.assertEqual(f.calendar_suffix(c,"NSE",TODAY),())
         raw[0]["adjustment_status"]="RAW_UNADJUSTED";self.assertIsNone(f.observe(raw,dates,TODAY))
+    def test_short_regular_tail_does_not_promote_full_fip(self):
+        raw,c=fixture()
+        dates=f.calendar_suffix(c,"NSE",TODAY)
+        blocked=dates[-81]
+        next(r for r in c["days"] if r["trade_date"]==blocked)["state"]="SPECIAL_SESSION_UNSUPPORTED"
+        tail=f.regular_calendar_tail(c,"NSE",TODAY)
+        self.assertEqual(tail,dates[-80:])
+        self.assertEqual(f.calendar_suffix(c,"NSE",TODAY),())
+        self.assertIsNone(f.observe(raw,tail,TODAY))
+        # An unknown date inside the shorter window cannot be skipped.
+        next(r for r in c["days"] if r["trade_date"]==dates[-10])["state"]="UNKNOWN"
+        self.assertEqual(f.regular_calendar_tail(c,"NSE",TODAY),dates[-9:])
+        c["days"].append(dict(c["days"][0]))
+        self.assertEqual(f.regular_calendar_tail(c,"NSE",TODAY),())
+
     def test_concentrated_gain_rejected_and_replay_disjoint(self):
         p=[100.]*253;p[-1]=120.
         self.assertEqual(f.metrics(p,[1000000]*253)["status"],"FIP_FILTER_NOT_MET")

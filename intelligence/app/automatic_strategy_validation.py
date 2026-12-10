@@ -322,9 +322,12 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                             elif not regular_only:
                                 result["calendar_basis"]="DAILY_OFFICIAL_SPECIAL_SESSIONS"
                                 result["notice"]="Descriptive daily replay includes separately verified live special sessions; duration, volume and execution proxies may differ. Not eligible for strict regular-session matched replay."
-                            if not bounded and (regular_only or continuity["status"]==DAILY_SPECIAL_MATCH) and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"]=="RECORDED_LISTING_DATES_CONSISTENT":
+                            if not bounded and (regular_only or continuity["status"]==DAILY_SPECIAL_MATCH) and audit["status"] in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE") and listing["status"] in ("RECORDED_LISTING_DATES_CONSISTENT","OFFICIAL_NSE_LISTING_DATE_CONSISTENT"):
                                 # Close-only descriptive holdouts may include verified live special dates.
                                 # Keep this cohort separate from strict regular-session replay.
+                                # Official exact listing recovery is descriptive only;
+                                # its current permission and identity are revalidated
+                                # by read() before publishing the aggregate holdouts.
                                 from . import stock_price_experiment
                                 try:
                                     result["price_model_holdouts"]=stock_price_experiment.holdout_diagnostics([float(row["close"]) for row in payload["candles"]])

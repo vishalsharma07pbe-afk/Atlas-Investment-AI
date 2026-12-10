@@ -35,6 +35,7 @@ def project3_diagnostics(overview,readiness):
         venues[venue]={"section_status":status,
             "action_rescan_required":section.get("error_code")=="NEW_REPORTED_ACTION_RESCAN_REQUIRED",
             "matching_sessions":count(coverage.get("expected_session_count")),
+            "verified_regular_calendar_tail_sessions":count(coverage.get("verified_regular_calendar_tail_sessions")),
             "annual_depth":count(result.get("annual_depth_count")),
             "current_company_candidates":len(universe),
             "current_replay_history_hints":len(hints),
