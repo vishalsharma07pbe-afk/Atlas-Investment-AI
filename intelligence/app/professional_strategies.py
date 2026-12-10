@@ -107,6 +107,25 @@ def strategy_risk_plan(features,strategies):
         return result
     return None
 
+def adjusted_risk_sensitivity(features):
+    """Independent 2-ATR research geometry for financial-only candidates.
+
+    This is not a strategy signal, a validated execution plan, or a forecast.
+    Use exactly the same adjusted completed-session evidence as price lanes.
+    """
+    if features.get("adjustment_status")!="ADJUSTED" or features.get("calendar_matched") is not True:return None
+    a=obj(obj(features.get("professional_patterns")).get("channel_risk_inputs"))
+    close,atr=a.get("close"),a.get("n")
+    if (not n(close,.01,1e8) or not n(atr,.00001,1e9) or atr/close>.05
+            or not n(features.get("close"),.01,1e8) or abs(features["close"]-close)>.000051):return None
+    entry,stop,target=round(close,2),round(close-2*atr,2),round(close+4*atr,2)
+    if not 0<stop<entry<target:return None
+    return {"method":"ADJUSTED_ATR_RESEARCH_SENSITIVITY_V1","reference":entry,
+        "stop_scenario":stop,"target_scenario":target,
+        "reward_risk":round((target-entry)/(entry-stop),2),"n_or_atr":round(atr,6),
+        "risk_per_share":round(entry-stop,2),"qualified":False,
+        "notice":"Illustrative adjusted prior-close risk sensitivity only, not a strategy entry, expected return or order instruction."}
+
 def turtle_unit_size(capital,atr,entry,available_cash,risk_budget_percent=1):
     """Conservative cash-only hypothetical unit, not an order quantity."""
     if not all(n(v,.01,1e12) for v in (capital,atr,entry)) or not n(available_cash,0,capital) or not n(risk_budget_percent,.01,1):return None
