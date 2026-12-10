@@ -222,8 +222,11 @@ def stock_price_experiment(instrument_id:int):
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
     result=report(raw,calendar,today,instrument_id)
     from .valuation_multiple_experiment import read as read_multiple
+    from . import reviewed_joint_forecast
     if result.get("isin") and result.get("exchange"):
-        result["valuation_multiple_experiment"]=read_multiple(result["isin"],result["exchange"],today)
+        prepared=reviewed_joint_forecast.load(result["isin"],result["exchange"],today)
+        result["valuation_multiple_experiment"]=read_multiple(result["isin"],result["exchange"],today,prepared=prepared)
+        result["reviewed_joint_forecast"]=reviewed_joint_forecast.report(prepared)
     return result
 
 

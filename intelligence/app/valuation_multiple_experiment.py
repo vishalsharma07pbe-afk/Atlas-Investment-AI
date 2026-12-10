@@ -11,7 +11,7 @@ from .replay_evidence import exact_isin
 
 VERSION="ATLAS-REVIEWED-MULTIPLE-HISTORY-1"
 DIRECTORY=Path("/app/filing-reports")
-NOTICE="Conditional log P/E mean reversion using reviewed monthly raw closes and then-known positive diluted trailing EPS. Not a forecast of earnings, future share price, fair value, or qualified investment decision."
+NOTICE="Conditional log P/E mean reversion using reviewed monthly same-share-basis closes and then-known positive diluted trailing EPS. Not a forecast of earnings, future share price, fair value, or qualified investment decision."
 HORIZONS=(3,6,12,24,36,60)
 
 def _number(v):
@@ -82,11 +82,23 @@ def assess(body,isin,exchange,today):
         return {**base,"status":"CONDITIONAL_MULTIPLE_EXPERIMENT","as_of":dates[-1].isoformat(),"reviewed_on":reviewed.isoformat(),"observations":len(values),"current_multiple":round(values[-1],4),"historical_median_multiple":round(median(values[:-1]),4),"long_run_log_mean_multiple":round(exp(model[1]),4),"half_life_months":round(log(.5)/log(model[0]),4),"evidence_sha256":sha256(canonical(body)).hexdigest(),"horizons":horizons,"blockers":["INDEPENDENT_MODEL_CALIBRATION_REQUIRED"]}
     except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):return base
 
-def read(isin,exchange,today,directory=DIRECTORY):
+def read(isin,exchange,today,directory=DIRECTORY,*,prepared=None):
     unavailable={"status":"REVIEWED_MULTIPLE_HISTORY_UNAVAILABLE","qualified":False,"horizons":[],"notice":NOTICE}
     if not exact_isin(isin) or exchange not in ("NSE","BSE"):return unavailable
     try:
-        envelope=json.loads(bounded_read(directory/f"valuation-multiple-history-{exchange}-{isin}.json",200000),object_pairs_hook=_unique)
+        path=directory/f"valuation-multiple-history-{exchange}-{isin}.json"
+        # An explicitly present invalid legacy review is never bypassed.
+        import os
+        if not os.path.lexists(path):
+            if prepared is None:
+                from .reviewed_joint_forecast import load
+                prepared=load(isin,exchange,today,directory)
+            if prepared:
+                result=assess(prepared["monthly"],isin,exchange,today)
+                result.update(prepared_basis=prepared["basis"],history_review_sha256=prepared["review_sha256"])
+                return result
+            return unavailable
+        envelope=json.loads(bounded_read(path,200000),object_pairs_hook=_unique)
         body=verify_envelope(envelope,directory/"valuation-review-public-key.bin")
         return assess(body,isin,exchange,today) if body is not None else unavailable
     except (OSError,TypeError,ValueError):return unavailable
