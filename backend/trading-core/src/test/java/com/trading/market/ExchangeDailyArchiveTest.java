@@ -67,4 +67,14 @@ class ExchangeDailyArchiveTest {
   assertEquals(java.util.List.of("a","b,c","d\"e",""),ExchangeDailyArchive.fields("a,\"b,c\",\"d\"\"e\","));
   assertThrows(IllegalArgumentException.class,()->ExchangeDailyArchive.fields("a,\"broken"));
  }
+ @Test void conflictingExistingRawProjectionBlocksArchiveAcceptance(){
+  var db=mock(JdbcTemplate.class);
+  var run=java.util.UUID.randomUUID();
+  when(db.queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(run))).thenReturn(true,false);
+  assertEquals("ARCHIVE_RAW_OVERLAP_CONFLICT",
+    assertThrows(ExchangeArchiveHistoryScheduler.RawOverlapConflict.class,
+      ()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,run)).getMessage());
+  assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,run));
+  verify(db,times(2)).queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(run));
+ }
 }
