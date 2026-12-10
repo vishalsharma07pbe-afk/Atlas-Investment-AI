@@ -260,7 +260,7 @@ public class GrowwHistoryRecovery {
     LocalDate date=day(row.get("session_date"));Bar bar=incoming.get(date);
     if(!seen.add(date)||bar==null||!Boolean.TRUE.equals(row.get("is_complete"))||!"PROVIDER_VALIDATED".equals(row.get("quality_status")))throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED");
     if("RAW_UNADJUSTED".equals(row.get("adjustment_status"))){
-      if(!Boolean.TRUE.equals(row.get("retained_raw")))throw new IllegalStateException("RAW_EVIDENCE_NOT_RETAINED");
+      if(!Boolean.TRUE.equals(row.get("retained_raw")))retainPrimaryRaw(work,date,row);
     }else if("ADJUSTED".equals(row.get("adjustment_status"))){
       // Cross-provider changes require exact overlap; same-source revisions
       // are preserved before replacing the complete chart window.
@@ -306,6 +306,27 @@ public class GrowwHistoryRecovery {
     ON CONFLICT(instrument_id,source_id) DO UPDATE SET last_synced_at=now(),latest_candle_at=EXCLUDED.latest_candle_at
     """,work.id(),source,work.id(),source);
   if(jdbc.update("UPDATE groww_history_attempts SET status='SUCCESS',rows_written=?,next_attempt_at=now()+interval '12 hours' WHERE instrument_id=? AND claim_token=? AND status='RUNNING'",written.length,work.id(),work.claim())!=1)throw new IllegalStateException("RECOVERY_CLAIM_LOST");
+ }
+ // A completed primary raw discovery capture can be retained before the
+ // alternate adjusted window replaces its chart projection. Other raw
+ // sources and untraceable rows remain protected.
+ private void retainPrimaryRaw(Work work,LocalDate date,Map<String,Object> row){
+  if(!"UPSTOX".equals(row.get("source_code"))||row.get("ingestion_run_id")==null)throw new IllegalStateException("RAW_EVIDENCE_NOT_RETAINED");
+  long source=((Number)row.get("source_id")).longValue();
+  UUID run=(UUID)row.get("ingestion_run_id");
+  if(!Boolean.TRUE.equals(jdbc.queryForObject("""
+    SELECT EXISTS(SELECT 1 FROM ingestion_runs WHERE id=? AND source_id=? AND status='SUCCESS'
+      AND job_name='upstox-v3-raw-discovery-window' AND source_revision='UPSTOX_V3_RAW_DISCOVERY_V1')
+    """,Boolean.class,run,source)))throw new IllegalStateException("RAW_EVIDENCE_NOT_RETAINED");
+  var raw=new Bar(date,(BigDecimal)row.get("open"),(BigDecimal)row.get("high"),(BigDecimal)row.get("low"),(BigDecimal)row.get("close"),((Number)row.get("volume")).longValue());
+  var retained=jdbc.queryForList("SELECT open,high,low,close,volume FROM exchange_archive_observations WHERE instrument_id=? AND session_date=? FOR SHARE",work.id(),date);
+  if(retained.stream().anyMatch(old->!matches(old,raw)))throw new IllegalStateException("RAW_SOURCE_CONFLICT");
+  jdbc.update("""
+    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume)
+    VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(instrument_id,session_date,source_id) DO NOTHING
+    """,work.id(),date,source,run,raw.open(),raw.high(),raw.low(),raw.close(),raw.volume());
+  var saved=jdbc.queryForList("SELECT open,high,low,close,volume FROM exchange_archive_observations WHERE instrument_id=? AND session_date=? AND source_id=?",work.id(),date,source);
+  if(saved.size()!=1||!matches(saved.getFirst(),raw))throw new IllegalStateException("RAW_EVIDENCE_NOT_RETAINED");
  }
  private static LocalDate day(Object value){return value instanceof java.sql.Date d?d.toLocalDate():value instanceof LocalDate d?d:null;}
  static boolean matches(Map<String,Object> row,Bar b){

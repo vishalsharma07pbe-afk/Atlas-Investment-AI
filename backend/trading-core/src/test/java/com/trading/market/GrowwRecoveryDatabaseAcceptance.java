@@ -74,12 +74,26 @@ public final class GrowwRecoveryDatabaseAcceptance {
    db.update("INSERT INTO groww_history_attempts(instrument_id,claim_token,status,attempted_at,next_attempt_at) VALUES (?,?,'RUNNING',now(),now()+interval '5 minutes')",id,claim);
    var work=new GrowwHistoryRecovery.Work(id,"BSE","INE999Z01018","GROWWADJTEST",from,to,claim);
    var batch=new GrowwHistoryRecovery.Batch("b".repeat(64),bars);
+   // Simulate a prior primary provider raw discovery projection with a
+   // completed acquisition receipt; the alternate writer must preserve it.
+   long primary=db.queryForObject("SELECT id FROM data_sources WHERE source_code='UPSTOX'",Long.class);
+   UUID rawRun=db.queryForObject("""
+     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,finished_at,source_revision)
+     VALUES (?,'upstox-v3-raw-discovery-window','SUCCESS',now(),now(),'UPSTOX_V3_RAW_DISCOVERY_V1') RETURNING id
+     """,UUID.class,primary);
+   var first=dates.getFirst();
+   db.update("""
+     INSERT INTO market_candles(instrument_id,timeframe,candle_time,source_id,ingestion_run_id,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
+     VALUES (?,'1d',?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
+     """,id,java.sql.Timestamp.from(first.atStartOfDay(MarketCalendarService.IST).toInstant()),primary,rawRun,new BigDecimal("200"),new BigDecimal("202"),new BigDecimal("199"),new BigDecimal("201"),120);
    service.persistAdjusted(work,batch);
+   assertEquals(new BigDecimal("201.000000"),db.queryForObject("SELECT close FROM exchange_archive_observations WHERE instrument_id=? AND session_date=? AND source_id=?",BigDecimal.class,id,first));
    assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=? AND adjustment_status='ADJUSTED' AND source_revision='GROWW_REVIEWED_PRICE_ADJUSTED_V1'",Integer.class,id));
    assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM groww_adjusted_observations WHERE instrument_id=?",Integer.class,id));
    db.update("UPDATE groww_history_attempts SET status='RUNNING',next_attempt_at=now()+interval '5 minutes' WHERE instrument_id=?",id);
    service.persistAdjusted(work,batch);
-   assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=? AND revision=1",Integer.class,id));
+   assertEquals(bars.size()-1,db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=? AND revision=1",Integer.class,id));
+   assertEquals(2,db.queryForObject("SELECT revision FROM market_candles WHERE instrument_id=? AND (candle_time AT TIME ZONE 'Asia/Kolkata')::date=?",Integer.class,id,first));
    db.update("UPDATE groww_history_attempts SET status='RUNNING',next_attempt_at=now()+interval '5 minutes' WHERE instrument_id=?",id);
    var incomplete=new java.util.ArrayList<>(bars);incomplete.remove(0);
    assertThrows(IllegalStateException.class,()->service.persistAdjusted(work,new GrowwHistoryRecovery.Batch("b".repeat(64),incomplete)));
