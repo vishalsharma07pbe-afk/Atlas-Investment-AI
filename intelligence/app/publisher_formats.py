@@ -43,7 +43,7 @@ def scheme_identity(code,publisher,today):
         return {"scheme_code":code,"isin_growth":isin,"scheme_name":name,"base_name":base[1].strip()}
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
 
-def share_html(raw,isin,today):
+def share_html(raw,isin,today,*,require_capital=True):
     from . import nse_pledge_filings as p
     if not 0<len(raw)<=p.MAX_BYTES:raise ValueError("CAPITAL_SIZE")
     parser=p.Tables();parser.feed(raw.decode("utf-8-sig"));parser.close()
@@ -51,7 +51,7 @@ def share_html(raw,isin,today):
     value=single([r[1] for t in parser.tables for r in t if len(r)==2 and r[0]==label],"CAPITAL_PERIOD")
     period=p.quarter(value,today)
     result=p.parse(raw,isin,period,today)
-    if not result.get("share_capital"):raise ValueError("CAPITAL_FULL_CONVERSION_REQUIRED")
+    if require_capital and not result.get("share_capital"):raise ValueError("CAPITAL_FULL_CONVERSION_REQUIRED")
     return result
 
 def reliance_aggregate_capital(pages,today):

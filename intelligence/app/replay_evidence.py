@@ -116,10 +116,21 @@ def revision_audit(manifest,previous):
 # Dated, reviewed public capital-market circular facts, not inferred from
 # provider candles. Historical-only exceptions; never drive live market hours.
 NSE_LIVE_SPECIAL_DATES={
+    "2024-01-20":"https://nsearchives.nseindia.com/content/circulars/MSD60340.pdf",
+    "2024-03-02":"https://nsearchives.nseindia.com/content/circulars/MSD60677.pdf?f=08J3",
+    "2024-05-18":"https://nsearchives.nseindia.com/content/circulars/MSD61893.pdf",
+    "2024-11-01":"https://nsearchives.nseindia.com/content/circulars/CMTR64628.pdf",
     "2025-02-01":"https://nsearchives.nseindia.com/content/circulars/CMTR65729.pdf",
     "2025-10-21":"https://nsearchives.nseindia.com/content/circulars/CMTR70319.pdf",
     "2026-02-01":"https://nsearchives.nseindia.com/content/circulars/CMTR72349.pdf",
     "2026-11-08":"https://archives.nseindia.com/content/circulars/CMPT77037.pdf",
+}
+# Separate BSE documentary evidence; never infer BSE from NSE's dates.
+# The NSDL circular explicitly covers both venues; the second is a copy of
+# BSE equity notice 20260116-33, inspected on 10 Dec 2026.
+BSE_LIVE_SPECIAL_DATES={
+    "2025-02-01":"https://nsdl.co.in/downloadables/pdf/2025-0012-Policy-Change_in_Pay-in__Pay-out_time_for_NSE_and_BSE_settlements_.pdf",
+    "2026-02-01":"https://bigul.co/pdf/BSE%20-%20Equity.pdf",
 }
 NSE_MOCK_REVIEW_DATES={
     "2025-04-26":"https://nsearchives.nseindia.com/content/circulars/CMTR67685.pdf",
@@ -151,6 +162,7 @@ def session_audit(manifest,calendar,exchange,today,*,official_special=False):
             if day in states or day>through or day<today-timedelta(days=1100) or state not in ("REGULAR","CLOSED","UNKNOWN","SPECIAL_SESSION_UNSUPPORTED"):
                 return result
             states[day]=state
+        reviewed_live={"NSE":NSE_LIVE_SPECIAL_DATES,"BSE":BSE_LIVE_SPECIAL_DATES}.get(exchange,{})
         regular=set()
         unknown=[]
         special=[]
@@ -161,11 +173,11 @@ def session_audit(manifest,calendar,exchange,today,*,official_special=False):
             day=first+timedelta(days=i)
             key=day.isoformat()
             state=states.get(day,"UNKNOWN")
-            if official_special and exchange=="NSE" and key in NSE_LIVE_SPECIAL_DATES:
+            if official_special and key in reviewed_live:
                 # The exact dated exchange circular establishes a live day,
                 # even when the local weekend/holiday policy misclassifies it.
                 # It never establishes a normal-duration or executable session.
-                live_special[key]=NSE_LIVE_SPECIAL_DATES[key]
+                live_special[key]=reviewed_live[key]
                 continue
             if official_special and exchange=="NSE" and key in NSE_MOCK_REVIEW_DATES:
                 mock_review[key]=NSE_MOCK_REVIEW_DATES[key]

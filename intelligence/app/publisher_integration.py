@@ -373,6 +373,63 @@ def conflicts(native,alternate):
                ("quarter","year_to_date","cash_flow_ytd","annual_balance_sheet","interim_balance_sheet","reported_share_inputs"))
 
 
+PLEDGE_COUNTS=("pledged","non_disposal","other_encumbrance","total_encumbered")
+
+
+def pledge_fields(v):
+    """Validate actual reported aggregate counts and percentages; no imputed zero."""
+    try:
+        total=v["promoter_shares"]
+        if type(total) is not int or not 0<total<=10**15:return None
+        fields={"promoter_shares":total}
+        for k in PLEDGE_COUNTS:
+            n=v[k+"_shares"];pct=v[k+"_percent_of_promoter_shares"]
+            if type(n) is not int or not 0<=n<=total or not number(pct) or not 0<=pct<=100 or abs(pct-100*n/total)>.020001:return None
+            fields[k+"_shares"]=n
+        if sum(fields[k+"_shares"] for k in PLEDGE_COUNTS[:3])!=fields["total_encumbered_shares"]:return None
+        return fields
+    except (TypeError,ValueError,KeyError,AttributeError):return None
+
+
+def latest_pledge(receipts,isin,today,*,native=None):
+    """Merge only current full, separately authorized issuer aggregates.
+    
+    The caller supplies select()-filtered receipts. Masked/native declaration
+    rows are not promoted. Same-period disagreements withhold both sources.
+    """
+    from . import nse_pledge_filings as pledge
+    values=[]
+    for r in receipts:
+        try:
+            if (r.get("status") not in ("TYPED_SHARE_CAPITAL_CANDIDATE","TYPED_OWNERSHIP_AGGREGATE_RESEARCH_ONLY")
+                    or r.get("objective")!="SHARE_CAPITAL" or r.get("identity")!=isin
+                    or r.get("qualified") is not False or not digest(r["sha256"])
+                    or not p.compatible(r["publisher"],"SHARE_CAPITAL",isin) or not p.valid_url(r["url"],r["publisher"])):continue
+            v=r["observation"];period=local.day(v["period"])
+            if v.get("isin")!=isin or pledge.quarter(period.strftime("%d-%b-%Y"),today)!=period or pledge_fields(v) is None:continue
+            fields={k:v[k] for k in ("promoter_shares",*[k+s for k in PLEDGE_COUNTS for s in ("_shares","_percent_of_promoter_shares")])}
+            values.append({**fields,"isin":isin,"period":period.isoformat(),"source_sha256":r["sha256"],"source_url":r["url"],
+                "publisher":r["publisher"],"retrieved_at":r["retrieved_at"],"acquisition_method":VERSION,
+                "status":"REPORTED_QUARTERLY_AGGREGATE","qualified":False,"notice":pledge.NOTICE})
+        except (TypeError,ValueError,KeyError,AttributeError):continue
+    if native is not None:
+        try:
+            period=local.day(native["period"])
+            if (native.get("isin")==isin and native.get("status")=="REPORTED_QUARTERLY_AGGREGATE"
+                    and digest(native.get("source_sha256")) and pledge.archive_url(native.get("source_url"))
+                    and pledge.quarter(period.strftime("%d-%b-%Y"),today)==period and pledge_fields(native) is not None):
+                values.append(native)
+        except (ValueError,TypeError,KeyError,AttributeError):pass
+    if not values:return None,False
+    latest=max(v["period"] for v in values)
+    cohort=[v for v in values if v["period"]==latest]
+    if any(pledge_fields(v)!=pledge_fields(cohort[0]) for v in cohort):return None,True
+    # Native matching document remains the preferred representation, preserving
+    # its separately reconciled capital data and prior capital checkpoints.
+    if native in cohort:return native,False
+    return max(cohort,key=lambda v:v["retrieved_at"]),False
+
+
 def valid_share(v,today):
     from . import nse_pledge_filings as pledge,integrated_valuation as iv
     try:

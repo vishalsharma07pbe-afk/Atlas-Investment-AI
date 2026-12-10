@@ -52,7 +52,50 @@ def project3_diagnostics(overview,readiness):
                    "interrupted_attempts":count(row.get("interrupted_attempts")),
                    "overdue_seconds":count(row.get("overdue_seconds"))}
     replay=obj(overview.get("strategy_validation"));model=obj(replay.get("price_model_diagnostics"))
-    return {"venues":venues,"jobs":jobs,"replay_sample_count":count(replay.get("sample_count")),
+    # One bounded redacted funnel for all remaining QSA dependencies. Never
+    # emit arbitrary source reason strings, ISINs, raw values or review files.
+    from collections import Counter
+    # Stable public diagnostic vocabulary; no runtime-only HTTP dependency.
+    FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID","FILING_REQUIRED_FIELDS_MASKED")
+    from source_review_packet import QSA_REVIEW_CRITERIA,GAP_CODES
+    native=obj(obj(obj(readiness.get("research_jobs")).get("official_company_acquisition")).get("lanes"))
+    filings={}
+    for lane in ("shareholding","annual","quarterly"):
+        x=obj(native.get(lane));failures=obj(x.get("failure_counts"));attempts=obj(x.get("attempt_counts"))
+        filings[lane]={"enabled":x.get("enabled") is True,"fresh_receipts":count(x.get("fresh_receipts")),
+            "attempt_counts":{k:count(attempts.get(k)) for k in ("AVAILABLE","UNAVAILABLE","RUNNING")},
+            "failure_counts":{k:count(failures.get(k)) for k in FILING_FAILURES if count(failures.get(k))}}
+    domains=Counter();criteria=Counter();scores=0
+    for r in list(obj(obj(overview.get("company_reports")).get("items")).values())[:500]:
+        for s in rows(obj(obj(r).get("quantitative_factor_review")).get("listing_scores")):
+            if s.get("qualified") is not False:continue
+            scores+=1
+            for d in rows(s.get("domains")):
+                if d.get("domain") in ("SOLVENCY","BUSINESS_QUALITY","VALUATION","TECHNICAL","OWNERSHIP") and d.get("points") is None:domains[d["domain"]]+=1
+                for x in rows(d.get("criteria")):
+                    if x.get("status")=="MISSING" and isinstance(x.get("criterion"),str) and x["criterion"] in QSA_REVIEW_CRITERIA:criteria[x["criterion"]]+=1
+    allowed=GAP_CODES|{"ANNUAL_FILING_REQUIRED","REVIEWED_SOURCE_BASIS_REQUIRED","SHARE_ACTION_RECONCILIATION_REQUIRED",
+        "CONFLICTING_DILUTED_SHARE_EVIDENCE","CASH_DEBT_RECONCILIATION_REQUIRED","REVIEWED_ASSUMPTIONS_REQUIRED",
+        "SCENARIO_INPUTS_INCOMPLETE","CONFLICTING_EXACT_ISSUER_EVIDENCE","CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE",
+        "CONFLICTING_REPORTED_CAPITAL_ACTIONS","PRICE_DATE_CASH_DEBT_BRIDGE_REQUIRED","DOCUMENT_BOUND_PRICE_DATE_RECONCILIATION_REQUIRED"}
+    valuation=Counter();reviews=Counter();packets=0
+    for r in rows(obj(overview.get("investment_analyst")).get("stocks"))[:100]:
+        v=obj(r.get("automated_valuation"));g=v.get("missing_dependencies",[])
+        g=g if isinstance(g,list) else []
+        valuation.update({x for x in [*g,v.get("reason")] if isinstance(x,str) and x in allowed})
+        p=obj(v.get("source_bound_input_packet"))
+        if p.get("status")=="OFFICIAL_ISSUER_INPUT_PACKET" and p.get("qualified") is False:
+            packets+=1
+            gaps=[x for k in ("missing_reviews","financial_sector_missing_reviews") for x in (p.get(k,[]) if isinstance(p.get(k),list) else [])]
+            reviews.update({x for x in gaps if isinstance(x,str) and x in GAP_CODES})
+    daily=obj(replay.get("daily_adjusted_history"))
+    by_venue=obj(daily.get("venues")) if daily.get("methodology")=="QSA-DAILY-ADJUSTED-OBSERVATIONS-1" and daily.get("qualified") is False else {}
+    for v in venues:
+        venues[v]["full_daily_adjusted_replay_samples"]={k:count(obj(by_venue.get(v)).get(k)) for k in ("regular","official_special")}
+    return {"venues":venues,"jobs":jobs,"filing_acquisition":filings,
+            "factor_dependencies":{"listing_scores_evaluated":scores,"missing_domains":dict(domains),"missing_criteria":dict(criteria)},
+            "valuation_dependencies":{"source_bound_input_packets":packets,"missing_dependencies":dict(valuation),"missing_reviews":dict(reviews)},
+            "replay_sample_count":count(replay.get("sample_count")),
             "replay_new_action_withheld":count(replay.get("new_action_withheld_count")),
             "price_model_holdout_listings":count(model.get("observed_listings")),
             "qualified":False}

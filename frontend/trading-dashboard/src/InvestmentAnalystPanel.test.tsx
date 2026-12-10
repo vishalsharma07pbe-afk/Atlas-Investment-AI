@@ -152,3 +152,18 @@ it("shows historical risk and chronological forecast diagnostics without certifi
  expect(screen.getByText("Probabilistic walk-forward validation")).toBeTruthy();
  expect(screen.getByText(/20 nonoverlapping test windows/)).toBeTruthy();
 });
+
+it("renders descriptive daily adjusted evidence separately from strict technical acceptance",()=>{
+ const pending={state:"EVIDENCE_REQUIRED",observations:0,conflicts:0,remaining_requirement:"CURRENT_MATCHED_ADJUSTED_HISTORY_AND_ACTION_EVIDENCE",qualified:false as const};
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",
+ source_capabilities:{status:"CURRENT_SAMPLE_AUDIT",qualified:false,notice:"No investment qualification",funds:{},stocks:{
+ adjusted_technical_by_venue:{NSE:pending},
+ daily_adjusted_history_by_venue:{NSE:{...pending,state:"RESEARCH_SAMPLE_OBSERVED",observations:5,remaining_requirement:"DESCRIPTIVE_DAILY_ONLY_STRICT_TECHNICAL_EVIDENCE_SEPARATE",regular_session_observations:2,official_special_session_observations:3}}
+ }}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("daily adjusted history by venue · NSE")).toBeTruthy();
+ expect(screen.getByText("adjusted technical by venue · NSE")).toBeTruthy();
+ expect(screen.getByText("RESEARCH SAMPLE OBSERVED")).toBeTruthy();
+ expect(screen.getByText("EVIDENCE REQUIRED")).toBeTruthy();
+ expect(screen.getByText(/2 regular \/ 3 special/)).toBeTruthy();
+});

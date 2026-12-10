@@ -123,7 +123,13 @@ class ReplayEvidenceTests(unittest.TestCase):
         self.assertFalse(result["regular_session_qualification_eligible"])
         self.assertEqual(result["official_live_special_dates"],["2025-02-01"])
         self.assertEqual(session_audit({**manifest,"observations":[]},calendar,"NSE",day,official_special=True)["status"],"HISTORICAL_SESSION_MISMATCH")
-        self.assertEqual(session_audit(manifest,{**calendar,"exchange":"BSE"},"BSE",day,official_special=True)["status"],"HISTORICAL_SESSION_MISMATCH")
+        self.assertEqual(session_audit(manifest,{**calendar,"exchange":"BSE"},"BSE",day,official_special=True)["status"],DAILY_SPECIAL_MATCH)
+        self.assertEqual(session_audit(manifest,{**calendar,"exchange":"BSE"},"BSE",day)["status"],"HISTORICAL_SESSION_MISMATCH")
+        # An NSE-only documented session is not inferred for BSE.
+        day2=date(2024,5,19);m={"first_date":"2024-05-18","observations":["2024-05-18"]}
+        cal={"through":"2024-05-18","days":[{"trade_date":"2024-05-18","state":"SPECIAL_SESSION_UNSUPPORTED"}]}
+        self.assertEqual(session_audit(m,{**cal,"exchange":"NSE"},"NSE",day2,official_special=True)["status"],DAILY_SPECIAL_MATCH)
+        self.assertEqual(session_audit(m,{**cal,"exchange":"BSE"},"BSE",day2,official_special=True)["status"],"HISTORICAL_CALENDAR_INCOMPLETE")
         mock={"first_date":"2025-04-26","observations":["2025-04-26"]}
         for state in ("CLOSED","REGULAR","SPECIAL_SESSION_UNSUPPORTED","UNKNOWN"):
             result=session_audit(mock,{"exchange":"NSE","through":"2025-04-26","days":[{"trade_date":"2025-04-26","state":state}]},"NSE",date(2025,4,27),official_special=True)

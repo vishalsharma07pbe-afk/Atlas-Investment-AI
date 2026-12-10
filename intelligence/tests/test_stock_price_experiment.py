@@ -37,9 +37,10 @@ class PriceExperimentTest(unittest.TestCase):
         days=[];rows=[];close=100.
         for i in range(400):
             day=first+timedelta(days=i);regular=day.weekday()<5
-            # avoid historical special overrides using BSE
-            days.append({"trade_date":day.isoformat(),"state":"REGULAR" if regular else "CLOSED"})
-            if regular:
+            # Explicit documented BSE live special session, not a regular day.
+            special=day==date(2026,2,1)
+            days.append({"trade_date":day.isoformat(),"state":"SPECIAL_SESSION_UNSUPPORTED" if special else "REGULAR" if regular else "CLOSED"})
+            if regular or special:
                 close*=exp(.002 if i%2 else -.001)
                 rows.append({"trade_date":day.isoformat(),"open":close,"high":close,"low":close,"close":close,"volume":100,"adjustment_status":"ADJUSTED","quality_status":"PROVIDER_VALIDATED","source_code":"TEST","revision":1})
         identity={"id":1,"exchange":"BSE","isin":"INE002A01018","active":True,"listing_status":"ACTIVE","series":"EQ","instrument_type":"EQUITY","symbol":"RELIANCE","corporate_action_context":"[]","latest_action_date":None,"action_context_through":(today-timedelta(days=1)).isoformat()}
@@ -50,4 +51,8 @@ class PriceExperimentTest(unittest.TestCase):
         self.assertEqual(len(out["horizons"]),6)
         self.assertFalse(out["qualified"])
         self.assertEqual(out["source"],"TEST")
+        from app.replay_evidence import DAILY_SPECIAL_MATCH
+        self.assertEqual(out["calendar_status"],DAILY_SPECIAL_MATCH)
+        missing={**raw,"candles":[r for r in rows if r["trade_date"]!="2026-02-01"]}
+        self.assertEqual(s.report(missing,calendar,today,1)["blockers"],["MATCHED_HISTORICAL_SESSIONS_REQUIRED"])
         self.assertEqual(s.report(raw,None,today,1)["status"],"WITHHELD")

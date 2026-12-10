@@ -38,6 +38,27 @@ class CapabilityEvidenceTests(unittest.TestCase):
         self.assertFalse(stocks["provider_reported_ownership"]["qualified"])
         report["review_findings"]=["CONFLICTING_COMPANY_SOURCE_CAPTURE"]
         self.assertEqual(summarize(overview,today)["stocks"]["provider_reported_ownership"]["observations"],0)
+    def test_daily_adjusted_observations_use_capability_contract_without_promoting_strict_gate(self):
+        today=date(2026,12,10)
+        overview={"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True,
+            "investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","research_date":today.isoformat()},
+            "strategy_validation":{"daily_adjusted_history":{"methodology":"QSA-DAILY-ADJUSTED-OBSERVATIONS-1",
+                "qualified":False,"venues":{"NSE":{"regular":2,"official_special":3}}}}}
+        stock=summarize(overview,today)["stocks"]
+        daily=stock["daily_adjusted_history_by_venue"]["NSE"]
+        self.assertEqual(daily["state"],"RESEARCH_SAMPLE_OBSERVED")
+        self.assertEqual(daily["observations"],5)
+        self.assertEqual(daily["regular_session_observations"],2)
+        self.assertEqual(daily["official_special_session_observations"],3)
+        self.assertFalse(daily["qualified"])
+        self.assertEqual(stock["daily_adjusted_history_by_venue"]["BSE"]["state"],"EVIDENCE_REQUIRED")
+        self.assertEqual(stock["adjusted_technical_by_venue"]["NSE"]["observations"],0)
+        for value in stock.values():
+            for row in ([value] if "state" in value else value.values()):
+                self.assertTrue({"state","observations","conflicts","remaining_requirement","qualified"}<=row.keys())
+        overview["investment_analyst"]["research_date"]="2026-12-09"
+        self.assertEqual(summarize(overview,today)["stocks"]["daily_adjusted_history_by_venue"]["NSE"]["observations"],0)
+
     def test_holdouts_reproducible_no_qualification(self):
         rng=Random(17);prices=[100.]
         for _ in range(440):prices.append(prices[-1]*exp(rng.gauss(.0002,.01)))

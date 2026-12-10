@@ -48,7 +48,7 @@ def assess(body,isin,exchange,today):
     base={"status":"WITHHELD","qualified":False,"horizons":[],"notice":NOTICE}
     try:
         required={"schema","isin","exchange","reviewed_on","expires_on","observations","basis"}
-        if not isinstance(body,dict) or set(body)!=required or body["schema"]!=VERSION or body["isin"]!=isin or body["exchange"]!=exchange or body["basis"]!="REVIEWED_POINT_IN_TIME_CONSOLIDATED_DILUTED_TTM_SAME_SHARE_BASIS":return base
+        if not isinstance(body,dict) or set(body) not in (required,required|{"current_observation"}) or body["schema"]!=VERSION or body["isin"]!=isin or body["exchange"]!=exchange or body["basis"]!="REVIEWED_POINT_IN_TIME_CONSOLIDATED_DILUTED_TTM_SAME_SHARE_BASIS":return base
         reviewed,expires=_day(body["reviewed_on"]),_day(body["expires_on"])
         if not reviewed<=today<=expires<=reviewed+timedelta(days=90):return base
         rows=body["observations"]
@@ -63,6 +63,26 @@ def assess(body,isin,exchange,today):
             if not _number(p) or not _number(e) or not .1<=p/e<=500:return base
             dates.append(day);values.append(p/e)
         if (today-dates[-1]).days>45:return base
+        # A signed independently observed current daily P/E can be compared
+        # with the historical monthly baseline without adding an irregular
+        # observation to the time-series model. A valid historical comparison
+        # does not depend on a successful mean-reversion fit.
+        comparison_day=dates[-1];current=values[-1];baseline=values[:-1]
+        if "current_observation" in body:
+            row=body["current_observation"]
+            if not isinstance(row,dict) or set(row)!={"price_date","raw_close","diluted_ttm_eps","earnings_published_on","price_source_sha256","earnings_source_sha256"}:return base
+            day,pub=_day(row["price_date"]),_day(row["earnings_published_on"])
+            if not dates[-1]<day<=reviewed or not pub<day or (day-pub).days>180 or (day-dates[-1]).days>45 or not 1<=(today-day).days<=5:return base
+            if not all(isinstance(row[k],str) and re.fullmatch(r"[a-f0-9]{64}",row[k]) for k in ("price_source_sha256","earnings_source_sha256")):return base
+            p,e=row["raw_close"],row["diluted_ttm_eps"]
+            if not _number(p) or not _number(e) or not .1<=p/e<=500:return base
+            comparison_day=day;current=p/e;baseline=values
+        evidence_hash=sha256(canonical(body)).hexdigest()
+        # No new exact-date factor comparison on ambiguous same-day publication.
+        if all(_day(r["earnings_published_on"])<_day(r["price_date"]) for r in body["observations"]):
+            base["dated_comparison"]={"status":"REVIEWED_DATED_MULTIPLE_COMPARISON","as_of":comparison_day.isoformat(),
+                "current_multiple":round(current,4),"historical_median_multiple":round(median(baseline),4),
+                "historical_observations":len(baseline),"evidence_sha256":evidence_hash,"qualified":False}
         model=fit(values)
         if model is None:return {**base,"blockers":["NO_STABLE_POSITIVE_MEAN_REVERSION_FIT"]}
         horizons=[]

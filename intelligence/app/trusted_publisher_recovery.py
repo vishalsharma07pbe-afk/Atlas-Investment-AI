@@ -317,7 +317,8 @@ def receipt(raw,row,instant,report):
             out.update(status="REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"RELIANCE_SHARE_AGGREGATE",today))
         elif o=="SHARE_CAPITAL" and u.lower().endswith((".html",".htm")):
             from . import publisher_formats
-            out.update(status="TYPED_SHARE_CAPITAL_CANDIDATE",observation=publisher_formats.share_html(raw,i,today))
+            observation=publisher_formats.share_html(raw,i,today,require_capital=False)
+            out.update(status="TYPED_SHARE_CAPITAL_CANDIDATE" if observation.get("share_capital") else "TYPED_OWNERSHIP_AGGREGATE_RESEARCH_ONLY",observation=observation)
         elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
             from . import publisher_formats
             out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
