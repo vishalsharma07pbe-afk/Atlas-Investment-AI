@@ -445,6 +445,46 @@ class AutomaticValidationTests(unittest.TestCase):
                 self.assertFalse(refresh(snapshot,connect,loader,instant+timedelta(hours=2)))
             self.assertEqual(len(calls),2)
 
+    def test_existing_official_listing_holdout_recovery_is_bounded_and_one_time(self):
+        import json
+        from app import automatic_strategy_validation as validation
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/replay.sqlite");db.row_factory=sqlite3.Row;return db
+            instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+            registry=[{"id":i,"symbol":f"TEST{i}","active":True,"listing_status":"ACTIVE",
+                       "series":"EQ","exchange":"NSE","instrument_type":"EQUITY",
+                       "isin":f"INE000A010{i:02d}"} for i in range(1,7)]
+            hints=[{"id":r["id"],"isin":r["isin"],"exchange":"NSE","as_of":"2026-11-26"} for r in registry]
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{"eligible_count":6,"replay_research_universe":hints}}]}
+            capture={"items":{}}
+            old=(instant-timedelta(hours=1)).isoformat()
+            with connect() as db:
+                validation._table(db)
+                for i in (4,5,6):
+                    r=registry[i-1];isin=r["isin"]
+                    context={"isin":isin,"symbol":r["symbol"],"listed_on":"2020-01-01"}
+                    p={"isin":isin,"as_of":"2026-11-26","official_listing_context":context,
+                       "calendar_basis":"FIXED_RECENT_316_DESCRIPTIVE" if i==5 else "DAILY_OFFICIAL_SPECIAL_SESSIONS",
+                       "selection_observed_date":"2026-11-26"}
+                    if i!=6:capture["items"][isin]=context
+                    db.execute("INSERT INTO strategy_validation VALUES(?,?,?,?,?,?,?)",
+                        ("NSE",i,r["symbol"],CACHE_VERSION,old,"HISTORICAL_REPLAY_ONLY",json.dumps(p)))
+            calls=[]
+            def loader(path):
+                if "discovery-universe" in path:return registry
+                i=int(path.split("/")[5]);calls.append(i)
+                return {"instrument":registry[i-1],"candles":[]}
+            with patch.object(validation.nse_listing_dates,"refresh"),patch.object(validation.nse_listing_dates,"read",return_value=capture), \
+                 patch.object(validation,"replay",return_value={"status":"INSUFFICIENT_HISTORY","horizons":{}}):
+                refresh(snapshot,connect,loader,instant,local_passes=3)
+                self.assertEqual(calls,[1,4,2])
+                refresh(snapshot,connect,loader,instant+timedelta(hours=1),local_passes=3)
+                self.assertEqual(calls,[1,4,2,3,5])
+            with connect() as db:
+                p=json.loads(db.execute("SELECT payload FROM strategy_validation WHERE instrument_id=4").fetchone()[0])
+                self.assertEqual(p["holdout_review_version"],validation.HOLDOUT_REVIEW_VERSION)
+
     def test_fixed_recent_window_never_deletes_interior_observations(self):
         from datetime import date
         from app.automatic_strategy_validation import recent_calendar_window
