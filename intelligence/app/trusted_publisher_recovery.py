@@ -270,9 +270,10 @@ def receipt(raw,row,instant,report):
         if o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and u.lower().endswith((".html",".htm")):
             out.update(status="TYPED_STATEMENT_RESEARCH_ONLY",observation=statement(raw,i,o,today))
         elif o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and p in ("NSE","BSE") and u.lower().endswith((".xml",".xbrl")):
-            from . import structured_filing
-            # Inventory only: not a typed statement or valuation input.
-            out["structured_filing_lead"]=structured_filing.inventory(raw,i,today)
+            from . import qsa_xbrl_statement
+            # Exact reviewed selectors can resolve additional taxonomy concepts
+            # and issuer identifiers; unreviewed observations remain leads.
+            out["structured_filing_lead"]=qsa_xbrl_statement.capture(raw,out,today)
         elif o=="VALUATION_CAPITAL" and p in ISSUERS and raw.startswith(b"%PDF-"):
             from . import audited_capital,nse_financial_filings
             periods=[d for d in (date(today.year,3,31),date(today.year-1,3,31)) if nse_financial_filings.annual_period(d,today)]
@@ -513,6 +514,9 @@ def attach(report,snapshot,connect,instant):
     # summaries rather than thousands of historical points or holdings rows.
     for value in observations:
         value.pop("root_url",None)
+        lead=value.get("structured_filing_lead")
+        if isinstance(lead,dict):
+            value["structured_filing_lead"]={**lead,"concept_candidates":lead.get("concept_candidates",[])[:40],"display_truncated":len(lead.get("concept_candidates",[]))>40}
         v=value.get("observation")
         if not isinstance(v,dict):continue
         if value.get("status")=="BSE_EXACT_ACTION_OBSERVATIONS":

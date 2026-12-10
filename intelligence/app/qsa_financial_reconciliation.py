@@ -35,21 +35,27 @@ def reconcile(report,annuals,isin,today,*,structured=()):
     result={"methodology":VERSION,"status":"NO_CURRENT_ISSUER_ANNUAL","qualified":False,"comparisons":[],"issuer_facts":{},"sources":[],"notice":NOTICE}
     values=[{**r,"facts":facts(r)} for r in annuals if isinstance(r,dict) and valid_annual(r,isin,today)]
     # Structured inputs come only from the scoped receipt + signed review reader.
-    values.extend(r for r in structured if r.get("isin")==isin and r.get("qualified") is False and r.get("methodology")=="ATLAS-QSA-XBRL-ANNUAL-1")
+    values.extend(r for r in structured if r.get("isin")==isin and r.get("qualified") is False and (r.get("methodology")=="ATLAS-QSA-XBRL-ANNUAL-1" or r.get("methodology")=="ATLAS-QSA-XBRL-STATEMENT-2" and r.get("period_basis")=="ANNUAL"))
     if not values:return result
     period=max(r["period"] for r in values);values=[r for r in values if r["period"]==period]
     known={}
-    for row in values:known[row["source_sha256"]]=row
+    duplicate_conflicts=[]
+    for row in values:
+        prev=known.get(row["source_sha256"])
+        if prev is not None:
+            duplicate_conflicts.extend(k for k in prev["facts"].keys()&row["facts"].keys() if abs(prev["facts"][k]-row["facts"][k])>.000001)
+            if len(prev["facts"])>len(row["facts"]):continue
+        known[row["source_sha256"]]=row
     sets=[row["facts"] for row in known.values()]
-    conflicts=[]
+    conflicts=list(duplicate_conflicts)
     for i,a in enumerate(sets):
         for b in sets[i+1:]:
-            conflicts.extend(k for k in a.keys()&b.keys() if abs(a[k]-b[k])>.020001)
+            conflicts.extend(k for k in a.keys()&b.keys() if abs(a[k]-b[k])>(0 if k.endswith("_SHARES") else .000001 if k.endswith("_EPS") else .020001))
     result.update(period=period,sources=[{"sha256":r["source_sha256"],"url":r["source_url"],"period":period} for r in known.values()])
     if conflicts:return {**result,"status":"ISSUER_SOURCE_CONFLICT","conflicting_metrics":sorted(set(conflicts))}
     # Select a whole source, never splice different audited documents.
     chosen=max(known.values(),key=lambda r:(len(r["facts"]),r["source_sha256"]));data=chosen["facts"]
-    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
+    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],issuer_units={k:chosen.get("units",{}).get(k,"INR_CRORE") for k in data},status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
     for metric,aliases in (("REVENUE",("REVENUE","TOTAL_INCOME")),("NET_PROFIT",("NET_PROFIT","OWNERS_PROFIT")),("OPERATING_CASH_FLOW",("OPERATING_CASH_FLOW",)),("TOTAL_ASSETS",("TOTAL_ASSETS",))):
         r=q.annual(report,metric);refs=[(k,data[k]) for k in aliases if k in data]
         if not refs or not r or r.get("latest_period")!=period[:7]:continue
