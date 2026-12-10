@@ -31,14 +31,16 @@ def facts(annual):
         result["PARENT_EQUITY"]=parent.get("parent_equity_cr")
     return {k:v for k,v in result.items() if q.num(v)}
 
-def reconcile(report,annuals,isin,today):
+def reconcile(report,annuals,isin,today,*,structured=()):
     result={"methodology":VERSION,"status":"NO_CURRENT_ISSUER_ANNUAL","qualified":False,"comparisons":[],"issuer_facts":{},"sources":[],"notice":NOTICE}
-    values=[r for r in annuals if isinstance(r,dict) and valid_annual(r,isin,today)]
+    values=[{**r,"facts":facts(r)} for r in annuals if isinstance(r,dict) and valid_annual(r,isin,today)]
+    # Structured inputs come only from the scoped receipt + signed review reader.
+    values.extend(r for r in structured if r.get("isin")==isin and r.get("qualified") is False and r.get("methodology")=="ATLAS-QSA-XBRL-ANNUAL-1")
     if not values:return result
     period=max(r["period"] for r in values);values=[r for r in values if r["period"]==period]
     known={}
     for row in values:known[row["source_sha256"]]=row
-    sets=[facts(row) for row in known.values()]
+    sets=[row["facts"] for row in known.values()]
     conflicts=[]
     for i,a in enumerate(sets):
         for b in sets[i+1:]:
@@ -46,7 +48,7 @@ def reconcile(report,annuals,isin,today):
     result.update(period=period,sources=[{"sha256":r["source_sha256"],"url":r["source_url"],"period":period} for r in known.values()])
     if conflicts:return {**result,"status":"ISSUER_SOURCE_CONFLICT","conflicting_metrics":sorted(set(conflicts))}
     # Select a whole source, never splice different audited documents.
-    chosen=max(known.values(),key=lambda r:(len(facts(r)),r["source_sha256"]));data=facts(chosen)
+    chosen=max(known.values(),key=lambda r:(len(r["facts"]),r["source_sha256"]));data=chosen["facts"]
     result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
     for metric,aliases in (("REVENUE",("REVENUE","TOTAL_INCOME")),("NET_PROFIT",("NET_PROFIT","OWNERS_PROFIT")),("OPERATING_CASH_FLOW",("OPERATING_CASH_FLOW",)),("TOTAL_ASSETS",("TOTAL_ASSETS",))):
         r=q.annual(report,metric);refs=[(k,data[k]) for k in aliases if k in data]
@@ -79,7 +81,7 @@ def sector_review(isin,today,directory=Path("/app/filing-reports")):
 
 def complete(base,reconciliation,report,observations,today,sector,read_multiple):
     """One 100-point conditional review per exact listing/horizon, never a pooled rank."""
-    facts=reconciliation.get("issuer_facts",{});out=[]
+    facts=reconciliation.get("issuer_facts",{});out=[];multiples={}
     valid=bool(sector and reconciliation.get("status") in ("COMPARISON_AVAILABLE","ISSUER_REPORTED_ONLY") and sector.get("annual_source_sha256")==reconciliation.get("issuer_source_sha256") and sector.get("period")==reconciliation.get("period"))
     for venue in base["venue_technical_criteria"]:
         if not venue.get("horizon"):continue
@@ -102,7 +104,8 @@ def complete(base,reconciliation,report,observations,today,sector,read_multiple)
                 q._test("REPORTED_PROFIT_TO_CLOSING_PARENT_EQUITY_POSITIVE",roe,roe is not None and roe>0,"NOT_AVERAGE_EQUITY_ROE"),
                 q._test("REPORTED_PROFIT_GROWTH_POSITIVE",growth if q.num(growth) else None,q.num(growth) and growth>0,"REPORTED_ANNUAL")]
             domains["BUSINESS_QUALITY"]=q._domain("BUSINESS_QUALITY",20,quality)
-        val=read_multiple(report.get("isin"),venue["exchange"],today)
+        if venue["exchange"] not in multiples:multiples[venue["exchange"]]=read_multiple(report.get("isin"),venue["exchange"],today)
+        val=multiples[venue["exchange"]]
         # Only the exact as-of dated, reviewed multiple is a valuation criterion.
         current=val.get("current_multiple");median=val.get("historical_median_multiple")
         exact=val.get("status")=="CONDITIONAL_MULTIPLE_EXPERIMENT" and val.get("as_of")==venue["as_of"] and q.num(current) and q.num(median) and median>0

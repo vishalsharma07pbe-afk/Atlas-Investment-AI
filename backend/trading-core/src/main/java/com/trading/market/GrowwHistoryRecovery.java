@@ -131,6 +131,8 @@ public class GrowwHistoryRecovery {
   var locked=jdbc.queryForList("""
     SELECT i.id FROM instruments i JOIN exchanges e ON e.id=i.exchange_id JOIN groww_history_attempts a ON a.instrument_id=i.id
     WHERE i.id=? AND i.isin=? AND i.symbol=? AND e.code=? AND i.active AND i.series='EQ' AND i.listing_status='ACTIVE'
+      AND i.instrument_type IN ('EQ','EQUITY','STOCK')
+      AND NOT EXISTS(SELECT 1 FROM discovery_security_context sc WHERE sc.instrument_id=i.id AND sc.isin=i.isin AND sc.security_state='SUSPENDED_REPORTED')
       AND (i.listed_on IS NULL OR i.listed_on<=?) AND (i.delisted_on IS NULL OR i.delisted_on>?)
       AND a.claim_token=? AND a.status='RUNNING' AND a.next_attempt_at>now() FOR UPDATE OF i,a
     """,work.id(),work.isin(),work.symbol(),work.exchange(),work.from(),work.to(),work.claim());

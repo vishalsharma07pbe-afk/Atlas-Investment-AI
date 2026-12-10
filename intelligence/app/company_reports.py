@@ -42,7 +42,7 @@ def grouped(snapshot):
 def attach(snapshot,instant):
     reports={}
     venues=company_venues.collect(snapshot,instant)
-    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment
+    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment, qsa_xbrl_annual
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     alternate=publisher_integration.ledger(instant)
     for isin,items in grouped(snapshot).items():
@@ -149,10 +149,14 @@ def attach(snapshot,instant):
         from . import quant_stock_review
         factor_review=quant_stock_review.summarize(shared,shared_pledge,[row for _,row in items],today)
         try:
-            for receipt in publisher_integration.select(alternate,isin,"ANNUAL_AUDITED",instant):
+            structured=[]
+            for receipt in publisher_integration.select(alternate,isin,"ANNUAL_AUDITED",instant,allow_receipt_only=True):
                 typed=publisher_integration.statement(receipt,today)
                 if typed:annuals.append(typed)
-            reconciled=qsa.reconcile(shared or {},annuals,isin,today)
+                elif receipt.get("structured_filing_lead"):
+                    normalized=qsa_xbrl_annual.read(receipt,today)
+                    if normalized:structured.append(normalized)
+            reconciled=qsa.reconcile(shared or {},annuals,isin,today,structured=structured)
             factor_review["financial_reconciliation"]=reconciled
             factor_review["listing_scores"]=qsa.complete(factor_review,reconciled,shared or {"isin":isin},[row for _,row in items],today,qsa.sector_review(isin,today),valuation_multiple_experiment.read)
         except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):

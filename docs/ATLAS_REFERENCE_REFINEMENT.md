@@ -83,3 +83,7 @@ Retain exact reconciled audited asset, liability and equity totals in the existi
 ## Project 01 point-in-time preparation and combined predictive research
 
 New independently signed fixed-share-basis daily price and dated diluted TTM EPS input automatically prepares monthly matched history, validates exact session and source receipts, rejects future or same-day unknown-time earnings and avoids gaps. 760–3000 daily / 36–120 monthly observations, source receipt rehash and expiry. Joint statistical/earnings/P/E models use empirical paired innovations and a fixed equal mixture, causal nonoverlapping holdout comparisons for all six horizons and separate long-history daily validation; insufficient calibration remains explicit. Integrated log-scale distribution charts and model diagnostics. No qualified target, recommendation or automatic weighting promotion.
+
+### Final source-bound XBRL and overlap guards
+
+Optional signed per-document XBRL mappings (`qsa-xbrl-<receipt sha256>.json`) now normalize exact authorized annual NSE/BSE receipt concepts, INR units, audited consolidated context and balanced assets/liabilities/equity into the separate QSA reconciliation layer. Unknown taxonomies remain inventory-only; no general valuation eligibility is conferred. Retained raw archive observations are cross-checked even after adjusted projection replaces a raw canonical candle. Recovery rechecks active equity classification and suspension before commit.

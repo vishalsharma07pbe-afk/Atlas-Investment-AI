@@ -184,8 +184,13 @@ public class ExchangeArchiveHistoryScheduler {
       WHERE obs.source_id=? AND obs.session_date=? AND c.adjustment_status='RAW_UNADJUSTED'
         AND c.quality_status='PROVIDER_VALIDATED' AND c.is_complete
         AND (obs.open,obs.high,obs.low,obs.close,obs.volume)
-          IS DISTINCT FROM (c.open,c.high,c.low,c.close,c.volume))
-    """,Boolean.class,source,day)))throw new RawOverlapConflict();
+          IS DISTINCT FROM (c.open,c.high,c.low,c.close,c.volume)
+      UNION ALL
+      SELECT 1 FROM exchange_archive_observations obs JOIN exchange_archive_observations other
+        ON other.instrument_id=obs.instrument_id AND other.session_date=obs.session_date AND other.source_id<>obs.source_id
+      WHERE obs.source_id=? AND obs.session_date=? AND (obs.open,obs.high,obs.low,obs.close,obs.volume)
+        IS DISTINCT FROM (other.open,other.high,other.low,other.close,other.volume))
+    """,Boolean.class,source,day,source,day)))throw new RawOverlapConflict();
  }
  private void persist(Work work,Artifact artifact,List<ExchangeDailyArchive.Bar> bars){
   if(!authorized(work.venue(),Instant.now()))throw new IllegalStateException("SOURCE_GRANT_EXPIRED");
