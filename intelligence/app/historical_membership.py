@@ -399,6 +399,20 @@ def broad_identity_review(loaded, reconciliation):
                             "status": "OVERLAPPING_ALIAS_INTERVALS_REQUIRE_RECONSTRUCTION"})
     return {"status": "PARTIAL_SOURCE_RECONCILIATION", "qualified": False,
             "alias_conflicts": aliases,
+            # The derived corpus creates apparent new member intervals on the
+            # legal merger dates. The exchange listing circulars establish
+            # later trading-label dates, not new index admission dates.
+            "merger_boundary_review": [
+                {"derived_symbol": "LTM", "derived_interval_start": "2022-11-14",
+                 "old_trading_symbol": "LTI", "new_trading_symbol": "LTIM",
+                 "rename_effective": "2022-12-05", "notice_date": "2022-11-25",
+                 "source_url": "https://archives.nseindia.com/content/circulars/CML54604.pdf",
+                 "status": "MERGER_DATE_NOT_VERIFIED_INDEX_ADMISSION"},
+                {"derived_symbol": "PVRINOX", "derived_interval_start": "2023-02-06",
+                 "old_trading_symbol": "PVR", "new_trading_symbol": "PVRINOX",
+                 "rename_effective": "2023-05-12", "notice_date": "2023-05-08",
+                 "source_url": "https://www.steelcitynettrade.com/Circulars/Change%20in%20name%20and%20symbol%20of%20PVR%20Limited.pdf",
+                 "status": "MERGER_DATE_NOT_VERIFIED_INDEX_ADMISSION"}],
             "confirmed_missing_events": [
                 {"symbol": "MSUMI", "side": "included", "effective_date": "2022-09-30",
                  "release_date": "2022-09-01", "source_url": MSUMI_ADMISSION,
