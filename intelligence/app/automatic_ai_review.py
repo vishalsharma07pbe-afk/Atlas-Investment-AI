@@ -155,7 +155,20 @@ def _committee_retry(previous, claimed_at, now):
         except (ValueError,TypeError):
             stamp=datetime.fromisoformat(claimed_at)
         stamps[provider]=stamp.isoformat()
-        cooldown=timedelta(minutes=30) if diagnostics.get(provider) in COMMITTEE_TRANSIENT else timedelta(hours=6)
+        reason=diagnostics.get(provider)
+        if reason=="BUDGET_EXHAUSTED":
+            # The local budget can reopen at the next UTC day or minute.
+            # Avoid both a needless six-hour delay and repeated exhausted calls.
+            # This is a read-only preflight; the router still reserves atomically.
+            if stamp+timedelta(minutes=30)>now:continue
+            try:
+                usage=ai_failover.ai_budgets.usage(provider,now)
+                if (not usage["cooldown_until"] and usage["minute_used"]<usage["rpm_limit"]
+                        and usage["day_used"]<usage["rpd_limit"]):
+                    due.append(provider)
+            except (OSError,sqlite3.Error,ValueError,TypeError,KeyError):pass
+            continue
+        cooldown=timedelta(minutes=30) if reason in COMMITTEE_TRANSIENT else timedelta(hours=6)
         if stamp+cooldown<=now:due.append(provider)
     previous["provider_attempted_at"]=stamps
     return due
