@@ -35,7 +35,7 @@ class ProspectiveTests(unittest.TestCase):
         # Synthetic calendar with exact known official live dates inside the window.
         special=set(p.evidence.NSE_LIVE_SPECIAL_DATES)
         calendar={"exchange":"NSE","through":(TODAY-timedelta(days=1)).isoformat(),"days":[
-            {"trade_date":r["trade_date"],"state":"SPECIAL_SESSION_UNSUPPORTED" if r["trade_date"] in special else "REGULAR"} for r in values]}
+            {"trade_date":r["trade_date"],"state":"SPECIAL_SESSION_UNSUPPORTED" if r["trade_date"] in special else "REGULAR"} for r in values]+[{"trade_date":(TODAY-timedelta(days=1)).isoformat(),"state":"CLOSED"}]}
         raw={"instrument":identity,"candles":values}
         self.assertEqual(p.history_diagnostic(raw,calendar,TODAY,1,identity["isin"],"NSE")[0],"SESSION_RECONCILIATION_REQUIRED")
         reason,verified=p.history_diagnostic(raw,calendar,TODAY,1,identity["isin"],"NSE",official_special=True)
