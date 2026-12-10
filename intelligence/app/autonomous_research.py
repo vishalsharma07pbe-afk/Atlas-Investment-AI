@@ -841,6 +841,11 @@ def read_overview():
     # Display-only capability audit, appended after every decision consumer.
     from . import capability_evidence
     report["source_capabilities"]=capability_evidence.summarize(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
+    # Supplementary owner-imported research is appended after all ranking,
+    # qualification and strict acceptance consumers. No network fetch of Yahoo.
+    from . import yahoo_history_research
+    report["supplementary_history"]=yahoo_history_research.summarize(snapshot,instant,
+        lambda venue:backend_json(f"/api/v1/market-data/strategy-calendar?exchange={venue}"))
     snapshot.pop("_trusted_publisher_evidence",None)
     snapshot.pop("_provider_earnings_baselines",None)
     snapshot.pop("_official_earnings_baselines",None)

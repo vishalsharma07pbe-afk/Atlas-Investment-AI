@@ -1,7 +1,7 @@
 """Review-only source comparisons: never merge unknown adjustment bases."""
 from datetime import date,timedelta
 from decimal import Decimal,InvalidOperation
-from .replay_evidence import exact_isin,NSE_LIVE_SPECIAL_DATES,NSE_MOCK_REVIEW_DATES
+from .replay_evidence import exact_isin,NSE_LIVE_SPECIAL_DATES,BSE_LIVE_SPECIAL_DATES,NSE_MOCK_REVIEW_DATES
 
 def compare(raw,preview,calendar,start,end):
     identity=raw.get("instrument",{})
@@ -18,7 +18,7 @@ def compare(raw,preview,calendar,start,end):
         expected=set();unknown=set();closed=set()
         for i in range((end-start).days+1):
             day=start+timedelta(days=i);s=day.isoformat();state=states.get(day)
-            if identity["exchange"]=="NSE" and s in NSE_LIVE_SPECIAL_DATES:expected.add(s)
+            if s in (NSE_LIVE_SPECIAL_DATES if identity["exchange"]=="NSE" else BSE_LIVE_SPECIAL_DATES):expected.add(s)
             elif identity["exchange"]=="NSE" and s in NSE_MOCK_REVIEW_DATES:unknown.add(s)
             elif state=="REGULAR":expected.add(s)
             elif state=="CLOSED":closed.add(s)
