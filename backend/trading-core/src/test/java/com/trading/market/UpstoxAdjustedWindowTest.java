@@ -69,4 +69,17 @@ class UpstoxAdjustedWindowTest {
     assertFalse(service.adjustedDiscoveryEnabled("BSE"));
     assertFalse(service.adjustedDiscoveryEnabled("UNKNOWN"));
   }
+  @Test void checksRetainedRawEvidenceEvenWithoutChartProjection(){
+    var price=new java.math.BigDecimal("100");
+    var bar=new UpstoxFeedService.PriceBar(java.time.Instant.EPOCH,first,price,price,price,price,10);
+    var row=new java.util.HashMap<String,Object>();
+    row.put("session_date",java.sql.Date.valueOf(first));
+    for(String field:java.util.List.of("open","high","low","close"))row.put(field,new java.math.BigDecimal("100.00"));
+    row.put("volume",10L);
+    assertDoesNotThrow(()->UpstoxFeedService.verifyRetainedRawPrices(java.util.List.of(row),java.util.Map.of(first,bar)));
+    row.put("volume",11L);
+    assertThrows(IllegalStateException.class,()->UpstoxFeedService.verifyRetainedRawPrices(java.util.List.of(row),java.util.Map.of(first,bar)));
+    assertDoesNotThrow(()->UpstoxFeedService.verifyRetainedAdjustedCoverage(java.util.List.of(row),java.util.Set.of(first)));
+    assertThrows(IllegalStateException.class,()->UpstoxFeedService.verifyRetainedAdjustedCoverage(java.util.List.of(row),java.util.Set.of(last)));
+  }
 }
