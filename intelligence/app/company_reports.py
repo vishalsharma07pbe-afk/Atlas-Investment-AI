@@ -42,7 +42,7 @@ def grouped(snapshot):
 def attach(snapshot,instant):
     reports={}
     venues=company_venues.collect(snapshot,instant)
-    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment, qsa_xbrl_annual, qsa_xbrl_statement, finsight_research, shareholding_research
+    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment, qsa_xbrl_annual, qsa_xbrl_statement, finsight_research, shareholding_research, official_announcement_leads
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     alternate=publisher_integration.ledger(instant)
     for isin,items in grouped(snapshot).items():
@@ -61,6 +61,7 @@ def attach(snapshot,instant):
         deal_venues=set()
         for horizon,row in items:
             if (row.get("deal_evidence") or {}).get("status")=="LOCAL_REPORTED_ONLY":deal_venues.add(row["exchange"])
+            findings.update(v for v in (row.get("governance_review") or {}).get("findings",[]) if isinstance(v,str))
             key=(horizon,row["exchange"],row["id"],row["as_of"])
             ref={k:row.get(k) for k in ("id","symbol","exchange","as_of","close","adjustment_status","history_count","security_state")}
             ref["horizon"]=horizon
@@ -168,6 +169,7 @@ def attach(snapshot,instant):
             factor_review["listing_scores"]=[]
         ownership=shareholding_research.summarize(shared,today) if shared else {}
         intelligence=finsight_research.company_context(isin,findings,shared_news,ownership,review,deal_venues)
+        intelligence["official_announcement_leads"]=official_announcement_leads.current(alternate,isin,instant)
         reports[isin]={"finsight_research":intelligence,"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),

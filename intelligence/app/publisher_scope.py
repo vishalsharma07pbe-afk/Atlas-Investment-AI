@@ -13,6 +13,7 @@ OBJECTIVES={
  "QUARTERLY_FILING":("quarterly","financial results","integrated filing"),
  "VALUATION_CAPITAL":("annual report","integrated report"),
  "SHARE_CAPITAL":("shareholding pattern","share capital","regulation 31"),
+ "COMPANY_ANNOUNCEMENT":("announcement","disclosure","regulation 30"),
  "CORPORATE_ACTION":("corporate action","dividend","bonus","split","rights"),
  "SCHEME_TER":("expense ratio","ter "),
  "SCHEME_HOLDINGS":("portfolio","holdings"),
@@ -39,7 +40,7 @@ HOSTS={
  "RBI":("rbi.org.in","www.rbi.org.in"),
  "MOSPI":("mospi.gov.in","www.mospi.gov.in"),
 }
-STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL"}
+STOCK={"ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","CORPORATE_ACTION","SHARE_CAPITAL","COMPANY_ANNOUNCEMENT"}
 ISSUERS={"RELIANCE":("INE002A01018","Reliance Industries Limited"),"TCS":("INE467B01029","Tata Consultancy Services Limited"),"INFOSYS":("INE009A01021","Infosys Limited")}
 AMCS={"DSP":"DSP","ITI":"ITI","PPFAS":"Parag Parikh","HDFC_MF":"HDFC","AXIS_MF":"Axis","NIPPON_MF":"Nippon India"}
 FUNDS={"SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE"}
@@ -51,6 +52,7 @@ def group_scope(p,o,i,k):
     return i==WATCH_SCOPE and k=="INDEX" and (p in ("NSE","BSE") and o in STOCK or (p in AMCS or p=="AMFI") and o in FUNDS)
 
 def compatible(p,o,i):
+    if o=="COMPANY_ANNOUNCEMENT":return p=="NSE" and bool(re.fullmatch(r"INE[A-Z0-9]{9}",i))
     if o in STOCK:
         return bool(re.fullmatch(r"INE[A-Z0-9]{9}",i)) and (p in ("NSE","BSE") or p in ISSUERS and i==ISSUERS[p][0])
     if o in FUNDS:

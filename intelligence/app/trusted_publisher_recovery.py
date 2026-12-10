@@ -172,6 +172,7 @@ def eligible(report,grants,today=None):
     for r in report.get("stocks",[]):
         if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("isin"),str):
             wanted.add((r["isin"],"CORPORATE_ACTION"))
+            wanted.add((r["isin"],"COMPANY_ANNOUNCEMENT"))
             wanted.add((r["isin"],"VALUATION_CAPITAL"))
             wanted.add((r["isin"],"SHARE_CAPITAL"))
     for group in report.get("funds",[]):
@@ -290,6 +291,9 @@ def receipt(raw,row,instant,report):
         elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
             from . import publisher_formats
             out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
+        elif o=="COMPANY_ANNOUNCEMENT" and p=="NSE" and u.lower().endswith(".csv"):
+            from . import official_announcement_leads
+            out.update(status=official_announcement_leads.STATUS,observation=official_announcement_leads.parse(raw,i,instant))
         elif o=="CORPORATE_ACTION" and p=="BSE" and u.lower().endswith(".csv"):
             from . import official_bse_actions
             out.update(status=official_bse_actions.STATUS,observation=official_bse_actions.parse(raw,i,today))

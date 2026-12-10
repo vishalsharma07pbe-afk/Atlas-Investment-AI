@@ -59,7 +59,7 @@ def _load():
 
 def _combined():
     local = _load()
-    from . import automatic_news, global_releases, public_research_alerts, economic_calendar, public_alert_history, issuer_filing_lifecycle
+    from . import automatic_news, global_releases, public_research_alerts, economic_calendar, public_alert_history, issuer_filing_lifecycle, official_announcement_leads
     from .autonomous_research import config, _connect, read_market_snapshot
     if not config()[0]:
         return local, False, "DISABLED"
@@ -77,6 +77,7 @@ def _combined():
         lambda: public_research_alerts.market_alerts(read_market_snapshot(),instant),
         lambda: public_research_alerts.calendar_alerts(economic_calendar.read(_connect,instant),instant),
         lambda: issuer_filing_lifecycle.alerts(read_market_snapshot(),_connect,instant),
+        lambda: official_announcement_leads.alerts(read_market_snapshot(),instant,_connect),
     ):
         try:
             news.extend(ResearchAlert.model_validate(item) for item in producer())

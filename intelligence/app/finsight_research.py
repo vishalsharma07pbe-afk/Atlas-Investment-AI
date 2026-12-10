@@ -78,7 +78,12 @@ def describe(rows):
         features={t:f for t in range(60,len(prices)) if (f:=_features(prices,volumes,t)) is not None}
         labels={t:_label(prices[t+HORIZON]/prices[t]-1) for t in features if t+HORIZON<len(prices)}
         latest=features.get(len(prices)-1)
-        result.update(status="HISTORICAL_OBSERVATIONS",observations=len(returns),
+        volume_outliers=[]
+        for t in range(20,len(volumes)):
+            base=median(volumes[t-20:t])
+            if base>0 and volumes[t]/base>=3:
+                volume_outliers.append({"date":rows[t]["trade_date"],"prior_median_ratio":round(volumes[t]/base,3)})
+        result.update(status="HISTORICAL_OBSERVATIONS",volume_outlier_count=len(volume_outliers),recent_volume_outliers=volume_outliers[-10:],observations=len(returns),
             mean_daily_return_percent=round(100*center,5),daily_volatility_percent=round(100*scale,5),
             annualized_volatility_percent=round(100*scale*sqrt(252),4),
             price_outlier_count=len(anomalies),recent_price_outliers=anomalies[-10:],
@@ -89,7 +94,7 @@ def describe(rows):
             return [(features[j],y) for j,y in labels.items() if j+HORIZON<=t]
         scores=[]; matrix=[[0]*3 for _ in range(3)]
         for t in range(60,len(prices)-HORIZON,HORIZON):
-            if t not in labels:
+            if t not in labels or _regime(features[t])!=_regime(latest):
                 continue
             # Only labels whose full horizon ended by this feature observation.
             fitted=_fit_predict(training(t),features[t])
@@ -99,7 +104,7 @@ def describe(rows):
             scores.append((_brier(p,y),_brier(b,y)))
             matrix[y][max(range(3),key=lambda k:p[k])]+=1
         current=_fit_predict(training(len(prices)-1),latest)
-        diagnostics={"status":"SUPPRESSED","holdout_windows":len(scores),
+        diagnostics={"status":"SUPPRESSED","holdout_windows":len(scores),"validation_regime":_regime(latest),
                      "confusion_matrix":matrix,"horizon_sessions":HORIZON,
                      "classes":["DOWN_GT_2_PERCENT","WITHIN_2_PERCENT","UP_GT_2_PERCENT"]}
         if scores:
