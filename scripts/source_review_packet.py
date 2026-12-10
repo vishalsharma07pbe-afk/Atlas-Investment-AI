@@ -245,14 +245,53 @@ def fund_mandate_hints(overview):
     return out[:30]
 
 
+QSA_REVIEW_CRITERIA=frozenset(("CURRENT_SECTOR_AND_ISSUER_REVIEW_REQUIRED","REVIEWED_PE_AT_OR_BELOW_OWN_HISTORICAL_MEDIAN",
+    "REVENUE_GROWTH_POSITIVE","NET_PROFIT_POSITIVE","NET_PROFIT_GROWTH_POSITIVE","CASH_AT_LEAST_REPORTED_PROFIT",
+    "PROMOTERS_NONDECLINING_REPORTED_SHARE","FII_NONDECLINING_REPORTED_SHARE","OTHER_DII_NONDECLINING_REPORTED_SHARE",
+    "MUTUAL_FUNDS_NONDECLINING_REPORTED_SHARE","NO_REPORTED_PROMOTER_ENCUMBRANCE","REPORTED_TOTAL_EQUITY_POSITIVE",
+    "DEBT_TO_EQUITY_AT_MOST_ONE","OPERATING_CASH_POSITIVE","PARENT_PROFIT_POSITIVE",
+    "REPORTED_PROFIT_TO_CLOSING_PARENT_EQUITY_POSITIVE","REPORTED_PROFIT_GROWTH_POSITIVE","CET1_PERCENT",
+    "TOTAL_CAPITAL_RATIO_PERCENT","NET_NPA_PERCENT","CAPITAL_ADEQUACY_PERCENT","SOLVENCY_RATIO"))
+
+
+def qsa_review_hints(overview):
+    """Prepare a local unsigned exact-issuer sector/history review request."""
+    if overview.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or overview.get("enabled") is not True:return []
+    a=obj(overview.get("investment_analyst"));today=a.get("research_date")
+    if a.get("methodology")!="INVESTMENT-ANALYST-1" or not iso(today):return []
+    out=[]
+    for i,r in list(obj(obj(overview.get("company_reports")).get("items")).items())[:100]:
+        if not isinstance(i,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",i) or obj(r).get("isin")!=i or r.get("qualified") is not False:continue
+        q=obj(r.get("quantitative_factor_review"));rec=obj(q.get("financial_reconciliation"))
+        if rec.get("status") not in ("COMPARISON_AVAILABLE","ISSUER_REPORTED_ONLY") or rec.get("qualified") is not False or not iso(rec.get("period")) or not digest(rec.get("issuer_source_sha256")):continue
+        sources=[s for s in rec.get("sources",[]) if isinstance(s,dict) and s.get("sha256")==rec["issuer_source_sha256"] and s.get("period")==rec["period"] and public_url(s.get("url"))]
+        if len(sources)!=1:continue
+        listings={}
+        for score in q.get("listing_scores",[]):
+            if not isinstance(score,dict) or score.get("qualified") is not False or score.get("exchange") not in ("NSE","BSE") or not iso(score.get("as_of")) or not 1<=(date.fromisoformat(today)-date.fromisoformat(score["as_of"])).days<=5:continue
+            missing={x["criterion"] for domain in score.get("domains",[]) if isinstance(domain,dict)
+                for x in domain.get("criteria",[]) if isinstance(x,dict) and x.get("status")=="MISSING" and isinstance(x.get("criterion"),str) and x["criterion"] in QSA_REVIEW_CRITERIA}
+            if not missing:continue
+            key=(score["exchange"],score["as_of"]);listings.setdefault(key,set()).update(missing)
+        if not listings:continue
+        facts=obj(rec.get("issuer_facts"))
+        out.append({"isin":i,"annual_period":rec["period"],"annual_source":{"url":sources[0]["url"],"sha256":rec["issuer_source_sha256"]},
+            "issuer_facts":{k:numeric(facts[k]) for k in ("REVENUE","NET_PROFIT","OWNERS_PROFIT","OPERATING_CASH_FLOW","TOTAL_EQUITY","PARENT_EQUITY","BORROWINGS_PLUS_LEASES","CASH_EQUIVALENTS") if k in facts and numeric(facts[k]) is not None},
+            "listings":[{"exchange":v,"as_of":d,"missing_criteria":sorted(m)} for (v,d),m in sorted(listings.items())],
+            "required_reviews":["DATED_SECTOR_AND_ISSUER_REVIEW","SAME_SHARE_BASIS_POINT_IN_TIME_DILUTED_TTM_EPS_AND_MONTHLY_PRICES","EXACT_CURRENT_DAILY_PRICE_AND_EPS_ANCHOR_IF_NEEDED"],
+            "signed":False,"qualified":False})
+    return out
+
+
 def prepare_generated(overview,*,directory=REVIEW_DIR):
     """One command prepares an immutable, unsigned, content-addressed local packet.
     No automatic signing, grants, active manifest changes or overwrite of a reviewer file.
     """
     packet=prepare(overview)
-    hints=xbrl_hints(overview);events=event_review_hints(overview);mandates=fund_mandate_hints(overview)
-    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"event_review_candidates":len(events),"fund_mandate_review_targets":len(mandates),"signed":False}
-    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints or events or mandates):return result
+    hints=xbrl_hints(overview);events=event_review_hints(overview);mandates=fund_mandate_hints(overview);qsa=qsa_review_hints(overview)
+    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"event_review_candidates":len(events),"fund_mandate_review_targets":len(mandates),"qsa_review_targets":len(qsa),"signed":False}
+    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints or events or mandates or qsa):return result
+    packet["qsa_review_hints"]=qsa
     packet["xbrl_mapping_hints"]=hints
     packet["event_review_hints"]=events
     packet["fund_mandate_review_hints"]=mandates

@@ -419,6 +419,43 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
             observed=observed or (result["status"]=="HISTORICAL_REPLAY_ONLY" and bool(result.get("horizons")))
     return observed,attempted
 
+def daily_history_sample(payload,row,today,hints):
+    """Current matched descriptive daily input, not a strict bracket or adjustment certificate.
+
+    Called only after current archive-crossing and listing-consent filtering.
+    The current scan must independently bind exact venue/id/ISIN/session.
+    """
+    import re
+    try:
+        as_of=payload["as_of"];identity=payload["isin"]
+        if (row["status"]!="HISTORICAL_REPLAY_ONLY" or not exact_isin(identity)
+                or hints.get(row["instrument_id"])!=(identity,as_of)
+                or not 1<=(today-date.fromisoformat(as_of)).days<=5
+                or payload.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE"):return None
+        m=payload["_history_manifest"];observations=m["observations"];h=m["digest"]
+        if (m["version"]!="FULL-REPLAY-1" or not isinstance(observations,dict)
+                or not 253<=len(observations)<=500 or max(observations)!=as_of
+                or min(observations)!=m["first_date"] or m["last_date"]!=as_of
+                or not re.fullmatch(r"[a-f0-9]{64}",h)):return None
+        horizons=payload["horizons"]
+        if not isinstance(horizons,dict) or not horizons:return None
+        # Require at least one actual replay outcome with matching full-input audit.
+        for v in horizons.values():
+            a=v.get("history_provenance",{});listing=a.get("listing_evidence",{});cal=a.get("calendar_continuity",{})
+            if (v.get("status")=="REPLAY_OBSERVED" and a.get("history_fingerprint")==h
+                    and a.get("history_observations")==len(observations)
+                    and a.get("status") in ("OVERLAP_UNCHANGED","NO_COMPARABLE_PRIOR_CAPTURE")
+                    and a.get("corporate_action_status")=="NO_RECORDED_CROSSING_ACTION"
+                    and listing.get("status") in ("RECORDED_LISTING_DATES_CONSISTENT","OFFICIAL_NSE_LISTING_DATE_CONSISTENT")
+                    and (listing.get("status")!="OFFICIAL_NSE_LISTING_DATE_CONSISTENT" or isinstance(payload.get("official_listing_context"),dict))
+                    and cal.get("status") in ("STORED_SESSIONS_MATCHED",DAILY_SPECIAL_MATCH)
+                    and all(cal.get(k)==0 for k in ("missing_sessions","unexpected_observations","unknown_days","special_days"))
+                    and not cal.get("mock_observation_dates")):
+                return "OFFICIAL_SPECIAL" if cal["status"]==DAILY_SPECIAL_MATCH else "REGULAR"
+    except (ValueError,TypeError,KeyError,AttributeError):pass
+    return None
+
+
 def read(connect,instant=None,*,snapshot=None):
     instant=instant or datetime.now(timezone.utc)
     today=instant.astimezone(IST).date()
@@ -531,6 +568,8 @@ def read(connect,instant=None,*,snapshot=None):
     # or when the current exact listing evidence no longer corroborates the cached record.
     listing_capture=nse_listing_dates.read(connect,instant)
     replay_payloads=[]
+    daily={v:{"regular":0,"official_special":0} for v in ("NSE","BSE")}
+    current_hints={v:_ready_hints(snapshot,v,today) for v in daily} if isinstance(snapshot,dict) and snapshot.get("enabled") is True else {}
     for p,row in rows:
         context=p.get("official_listing_context")
         if context is not None:
@@ -538,6 +577,10 @@ def read(connect,instant=None,*,snapshot=None):
             expected=(listing_capture.get("items") or {}).get(p.get("isin"))
             if not isinstance(expected,dict) or expected.get("symbol")!=row["symbol"] or expected.get("listed_on")!=context.get("listed_on"):continue
         replay_payloads.append(p)
+        venue=row["exchange"]
+        if venue in daily:
+            basis=daily_history_sample(p,row,today,current_hints.get(venue,{}))
+            if basis:daily[venue]["regular" if basis=="REGULAR" else "official_special"]+=1
     bounded_payloads=[p for p in replay_payloads if p.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE"]
     full_payloads=[p for p in replay_payloads if p.get("calendar_basis")!="FIXED_RECENT_316_DESCRIPTIVE"]
     multi=multi_strategy_replay.summarize(full_payloads,today)
@@ -584,6 +627,8 @@ def read(connect,instant=None,*,snapshot=None):
         except (TypeError,ValueError,KeyError,AttributeError):continue
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
         "price_model_diagnostics":{"observed_listings":observed_listings,"listings_with_holdouts_by_horizon":diagnostics,"regular_session_observed_listings":observed_listings-special_holdout_listings,"official_special_observed_listings":special_holdout_listings,"official_special_holdouts_by_horizon":special_diagnostics,"qualified":False,"status":"DESCRIPTIVE_HOLDOUT_SAMPLES" if observed_listings else "AWAITING_HOLDOUT_EVIDENCE"},
+        "daily_adjusted_history":{"methodology":"QSA-DAILY-ADJUSTED-OBSERVATIONS-1","venues":daily,"qualified":False,
+            "notice":"Current matched full daily replay inputs, split by regular and official special sessions. Not a strict bracket, independent adjustment verification or qualification."},
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
         "new_action_withheld_count":withheld,
         "notice":"Bounded rotating current-registry sample alternating recent validated adjusted-history hints with general registry entries, not selected by current watch score. History availability selection bias remains. Delisted/suspended historical membership is not established; survivorship and selection bias remain. Individual replay results are not independent; separate bounded shared-capital samples are descriptive, not point-in-time portfolio validation. Nifty 50 price-index comparison and signal-date trend cohorts require matching observed dates; Repeated fixed-rule test windows are descriptive; no prospective validation. No recommendation gate is lifted."}

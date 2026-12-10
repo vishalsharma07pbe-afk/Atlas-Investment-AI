@@ -142,6 +142,18 @@ def attach(snapshot,instant):
         if news and shared_news is None:findings.add("CONFLICTING_COMPANY_NEWS_CAPTURE")
         shared_pledge=pledges[0] if pledges and all(p==pledges[0] for p in pledges) else None
         if pledges and shared_pledge is None:findings.add("CONFLICTING_PLEDGE_FILING_EVIDENCE")
+        # The alternate publisher ledger already enforces current exact scope,
+        # source rights and receipt freshness. Do not retry denied native URLs
+        # or infer masked fields from declarations or provider percentages.
+        if "CONFLICTING_PLEDGE_FILING_EVIDENCE" not in findings:
+            candidates=publisher_integration.select(alternate,isin,"SHARE_CAPITAL",instant)
+            alternate_pledge,pledge_conflict=publisher_integration.latest_pledge(candidates,isin,today,native=shared_pledge)
+            if pledge_conflict:
+                findings.add("CONFLICTING_PLEDGE_FILING_EVIDENCE")
+                shared_pledge=None
+            elif alternate_pledge is not None:
+                shared_pledge=alternate_pledge
+                if shared_pledge["total_encumbered_shares"]>0:findings.add("ISSUER_REPORTED_PROMOTER_ENCUMBRANCE_REVIEW")
         # Cross-source comparison can differ by view availability; reconcile
         # the source capture independently of supplementary provider context.
         source=[{k:v for k,v in r.items() if k!="comparison"} for r in financial]

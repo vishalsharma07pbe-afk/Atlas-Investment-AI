@@ -84,6 +84,13 @@ def summarize(overview,today):
         "provider_reported_ownership":sample(len(provider_ownership),"CURRENT_RECONCILED_PROVIDER_OWNERSHIP"),
         "conditional_factor_score":sample(len(scores),"COMPLETE_DATED_FACTOR_AND_SECTOR_REVIEW"),
     }
+    # Separate input observation from the unchanged strict matched-bracket gate.
+    daily=obj(obj(overview.get("strategy_validation")).get("daily_adjusted_history")) if current else {}
+    by_venue=obj(daily.get("venues")) if daily.get("methodology")=="QSA-DAILY-ADJUSTED-OBSERVATIONS-1" and daily.get("qualified") is False else {}
+    stock["daily_adjusted_history_by_venue"]={v:{
+        "regular_session_observations":count(obj(by_venue.get(v)).get("regular")),
+        "official_special_session_observations":count(obj(by_venue.get(v)).get("official_special")),
+        "qualified":False} for v in VENUES}
     # Existing integrated valuation output contract, not simply a receipt.
     vals=set()
     for r in rows(analyst.get("stocks")) if current else []:

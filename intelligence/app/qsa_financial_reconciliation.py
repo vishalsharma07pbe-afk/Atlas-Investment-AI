@@ -140,11 +140,29 @@ def complete(base,reconciliation,report,observations,today,sector,read_multiple)
                 q._test("REPORTED_PROFIT_TO_CLOSING_PARENT_EQUITY_POSITIVE",roe,roe is not None and roe>0,"NOT_AVERAGE_EQUITY_ROE"),
                 q._test("REPORTED_PROFIT_GROWTH_POSITIVE",growth if q.num(growth) else None,q.num(growth) and growth>0,"REPORTED_ANNUAL")]
             domains["BUSINESS_QUALITY"]=q._domain("BUSINESS_QUALITY",20,quality)
+        if valid and sector["sector"]=="NON_FINANCIAL":
+            # Use independently reconciled current issuer facts when provider
+            # trend fields are absent. Do not invent prior-year growth or mix
+            # parent profit with consolidated net profit.
+            profit=facts.get("NET_PROFIT");cash=facts.get("OPERATING_CASH_FLOW")
+            conversion=cash/profit if q.num(cash) and q.num(profit) and profit>0 and q.num(cash/profit) else None
+            replacements={"NET_PROFIT_POSITIVE":q._test("NET_PROFIT_POSITIVE",profit if q.num(profit) else None,q.num(profit) and profit>0,"RECONCILED_AUDITED_NET_PROFIT"),
+                "CASH_AT_LEAST_REPORTED_PROFIT":q._test("CASH_AT_LEAST_REPORTED_PROFIT",conversion,conversion is not None and conversion>=1,"RECONCILED_AUDITED_FISCAL_CASH_CONVERSION")}
+            prior=domains["BUSINESS_QUALITY"]["criteria"]
+            updated=[replacements.get(x["criterion"],x) if x["status"]=="MISSING" else x for x in prior]
+            domains["BUSINESS_QUALITY"]=q._domain("BUSINESS_QUALITY",20,updated)
         if venue["exchange"] not in multiples:multiples[venue["exchange"]]=read_multiple(report.get("isin"),venue["exchange"],today)
         val=multiples[venue["exchange"]]
         # Only the exact as-of dated, reviewed multiple is a valuation criterion.
-        current=val.get("current_multiple");median=val.get("historical_median_multiple")
-        exact=val.get("status")=="CONDITIONAL_MULTIPLE_EXPERIMENT" and val.get("as_of")==venue["as_of"] and q.num(current) and q.num(median) and median>0
+        comparison=q.obj(val.get("dated_comparison"))
+        if (comparison.get("status")=="REVIEWED_DATED_MULTIPLE_COMPARISON" and comparison.get("qualified") is False
+                and re.fullmatch(r"[a-f0-9]{64}",comparison.get("evidence_sha256",""))
+                and type(comparison.get("historical_observations")) is int and 35<=comparison["historical_observations"]<=120):
+            current=comparison.get("current_multiple");median=comparison.get("historical_median_multiple")
+            exact=comparison.get("as_of")==venue["as_of"] and q.num(current) and q.num(median) and 0<current and 0<median
+        else:
+            current=val.get("current_multiple");median=val.get("historical_median_multiple")
+            exact=val.get("status")=="CONDITIONAL_MULTIPLE_EXPERIMENT" and val.get("as_of")==venue["as_of"] and q.num(current) and q.num(median) and median>0
         domains["VALUATION"]=q._domain("VALUATION",20,[q._test("REVIEWED_PE_AT_OR_BELOW_OWN_HISTORICAL_MEDIAN",current if exact else None,exact and current<=median,"DATED_MULTIPLE_RELATIVE_TO_OWN_HISTORY_NOT_INTRINSIC_VALUE")])
         domains["TECHNICAL"]=q._domain("TECHNICAL",20,venue["criteria"])
         # Missing sector, reconciliation conflict or audit concern always withholds the total.
