@@ -72,6 +72,26 @@ EVENTS = (
         "2023-07-13", 42, 25,
         "https://www.sec.gov/Archives/edgar/data/1144967/000119312523187577/d515945d6k.htm",
         "ISSUER_SHARE_EXCHANGE_TERMS"),
+    # NSE circular copies hosted by a broker; issuer allotment disclosures
+    # corroborate the merger terms. Distinguish pre/post-2022 split ISINs.
+    SecurityExit(
+        "TATASTLBSL", "INE824B01021", "2021-11-09", "2021-11-15", "2021-11-12",
+        "MERGER", "https://www.steelcitynettrade.com/Circulars/Suspension%20of%20trading%20in%20equity%20shares%20%E2%80%93%20Tata%20Steel%20BSL.pdf",
+        "https://www.tatasteel.com/media/14740/tata-steel-limited.pdf",
+        "TATASTEEL", "INE081A01012",
+        "https://www.sec.gov/Archives/edgar/data/1100663/000175272422046354/primary_doc.xml",
+        "2021-11-16", 1, 15,
+        "https://archives.nseindia.com/corporate/TATASTLBSL_02112021222042_TSBSL_Reg42_IntimationofRecordDatevr.pdf",
+        "ISSUER_SHARE_EXCHANGE_TERMS"),
+    SecurityExit(
+        "TATASTLLP", "INE674A01014", "2023-11-09", "2023-11-17", "2023-11-16",
+        "MERGER", "https://www.steelcitynettrade.com/Circulars/Suspension%20of%20trading%20in%20equity%20shares%20%E2%80%93%20Tata%20Steel%20Long%20Products%20Limited.pdf",
+        "https://www.sec.gov/Archives/edgar/data/1350487/000175272423125167/primary_doc.xml",
+        "TATASTEEL", "INE081A01020",
+        "https://www.sec.gov/Archives/edgar/data/1510337/000114554923053196/xslFormNPORT-P_X01/primary_doc.xml",
+        "2023-11-17", 67, 10,
+        "https://www.tatasteel.com/media/19583/tata-steel-limited-announcement-4.pdf",
+        "ISSUER_SHARE_EXCHANGE_TERMS"),
     SecurityExit(
         "DHFL", "INE202B01012", "2021-06-11", "2021-06-14", "2021-06-11",
         "INSOLVENCY_DELISTING",
@@ -141,8 +161,8 @@ def share_entitlement(isin, old_shares):
 
 def research_report():
     return {"methodology": VERSION, "status": "PARTIAL_REVIEWED_SECURITY_EVENTS",
-            "qualified": False, "event_count": len(EVENTS), "merger_count": 3,
-            "insolvency_delisting_count": 1, "verified_daily_price_histories": 0,
+            "qualified": False, "event_count": len(EVENTS), "merger_count": sum(e.event_kind == "MERGER" for e in EVENTS),
+            "insolvency_delisting_count": sum(e.event_kind == "INSOLVENCY_DELISTING" for e in EVENTS), "verified_daily_price_histories": 0,
             "verified_terminal_return_marks": 0,
             "events": [{**asdict(event), "settlement_status": "UNVERIFIED"} for event in EVENTS],
             "source_leads": [{"url": DELISTING_DIRECTORY, "status": "BULK_DOWNLOAD_NOT_RETRIEVED"},
