@@ -49,6 +49,9 @@ def stock(row,today):
         "CURRENT_QUARTER_SCENARIO":growth,
         "SOURCE_BOUND_VALUE_SCENARIO":valuation}
     adverse=[]
+    material=obj(row.get("material_disclosure_review"))
+    if material.get("methodology")=="FINSIGHT-MATERIAL-REVIEW-1" and material.get("isin")==row.get("isin") and material.get("qualified") is False and material.get("status")=="REVIEW_REQUIRED":
+        adverse.extend(v for v in rows(material.get("review_codes")) if v in ("OFFICIAL_DISCLOSURE_TOPIC_REVIEW","REVISED_INSIDER_DISCLOSURE_REVIEW","REPORTED_INSIDER_MARKET_DISPOSAL_REVIEW"))
     if obj(row.get("alternate_source_review")).get("status")=="CONFLICT_REVIEW":
         adverse.append("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE")
         checks["SOURCE_BOUND_VALUE_SCENARIO"]=False

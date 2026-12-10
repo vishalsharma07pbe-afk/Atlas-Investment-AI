@@ -172,6 +172,8 @@ def attach(snapshot,instant):
         intelligence["official_announcement_leads"]=official_announcement_leads.current(alternate,isin,instant)
         from . import finsight_disclosures
         intelligence["official_disclosures"]=finsight_disclosures.current(alternate,isin,instant)
+        from . import finsight_material_review
+        intelligence["material_review"]=finsight_material_review.assess(isin,intelligence["official_announcement_leads"],intelligence["official_disclosures"],shared_news,instant)
         reports[isin]={"finsight_research":intelligence,"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),
