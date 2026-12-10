@@ -569,7 +569,11 @@ def read(connect,instant=None,*,snapshot=None):
     listing_capture=nse_listing_dates.read(connect,instant)
     replay_payloads=[]
     daily={v:{"regular":0,"official_special":0} for v in ("NSE","BSE")}
-    current_hints={v:_ready_hints(snapshot,v,today) for v in daily} if isinstance(snapshot,dict) and snapshot.get("enabled") is True else {}
+    # Stale sections may schedule rechecks, but cannot contribute current observations.
+    current_hints={}
+    if isinstance(snapshot,dict) and snapshot.get("enabled") is True:
+        ready_sections=[x for x in snapshot.get("sections",[]) if isinstance(x,dict) and x.get("status")=="READY"]
+        current_hints={v:_ready_hints({"sections":ready_sections},v,today) for v in daily}
     for p,row in rows:
         context=p.get("official_listing_context")
         if context is not None:

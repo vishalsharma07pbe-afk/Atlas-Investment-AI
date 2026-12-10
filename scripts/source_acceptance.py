@@ -55,7 +55,8 @@ def project3_diagnostics(overview,readiness):
     # One bounded redacted funnel for all remaining QSA dependencies. Never
     # emit arbitrary source reason strings, ISINs, raw values or review files.
     from collections import Counter
-    from intelligence.app.nse_pledge_filings import FILING_FAILURES
+    # Stable public diagnostic vocabulary; no runtime-only HTTP dependency.
+    FILING_FAILURES=("ACCESS_DENIED","RATE_LIMITED","PUBLISHER_UNAVAILABLE","HTTP_REJECTED","TRANSPORT_TIMEOUT","TRANSPORT_UNAVAILABLE","INDEX_INVALID_OR_INCOMPLETE","DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID","FILING_REQUIRED_FIELDS_MASKED")
     from source_review_packet import QSA_REVIEW_CRITERIA,GAP_CODES
     native=obj(obj(obj(readiness.get("research_jobs")).get("official_company_acquisition")).get("lanes"))
     filings={}

@@ -254,6 +254,10 @@ QSA_REVIEW_CRITERIA=frozenset(("CURRENT_SECTOR_AND_ISSUER_REVIEW_REQUIRED","REVI
     "TOTAL_CAPITAL_RATIO_PERCENT","NET_NPA_PERCENT","CAPITAL_ADEQUACY_PERCENT","SOLVENCY_RATIO"))
 
 
+def qsa_rows(value):
+    return [r for r in value if isinstance(r,dict)] if isinstance(value,list) else []
+
+
 def qsa_review_hints(overview):
     """Prepare a local unsigned exact-issuer sector/history review request."""
     if overview.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or overview.get("enabled") is not True:return []
@@ -264,13 +268,13 @@ def qsa_review_hints(overview):
         if not isinstance(i,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",i) or obj(r).get("isin")!=i or r.get("qualified") is not False:continue
         q=obj(r.get("quantitative_factor_review"));rec=obj(q.get("financial_reconciliation"))
         if rec.get("status") not in ("COMPARISON_AVAILABLE","ISSUER_REPORTED_ONLY") or rec.get("qualified") is not False or not iso(rec.get("period")) or not digest(rec.get("issuer_source_sha256")):continue
-        sources=[s for s in rec.get("sources",[]) if isinstance(s,dict) and s.get("sha256")==rec["issuer_source_sha256"] and s.get("period")==rec["period"] and public_url(s.get("url"))]
+        sources=[s for s in qsa_rows(rec.get("sources")) if isinstance(s,dict) and s.get("sha256")==rec["issuer_source_sha256"] and s.get("period")==rec["period"] and public_url(s.get("url"))]
         if len(sources)!=1:continue
         listings={}
-        for score in q.get("listing_scores",[]):
+        for score in qsa_rows(q.get("listing_scores")):
             if not isinstance(score,dict) or score.get("qualified") is not False or score.get("exchange") not in ("NSE","BSE") or not iso(score.get("as_of")) or not 1<=(date.fromisoformat(today)-date.fromisoformat(score["as_of"])).days<=5:continue
-            missing={x["criterion"] for domain in score.get("domains",[]) if isinstance(domain,dict)
-                for x in domain.get("criteria",[]) if isinstance(x,dict) and x.get("status")=="MISSING" and isinstance(x.get("criterion"),str) and x["criterion"] in QSA_REVIEW_CRITERIA}
+            missing={x["criterion"] for domain in qsa_rows(score.get("domains")) if isinstance(domain,dict)
+                for x in qsa_rows(domain.get("criteria")) if isinstance(x,dict) and x.get("status")=="MISSING" and isinstance(x.get("criterion"),str) and x["criterion"] in QSA_REVIEW_CRITERIA}
             if not missing:continue
             key=(score["exchange"],score["as_of"]);listings.setdefault(key,set()).update(missing)
         if not listings:continue

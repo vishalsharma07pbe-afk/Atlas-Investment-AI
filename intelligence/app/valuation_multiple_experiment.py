@@ -78,9 +78,11 @@ def assess(body,isin,exchange,today):
             if not _number(p) or not _number(e) or not .1<=p/e<=500:return base
             comparison_day=day;current=p/e;baseline=values
         evidence_hash=sha256(canonical(body)).hexdigest()
-        base["dated_comparison"]={"status":"REVIEWED_DATED_MULTIPLE_COMPARISON","as_of":comparison_day.isoformat(),
-            "current_multiple":round(current,4),"historical_median_multiple":round(median(baseline),4),
-            "historical_observations":len(baseline),"evidence_sha256":evidence_hash,"qualified":False}
+        # No new exact-date factor comparison on ambiguous same-day publication.
+        if all(_day(r["earnings_published_on"])<_day(r["price_date"]) for r in body["observations"]):
+            base["dated_comparison"]={"status":"REVIEWED_DATED_MULTIPLE_COMPARISON","as_of":comparison_day.isoformat(),
+                "current_multiple":round(current,4),"historical_median_multiple":round(median(baseline),4),
+                "historical_observations":len(baseline),"evidence_sha256":evidence_hash,"qualified":False}
         model=fit(values)
         if model is None:return {**base,"blockers":["NO_STABLE_POSITIVE_MEAN_REVERSION_FIT"]}
         horizons=[]

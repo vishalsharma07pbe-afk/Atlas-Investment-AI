@@ -1,5 +1,5 @@
 import unittest
-from datetime import date
+from datetime import date,timedelta
 from unittest.mock import patch
 from app import automatic_strategy_validation as av
 from app import publisher_integration as pub
@@ -47,7 +47,7 @@ class ConsolidatedRecoveryTests(unittest.TestCase):
         for i in range(36):
             y,m=2023+(i+11)//12,(i+11)%12+1
             stamp=date(y,m,1).isoformat()
-            rows.append({"price_date":stamp,"earnings_published_on":stamp,"raw_close":100,
+            rows.append({"price_date":stamp,"earnings_published_on":(date.fromisoformat(stamp)-timedelta(days=1)).isoformat(),"raw_close":100,
                 "diluted_ttm_eps":10,"price_source_sha256":"a"*64,"earnings_source_sha256":"b"*64})
         body={"schema":multiple.VERSION,"isin":I,"exchange":"NSE","reviewed_on":"2026-12-09","expires_on":"2026-12-31",
             "basis":"REVIEWED_POINT_IN_TIME_CONSOLIDATED_DILUTED_TTM_SAME_SHARE_BASIS","observations":rows}
