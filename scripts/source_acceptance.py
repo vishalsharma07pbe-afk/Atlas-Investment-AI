@@ -115,6 +115,8 @@ def project3_functional(overview,valid):
         "reported_ownership":sum(obj(r.get("ownership")).get("status") in ("COMPARABLE_QUARTERS","LATEST_QUARTER_ONLY") for r in items),
         "reported_adjusted_technical":sum(any(d.get("domain")=="TECHNICAL" and positive(d,"observed_weight") for d in rows(r.get("domains"))) for r in items),
         "fiscal_cash_sensitivity":sum(obj(r.get("cash_sensitivity")).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" for r in items)}
+    daily=[r for r in rows(f.get("daily_adjusted_samples"))[:100] if r.get("qualified") is False and r.get("exchange") in ("NSE","BSE") and r.get("observations")==253] if current else []
+    counts.update({"nse_matched_daily_research":sum(r["exchange"]=="NSE" for r in daily),"bse_matched_daily_research":sum(r["exchange"]=="BSE" for r in daily)})
     return {"methodology":"ATLAS-QSA-FUNCTIONAL-ACCEPTANCE-1","runtime":"PASS" if current else "BLOCKED",
             "observations":counts,"pending_samples":[k for k,v in counts.items() if not v],"qualified":False,
             "independent_certification":"NOT_CERTIFIED"}

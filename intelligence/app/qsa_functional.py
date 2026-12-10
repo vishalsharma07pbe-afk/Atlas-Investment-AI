@@ -6,7 +6,8 @@ to identical criterion masks, venue, horizon, sector and observation periods.
 """
 from datetime import datetime,date,timedelta
 from collections import defaultdict
-from math import isfinite
+from math import isfinite,sqrt
+from statistics import pstdev
 import re
 from zoneinfo import ZoneInfo
 from . import quant_stock_review as q, qsa_financial_reconciliation as recon
@@ -106,8 +107,29 @@ def cash_sensitivity(annuals,reconciliation,isin,instant):
         if result:return result
     return None
 
+def daily_metrics(payload,row,today,basis):
+    """Only after daily_history_sample has accepted the same cached replay."""
+    from .portfolio_channel_replay import unpack
+    try:
+        history=unpack(payload.get("_portfolio_channel_history"))
+        manifest=payload["_history_manifest"]
+        if not history or [c.date for c in history]!=sorted(manifest["observations"]) or history[-1].date!=payload["as_of"]:return None
+        sample=history[-253:]
+        closes=[c.close for c in sample]
+        changes=[b/a-1 for a,b in zip(closes,closes[1:])]
+        if len(closes)!=253 or any(not isfinite(v) or not -1<v<=2 for v in changes):return None
+        peak=closes[0];drawdown=0.
+        for price in closes:
+            peak=max(peak,price);drawdown=min(drawdown,price/peak-1)
+        return {"isin":payload["isin"],"instrument_id":row["instrument_id"],"exchange":row["exchange"],"symbol":row["symbol"],
+                "as_of":payload["as_of"],"calendar_basis":basis,"history_fingerprint":manifest["digest"],"observations":253,
+                "return_252_percent":round(100*(closes[-1]/closes[0]-1),4),"annualized_volatility_percent":round(100*pstdev(changes)*sqrt(252),4),
+                "max_drawdown_percent":round(100*drawdown,4),"above_sma200":closes[-1]>sum(closes[-200:])/200,
+                "qualified":False}
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):return None
+
 def summarize(snapshot,instant):
-    base={"methodology":VERSION,"status":"NO_CURRENT_RESEARCH","items":[],"qualified":False,"notice":NOTICE}
+    base={"methodology":VERSION,"status":"NO_CURRENT_RESEARCH","items":[],"daily_adjusted_samples":[],"qualified":False,"notice":NOTICE}
     if snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return base
     today=instant.astimezone(IST).date()
     current={}
@@ -192,4 +214,7 @@ def summarize(snapshot,instant):
         for row in group:
             row["comparison_count"]=len(group)
             row["comparison_rank"]=1+sum(x["earned_weight"]>row["earned_weight"] for x in group)
-    return {**base,"status":"FUNCTIONAL_RESEARCH_AVAILABLE" if items else "NO_CURRENT_RESEARCH","items":items}
+    daily=q.obj(q.obj(snapshot.get("strategy_validation")).get("daily_adjusted_history"))
+    samples=[r for r in q.rows(daily.get("samples"))[:100] if isinstance(r,dict) and r.get("qualified") is False
+             and r.get("exchange") in current and r.get("as_of")==current[r["exchange"]]] if daily.get("qualified") is False and daily.get("methodology")=="QSA-DAILY-ADJUSTED-OBSERVATIONS-1" else []
+    return {**base,"status":"FUNCTIONAL_RESEARCH_AVAILABLE" if items or samples else "NO_CURRENT_RESEARCH","items":items,"daily_adjusted_samples":samples}

@@ -55,3 +55,36 @@ class FunctionalQsaTests(unittest.TestCase):
             self.assertIsNone(build.call_args.args[2])
             self.assertEqual(calc.call_args.args[0]["annual_fcff_arithmetic_candidate"]["cash_flow_cr"],65)
             self.assertIsNone(f.cash_sensitivity([annual],{**rec,"status":"ISSUER_SOURCE_CONFLICT"},self.isin,self.instant))
+
+    def test_actual_cash_sensitivity_without_price_or_share_review(self):
+        from app import integrated_valuation as iv,nse_financial_filings as filings
+        from test_integrated_valuation import inputs
+        _,annual,_,_=inputs()
+        annual.update(retrieved_at=self.instant.isoformat(),qualified=False)
+        rec={"status":"ISSUER_REPORTED_ONLY","period":annual["period"],"issuer_source_sha256":annual["source_sha256"]}
+        with patch.object(f.recon,"valid_annual",return_value=True),patch.object(filings,"permitted",return_value=True),patch.object(filings,"annual_document_valid",return_value=True):
+            result=f.cash_sensitivity([annual],rec,self.isin,self.instant)
+            self.assertEqual(result["models"]["FCFE"]["cash_base_cr"],85)
+            self.assertNotIn("conditional_value_per_share",result["models"]["FCFE"]["scenarios"][0])
+            self.assertFalse(result["qualified"])
+
+    def test_detailed_normalization_retains_documented_fields_without_imputation(self):
+        raw={"isin":self.isin,"sections":{"cash_flow":{"status":"AVAILABLE","source":{"endpoint":"/v2/fundamentals/"+self.isin+"/cash-flow"},"data":{"type":"consolidated","time_period":"yearly","units_in":"crore","cash_flow":[{"category":"operating","history":[{"period":"Mar 2026","value":100}]}],"full_statement":[{"particular":"Change in WC","history":[{"period":"Mar 2026","value":-5}]},{"particular":"Unknown arbitrary field","history":[{"period":"Mar 2026","value":1}]}]}}}}
+        result=a.normalize(raw,self.isin,self.instant)
+        fields=result["sections"]["cash_flow"]["data"]["detail_rows"]
+        self.assertEqual([r["name"] for r in fields],["Change in WC"])
+        self.assertEqual(fields[0]["history"][0]["value"],-5)
+
+    def test_daily_metrics_preserve_calendar_basis_and_reject_mismatched_dates(self):
+        from datetime import date,timedelta
+        day=date(2026,12,9)
+        dates=[(day-timedelta(days=315-i)).isoformat() for i in range(316)]
+        payload={"isin":self.isin,"as_of":dates[-1],"_history_manifest":{"observations":{d:"a"*64 for d in dates},"digest":"b"*64},"_portfolio_channel_history":[[d,100+i,102+i,98+i,101+i,100] for i,d in enumerate(dates)]}
+        row={"instrument_id":1,"exchange":"NSE","symbol":"RELIANCE"}
+        result=f.daily_metrics(payload,row,self.instant.date(),"OFFICIAL_SPECIAL")
+        self.assertEqual(result["observations"],253)
+        self.assertEqual(result["calendar_basis"],"OFFICIAL_SPECIAL")
+        self.assertGreater(result["return_252_percent"],0)
+        self.assertFalse(result["qualified"])
+        payload["_history_manifest"]["observations"].pop(dates[0])
+        self.assertIsNone(f.daily_metrics(payload,row,self.instant.date(),"OFFICIAL_SPECIAL"))

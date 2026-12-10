@@ -209,3 +209,15 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         result=assess_sources(a,b,c)["lanes"]["NSE_RAW_DAILY"]
         self.assertEqual(result["state"],"ARCHIVE_REVISION_REVIEW_REQUIRED")
         self.assertEqual(result["artifact_revision_conflict_sessions"],1)
+
+    def test_functional_acceptance_is_redacted_and_does_not_certify(self):
+        from source_acceptance import project3_functional
+        f={"methodology":"ATLAS-QSA-FUNCTIONAL-1","qualified":False,"items":[{"qualified":False,"isin":"INE002A01018","exchange":"NSE","observed_weight":23.3,"earned_weight":10}],"daily_adjusted_samples":[{"exchange":"NSE","qualified":False,"observations":253}]}
+        overview={"investment_analyst":{"qsa_functional":f}}
+        result=project3_functional(overview,True)
+        self.assertEqual(result["observations"]["partial_factor_outputs"],1)
+        self.assertEqual(result["observations"]["nse_matched_daily_research"],1)
+        self.assertEqual(result["observations"]["bse_matched_daily_research"],0)
+        self.assertNotIn("INE002A01018",str(result))
+        self.assertFalse(result["qualified"])
+        self.assertEqual(project3_functional(overview,False)["runtime"],"BLOCKED")

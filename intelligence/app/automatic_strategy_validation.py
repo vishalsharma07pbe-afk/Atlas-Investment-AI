@@ -569,6 +569,7 @@ def read(connect,instant=None,*,snapshot=None):
     listing_capture=nse_listing_dates.read(connect,instant)
     replay_payloads=[]
     daily={v:{"regular":0,"official_special":0} for v in ("NSE","BSE")}
+    daily_samples=[]
     # Stale sections may schedule rechecks, but cannot contribute current observations.
     current_hints={}
     if isinstance(snapshot,dict) and snapshot.get("enabled") is True:
@@ -584,7 +585,12 @@ def read(connect,instant=None,*,snapshot=None):
         venue=row["exchange"]
         if venue in daily:
             basis=daily_history_sample(p,row,today,current_hints.get(venue,{}))
-            if basis:daily[venue]["regular" if basis=="REGULAR" else "official_special"]+=1
+            if basis:
+                daily[venue]["regular" if basis=="REGULAR" else "official_special"]+=1
+                if len(daily_samples)<100:
+                    from .qsa_functional import daily_metrics
+                    sample=daily_metrics(p,row,today,basis)
+                    if sample:daily_samples.append(sample)
     bounded_payloads=[p for p in replay_payloads if p.get("calendar_basis")=="FIXED_RECENT_316_DESCRIPTIVE"]
     full_payloads=[p for p in replay_payloads if p.get("calendar_basis")!="FIXED_RECENT_316_DESCRIPTIVE"]
     multi=multi_strategy_replay.summarize(full_payloads,today)
@@ -631,7 +637,7 @@ def read(connect,instant=None,*,snapshot=None):
         except (TypeError,ValueError,KeyError,AttributeError):continue
     return {"methodology":VERSION,"evidence_version":EVIDENCE_VERSION,"sample_count":len(rows),"horizons":horizons,"multi_strategy":multi,
         "price_model_diagnostics":{"observed_listings":observed_listings,"listings_with_holdouts_by_horizon":diagnostics,"regular_session_observed_listings":observed_listings-special_holdout_listings,"official_special_observed_listings":special_holdout_listings,"official_special_holdouts_by_horizon":special_diagnostics,"qualified":False,"status":"DESCRIPTIVE_HOLDOUT_SAMPLES" if observed_listings else "AWAITING_HOLDOUT_EVIDENCE"},
-        "daily_adjusted_history":{"methodology":"QSA-DAILY-ADJUSTED-OBSERVATIONS-1","venues":daily,"qualified":False,
+        "daily_adjusted_history":{"methodology":"QSA-DAILY-ADJUSTED-OBSERVATIONS-1","venues":daily,"samples":daily_samples,"qualified":False,
             "notice":"Current matched full daily replay inputs, split by regular and official special sessions. Not a strict bracket, independent adjustment verification or qualification."},
         "universe_basis":"CURRENT_ACTIVE_REGISTRY_SAMPLE","historical_universe_verified":False,"selection_counts":selection_counts,
         "new_action_withheld_count":withheld,

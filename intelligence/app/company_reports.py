@@ -194,8 +194,11 @@ def attach(snapshot,instant):
         # price-date shares, signed assumptions or the strict valuation lane.
         from . import qsa_functional
         fiscal_sensitivity=None
-        if not factor_review.get("financial_review_conflicts"):
-            fiscal_sensitivity=qsa_functional.cash_sensitivity(annuals,qsa_functional.q.obj(factor_review.get("financial_reconciliation")),isin,instant)
+        if not factor_review.get("financial_review_conflicts") and "CONFLICTING_COMPANY_SOURCE_CAPTURE" not in findings:
+            try:
+                fiscal_sensitivity=qsa_functional.cash_sensitivity(annuals,factor_review.get("financial_reconciliation") or {},isin,instant)
+            except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
+                pass
         ownership=shareholding_research.summarize(shared,today) if shared else {}
         intelligence=finsight_research.company_context(isin,findings,shared_news,ownership,review,deal_venues)
         intelligence["official_announcement_leads"]=official_announcement_leads.current(alternate,isin,instant)

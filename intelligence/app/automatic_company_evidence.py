@@ -16,7 +16,6 @@ from .financial_trends import summarize as financial_trends, earnings_evidence
 from .fundamental_quality import summarize as fundamental_quality
 from .financial_strength import summarize as financial_strength, DETAIL_NAMES
 from .earnings_quality import summarize as earnings_quality, INCOME_NAMES
-from .qsa_functional import DETAIL_FIELDS as QSA_DETAIL_FIELDS
 from . import peer_research, shareholding_research, quarterly_financials
 from .corporate_action_normalization import normalize_reported_actions, reported_crossings
 
@@ -278,6 +277,7 @@ def history(rows, category="category"):
 
 
 def normalize(report, isin, instant):
+    from .qsa_functional import DETAIL_FIELDS as QSA_DETAIL_FIELDS
     if report.get("isin")!=isin or not isinstance(report.get("sections"),dict):
         raise ValueError("COMPANY_IDENTITY_MISMATCH")
     sections={}
