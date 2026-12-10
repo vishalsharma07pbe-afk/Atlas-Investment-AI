@@ -438,8 +438,16 @@ def current(connect,instant,*,limit=30):
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trusted_publisher_work' AND type='table'").fetchone():return out
         keys=("publisher","objective","identity","url","root_url","kind","status","receipt","reason")
-        rows=[dict(zip(keys,r)) for r in db.execute("""SELECT publisher,objective,identity,url,root_url,kind,status,receipt,reason
-           FROM trusted_publisher_work ORDER BY attempted DESC LIMIT 4000""")]
+        # Match active root scope before the bounded receipt read. Revoked
+        # documents must not displace fresh authorized issuer evidence.
+        scopes=sorted({(g["publisher"],g["objective"],g["url"]) for g in grants})
+        placeholders=",".join("(?,?,?)" for _ in scopes)
+        params=tuple(v for scope in scopes for v in scope)
+        rows=[dict(zip(keys,r)) for r in db.execute("""WITH allowed(publisher,objective,root_url) AS (VALUES """+placeholders+""")
+           SELECT w.publisher,w.objective,w.identity,w.url,w.root_url,w.kind,w.status,w.receipt,w.reason
+           FROM trusted_publisher_work w JOIN allowed a ON a.publisher=w.publisher
+              AND a.objective=w.objective AND a.root_url=w.root_url
+           ORDER BY w.attempted DESC LIMIT 4000""",params)]
     for row in rows:
         if not active(row,grants):continue
         if key(row) in roots:coverage[row["objective"]]["pending"]-=1
