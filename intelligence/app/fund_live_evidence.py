@@ -34,6 +34,18 @@ def marks_digest(segments,loaded):
         return sha256(json.dumps(rows,separators=(",",":"),allow_nan=False).encode()).hexdigest()
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
+SINGLE_TRI_BASES={"MATCHED_LOCAL_TRI_EXPORT":"LOCAL_EXPORT",
+    "MATCHED_AUTHORIZED_DIRECT_TRI_CSV":"DIRECT_CSV",
+    "MATCHED_AUTHORIZED_WEBSITE_TRI":"WEBSITE_JSON",
+    "MATCHED_AUTHORIZED_TRUSTED_PUBLISHER_TRI":"TRUSTED_PUBLISHER_CSV"}
+
+def single_tri_digest(benchmark,first,last,basis,loaded):
+    """Bind a non-mandate comparison to its full compared gross-return range."""
+    transport=SINGLE_TRI_BASES.get(basis)
+    if not transport or benchmark not in local.INDEXES:return None
+    return marks_digest([{"benchmark":benchmark,"from_close":first,
+                          "through_close":last,"transport":transport}],loaded)
+
 class CurrentSources:
     def __init__(self,instant):
         self.instant=instant;self.today=instant.astimezone(mandates.IST).date()
@@ -72,6 +84,17 @@ class CurrentSources:
                 candidates.append((row["ter_date"],basis,row["ter_percent"]))
             except (ValueError,TypeError,KeyError):continue
         return candidates
+    def single_tri_current(self,code,isin,nav_date,b):
+        if b.get("basis") not in SINGLE_TRI_BASES:return False
+        if b.get("tri_through_close")!=nav_date:return False
+        if b.get("benchmark_scope") not in ("DISCLOSED_BENCHMARK","CATEGORY_PROXY_NOT_FUND_MANDATE"):return False
+        if b["benchmark_scope"]=="DISCLOSED_BENCHMARK":
+            s=self.scheme(code,isin)
+            if not s or s.get("benchmark")!=b.get("benchmark"):return False
+        digest=b.get("tri_marks_sha256")
+        if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):return False
+        return single_tri_digest(b.get("benchmark"),b.get("tri_from_close"),nav_date,
+                                 b["basis"],self.indices())==digest
     def mandate_current(self,code,isin,nav_date,b):
         if not mandates.valid_context(b,code,nav_date,isin):return False
         digest=b.get("mandate_marks_sha256")
@@ -161,5 +184,11 @@ def revalidate(context,item,sources):
         if not valid:
             c.pop("benchmark_context",None)
             findings.append("FUND_MANDATE_OR_TRI_SOURCE_CHANGED_OR_UNAVAILABLE")
+    elif isinstance(b,dict) and b.get("basis") in SINGLE_TRI_BASES:
+        try:valid=sources.single_tri_current(code,isin,item.get("nav_date"),b)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):valid=False
+        if not valid:
+            c.pop("benchmark_context",None)
+            findings.append("FUND_TRI_SOURCE_CHANGED_OR_UNAVAILABLE")
     if findings:c["source_revalidation"]={"methodology":VERSION,"status":"RESCAN_REQUIRED","findings":findings,"notice":NOTICE}
     return c

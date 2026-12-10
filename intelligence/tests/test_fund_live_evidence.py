@@ -81,3 +81,22 @@ class FundLiveEvidenceTests(unittest.TestCase):
         with patch.object(live.local,"load") as loader,patch.object(live.ter,"read") as fee,patch.object(live.tri,"read") as tri:
             self.assertEqual(live.revalidate({"weekly_drawdown_percent":-10},ITEM,source),{"weekly_drawdown_percent":-10})
             loader.assert_not_called();fee.assert_not_called();tri.assert_not_called()
+
+    def test_category_proxy_tri_source_binding_survives_extension_not_revision(self):
+        loaded,_=index_fixture()
+        source=live.CurrentSources(NOW)
+        name="NIFTY 100 TRI"
+        points=loaded["indices"][name]
+        first,last=min(points).isoformat(),max(points).isoformat()
+        b={"basis":"MATCHED_LOCAL_TRI_EXPORT","benchmark":name,
+           "benchmark_scope":"CATEGORY_PROXY_NOT_FUND_MANDATE",
+           "tri_from_close":first,"tri_through_close":last,
+           "tri_marks_sha256":live.single_tri_digest(name,first,last,"MATCHED_LOCAL_TRI_EXPORT",loaded)}
+        with patch.object(source,"indices",return_value=loaded):
+            self.assertEqual(live.revalidate({"benchmark_context":b},ITEM,source),{"benchmark_context":b})
+            points[NOW.date()]=999
+            self.assertIn("benchmark_context",live.revalidate({"benchmark_context":b},ITEM,source))
+            points[date.fromisoformat(last)]+=1
+            self.assertNotIn("benchmark_context",live.revalidate({"benchmark_context":b},ITEM,source))
+        with patch.object(source,"indices",return_value={"indices":{}}):
+            self.assertNotIn("benchmark_context",live.revalidate({"benchmark_context":b},ITEM,source))

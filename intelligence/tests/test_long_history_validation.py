@@ -63,3 +63,18 @@ class LongHistoryTest(unittest.TestCase):
         root["benchmark"]="NIFTY 50 TRI"
         with self.assertRaisesRegex(ValueError,"MEMBERSHIP"):
             l.parse(root,date(2027,1,1))
+
+    def test_known_terminal_date_and_post_suspension_turnover(self):
+        root=fixture();key="INE018I01017"
+        row=next(r for r in root["sessions"] if r["date"]=="2022-11-22")
+        row["observations"][key]=[0,0]
+        row["terminal"]=[key]
+        with self.assertRaisesRegex(ValueError,"TERMINAL_BEFORE_KNOWN_SUSPENSION"):
+            l.parse(root,date(2027,1,1))
+        del row["observations"][key];del row["terminal"]
+        row=next(r for r in root["sessions"] if r["date"]=="2022-11-23")
+        row["observations"][key]=[100,10]
+        with self.assertRaisesRegex(ValueError,"KNOWN_SUSPENDED_SECURITY_TRADE"):
+            l.parse(root,date(2027,1,1))
+        row["observations"][key]=[0,0];row["terminal"]=[key]
+        self.assertIn(key,l.parse(root,date(2027,1,1))[3][root["sessions"].index(row)])

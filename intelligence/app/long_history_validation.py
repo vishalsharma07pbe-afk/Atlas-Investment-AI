@@ -19,7 +19,7 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-5"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-6"
 # Bounds allow genuine broad-index snapshots and temporary corporate-action
 # additions without treating a member count as independently certified.
 MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
@@ -51,6 +51,11 @@ def parse(root,today):
             historical_security_events.assert_tradable(k,day)
         for k,v in obs.items():
             if not isinstance(v,list) or len(v)!=2 or not num(v[0],0 if k in end else .00000001,1e12) or not num(v[1],0,1e12):raise ValueError("MARK")
+            event=historical_security_events.BY_ISIN.get(k)
+            if event:
+                suspended=day>=date.fromisoformat(event.suspended_from)
+                if k in end and not suspended:raise ValueError("TERMINAL_BEFORE_KNOWN_SUSPENSION")
+                if suspended and v[1]>0:raise ValueError("KNOWN_SUSPENDED_SECURITY_TRADE")
         if not num(row["benchmark_tri"],.000001,1e12):raise ValueError("TRI")
         ended.update(end);days.append(day);marks.append(obs);members.append(universe);terminal.append(set(end));benchmark.append(row["benchmark_tri"])
     start=next((i for i in range(127,len(days)) if days[i].month!=days[i-1].month),None)
@@ -119,7 +124,14 @@ def _replay(parsed,root,cost):
     # Predeclared chronological halves, with original portfolio path carried
     # forward. No parameter fitting or choosing the best period.
     cut=len(dates)//2
-    result["chronological_windows"]=[{"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"momentum":metrics(paths[0][a:b],dates[a:b]),"equal_weight":metrics(paths[1][a:b],dates[a:b]),"benchmark":metrics(index[a:b],dates[a:b])} for a,b in ((0,cut+1),(cut,len(dates)))]
+    result["chronological_windows"]=[]
+    for a,b in ((0,cut+1),(cut,len(dates))):
+        # A total loss is an observed result, not an invalid corpus. A later
+        # subperiod starting at zero has undefined CAGR; never invent capital.
+        window={"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"benchmark":metrics(index[a:b],dates[a:b])}
+        for j,label in enumerate(("momentum","equal_weight")):
+            window[label]=metrics(paths[j][a:b],dates[a:b]) if paths[j][a]>0 else None
+        result["chronological_windows"].append(window)
     return result
 
 def replay(root,today):
