@@ -219,7 +219,12 @@ def stock_price_experiment(instrument_id:int):
     raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=500")
     exchange=raw.get("instrument",{}).get("exchange")
     calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+exchange) if exchange in ("NSE","BSE") else None
-    return report(raw,calendar,datetime.now(ZoneInfo("Asia/Kolkata")).date(),instrument_id)
+    today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    result=report(raw,calendar,today,instrument_id)
+    from .valuation_multiple_experiment import read as read_multiple
+    if result.get("isin") and result.get("exchange"):
+        result["valuation_multiple_experiment"]=read_multiple(result["isin"],result["exchange"],today)
+    return result
 
 
 @app.get("/api/v1/intelligence/technical/{instrument_id}/summary")
@@ -1183,12 +1188,18 @@ def groww_daily_preview(instrument_id:int,from_date:str,to_date:str):
     from .groww_source import daily
     from .provider_router import ProviderFailure
     if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
-    raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=1")
+    raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=500")
     identity=raw.get("instrument",{})
     if identity.get("id")!=instrument_id or identity.get("exchange") not in ("NSE","BSE") or identity.get("active") is not True or identity.get("series")!="EQ" or identity.get("listing_status")!="ACTIVE":
         raise HTTPException(status_code=422,detail="Exact active equity required")
     try:
-        return daily(identity.get("symbol"),identity["exchange"]+"_EQ|"+str(identity.get("isin")),date.fromisoformat(from_date),date.fromisoformat(to_date))
+        start,end=date.fromisoformat(from_date),date.fromisoformat(to_date)
+        preview=daily(identity.get("symbol"),identity["exchange"]+"_EQ|"+str(identity.get("isin")),start,end)
+        from .history_source_comparison import compare
+        try:calendar=backend_json("/api/v1/market-data/strategy-calendar?exchange="+identity["exchange"])
+        except HTTPException:calendar={}
+        preview["reconciliation"]=compare(raw,preview,calendar,start,end)
+        return preview
     except ValueError as exc:raise HTTPException(status_code=422,detail="Invalid historical range") from exc
     except ProviderFailure as exc:raise HTTPException(status_code=503,detail="Authorized Groww evidence unavailable") from exc
 
