@@ -303,10 +303,12 @@ def receipt(raw,row,instant,report):
             out.update(status=d.BSE,observation=publisher_formats.extract_document(raw,"BSE_ANNOUNCEMENT",today,isin=i))
         elif o in ("BULK_DEALS","BLOCK_DEALS") and p=="NSE" and u.lower().endswith(".csv"):
             from . import finsight_disclosures as d
-            out.update(status=d.DEALS,observation=d.deals_csv(raw,i,today,o.split("_")[0]))
+            from . import dated_source_identity
+            out.update(status=d.DEALS,observation=d.deals_csv(raw,i,today,o.split("_")[0],dated_source_identity.read(i,today)))
         elif o=="COMPANY_ANNOUNCEMENT" and p=="NSE" and u.lower().endswith(".csv"):
             from . import official_announcement_leads
-            out.update(status=official_announcement_leads.STATUS,observation=official_announcement_leads.parse(raw,i,instant))
+            from . import dated_source_identity
+            out.update(status=official_announcement_leads.STATUS,observation=official_announcement_leads.parse(raw,i,instant,dated_source_identity.read(i,today)))
         elif o=="CORPORATE_ACTION" and p=="BSE" and u.lower().endswith(".csv"):
             from . import official_bse_actions
             out.update(status=official_bse_actions.STATUS,observation=official_bse_actions.parse(raw,i,today))

@@ -247,17 +247,21 @@ public class ExchangeArchiveHistoryScheduler {
    if(work.venue().equals("NSE")&&!bar.symbol().equals(identity.get("symbol")))continue;
    matched++;
    long id=((Number)identity.get("id")).longValue();
-   evidence.add(new Object[]{id,work.day(),source,run,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume()});
+   evidence.add(new Object[]{id,work.day(),source,run,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),bar.symbol(),bar.isin()});
    args.add(new Object[]{id,java.sql.Timestamp.from(stamp),source,retainedRuns.getOrDefault(id,run),revision,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),
      id,id,work.day(),work.day()});
   }
   if(matched==0)throw new IllegalStateException("ARCHIVE_NO_EXACT_REGISTRY_MATCH");
   int[] retained=jdbc.batchUpdate("""
-    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume)
-    VALUES (?,?,?,?,?,?,?,?,?)
+    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume,observed_symbol,observed_isin)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(instrument_id,session_date,source_id) DO UPDATE
-      SET ingestion_run_id=exchange_archive_observations.ingestion_run_id
-      WHERE (exchange_archive_observations.open,exchange_archive_observations.high,
+      SET ingestion_run_id=exchange_archive_observations.ingestion_run_id,
+        observed_symbol=coalesce(exchange_archive_observations.observed_symbol,EXCLUDED.observed_symbol),
+        observed_isin=coalesce(exchange_archive_observations.observed_isin,EXCLUDED.observed_isin)
+      WHERE (exchange_archive_observations.observed_symbol IS NULL OR exchange_archive_observations.observed_symbol=EXCLUDED.observed_symbol)
+        AND (exchange_archive_observations.observed_isin IS NULL OR exchange_archive_observations.observed_isin=EXCLUDED.observed_isin)
+        AND (exchange_archive_observations.open,exchange_archive_observations.high,
         exchange_archive_observations.low,exchange_archive_observations.close,exchange_archive_observations.volume)
         =(EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume)
     """,evidence);

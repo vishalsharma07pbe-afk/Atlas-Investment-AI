@@ -93,7 +93,8 @@ def bse_pdf_text(text,isin,today):
     return {"isin":isin,"document_date":next(iter(recent)).isoformat(),"subject":subject,"topics":topics,
             "publication_time":None,"qualified":False,"notice":NOTICE+" Document date is not exchange broadcast time."}
 
-def deals_csv(raw,isin,today,kind):
+def deals_csv(raw,isin,today,kind,bindings=None):
+    bindings=bindings or {}
     if not exact_isin(isin) or kind not in ("BULK","BLOCK") or not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000:raise ValueError("DEAL_INPUT")
     reader=csv.reader(io.StringIO(raw.decode("utf-8-sig"),newline=""))
     fields=[norm(v) for v in next(reader,[])]
@@ -103,9 +104,12 @@ def deals_csv(raw,isin,today,kind):
     for index,values in enumerate(reader):
         if index>=10000 or len(values)!=len(fields):raise ValueError("DEAL_EXPORT_LIMIT")
         r=dict(zip(fields,values))
-        if not r.get("isin"):unbound+=1;continue
-        if r["isin"]!=isin:continue
-        d=day(r["date of trade"]);symbol=r["symbol"];side=r["buy (b) / sell (s)"].upper();q=qty(r["quantity traded"]);p=amount(r["trade price / weighted average trade price"])
+        explicit=r.get("isin","").strip()
+        if explicit and explicit!=isin:continue
+        d=day(r["date of trade"]);symbol=r["symbol"]
+        binding=bindings.get((d.isoformat(),symbol))
+        if not explicit and not binding:unbound+=1;continue
+        side=r["buy (b) / sell (s)"].upper();q=qty(r["quantity traded"]);p=amount(r["trade price / weighted average trade price"])
         if not today-timedelta(days=120)<=d<today or side not in ("B","S","BUY","SELL") or q<=0 or p<=0 or not re.fullmatch(r"[A-Z0-9._&-]{1,50}",symbol):raise ValueError("DEAL_EXPORT_ROW")
         side="BUY" if side in ("B","BUY") else "SELL"
         client=r["client name"]
@@ -113,17 +117,27 @@ def deals_csv(raw,isin,today,kind):
         ident=digest([isin,d.isoformat(),symbol,kind,client.casefold(),side,q,str(p.normalize())])
         if ident in seen:raise ValueError("DEAL_DUPLICATE")
         seen.add(ident)
-        rows.append({"id":ident,"trade_date":d.isoformat(),"symbol":symbol,"side":side,"quantity":q,"price_inr":str(p),"reported_value_inr":str(p*q)})
+        rows.append({"id":ident,"trade_date":d.isoformat(),"symbol":symbol,"side":side,"quantity":q,"price_inr":str(p),"reported_value_inr":str(p*q),"identity_basis":"EXPLICIT_ISIN" if explicit else "SAME_DATE_OFFICIAL_CASH_ARCHIVE","identity_source_sha256":None if explicit else binding})
     return {"isin":isin,"deal_type":kind,"rows":rows[:200],"matched_count":len(rows),"unattributed_count":unbound,"qualified":False,"notice":NOTICE+" Bulk and block sides are not additive; no counterparty classification."}
 
 def current(data,isin,instant):
     from .publisher_integration import select
-    groups={}
+    groups={};bindings=None
     for objective,status in (("INSIDER_DISCLOSURE",PIT),("COMPANY_ANNOUNCEMENT",BSE),("BULK_DEALS",DEALS),("BLOCK_DEALS",DEALS)):
         selected=[]
         for r in select(data,isin,objective,instant):
             v=r.get("observation") or {}
             if r.get("status")!=status or v.get("isin")!=isin or v.get("qualified") is not False:continue
+            if status==DEALS:
+                valid=[]
+                for item in v.get("rows",[]):
+                    if item.get("identity_basis")=="EXPLICIT_ISIN":valid.append(item)
+                    elif item.get("identity_basis")=="SAME_DATE_OFFICIAL_CASH_ARCHIVE":
+                        if bindings is None:
+                            from . import dated_source_identity
+                            bindings=dated_source_identity.read(isin,instant.astimezone(IST).date())
+                        if bindings.get((item["trade_date"],item["symbol"]))==item.get("identity_source_sha256"):valid.append(item)
+                v={**v,"rows":valid,"matched_count":len(valid)}
             selected.append({**v,"source_url":r["url"],"source_sha256":r["sha256"]})
         # Do not aggregate revisions or duplicate source rows.
         unique={r["source_sha256"]:r for r in selected}

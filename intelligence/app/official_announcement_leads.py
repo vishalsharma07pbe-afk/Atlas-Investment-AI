@@ -29,9 +29,10 @@ TOPICS={
 RISK=frozenset(TOPICS)-{"CORPORATE_EVENT"}
 NOTICE=("Official export announcement subjects are disclosure review leads only. "
         "No document-content verification, misconduct conclusion, disclosure completeness or risk clearance. "
-        "Symbol-only rows never establish exact issuer identity.")
+        "Symbol-only rows require exact same-date cash archive evidence.")
 
-def parse(raw,isin,instant):
+def parse(raw,isin,instant,bindings=None):
+    bindings=bindings or {}
     if not exact_isin(isin) or instant.tzinfo is None or not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES:
         raise ValueError("ANNOUNCEMENT_INPUT")
     reader=csv.reader(io.StringIO(raw.decode("utf-8-sig"),newline=""))
@@ -44,12 +45,14 @@ def parse(raw,isin,instant):
         if index>=5000 or len(values)!=len(fields):
             raise ValueError("ANNOUNCEMENT_ROW_LIMIT_OR_SHAPE")
         row=dict(zip(fields,values))
-        if "ISIN" not in row or not exact_isin(row["ISIN"].strip()):
-            unbound+=1
-            continue
-        if row["ISIN"].strip()!=isin:
-            continue
+        explicit=row.get("ISIN","").strip()
+        if explicit and explicit!=isin:continue
         symbol=row["SYMBOL"].strip()
+        if not explicit:
+            try:bound_day=datetime.strptime(row["BROADCAST DATE/TIME"].strip(),"%d-%b-%Y %H:%M:%S").date().isoformat()
+            except ValueError:unbound+=1;continue
+            if (bound_day,symbol) not in bindings:unbound+=1;continue
+        elif not exact_isin(explicit):unbound+=1;continue
         subject=" ".join(row["SUBJECT"].split())
         if not re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol) or not 1<=len(subject)<=250 or any(ord(ch)<32 for ch in subject):
             raise ValueError("ANNOUNCEMENT_ROW_INVALID")
@@ -63,7 +66,9 @@ def parse(raw,isin,instant):
         topics=sorted(k for k,pattern in TOPICS.items() if re.search(pattern,subject,re.I))
         ident=sha256(json.dumps([isin,symbol,published.isoformat(),subject,attachment],separators=(",",":")).encode()).hexdigest()
         events[ident]={"id":ident,"isin":isin,"symbol":symbol,"published_at":published.isoformat(),
-                       "subject":subject,"attachment":attachment,"topics":topics}
+                       "subject":subject,"attachment":attachment,"topics":topics,
+                       "identity_basis":"EXPLICIT_ISIN" if explicit else "SAME_DATE_OFFICIAL_CASH_ARCHIVE",
+                       "identity_source_sha256":None if explicit else bindings[(bound_day,symbol)]}
     return {"isin":isin,"status":STATUS,"unattributed_row_count":unbound,
             "events":sorted(events.values(),key=lambda v:(v["published_at"],v["id"]),reverse=True)[:100],
             "qualified":False,"notice":NOTICE}
@@ -71,7 +76,7 @@ def parse(raw,isin,instant):
 def current(data,isin,instant):
     from . import publisher_integration
     rows=publisher_integration.select(data,isin,"COMPANY_ANNOUNCEMENT",instant)
-    events={};receipts=[];unattributed=0
+    events={};receipts=[];unattributed=0;bindings=None
     for r in rows:
         if r.get("status")!=STATUS or r.get("publisher")!="NSE":
             continue
@@ -85,6 +90,13 @@ def current(data,isin,instant):
                 stamp=datetime.fromisoformat(v["published_at"])
                 if v["isin"]!=isin or not timedelta(0)<=instant-stamp<=timedelta(days=30):
                     continue
+                if v.get("identity_basis")=="SAME_DATE_OFFICIAL_CASH_ARCHIVE":
+                    if bindings is None:
+                        from . import dated_source_identity
+                        bindings=dated_source_identity.read(isin,instant.astimezone(IST).date())
+                    if bindings.get((stamp.astimezone(IST).date().isoformat(),v["symbol"]))!=v.get("identity_source_sha256"):
+                        continue
+                elif v.get("identity_basis")!="EXPLICIT_ISIN":continue
                 event={**v,"source_sha256":r["sha256"],"source_url":r["url"]}
                 prior=events.get(v["id"])
                 if prior is None or (r["sha256"],r["url"])<(prior["source_sha256"],prior["source_url"]):
