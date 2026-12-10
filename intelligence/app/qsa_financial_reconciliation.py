@@ -18,12 +18,16 @@ def valid_annual(value,isin,today):
     try:
         if value.get("isin")!=isin or value.get("qualified") is not False or value.get("scope")!="CONSOLIDATED" or value.get("units")!="INR_CRORE" or value.get("year_to_date_audit_status")!="Audited" or not re.fullmatch(r"[a-f0-9]{64}",value.get("source_sha256","")):return False
         period=date.fromisoformat(value["period"])
-        return pub.valid_annual(value,today) if value.get("acquisition_method")==pub.VERSION else filings.annual_document_valid(value,isin,period,value["source_url"],today)
+        if value.get("acquisition_method")==pub.VERSION:return pub.valid_annual(value,today)
+        if value.get("status")=="REPORTED_AUDITED_INCOME_ONLY":
+            return filings.annual_income_valid(value,isin,period,value["source_url"],today)
+        return filings.annual_document_valid(value,isin,period,value["source_url"],today)
     except (TypeError,ValueError,KeyError,AttributeError):return False
 
 def facts(annual):
     income=q.obj(annual.get("year_to_date"));cash=q.obj(annual.get("cash_flow_ytd"));balance=q.obj(annual.get("annual_balance_sheet"));parent=q.obj(annual.get("reported_parent_equity"))
     result={k:income.get(v) for k,v in (("REVENUE","revenue"),("TOTAL_INCOME","total_income"),("NET_PROFIT","net_profit"),("OWNERS_PROFIT","owners_profit"))}
+    if annual.get("status")=="REPORTED_AUDITED_INCOME_ONLY":return {k:v for k,v in result.items() if q.num(v)}
     if cash.get("period_basis")=="FULL_FISCAL_YEAR":result["OPERATING_CASH_FLOW"]=cash.get("operating_cash_flow_cr")
     if balance.get("basis")=="REPORTED_BORROWINGS_PLUS_LEASES" and balance.get("period")==annual.get("period"):
         result.update({k:balance.get(v) for k,v in (("TOTAL_ASSETS","total_assets_cr"),("TOTAL_LIABILITIES","total_liabilities_cr"),("TOTAL_EQUITY","total_equity_cr"),("BORROWINGS_PLUS_LEASES","borrowings_plus_leases_cr"),("CASH_EQUIVALENTS","cash_equivalents_cr"))})
@@ -55,7 +59,8 @@ def reconcile(report,annuals,isin,today,*,structured=()):
     if conflicts:return {**result,"status":"ISSUER_SOURCE_CONFLICT","conflicting_metrics":sorted(set(conflicts))}
     # Select a whole source, never splice different audited documents.
     chosen=max(known.values(),key=lambda r:(len(r["facts"]),r["source_sha256"]));data=chosen["facts"]
-    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],issuer_units={k:chosen.get("units",{}).get(k,"INR_CRORE") for k in data},status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
+    if not data:return {**result,"status":"NO_TYPED_ISSUER_FACTS"}
+    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],issuer_units={k:q.obj(chosen.get("units")).get(k,"INR_CRORE") for k in data},status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
     for metric,aliases in (("REVENUE",("REVENUE","TOTAL_INCOME")),("NET_PROFIT",("NET_PROFIT","OWNERS_PROFIT")),("OPERATING_CASH_FLOW",("OPERATING_CASH_FLOW",)),("TOTAL_ASSETS",("TOTAL_ASSETS",))):
         r=q.annual(report,metric);refs=[(k,data[k]) for k in aliases if k in data]
         if not refs or not r or r.get("latest_period")!=period[:7]:continue

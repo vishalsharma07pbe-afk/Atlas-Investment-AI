@@ -27,7 +27,7 @@ def summarize(overview,today):
     current=(overview.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and overview.get("enabled") is True
         and analyst.get("methodology")=="INVESTMENT-ANALYST-1" and analyst.get("research_date")==today.isoformat())
     reports=obj(obj(overview.get("company_reports")).get("items")) if current else {}
-    price={v:set() for v in VENUES};annual=set();quarter=set();ownership=set();scores=set();conflicts=set();annual_conflicts=set();quarter_conflicts=set()
+    price={v:set() for v in VENUES};annual=set();quarter=set();ownership=set();provider_ownership=set();scores=set();conflicts=set();annual_conflicts=set();quarter_conflicts=set()
     for key,r in reports.items():
         if not isin(key) or not isinstance(r,dict) or r.get("isin")!=key or r.get("qualified") is not False:continue
         findings=r.get("review_findings",[])
@@ -56,6 +56,19 @@ def summarize(overview,today):
             elif x.get("status")=="REVIEWED_STATEMENT_OBSERVATIONS" and rows(x.get("observations")):quarter.add(key)
         pledge=obj(r.get("independent_pledge_evidence"))
         if pledge.get("isin")==key and pledge.get("status")=="REPORTED_QUARTERLY_AGGREGATE" and fresh(pledge.get("period"),today,150) and digest(pledge.get("source_sha256")) and "CONFLICTING_PLEDGE_FILING_EVIDENCE" not in findings:ownership.add(key)
+        # Reconciled provider percentages are a separate reported sample, not an official pledge filing.
+        company=obj(r.get("company_evidence"))
+        if company.get("isin")==key and "CONFLICTING_COMPANY_EVIDENCE" not in findings:
+            from . import shareholding_research
+            from datetime import datetime
+            try:
+                captured=datetime.fromisoformat(company["retrieved_at"])
+                source=obj(obj(obj(company.get("sections")).get("shareholding")).get("source"))
+                stamp=datetime.fromisoformat(source["retrieved_at"])
+                if captured.tzinfo is not None and stamp.tzinfo is not None and 0<=(today-stamp.date()).days<=1 and 0<=(today-captured.date()).days<=1 and source.get("provider")=="UPSTOX":
+                    own=shareholding_research.summarize(company,today)
+                    if own["status"] in ("COMPARABLE_QUARTERS","LATEST_QUARTER_ONLY"):provider_ownership.add(key)
+            except (ValueError,TypeError,KeyError,AttributeError):pass
         for row in rows(q.get("listing_scores")):
             if row.get("qualified") is False and row.get("status")=="COMPLETE_CONDITIONAL_SCORE" and row.get("exchange") in VENUES and type(row.get("instrument_id")) is int and fresh(row.get("as_of"),today,5) and num(row.get("total_score")) and 0<=row["total_score"]<=100:
                 scores.add(key)
@@ -66,6 +79,7 @@ def summarize(overview,today):
         "annual_financials":sample(len(annual),"CURRENT_AUDITED_ISSUER_FACTS",conflicts=len(annual_conflicts)),
         "quarterly_financials":sample(len(quarter),"CURRENT_EXACT_CONSOLIDATED_QUARTER",conflicts=len(quarter_conflicts)),
         "ownership":sample(len(ownership),"CURRENT_EXACT_ISSUER_SHAREHOLDING"),
+        "provider_reported_ownership":sample(len(provider_ownership),"CURRENT_RECONCILED_PROVIDER_OWNERSHIP"),
         "conditional_factor_score":sample(len(scores),"COMPLETE_DATED_FACTOR_AND_SECTOR_REVIEW"),
     }
     # Existing integrated valuation output contract, not simply a receipt.

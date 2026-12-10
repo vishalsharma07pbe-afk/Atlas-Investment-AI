@@ -25,6 +25,17 @@ class CapabilityEvidenceTests(unittest.TestCase):
         overview["investment_analyst"]["research_date"]="2026-12-09"
         assert summarize(overview,today)["stocks"]["adjusted_technical_by_venue"]["NSE"]["observations"]==0
     
+    def test_provider_ownership_does_not_count_as_official(self):
+        today=date(2026,12,10);i="INE002A01018"
+        from app.shareholding_research import CATEGORIES
+        stamp="2026-12-10T06:00:00+00:00"
+        company={"isin":i,"retrieved_at":stamp,"sections":{"shareholding":{"status":"AVAILABLE","source":{"provider":"UPSTOX","retrieved_at":stamp},"data":[{"name":k,"history":[{"period":"Sep 2026","value":20},{"period":"Jun 2026","value":20}]} for k in CATEGORIES]}}}
+        report={"isin":i,"qualified":False,"review_findings":[],"company_evidence":company}
+        overview={"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True,"investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","research_date":today.isoformat()},"company_reports":{"items":{i:report}}}
+        stocks=summarize(overview,today)["stocks"]
+        self.assertEqual(stocks["provider_reported_ownership"]["observations"],1)
+        self.assertEqual(stocks["ownership"]["observations"],0)
+        self.assertFalse(stocks["provider_reported_ownership"]["qualified"])
     def test_holdouts_reproducible_no_qualification(self):
         rng=Random(17);prices=[100.]
         for _ in range(440):prices.append(prices[-1]*exp(rng.gauss(.0002,.01)))
