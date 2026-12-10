@@ -444,7 +444,7 @@ import org.springframework.transaction.annotation.Transactional;
       EXISTS(SELECT 1 FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
        WHERE obs.instrument_id=c.instrument_id AND obs.session_date=(c.candle_time AT TIME ZONE 'Asia/Kolkata')::date
          AND obs.source_id=c.source_id AND obs.ingestion_run_id=c.ingestion_run_id
-         AND ds.source_code=? AND c.source_revision=?
+         AND ((ds.source_code=? AND c.source_revision=?) OR (ds.source_code='GROWW' AND c.source_revision='GROWW_REVIEWED_RAW_V1'))
          AND (obs.open,obs.high,obs.low,obs.close,obs.volume)=(c.open,c.high,c.low,c.close,c.volume)) AS retained_archive
     FROM market_candles c WHERE instrument_id=? AND timeframe='1d'
       AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
@@ -517,7 +517,7 @@ import org.springframework.transaction.annotation.Transactional;
    return jdbc.queryForList("""
      SELECT obs.session_date,obs.open,obs.high,obs.low,obs.close,obs.volume
      FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
-     WHERE obs.instrument_id=? AND ds.source_code=? AND obs.session_date BETWEEN ? AND ?
+     WHERE obs.instrument_id=? AND ds.source_code IN (?,'GROWW') AND obs.session_date BETWEEN ? AND ?
      """,instrument,exchange+"_BHAVCOPY",from,to);
  }
  static void verifyRetainedRawPrices(List<Map<String,Object>> retained,Map<LocalDate,PriceBar> incoming){
@@ -570,7 +570,7 @@ import org.springframework.transaction.annotation.Transactional;
       EXISTS(SELECT 1 FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
        WHERE obs.instrument_id=c.instrument_id AND obs.session_date=(c.candle_time AT TIME ZONE 'Asia/Kolkata')::date
          AND obs.source_id=c.source_id AND obs.ingestion_run_id=c.ingestion_run_id
-         AND ds.source_code=? AND c.source_revision=?
+         AND ((ds.source_code=? AND c.source_revision=?) OR (ds.source_code='GROWW' AND c.source_revision='GROWW_REVIEWED_RAW_V1'))
          AND (obs.open,obs.high,obs.low,obs.close,obs.volume)=(c.open,c.high,c.low,c.close,c.volume)) AS retained_archive
     FROM market_candles c WHERE instrument_id=? AND timeframe='1d'
       AND candle_time>=?::date::timestamp AT TIME ZONE 'Asia/Kolkata'
@@ -604,7 +604,7 @@ import org.springframework.transaction.annotation.Transactional;
     if(jdbc.update("""
       DELETE FROM market_candles WHERE instrument_id=? AND timeframe='1d' AND candle_time=?
         AND adjustment_status='RAW_UNADJUSTED' AND quality_status='PROVIDER_VALIDATED'
-        AND source_revision=? AND source_id=(SELECT id FROM data_sources WHERE source_code=?)
+        AND ((source_revision=? AND source_id=(SELECT id FROM data_sources WHERE source_code=?)) OR (source_revision='GROWW_REVIEWED_RAW_V1' AND source_id=(SELECT id FROM data_sources WHERE source_code='GROWW')))
       """,instrument,java.sql.Timestamp.from(projection),exchange+"_UDIFF_RAW_V1",exchange+"_BHAVCOPY")!=1)
       throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
   }

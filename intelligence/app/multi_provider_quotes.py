@@ -48,7 +48,7 @@ def _request(url, headers, *, payload=None):
     # read-only quote endpoint. Never forward arbitrary paths or order requests.
     if provider=="DHAN" and (url!="https://api.dhan.co/v2/marketfeed/quote" or payload is None) or provider!="DHAN" and payload is not None:
         raise ProviderFailure("PROVIDER_REQUEST_FAILED")
-    if provider=="GROWW" and parsed.path not in ("/v1/live-data/quote","/v1/historical/candles"):
+    if provider=="GROWW" and parsed.path not in ("/v1/live-data/quote","/v1/historical/candles","/v1/historical/candle/range"):
         raise ProviderFailure("PROVIDER_REQUEST_FAILED")
     if provider is None:
         raise ProviderFailure("PROVIDER_REQUEST_FAILED")

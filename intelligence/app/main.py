@@ -1182,6 +1182,18 @@ def groww_source_status():
     from .groww_source import status
     return status()
 
+@app.get("/api/v1/internal/groww/raw-recovery")
+def groww_raw_recovery(request:FastAPIRequest,instrument_id:int,from_date:date,to_date:date):
+    _require_internal_service(request)
+    from .groww_raw_recovery import fetch
+    from .provider_router import ProviderFailure
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    identity=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=1").get("instrument",{})
+    if identity.get("id")!=instrument_id:raise HTTPException(status_code=422,detail="Identity mismatch")
+    try:return fetch(identity,from_date,to_date)
+    except ProviderFailure:raise HTTPException(status_code=503,detail="Reviewed raw evidence unavailable") from None
+    except ValueError:raise HTTPException(status_code=422,detail="Invalid recovery range") from None
+
 @app.get("/api/v1/intelligence/data-hub/groww/daily-preview")
 def groww_daily_preview(instrument_id:int,from_date:str,to_date:str):
     from datetime import date

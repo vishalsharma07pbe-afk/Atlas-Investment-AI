@@ -104,7 +104,7 @@ def quote(symbol,key):
     if "trading_symbol" in value and value["trading_symbol"]!=symbol or "exchange" in value and value["exchange"]!=venue:raise ProviderFailure("INSTRUMENT_MISMATCH")
     return Quote(symbol,_price(value.get("last_price")),_timestamp(value.get("last_trade_time")),"GROWW")
 
-def parse_daily(body,start,end):
+def parse_daily(body,start,end,*,epoch=False):
     value=body.get("payload") if isinstance(body,dict) and body.get("status")=="SUCCESS" else None
     rows=value.get("candles") if isinstance(value,dict) else None
     if not isinstance(rows,list) or not 1<=len(rows)<=180 or value.get("interval_in_minutes") not in (1440,"1440"):raise ProviderFailure("GROWW_DAILY_SCHEMA")
@@ -117,8 +117,12 @@ def parse_daily(body,start,end):
             # The documented backtesting timestamp uses a local ISO string.
             # An explicit offset is converted to IST; naive time requires
             # separately confirmed provider timezone semantics.
-            if not isinstance(ts,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?",ts):raise ValueError()
-            stamp=datetime.fromisoformat(ts.replace("Z","+00:00"))
+            if epoch:
+                if type(ts) is not int or not 1_500_000_000<=ts<=4_000_000_000:raise ValueError()
+                stamp=datetime.fromtimestamp(ts,timezone.utc)
+            else:
+                if not isinstance(ts,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?",ts):raise ValueError()
+                stamp=datetime.fromisoformat(ts.replace("Z","+00:00"))
             if stamp.tzinfo is None:
                 if not _flag("ATLAS_GROWW_HISTORY_IST_CONFIRMED"):raise ValueError()
                 stamp=stamp.replace(tzinfo=IST)
