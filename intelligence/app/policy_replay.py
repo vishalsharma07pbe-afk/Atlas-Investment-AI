@@ -730,7 +730,7 @@ def refresh(connect, instant, path=PATH):
         key = history._file_key(path)
         today = instant.astimezone(IST).date()
         cached = read(connect,path)
-        if cached.get("evaluated_on")==today.isoformat():
+        if cached.get("evaluated_on")==today.isoformat() and cached.get("status")!="CORRECTION_EVIDENCE_REQUIRED":
             return cached.get("status") in COMPLETED_REPLAYS
         raw = bounded_read(path,history.MAX_BYTES)
         if history._file_key(path) != key:
@@ -758,7 +758,16 @@ def refresh(connect, instant, path=PATH):
     result["corpus_sha256"] = sha256(raw).hexdigest()
     result["calculation_version"] = CALCULATION_VERSION
     result["evaluated_on"] = today.isoformat()
+    # Reject a corpus or trace replaced during calculation. Do not archive
+    # a superseded snapshot as the result for the newly observed input.
+    try:
+        if history._file_key(path)!=key:return False
+    except (OSError,ValueError):return False
     with closing(connect()) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        first,last=result.get("trace_window_start"),result.get("trace_window_end")
+        if first and last and result.get("trace_input_sha256")!=_trace_input_digest(_trace_rows(db,first,last)):
+            return False
         db.execute("CREATE TABLE IF NOT EXISTS policy_replay_result(id INTEGER PRIMARY KEY CHECK(id=1),file_key TEXT,payload TEXT)")
         if result["status"] == "DESCRIPTIVE_AS_ISSUED_REPLAY":
             try:

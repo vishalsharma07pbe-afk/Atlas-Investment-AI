@@ -131,6 +131,22 @@ def discover_group(raw,row,targets):
         if len(out)>=MAX_WATCH_LINKS:break
     return out
 
+def announcement_attachment_leads(raw,row,targets,instant):
+    """An explicitly scoped NSE CSV index may seed exact PDF children only."""
+    from . import official_announcement_leads,dated_source_identity
+    today=instant.astimezone(IST).date()
+    matches={}
+    for identity in sorted(targets)[:100]:
+        if not compatible("NSE","COMPANY_ANNOUNCEMENT",identity):continue
+        result=official_announcement_leads.parse(raw,identity,instant,dated_source_identity.read(identity,today))
+        for event in result["events"]:
+            url=event.get("attachment")
+            if (isinstance(url,str) and url!=row["url"] and valid_url(url,"NSE")
+                    and urlsplit(url).path.lower().endswith(".pdf")):
+                matches.setdefault(url,set()).add(identity)
+    # A document attributed to two issuers is not an exact issuer attachment.
+    return [(next(iter(ids)),url) for url,ids in sorted(matches.items()) if len(ids)==1][:MAX_WATCH_LINKS]
+
 def fetch(url,publisher,limit):
     if not valid_url(url,publisher):raise ValueError("PUBLISHER_URL")
     deadline=time.monotonic()+30;body=bytearray()
@@ -380,7 +396,12 @@ def refresh(report,connect,instant,loader=fetch):
         if not active(row,manifest(instant)):raise ValueError("GRANT_EXPIRED")
         raw=loader(row["url"],row["publisher"],MAX_INDEX if row["kind"]=="INDEX" else MAX_DOCUMENT)
         if row["kind"]=="INDEX":
-            leads=discover_group(raw,row,group_targets(report,row,instant.astimezone(IST).date())) if shared else [(row["identity"],u) for u in discover(raw,row)]
+            if (row["publisher"]=="NSE" and row["objective"]=="COMPANY_ANNOUNCEMENT"
+                    and urlsplit(row["url"]).path.lower().endswith(".csv")):
+                targets=group_targets(report,row,instant.astimezone(IST).date()) if shared else {row["identity"]:[]}
+                leads=announcement_attachment_leads(raw,row,targets,instant)
+            else:
+                leads=discover_group(raw,row,group_targets(report,row,instant.astimezone(IST).date())) if shared else [(row["identity"],u) for u in discover(raw,row)]
             result={"sha256":sha256(raw).hexdigest(),"bytes":len(raw),"status":"INDEX_LEADS_ONLY" if leads else "INDEX_NO_EXACT_LEADS","links":[u for _,u in leads],
                      "qualified":False,"retrieved_at":instant.isoformat()}
         else:result=receipt(raw,row,instant,report)
@@ -438,8 +459,16 @@ def current(connect,instant,*,limit=30):
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trusted_publisher_work' AND type='table'").fetchone():return out
         keys=("publisher","objective","identity","url","root_url","kind","status","receipt","reason")
-        rows=[dict(zip(keys,r)) for r in db.execute("""SELECT publisher,objective,identity,url,root_url,kind,status,receipt,reason
-           FROM trusted_publisher_work ORDER BY attempted DESC LIMIT 4000""")]
+        # Match active root scope before the bounded receipt read. Revoked
+        # documents must not displace fresh authorized issuer evidence.
+        scopes=sorted({(g["publisher"],g["objective"],g["url"]) for g in grants})
+        placeholders=",".join("(?,?,?)" for _ in scopes)
+        params=tuple(v for scope in scopes for v in scope)
+        rows=[dict(zip(keys,r)) for r in db.execute("""WITH allowed(publisher,objective,root_url) AS (VALUES """+placeholders+""")
+           SELECT w.publisher,w.objective,w.identity,w.url,w.root_url,w.kind,w.status,w.receipt,w.reason
+           FROM trusted_publisher_work w JOIN allowed a ON a.publisher=w.publisher
+              AND a.objective=w.objective AND a.root_url=w.root_url
+           ORDER BY w.attempted DESC LIMIT 4000""",params)]
     for row in rows:
         if not active(row,grants):continue
         if key(row) in roots:coverage[row["objective"]]["pending"]-=1

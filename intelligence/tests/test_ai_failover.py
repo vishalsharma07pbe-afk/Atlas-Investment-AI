@@ -63,6 +63,30 @@ class AIFailoverTests(unittest.TestCase):
         with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value=response) as post:
             self.assertEqual(ai._generate("GROQ","prompt"),"{}")
         self.assertEqual(post.call_args.args[2]["response_format"],{"type":"json_object"})
+    def test_groq_gpt_oss_uses_strict_schema_without_reasoning_output(self):
+        response={"choices":[{"message":{"content":"{}"}}]}
+        env={"GROQ_API_KEY":"test","ATLAS_GROQ_MODEL":"openai/gpt-oss-120b"}
+        with patch.dict("os.environ",env,clear=False),patch.object(ai,"_post",return_value=response) as post:
+            self.assertEqual(ai._generate("GROQ","prompt",ai.COMMITTEE_SCHEMA,"atlas_committee_decisions"),"{}")
+        payload=post.call_args.args[2]
+        self.assertEqual(payload["response_format"],{"type":"json_schema","json_schema":{
+            "name":"atlas_committee_decisions","strict":True,"schema":ai.COMMITTEE_SCHEMA}})
+        self.assertEqual(payload["reasoning_effort"],"low")
+        self.assertFalse(payload["include_reasoning"])
+        self.assertEqual(payload["max_completion_tokens"],1200)
+
+    def test_retired_groq_model_requires_explicit_free_tier_migration(self):
+        env={"ATLAS_EXTERNAL_AI_ALLOWED":"true","ATLAS_GROQ_ENABLED":"true",
+             "ATLAS_AI_INCLUDED_ONLY":"true","ATLAS_GROQ_FREE_TIER_CONFIRMED":"true",
+             "GROQ_API_KEY":"test","ATLAS_GROQ_MODEL":"llama-3.3-70b-versatile"}
+        with patch.dict("os.environ",env,clear=False):
+            self.assertEqual(ai._configuration_status("GROQ"),"MODEL_MIGRATION_REQUIRED")
+            self.assertFalse(ai._enabled("GROQ"))
+            with patch.dict("os.environ",{"ATLAS_GROQ_MODEL":"openai/gpt-oss-120b"}):
+                self.assertTrue(ai._enabled("GROQ"))
+                with patch.dict("os.environ",{"ATLAS_GROQ_FREE_TIER_CONFIRMED":"false"}):
+                    self.assertEqual(ai._configuration_status("GROQ"),"FREE_TIER_CONFIRMATION_REQUIRED")
+
     def test_typed_committee_reviews_check_exact_reference_for_each_provider(self):
         import json
         from unittest.mock import call

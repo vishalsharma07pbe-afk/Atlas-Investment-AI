@@ -313,6 +313,8 @@ def summarize(snapshot,connect,instant):
         families=sorted({LANES[v] for v in lanes})
         counts.update(lanes)
         plan=pro.strategy_risk_plan(f,lanes) if adjusted else None
+        sensitivity=(pro.adjusted_risk_sensitivity(f) if adjusted and plan is None
+                     and set(families)<= {"QUALITY","VALUE","GROWTH"} else None)
         from . import forward_earnings
         growth=forward_earnings.baseline(report,instant) if report else None
         cash_sensitivity=obj(report.get("valuation_sensitivity")) if report else None
@@ -322,7 +324,7 @@ def summarize(snapshot,connect,instant):
         items.append({"id":r["id"],"isin":isin,"symbol":r["symbol"],"exchange":r["exchange"],"as_of":r["as_of"],
             "close":f["close"],"strategies":lanes,"families":families,"adjustment_verified_for_screen":adjusted,
             "observed_facts":facts,"price_volatility_percent":f["volatility_126_percent"],
-            "risk":None,"price_plan":plan,"earnings_baseline":growth,"cash_sensitivity":cash_sensitivity,"strategy_diagnostics":diagnostics,"qualified":False,"status":"RESEARCH_MATCH_ONLY"})
+            "risk":None,"price_plan":plan,"risk_sensitivity":sensitivity,"earnings_baseline":growth,"cash_sensitivity":cash_sensitivity,"strategy_diagnostics":diagnostics,"qualified":False,"status":"RESEARCH_MATCH_ONLY"})
     # Independent family breadth, not correlated-indicator voting. Regime is
     # a descriptive review lens only; no unvalidated regime performance claim.
     trend=regime.get("trend") if (regime.get("calendar_checked_on")==today.isoformat()

@@ -123,6 +123,16 @@ class ProfessionalStrategiesTest(unittest.TestCase):
         self.assertIsNone(p.strategy_risk_plan({**f,"adjustment_status":"RAW_UNADJUSTED"},["TURTLE_LONG_BREAKOUT"]))
         self.assertIsNone(p.strategy_risk_plan({**f,"close":120},["TURTLE_LONG_BREAKOUT"]))
 
+    def test_adjusted_risk_sensitivity_is_not_a_strategy_signal(self):
+        features={"adjustment_status":"ADJUSTED","calendar_matched":True,"close":100,
+                  "professional_patterns":{"channel_risk_inputs":{"close":100,"n":2}}}
+        plan=p.adjusted_risk_sensitivity(features)
+        self.assertEqual((plan["reference"],plan["stop_scenario"],plan["target_scenario"]),(100,96,108))
+        self.assertEqual(plan["method"],"ADJUSTED_ATR_RESEARCH_SENSITIVITY_V1")
+        self.assertFalse(plan["qualified"]);self.assertNotIn("strategy",plan)
+        for update in ({"adjustment_status":"RAW_UNADJUSTED"},{"calendar_matched":False},{"close":101}):
+            self.assertIsNone(p.adjusted_risk_sensitivity({**features,**update}))
+
     def test_turtle_unit_is_cash_and_risk_capped(self):
         self.assertEqual(p.turtle_unit_size(100000,5,100,100000)["shares"],100)
         self.assertEqual(p.turtle_unit_size(100000,5,100,2500)["shares"],25)

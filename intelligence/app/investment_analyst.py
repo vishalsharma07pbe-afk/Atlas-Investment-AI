@@ -5,7 +5,7 @@ alerts and external exports continue to consume their existing strict contracts.
 No private holdings, new network requests, model calls, or stored data changes.
 """
 from collections import Counter
-from datetime import date
+from datetime import date,timedelta
 from math import isfinite
 import re
 from . import company_reports, company_venues, steady_momentum, fip_research, forward_earnings, quarterly_financials
@@ -74,7 +74,7 @@ def current_issuer_growth(row,snapshot,instant):
     try:
         hashes=native.get("anchor_hashes")
         if (official.permitted() and native.get("official_basis")==official.VERSION
-                and research_synthesis.current_baseline(native,isin,instant)
+                and research_synthesis.current_baseline(native,isin,instant,max_age=timedelta(days=7))
                 and isinstance(hashes,dict) and 3<=len(hashes)<=5
                 and all(re.fullmatch(r"[a-f0-9]{64}",h) for h in hashes.values())
                 and all(date.fromisoformat(d).isoformat()==d for d in hashes)
@@ -196,6 +196,23 @@ def stock_projection(snapshot,instant=None):
                     or not num(plan.get("reward_risk"),0,1e9) or not named(plan.get("notice"))
                     or not plan["stop_scenario"]<plan["reference"]<plan["target_scenario"]
                     or abs(plan["reference"]-r["close"])>.0051):plan=None
+                # Financial-only watches may carry a separate price-risk
+                # sensitivity. Never substitute it for rejected strategy geometry.
+                if plan is None and r.get("price_plan") is None and r.get("adjustment_verified_for_screen") is True:
+                    sensitivity=obj(r.get("risk_sensitivity"));families=rows(r.get("families"))
+                    if (families and set(families)<={"QUALITY","VALUE","GROWTH"}
+                            and sensitivity.get("method")=="ADJUSTED_ATR_RESEARCH_SENSITIVITY_V1"
+                            and sensitivity.get("qualified") is False and named(sensitivity.get("notice"))
+                            and all(num(sensitivity.get(k),.000001,1e9) for k in
+                                ("reference","stop_scenario","target_scenario","n_or_atr","risk_per_share"))
+                            and num(sensitivity.get("reward_risk"),.01,1e9)):
+                        ref,stop,target,atr=(sensitivity[k] for k in ("reference","stop_scenario","target_scenario","n_or_atr"))
+                        if (stop<ref<target and abs(ref-r["close"])<=.0051
+                                and atr/ref<=.0501 and abs(stop-(ref-2*atr))<=.016
+                                and abs(target-(ref+4*atr))<=.026
+                                and abs(sensitivity["risk_per_share"]-(ref-stop))<=.0051
+                                and abs(sensitivity["reward_risk"]-(target-ref)/(ref-stop))<=.0051):
+                            plan=sensitivity
                 baseline=obj(r.get("earnings_baseline"))
                 growth=baseline_growth(baseline) if research_synthesis.current_baseline(baseline,r["isin"],instant) else None
                 out.append({**{k:r[k] for k in ("id","isin","symbol","exchange","as_of","close")},

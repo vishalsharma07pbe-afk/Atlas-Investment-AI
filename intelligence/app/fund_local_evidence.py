@@ -74,8 +74,18 @@ def parse(raw,today):
         code=s["scheme_code"];isin=s["isin_growth"]
         if type(code) is not int or not 1<=code<=999999999 or code in disclosures or not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin) or s.get("plan")!="DIRECT" or s.get("option")!="GROWTH":raise ValueError("SCHEME_IDENTITY")
         if s.get("source_url")!=AMFI_DISCLOSURE or s.get("ter_source_url")!=AMFI_SOURCE or s.get("benchmark") not in INDEXES:raise ValueError("DISCLOSURE_SOURCE")
-        d=day(s["disclosure_date"]);td=day(s["ter_date"]);rd=day(s["riskometer_date"])
-        if not all(x<=today for x in (d,td,rd)) or td>d or rd>d or s.get("riskometer") not in RISKOMETERS or not num(s.get("ter_percent"),0,100):raise ValueError("DISCLOSURE_ROW")
+        d=day(s["disclosure_date"])
+        if d>today:raise ValueError("DISCLOSURE_ROW")
+        # Exact mandate evidence is independent of TER and Riskometer.
+        # Both members of an absent pair must explicitly be null. A partial
+        # or malformed reported value is still rejected, never imputed.
+        for date_key,value_key in (("ter_date","ter_percent"),("riskometer_date","riskometer")):
+            raw_date,raw_value=s[date_key],s[value_key]
+            if raw_date is None and raw_value is None:continue
+            if raw_date is None or raw_value is None or day(raw_date)>d:
+                raise ValueError("DISCLOSURE_ROW")
+            if value_key=="ter_percent" and not num(raw_value,0,100):raise ValueError("DISCLOSURE_ROW")
+            if value_key=="riskometer" and raw_value not in RISKOMETERS:raise ValueError("DISCLOSURE_ROW")
         disclosures[code]={k:s[k] for k in ("scheme_code","isin_growth","plan","option","benchmark","source_url","ter_source_url","disclosure_date","ter_date","ter_percent","riskometer_date","riskometer")}
         if "mandate_history" in s:
             try:
@@ -244,8 +254,8 @@ def reports(candidates,source_rows,loaded,today,ter=None):
         disclosure={**s} if s else {"scheme_code":int(f.identifier),"isin_growth":isin,"plan":"DIRECT","option":"GROWTH",
             "benchmark":None,"disclosure_date":None,"ter_date":None,"ter_percent":None,"riskometer":None,
             "riskometer_date":None,"source_url":None,"ter_source_url":AMFI_SOURCE}
-        if s and (today-day(s["ter_date"])).days>90:disclosure.update(ter_date=None,ter_percent=None)
-        if s and (today-day(s["riskometer_date"])).days>60:disclosure.update(riskometer_date=None,riskometer=None)
+        if s and s["ter_date"] is not None and (today-day(s["ter_date"])).days>90:disclosure.update(ter_date=None,ter_percent=None)
+        if s and s["riskometer_date"] is not None and (today-day(s["riskometer_date"])).days>60:disclosure.update(riskometer_date=None,riskometer=None)
         ter_evidence=None
         if c:
             if disclosure["ter_date"]==c["ter_date"] and disclosure["ter_percent"] is not None and abs(disclosure["ter_percent"]-c["ter_percent"])>.0002:

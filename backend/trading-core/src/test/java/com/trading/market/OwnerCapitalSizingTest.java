@@ -149,6 +149,13 @@ class OwnerCapitalSizingTest {
     assertEquals("Stock 3",minimized.path("allocations").get(0).path("label").asText());
   }
 
+  @Test void ownerPlanReadRejectsFutureExpiredAndOverlongWindows(){
+    assertTrue(OwnerCapitalService.planWindowCurrent(NOW.minusSeconds(60),NOW.plusSeconds(120),NOW));
+    assertFalse(OwnerCapitalService.planWindowCurrent(NOW.plusSeconds(1),NOW.plusSeconds(120),NOW));
+    assertFalse(OwnerCapitalService.planWindowCurrent(NOW.minusSeconds(180),NOW,NOW));
+    assertFalse(OwnerCapitalService.planWindowCurrent(NOW.minusSeconds(60),NOW.plusSeconds(121),NOW));
+  }
+
   @Test void ownerReviewExpiresAtTenMinutesEvenWithoutANewAllocation(){
     assertTrue(OwnerCapitalSizing.reviewCurrent(NOW.minusSeconds(599),NOW));
     assertFalse(OwnerCapitalSizing.reviewCurrent(NOW.minusSeconds(600),NOW));

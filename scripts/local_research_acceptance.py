@@ -1136,6 +1136,7 @@ def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
     return {"methodology":"ATLAS-FINAL-ENGINE-AUDIT-1","contract_status":"PASS" if all(v=="PASS" for v in checks.values()) else "BLOCKED",
         "evidence_status":"OBSERVED" if not blockers else "BLOCKED","checks":checks,"observations":evidence,
         "personal_research_readiness":personal,
+        "owner_plan_availability":next((state for state in ("MANDATE_REQUIRED","MANDATE_REVOKED","SCHEDULER_DISABLED","AWAITING_CURRENT_PLAN","MANDATE_INVALID_OR_EXPIRED","PLAN_METHOD_CHANGED","PLAN_EXPIRED_OR_INVALID","OWNER_INPUT_REVISION_CHANGED","CURRENT_PLAN") if capital.get("availability")==state),"UNAVAILABLE"),
         "owner_manual_checks":{k:owner_states[k] for k in sorted(OWNER_CHECKS)} if owner_ok else {},
         "blockers":blockers,"broker_verification":"DEFERRED_OWNER_AUTHORIZATION",
         "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
