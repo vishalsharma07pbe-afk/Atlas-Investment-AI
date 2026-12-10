@@ -28,6 +28,43 @@ class ProspectiveTests(unittest.TestCase):
         raw["candles"]=rows();raw["candles"][0]["adjustment_status"]="RAW_UNADJUSTED"
         self.assertEqual(p.history_diagnostic(raw,{},TODAY,1,identity["isin"],"NSE"),("ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED",None))
         self.assertIsNone(p.verified(raw,{},TODAY,1,identity["isin"],"NSE"))
+    def test_official_daily_policy_preserves_strict_and_missing_session_guards(self):
+        identity={"id":1,"isin":"INE009A01021","exchange":"NSE","active":True,"listing_status":"ACTIVE","series":"EQ","instrument_type":"EQ",
+                  "corporate_action_context":"[]","latest_action_date":None,"action_context_through":(TODAY-timedelta(days=1)).isoformat()}
+        values=rows()
+        # Synthetic calendar with exact known official live dates inside the window.
+        special=set(p.evidence.NSE_LIVE_SPECIAL_DATES)
+        calendar={"exchange":"NSE","through":(TODAY-timedelta(days=1)).isoformat(),"days":[
+            {"trade_date":r["trade_date"],"state":"SPECIAL_SESSION_UNSUPPORTED" if r["trade_date"] in special else "REGULAR"} for r in values]+[{"trade_date":(TODAY-timedelta(days=1)).isoformat(),"state":"CLOSED"}]}
+        raw={"instrument":identity,"candles":values}
+        self.assertEqual(p.history_diagnostic(raw,calendar,TODAY,1,identity["isin"],"NSE")[0],"SESSION_RECONCILIATION_REQUIRED")
+        reason,verified=p.history_diagnostic(raw,calendar,TODAY,1,identity["isin"],"NSE",official_special=True)
+        self.assertEqual(reason,"VERIFIED_WITH_OFFICIAL_SPECIAL")
+        self.assertEqual(verified,values)
+        # Unknown days and absent official live sessions still fail.
+        raw["candles"]=[r for r in values if r["trade_date"]!="2026-02-01"]
+        self.assertEqual(p.history_diagnostic(raw,calendar,TODAY,1,identity["isin"],"NSE",official_special=True)[0],"SESSION_RECONCILIATION_REQUIRED")
+        raw["candles"]=values
+        identity["corporate_action_context"]='[{"action_type":"SPLIT","ex_date":"2026-11-10"}]'
+        identity["latest_action_date"]="2026-11-10"
+        self.assertEqual(p.history_diagnostic(raw,calendar,TODAY,1,identity["isin"],"NSE",official_special=True)[0],"ACTION_RECONCILIATION_REQUIRED")
+
+    def test_close_model_freezes_distinct_policy_without_mixing(self):
+        from unittest.mock import patch
+        values=rows()
+        with patch.object(p.model,"_fit_predict",wraps=p.model._fit_predict) as fit:
+            frozen=p.freeze(values[:400],TODAY,calendar_policy=p.DAILY_POLICY)
+            self.assertIsNotNone(frozen)
+            self.assertEqual(fit.call_args.kwargs["exclude"],3)
+        self.assertEqual(frozen["calendar_policy"],p.DAILY_POLICY)
+        status,outcome=p.mature(frozen,values,TODAY)
+        self.assertEqual(status,"OBSERVED")
+        self.assertEqual(outcome["calendar_policy"],p.DAILY_POLICY)
+        legacy=p.freeze(values[:400],TODAY)
+        self.assertIsNotNone(legacy)
+        legacy.pop("calendar_policy")
+        self.assertEqual(p.mature(legacy,values,TODAY)[1]["calendar_policy"],p.REGULAR_POLICY)
+
     def test_frozen_sqlite_fields(self):
         db=sqlite3.connect(":memory:")
         p.table(db)
