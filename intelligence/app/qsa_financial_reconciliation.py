@@ -13,6 +13,7 @@ from .independent_valuation import bounded_read
 from .reviewed_valuation_assumptions import verify_envelope,_unique
 
 VERSION="QSA-SOURCE-RECONCILIATION-1"
+BAD_AUDIT_OPINIONS={"QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION"}
 NOTICE="Issuer and provider observations are separately attributed. Same-period arithmetic agreement is not audit or source certification; incompatible definitions are not combined."
 def valid_annual(value,isin,today):
     try:
@@ -43,19 +44,28 @@ def reconcile(report,annuals,isin,today,*,structured=()):
     if not values:return result
     period=max(r["period"] for r in values);values=[r for r in values if r["period"]==period]
     known={}
-    duplicate_conflicts=[]
+    conflicts=set()
+    # Compare every same-period observation before choosing the most complete
+    # whole source. A duplicate representation must not conceal a discrepancy
+    # in a field absent from the representation ultimately selected.
+    ranges={}
     for row in values:
-        prev=known.get(row["source_sha256"])
-        if prev is not None:
-            duplicate_conflicts.extend(k for k in prev["facts"].keys()&row["facts"].keys() if abs(prev["facts"][k]-row["facts"][k])>.000001)
-            if len(prev["facts"])>len(row["facts"]):continue
-        known[row["source_sha256"]]=row
-    sets=[row["facts"] for row in known.values()]
-    conflicts=list(duplicate_conflicts)
-    for i,a in enumerate(sets):
-        for b in sets[i+1:]:
-            conflicts.extend(k for k in a.keys()&b.keys() if abs(a[k]-b[k])>(0 if k.endswith("_SHARES") else .000001 if k.endswith("_EPS") else .020001))
-    result.update(period=period,sources=[{"sha256":r["source_sha256"],"url":r["source_url"],"period":period} for r in known.values()])
+        h=row["source_sha256"];prev=known.get(h)
+        if prev is None or len(row["facts"])>len(prev["facts"]):known[h]=row
+        for k,v in row["facts"].items():
+            unit=q.obj(row.get("units")).get(k,"SHARES" if k.endswith("_SHARES") else "INR_PER_SHARE" if k.endswith("_EPS") else "INR_CRORE")
+            low,high,units,by_hash=ranges.setdefault(k,[v,v,set(),{}])
+            ranges[k][:2]=min(low,v),max(high,v)
+            units.add(unit)
+            if h in by_hash and abs(by_hash[h]-v)>.000001:conflicts.add(k)
+            by_hash.setdefault(h,v)
+    for k,(low,high,units,_) in ranges.items():
+        tolerance=0 if k.endswith("_SHARES") else .000001 if k.endswith("_EPS") else .020001
+        if len(units)!=1 or high-low>tolerance:conflicts.add(k)
+    opinions=sorted({r["audit_opinion"] for r in values if r.get("audit_opinion") in BAD_AUDIT_OPINIONS|{"UNMODIFIED_OPINION"}})
+    if len(opinions)>1:conflicts.add("AUDIT_OPINION")
+    result.update(period=period,observed_audit_opinions=opinions,
+                  sources=[{"sha256":r["source_sha256"],"url":r["source_url"],"period":period} for r in known.values()])
     if conflicts:return {**result,"status":"ISSUER_SOURCE_CONFLICT","conflicting_metrics":sorted(set(conflicts))}
     # Select a whole source, never splice different audited documents.
     chosen=max(known.values(),key=lambda r:(len(r["facts"]),r["source_sha256"]));data=chosen["facts"]
@@ -91,6 +101,20 @@ def sector_review(isin,today,directory=Path("/app/filing-reports")):
         return body
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return None
 
+def conflict_codes(reconciliation,quarterly,*,native_conflict=False):
+    """Fixed public review reasons, not a new financial or audit opinion."""
+    codes=[]
+    if reconciliation.get("qualified") is False:
+        if reconciliation.get("status") in ("ISSUER_SOURCE_CONFLICT","PROVIDER_DIFFERENCE_REVIEW"):
+            codes.append("QSA_ANNUAL_RECONCILIATION_CONFLICT")
+        if (reconciliation.get("audit_opinion") in BAD_AUDIT_OPINIONS
+                or any(v in BAD_AUDIT_OPINIONS for v in q.rows(reconciliation.get("observed_audit_opinions")) if isinstance(v,str))):
+            codes.append("QSA_AUDIT_OPINION_REVIEW")
+    if native_conflict or any(v.get("qualified") is False and v.get("status")=="CONFLICT_REVIEW"
+                              for v in q.rows(quarterly) if isinstance(v,dict)):
+        codes.append("QSA_QUARTERLY_RECONCILIATION_CONFLICT")
+    return codes
+
 def complete(base,reconciliation,report,observations,today,sector,read_multiple):
     """One 100-point conditional review per exact listing/horizon, never a pooled rank."""
     facts=reconciliation.get("issuer_facts",{});out=[];multiples={}
@@ -125,6 +149,9 @@ def complete(base,reconciliation,report,observations,today,sector,read_multiple)
         domains["TECHNICAL"]=q._domain("TECHNICAL",20,venue["criteria"])
         # Missing sector, reconciliation conflict or audit concern always withholds the total.
         all_domains=list(domains.values())
-        complete=valid and reconciliation.get("audit_opinion") not in ("QUALIFIED_OPINION","ADVERSE_OPINION","DISCLAIMER_OF_OPINION","ISSUER_REPORTED_AUDIT_QUALIFICATION") and all(d["points"] is not None for d in all_domains)
+        complete=(valid and reconciliation.get("audit_opinion") not in BAD_AUDIT_OPINIONS
+                  and not base.get("financial_review_conflicts")
+                  and not conflict_codes(reconciliation,base.get("quarterly_reconciliation"))
+                  and all(d["points"] is not None for d in all_domains))
         out.append({"exchange":venue["exchange"],"instrument_id":venue["id"],"as_of":venue["as_of"],"horizon":venue["horizon"],"sector_type":sector["sector"] if valid else None,"domains":all_domains,"total_score":round(sum(d["points"] for d in all_domains),4) if complete else None,"status":"COMPLETE_CONDITIONAL_SCORE" if complete else "WITHHELD_MISSING_OR_CONFLICTING_INPUT","qualified":False})
     return out

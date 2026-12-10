@@ -19,6 +19,39 @@ MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLA
 def obj(v):return v if isinstance(v,dict) else {}
 def rows(v):return [r for r in v if isinstance(r,dict)] if isinstance(v,list) else []
 def count(v):return int(v) if type(v) is int and 0<=v<=10**12 else 0
+def project3_acceptance(capabilities,valid):
+    """Stock-only sample acceptance; unrelated fund and owner gaps never gate QSA.
+
+    This is a local observation, not engineering certification or investment
+    qualification. Only fixed capability names and bounded aggregate counts.
+    """
+    current=valid and capabilities.get("methodology")=="CAPABILITY-EVIDENCE-1" and capabilities.get("status")=="CURRENT_SAMPLE_AUDIT"
+    stocks=obj(capabilities.get("stocks"))
+    venues=obj(stocks.get("adjusted_technical_by_venue"))
+    inputs={"NSE_ADJUSTED_HISTORY":obj(venues.get("NSE")),"BSE_ADJUSTED_HISTORY":obj(venues.get("BSE")),
+            "AUDITED_FINANCIALS":obj(stocks.get("annual_financials")),
+            "QUARTERLY_FINANCIALS":obj(stocks.get("quarterly_financials")),
+            "ISSUER_OWNERSHIP":obj(stocks.get("ownership")),
+            "FACTOR_SCORE":obj(stocks.get("conditional_factor_score")),
+            "FCFF_FCFE":obj(stocks.get("conditional_valuation")),
+            "PREDICTIVE_HOLDOUTS":obj(stocks.get("predictive_holdouts"))}
+    checks={}
+    for key,row in inputs.items():
+        n=count(row.get("observations")) if current else 0
+        conflicts=count(row.get("conflicts")) if current else 0
+        state=("RUNTIME_REQUIRED" if not current else
+               "CONFLICT_REVIEW_REQUIRED" if conflicts else
+               "RESEARCH_SAMPLE_OBSERVED" if n and row.get("state")=="RESEARCH_SAMPLE_OBSERVED" and row.get("qualified") is False
+               else "EVIDENCE_REQUIRED")
+        checks[key]={"state":state,"observations":n,"conflicts":conflicts}
+    pending=[key for key,value in checks.items() if value["state"]!="RESEARCH_SAMPLE_OBSERVED"]
+    return {"methodology":"ATLAS-PROJECT-3-ACCEPTANCE-1",
+            "runtime":"PASS" if current else "BLOCKED",
+            "evidence_status":"SAMPLES_OBSERVED" if not pending else "BLOCKED",
+            "checks":checks,"pending_evidence":pending,
+            "independent_calibration":"NOT_CERTIFIED","investment_qualification":"NOT_CERTIFIED",
+            "qualified":False}
+
 def assess_sources(readiness,overview,archive):
     analyst=obj(overview.get("investment_analyst"))
     publisher=obj(analyst.get("trusted_publisher_recovery"))
@@ -155,7 +188,8 @@ def assess_sources(readiness,overview,archive):
     return {"methodology":"SOURCE-ACCEPTANCE-2","runtime":"PASS" if valid else "BLOCKED",
             "status":"CAPABILITY_AUDIT_COMPLETED" if valid else "SOURCE_DIAGNOSTIC_FAILED",
             "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
-            "capabilities":capabilities,"finsight_observations":finsight,"fund_tri_funnel":fund_tri_funnel,"worker_states":worker_states,
+            "capabilities":capabilities,"project3_acceptance":project3_acceptance(capabilities,valid),
+            "finsight_observations":finsight,"fund_tri_funnel":fund_tri_funnel,"worker_states":worker_states,
             "prospective_sampling_diagnostics":{k:count(obj(obj(overview.get("finsight_prospective")).get("sampling_diagnostics")).get(k)) for k in ("IDENTITY_MISMATCH","INSUFFICIENT_HISTORY","ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED","SESSION_RECONCILIATION_REQUIRED","ACTION_RECONCILIATION_REQUIRED","INVALID_HISTORY_RESPONSE","BACKEND_UNAVAILABLE","CURRENT_ANCHOR_REQUIRED","MODEL_SAMPLE_REQUIRED","VERIFIED","VERIFIED_WITH_OFFICIAL_SPECIAL")} if valid else {},
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
             "lanes":lanes,"native_acquisition_observations":native,"decision_outputs":decisions,

@@ -116,18 +116,32 @@ def summarize(report,pledge,observations,today):
         if pledge.get("isin")==report.get("isin") and pledge.get("status")=="REPORTED_QUARTERLY_AGGREGATE" and 0<=(today-pdate).days<=150 and num(val) and 0<=val<=100:enc=val
     except (TypeError,ValueError,KeyError):pass
     owner.append(_test("NO_REPORTED_PROMOTER_ENCUMBRANCE",enc,enc==0,"DATED_ISSUER_AGGREGATE"))
-    venues=[]
+    venue_map={};venue_conflicts=set()
     for row in observations:
         if not isinstance(row,dict) or row.get("isin")!=report.get("isin") or row.get("exchange") not in ("NSE","BSE"):continue
-        if row.get("adjustment_status")!="ADJUSTED" or not row.get("replay_evidence_hash"):continue
+        fingerprint=row.get("replay_evidence_hash")
+        if (row.get("adjustment_status")!="ADJUSTED" or not isinstance(fingerprint,str)
+                or not re.fullmatch(r"[a-f0-9]{64}",fingerprint)
+                or type(row.get("id")) is not int or row["id"]<=0):continue
+        try:
+            if not 1<=(today-date.fromisoformat(row["as_of"])).days<=4:continue
+        except (ValueError,KeyError,TypeError):continue
         terms=obj(row.get("rank_components"))
         momentum=terms.get("momentum_percent");atr=row.get("atr_percent")
         if not num(momentum) or not num(atr) or atr<=0:continue
-        venues.append({"exchange":row["exchange"],"id":row["id"],"as_of":row["as_of"],"horizon":row.get("review_horizon"),"criteria":[_test("POSITIVE_HORIZON_MOMENTUM",momentum,momentum>0,"DATED_ADJUSTED_TECHNICAL"),_test("ATR_AT_MOST_FIVE_PERCENT",atr,atr<=5,"DATED_ADJUSTED_TECHNICAL")]})
+        horizon=row.get("review_horizon")
+        if not isinstance(horizon,(str,int)) or isinstance(horizon,bool) or not horizon:continue
+        key=(row["exchange"],row["id"],row["as_of"],horizon)
+        value={"exchange":row["exchange"],"id":row["id"],"as_of":row["as_of"],"horizon":horizon,
+               "criteria":[_test("POSITIVE_HORIZON_MOMENTUM",momentum,momentum>0,"DATED_ADJUSTED_TECHNICAL"),
+                           _test("ATR_AT_MOST_FIVE_PERCENT",atr,atr<=5,"DATED_ADJUSTED_TECHNICAL")]}
+        if key in venue_map and venue_map[key]!=(fingerprint,value):venue_conflicts.add(key)
+        venue_map[key]=(fingerprint,value)
+    venues=[value for key,(_,value) in venue_map.items() if key not in venue_conflicts]
     # Different horizons and venues cannot be blended into a single score.
     technical=[_test("VENUE_SPECIFIC_TECHNICAL_SCORE",None,False,"SEE_SEPARATE_VENUE_CRITERIA")]
     domains=[_domain("SOLVENCY",25,solvency),_domain("VALUATION",20,valuation),_domain("BUSINESS_QUALITY",20,quality),_domain("TECHNICAL",20,technical),_domain("OWNERSHIP",15,owner)]
-    warnings=[]
+    warnings=["CONFLICTING_VENUE_FACTOR_EVIDENCE"] if venue_conflicts else []
     if equity is not None and equity<0:warnings.append("REPORTED_ASSET_LIABILITY_DIFFERENCE_REVIEW")
     if pc is not None and pc<0:warnings.append("REPORTED_NET_LOSS_REVIEW")
     if enc is not None and enc>15:warnings.append("REPORTED_PROMOTER_ENCUMBRANCE_OVER_15_PERCENT_REVIEW")

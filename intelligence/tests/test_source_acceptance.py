@@ -27,6 +27,22 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertFalse(result["adjusted_history_verified"])
         self.assertEqual(result["status"],"CAPABILITY_AUDIT_COMPLETED")
         self.assertEqual(result["independent_source_coverage"],"NOT_ALL_LANE_SAMPLES_OBSERVED")
+    def test_project3_checks_are_stock_only_and_never_certify(self):
+        from source_acceptance import project3_acceptance
+        positive={"state":"RESEARCH_SAMPLE_OBSERVED","observations":1,"conflicts":0,"qualified":False}
+        caps={"methodology":"CAPABILITY-EVIDENCE-1","status":"CURRENT_SAMPLE_AUDIT",
+              "stocks":{"adjusted_technical_by_venue":{"NSE":positive,"BSE":positive},
+                **{k:positive for k in ("annual_financials","quarterly_financials","ownership","conditional_factor_score","conditional_valuation","predictive_holdouts")}},
+              "funds":{"LARGE_CAP":{"matched_ter":{"state":"EVIDENCE_REQUIRED"}}}}
+        result=project3_acceptance(caps,True)
+        self.assertEqual(result["runtime"],"PASS")
+        self.assertEqual(result["evidence_status"],"SAMPLES_OBSERVED")
+        self.assertFalse(result["qualified"])
+        self.assertEqual(result["investment_qualification"],"NOT_CERTIFIED")
+        caps["stocks"]["quarterly_financials"]={**positive,"conflicts":1}
+        self.assertEqual(project3_acceptance(caps,True)["pending_evidence"],["QUARTERLY_FINANCIALS"])
+        self.assertEqual(project3_acceptance(caps,False)["runtime"],"BLOCKED")
+
     def test_attachment_counts_are_distinct_and_empty_rows_do_not_count(self):
         a,b,c=self.fixtures();i="INE002A01018"
         doc={"isin":i,"qualified":False,"source_sha256":"a"*64,"document_date":"2026-12-09","subject":"Auditor update","publisher":"NSE"}

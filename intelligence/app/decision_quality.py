@@ -56,6 +56,12 @@ def stock(row,today):
         adverse.append("CONFLICTING_TRUSTED_PUBLISHER_EVIDENCE")
         checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
     filing=obj(row.get("filing_context"))
+    qsa=obj(row.get("qsa_financial_review"))
+    if qsa.get("status")=="CONFLICT_REVIEW" and qsa.get("qualified") is False:
+        checks["SOURCE_BOUND_VALUE_SCENARIO"]=False
+        checks["CURRENT_QUARTER_SCENARIO"]=False
+        adverse.extend(v for v in rows(qsa.get("codes")) if v in (
+            "QSA_ANNUAL_RECONCILIATION_CONFLICT","QSA_QUARTERLY_RECONCILIATION_CONFLICT","QSA_AUDIT_OPINION_REVIEW"))
     if filing.get("status")=="CONFLICT_REVIEW":adverse.append("INDEPENDENT_FILING_CONFLICT")
     automated=obj(row.get("automated_valuation"))
     if automated.get("reason") in ("CONFLICTING_EXACT_ISSUER_EVIDENCE","CONFLICTING_ARCHIVE_FILING_EVIDENCE"):

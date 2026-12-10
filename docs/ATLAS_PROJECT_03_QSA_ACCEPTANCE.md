@@ -1,0 +1,29 @@
+# Project 3 — Quant Stock Analyzer engineering and evidence acceptance
+
+## Scope
+
+Project 3 uses the existing ATLAS Indian cash-equity research engine, not a second stock product. Raw and adjusted data are distinct; exchange, ISIN and session bindings remain exact. This checklist does not promote conditional models to investment recommendations or waive source entitlements, independent reviews, or owner-local verification.
+
+| Workstream | Implementation / acceptance anchor | Required actual evidence |
+|---|---|---|
+| Source-independent raw and adjusted history | Existing Upstox, exchange-archive and optional Groww recovery; replay_evidence; source_acceptance | Authorized current candles, adjustment semantics and corporate-action reconciliation, both venues separately |
+| Financial statements | qsa_xbrl_annual, qsa_xbrl_statement, qsa_financial_reconciliation | Exact dated audited and quarterly filings; signed mappings for arbitrary taxonomies; resolve source differences |
+| Five-domain conditional factor score | quant_stock_review, qsa_financial_reconciliation, company_reports | All 100-point domain criteria observed for exact listing/horizon; reviewed sector thresholds; no missing-value imputation |
+| Forecasting and risk | stock_price_experiment, forward_earnings, official_earnings_validation, valuation_multiple_experiment | Current observations and causal holdout windows; independently reviewed calibration remains separate |
+| Valuation | integrated_valuation, independent_valuation, source_review_packet | Dated fully diluted capital, cash/debt reconciliation, reviewed assumptions and source-bound FCFF/FCFE |
+| Decision and UI integration | investment_analyst, decision_quality, analyst_committee, existing company-report UI | Conflicting or unavailable evidence cannot produce a positive decision; preserve conditional status |
+| Validation | Reviewed long-history corpus, policy_replay, capability_evidence, local source acceptance | Authorized point-in-time corpus and actual historical/prospective outcomes |
+
+## Single local acceptance
+
+After CI and merge, deploy the exact merged revision locally. With the existing local account and authorized source configuration, run:
+
+```sh
+python3 scripts/local_research_acceptance.py --source-acceptance
+```
+
+The existing redacted report at `data/filing-reports/source-acceptance-redacted.json` now includes `project3_acceptance`. It projects eight stock-only sample checks from the canonical capability audit; unrelated mutual fund, broker and owner-portfolio evidence is not a QSA gate. Inspect this section, native acquisition observations, and other stock diagnostics together. The existing read-only source audit neither downloads missing data nor certifies adjusted history, adequate population coverage, investment qualification, model effectiveness or production readiness. The same source command can prepare unsigned local reviewer packets when suitable public evidence exists. A sample can be absent because access, evidence or calibration is missing; review the actual reason before assigning an engineering defect. Do not regenerate, simulate or self-sign real evidence.
+
+## Engineering gate
+
+Regression tests cover duplicate representation conflicts, audit-opinion contradictions, quarterly conflict withholding, exact per-venue/horizon factor evidence, conservative decision projection and stock-only acceptance. Require hosted application, security and native CI for the final PR head; exact-release deployment and owner-local acceptance remain distinct. No real source or deployment is verified by this document.

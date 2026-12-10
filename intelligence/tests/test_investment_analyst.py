@@ -49,6 +49,30 @@ class AnalystTest(unittest.TestCase):
         result["venue_observations"][0]["valuation_reference_price"]={**raw,"id":2}
         self.assertNotIn("valuation_reference_price",a.analyze(s,TODAY,now)["stocks"][0])
 
+    def test_reviewed_qsa_conflict_withholds_financial_outputs_even_after_publisher_projection(self):
+        now=datetime(2026,11,28,5,tzinfo=timezone.utc)
+        s=snapshot();i="INE002A01018"
+        s["company_reports"]={"items":{i:{"isin":i,"qualified":False,
+            "observations":[{"as_of":"2026-11-27"}],
+            "quantitative_factor_review":{"methodology":"ATLAS-QSA-FACTOR-REVIEW-1","qualified":False,
+                "financial_reconciliation":{"qualified":False,"status":"ISSUER_REPORTED_ONLY"},
+                "quarterly_reconciliation":[{"qualified":False,"status":"CONFLICT_REVIEW"}]}}}}
+        s["_trusted_publisher_evidence"]={"receipts":[{}]}
+        def enrich(report,*_):
+            row=report["stocks"][0]
+            row["growth_outlook"]={"status":"UNCALIBRATED_EARNINGS_SCENARIO"}
+            row["valuation_scenario"]={"status":"OPERATOR_SOURCE_BOUND_VALUATION_SCENARIO"}
+            row["personal_cash_scenarios"]={"status":"HISTORICAL_CASH_INPUT_SENSITIVITY"}
+        with patch("app.publisher_integration.apply",side_effect=enrich):
+            row=a.analyze(s,TODAY,now)["stocks"][0]
+            self.assertEqual(row["qsa_financial_review"]["codes"],["QSA_QUARTERLY_RECONCILIATION_CONFLICT"])
+            self.assertIsNone(row["growth_outlook"])
+            self.assertNotIn("valuation_scenario",row);self.assertNotIn("personal_cash_scenarios",row)
+            self.assertEqual(row["action"],"WATCH_FOR_CONFIRMATION")
+            s["company_reports"]["items"][i]["observations"]=[{"as_of":"2026-11-20"}]
+            row=a.analyze(s,TODAY,now)["stocks"][0]
+            self.assertNotIn("qsa_financial_review",row)
+
     def test_missing_row_growth_uses_current_exact_issuer_cache(self):
         from app import forward_earnings as f
         now=datetime(2026,11,28,5,tzinfo=timezone.utc)
