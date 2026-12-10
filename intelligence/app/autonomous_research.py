@@ -113,10 +113,10 @@ def _save(section, result=None, *, error_code="RESEARCH_REFRESH_FAILED"):
 def market_snapshot(exchange):
     if os.getenv("ATLAS_BROAD_DISCOVERY_ENABLED","false").lower()=="true":
         # One local calendar read for the whole sweep; failed calendar
-        # affects FIP evidence only, not the established discovery workflow.
+        # affects calendar-bound price evidence, not the established discovery workflow.
         try:calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
         except Exception:calendar=None
-        dates=fip_research.calendar_suffix(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
+        dates=fip_research.regular_calendar_tail(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
         # Concurrent local ingestion may change a keyset page even with a cutoff.
         # Retry only a short, failed consistency scan with a new cutoff, never a
         # provider denial or a long/deadline failure. Publish complete sweeps only.
@@ -138,7 +138,7 @@ def market_snapshot(exchange):
     if isinstance(instruments,list) and any(isinstance(r,dict) and r.get("expected_session") and exact_isin(r.get("isin")) for r in instruments):
         try:calendar=backend_json(f"/api/v1/market-data/strategy-calendar?exchange={exchange}")
         except Exception:calendar=None
-        dates=fip_research.calendar_suffix(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
+        dates=fip_research.regular_calendar_tail(calendar,exchange,now().astimezone(ZoneInfo("Asia/Kolkata")).date())
     return _market_page(exchange,instruments,fip_dates=dates)
 
 
@@ -195,7 +195,8 @@ def _market_page(exchange,instruments,cutoff=None,*,fip_dates=()):
         "selection_limit":200,"selection_method":"EXPECTED_SESSION_THEN_DAILY_TRADED_VALUE",
         "expected_session_count":matching if expected_session else None,
         "history_batch_size":20,"history_limit":history_limit,"annual_depth_count":result.get("annual_depth_count",0),"calendar_status":"PUBLISHED_SESSION" if expected_session else "CALENDAR_UNVERIFIED",
-        "expected_session":expected,"calendar_checked_on":today.isoformat()}
+        "expected_session":expected,"calendar_checked_on":today.isoformat(),
+        "verified_regular_calendar_tail_sessions":len(fip_dates)}
     # Attach registry identity, not ticker-based guesses, for company evidence.
     registry = {row["id"]: row for row in instruments if row.get("active") is True
                 and row.get("listing_status") == "ACTIVE" and row.get("series") == "EQ"}

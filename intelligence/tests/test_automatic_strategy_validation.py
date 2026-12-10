@@ -204,6 +204,55 @@ class AutomaticValidationTests(unittest.TestCase):
                 self.assertEqual(report["listing_withheld"][0]["listed_on"],identity["listed_on"])
 
 
+    def test_official_listing_recovery_enables_descriptive_holdouts_only(self):
+        from datetime import date
+        from app import nse_listing_dates
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            def connect():
+                db=sqlite3.connect(directory+"/validation.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            today=date(2026,11,24)
+            now=datetime(2026,11,24,10,tzinfo=timezone.utc)
+            isin="INE002A01018"
+            identity={"id":1,"symbol":"TEST","exchange":"NSE","isin":isin,
+                      "active":True,"listing_status":"ACTIVE","series":"EQ","instrument_type":"EQUITY",
+                      "latest_action_date":None,"corporate_action_context":"[]",
+                      "listed_on":None,"delisted_on":None,"registry_source":"TEST","registry_revision":"r1"}
+            # Deliberately synthetic calendar; session reconciliation itself
+            # has independent dedicated tests. Price changes are non-constant.
+            candles=[{"trade_date":(today-timedelta(days=500-i)).isoformat(),
+                      "open":100+i*.1+(i%5),"high":102+i*.1+(i%5),
+                      "low":99+i*.1+(i%5),"close":100.2+i*.1+(i%5),"volume":200000,
+                      "adjustment_status":"ADJUSTED","quality_status":"PROVIDER_VALIDATED",
+                      "source_code":"TEST","revision":1} for i in range(500)]
+            capture={"items":{isin:{"symbol":"TEST","listed_on":"2020-01-01"}},
+                     "source":nse_listing_dates.URL,"source_sha256":"a"*64,"retrieved_at":now.isoformat()}
+            def loader(path):
+                if "discovery-universe" in path:return [identity]
+                if "strategy-calendar" in path:return {"exchange":"NSE",
+                    "through":(today-timedelta(days=1)).isoformat(),
+                    "days":[{"trade_date":x["trade_date"],"state":"REGULAR"} for x in candles]}
+                if "strategy-benchmark" in path:return None
+                return {"instrument":{**identity,"action_context_through":(today-timedelta(days=1)).isoformat()},
+                        "candles":candles}
+            snapshot={"enabled":True,"sections":[{"section":"NSE","status":"READY","result":{"horizons":{}}}]}
+            holdouts={"3M":{"LOGNORMAL":{"status":"DESCRIPTIVE_SMALL_SAMPLE","windows":3,"qualified":False}}}
+            with patch.object(nse_listing_dates,"refresh"),patch.object(nse_listing_dates,"read",return_value=capture) as current, \
+                 patch("app.stock_price_experiment.holdout_diagnostics",return_value=holdouts) as model, \
+                 patch("app.bracket_research.replay") as bracket,patch("app.fip_research.replay") as fip, \
+                 patch("app.strategy_validation.evaluate",return_value={h:("TECHNICAL_WATCH",{}) for h in ("SWING","SHORT_TERM","LONG_TERM")}):
+                self.assertTrue(refresh(snapshot,connect,loader,now))
+                model.assert_called_once()
+                bracket.assert_not_called()
+                fip.assert_not_called()
+                out=read(connect,now)["price_model_diagnostics"]
+                self.assertEqual(out["observed_listings"],1)
+                self.assertFalse(out["qualified"])
+                current.return_value={}
+                self.assertEqual(read(connect,now)["price_model_diagnostics"]["observed_listings"],0)
+
     def test_alternates_validated_history_hint_and_general_registry(self):
         with tempfile.TemporaryDirectory() as directory:
             def connect():

@@ -23,8 +23,13 @@ NOTICE=("FIP-inspired fixed-rule price research, not the original published port
         "Provider-validated adjusted prices and locally stored regular sessions, not independent adjustment, "
         "calendar, point-in-time membership or execution verification. Current local sample only.")
 
-def calendar_suffix(calendar,exchange,today):
-    """Exact last 253 known regular sessions through yesterday; no skipped unknown days."""
+def regular_calendar_tail(calendar,exchange,today):
+    """At most 253 contiguous verified regular sessions through yesterday.
+
+    Stop at the first unknown/special day, without skipping any intervening
+    observation. Shorter consumers must match their own complete window.
+    A malformed calendar is never partially accepted.
+    """
     if not isinstance(calendar,dict) or calendar.get("exchange")!=exchange or calendar.get("through")!=(today-timedelta(days=1)).isoformat():return ()
     rows=calendar.get("days")
     if not isinstance(rows,list) or len(rows)>1100:return ()
@@ -39,10 +44,17 @@ def calendar_suffix(calendar,exchange,today):
             d=today-timedelta(days=n)
             state=states.get(d)
             if state=="REGULAR":days.append(d.isoformat())
-            elif state!="CLOSED":return ()
-            if len(days)==253:return tuple(reversed(days))
-    except (ValueError,TypeError,KeyError):pass
-    return ()
+            elif state!="CLOSED":break
+            if len(days)==253:break
+        return tuple(reversed(days))
+    except (ValueError,TypeError,KeyError):return ()
+
+
+def calendar_suffix(calendar,exchange,today):
+    """Strict FIP still requires all 253 exact regular sessions."""
+    dates=regular_calendar_tail(calendar,exchange,today)
+    return dates if len(dates)==253 else ()
+
 
 def metrics(prices,volumes):
     if len(prices)!=253 or len(volumes)!=253 or any(not isfinite(p) or p<=0 for p in prices):return None
