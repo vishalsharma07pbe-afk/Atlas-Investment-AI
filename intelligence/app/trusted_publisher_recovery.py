@@ -413,7 +413,10 @@ def current(connect,instant,*,limit=30):
     out.update(manifest_status=manifest_status,expired_declarations=expired)
     if not grants:return out
     coverage={o:{"configured_roots":0,"fresh_typed":0,"partial_typed":0,"receipt_only":0,"failed":0,"pending":0,"stale":0} for o in sorted(OBJECTIVES)}
+    # A configured declaration with no worker row is pending, not a silent zero.
+    roots={(g["publisher"],g["objective"],g["identity"],g["url"],g["url"]) for g in grants}
     for g in grants:coverage[g["objective"]]["configured_roots"]+=1
+    for _,o,_,_,_ in roots:coverage[o]["pending"]+=1
     out["objective_coverage"]=coverage
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='trusted_publisher_work' AND type='table'").fetchone():return out
@@ -422,6 +425,7 @@ def current(connect,instant,*,limit=30):
            FROM trusted_publisher_work ORDER BY attempted DESC LIMIT 4000""")]
     for row in rows:
         if not active(row,grants):continue
+        if key(row) in roots:coverage[row["objective"]]["pending"]-=1
         state=row["reason"] or row["status"]
         out["counts"][state]=out["counts"].get(state,0)+1
         if row["status"]!="AVAILABLE" or not row["receipt"]:
@@ -440,6 +444,14 @@ def current(connect,instant,*,limit=30):
                     "SCHEME_MANDATE":{"MANDATE_CHANGE_CANDIDATE"},"BENCHMARK_TRI":{"GROSS_TRI_CANDIDATE"},
                     "MARKET_CONTEXT":{"DATED_PUBLISHER_RELEASES"},"MACRO_NUMERIC":{"TYPED_MACRO_OBSERVATIONS"},
                      "CORPORATE_ACTION":{"BSE_EXACT_ACTION_OBSERVATIONS"}}
+                from . import finsight_disclosures as fd, finsight_governance as fg, finsight_expiry as fe, official_announcement_leads as fa
+                observation=value.get("observation") or {}
+                # New typed lanes: require populated observations, not an empty response.
+                if row["objective"]=="GOVERNANCE_FILING" and type((observation.get("declarations") or {}).get("compliance_report")) is bool:accepted["GOVERNANCE_FILING"]={fg.STATUS}
+                if row["objective"]=="INSIDER_DISCLOSURE" and observation.get("rows"):accepted["INSIDER_DISCLOSURE"]={fd.PIT}
+                if row["objective"] in ("BULK_DEALS","BLOCK_DEALS") and (observation.get("rows") or any(v.get("rows") for v in (observation.get("by_isin") or {}).values() if isinstance(v,dict))):accepted[row["objective"]]={fd.DEALS,fd.SHARED_DEALS}
+                if row["objective"]=="COMPANY_ANNOUNCEMENT" and (observation.get("events") or observation.get("document_date") and observation.get("subject")):accepted["COMPANY_ANNOUNCEMENT"]={fa.STATUS,fd.BSE,fd.NSE_PDF}
+                if row["objective"]=="EXPIRY_CONTEXT" and observation.get("observed_expiry") is True:accepted["EXPIRY_CONTEXT"]={fe.STATUS}
                 kind="receipt_only"
                 if isinstance(value.get("observation"),dict):
                     kind="fresh_typed" if value["status"] in accepted.get(row["objective"],set()) else "partial_typed"
@@ -554,6 +566,10 @@ def attach(report,snapshot,connect,instant):
         if value.get("status")=="BSE_EXACT_ACTION_OBSERVATIONS":
             value["observation"]={k:x for k,x in v.items() if k!="events"}
             value["observation"]["positive_event_count"]=len(v["events"])
+        elif value.get("status")=="OFFICIAL_SHARED_DEAL_FILE":
+            # Retain full typed observations only in the ledger, not overview.
+            by_isin=v.get("by_isin",{})
+            value["observation"]={"issuer_count":len(by_isin),"populated_issuer_count":sum(bool(x.get("rows")) for x in by_isin.values() if isinstance(x,dict)),"qualified":False}
         elif "points" in v:
             points=v["points"];value["observation"]={"benchmark":v["benchmark"],"point_count":len(points),
                 "first_date":points[0]["date"],"last_date":points[-1]["date"]}
