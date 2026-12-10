@@ -1,3 +1,4 @@
+import CasStatementReview from "./CasStatementReview";
 import {ValueHistory,type ValuePoint} from "./TerminalCharts";
 import PortfolioBenchmarkRisk,{type BenchmarkRisk} from "./PortfolioBenchmarkRisk";
 import {FormEvent,useCallback,useEffect,useState} from "react";
@@ -92,6 +93,7 @@ export default function PortfolioPerformanceHistory({revision=0}:{revision?:numb
       <div><small>XIRR</small><strong>{percent(performance.xirr_percent)}</strong><span>{performance.external_cash_flow_count??performance.transaction_count} cash-flow records</span>{performance.xirr_percent==null&&<span>{statusText(performance.xirr_status)}</span>}</div>
       <div><small>MAX DRAWDOWN</small><strong>{percent(performance.maximum_drawdown_percent)}</strong><span>{performance.snapshot_count} dated valuations</span>{performance.maximum_drawdown_percent==null&&<span>{statusText(performance.drawdown_status)}</span>}</div>
     </div>
+    <CasStatementReview/>
     <details className="terminal-performance-details"><summary>Detailed returns, benchmark, risk and cash-flow tools</summary>
     {performance.flow_adjusted_status&&<section aria-label="Cash-flow-adjusted performance">
       <h3>Cash-flow-adjusted performance estimate</h3>
