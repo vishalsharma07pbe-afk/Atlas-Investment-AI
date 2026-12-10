@@ -29,6 +29,17 @@ class CommitteeTest(unittest.TestCase):
                 result=ai_failover.local_committee_selection("Review evidence",{"S1:LIMITED_EVIDENCE":{}})
             self.assertEqual(result["attempts"][0]["reason"],"UNSUPPORTED_CITATION")
 
+    def test_model_change_invalidates_cached_committee_identity(self):
+        import os
+        from unittest.mock import patch
+        evidence={"S1":{"tier":"TECHNICAL_LEAD"}}
+        providers=["GROQ"]
+        with patch.dict(os.environ,{"ATLAS_GROQ_MODEL":"first-model"}):
+            first=c.key(evidence,providers,"2026-12-10")
+            self.assertEqual(first,c.key(evidence,providers,"2026-12-10"))
+        with patch.dict(os.environ,{"ATLAS_GROQ_MODEL":"second-model"}):
+            self.assertNotEqual(first,c.key(evidence,providers,"2026-12-10"))
+
     def test_model_cannot_invent_evidence_or_promote_adverse_fund(self):
         e={"S1":{"tier":"ADJUSTED_JOINT","allowed_reasons":["JOINT_SCREEN","LIMITED_EVIDENCE"]},
            "F1":{"tier":"DRIVER_REVIEW","allowed_reasons":["HISTORICAL_PEERS","DRIVER_RISK"]}}
@@ -129,6 +140,28 @@ class CommitteeTest(unittest.TestCase):
             summary=c.attach(report,connect,instant+timedelta(hours=6))["committee"]
             self.assertEqual(summary["reviewed_providers"],4)
             self.assertEqual(summary["provider_diagnostics"]["GROQ"],"REVIEW_VALIDATED")
+
+    def test_budget_blocked_committee_retries_only_when_budget_reopens(self):
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        instant=datetime(2026,12,10,23,45,tzinfo=timezone.utc)
+        previous={"attempted":["GEMINI","GROQ"],"provider_diagnostics":{
+            "GEMINI":"BUDGET_EXHAUSTED","GROQ":"REVIEW_VALIDATED"},
+            "decisions":{"GROQ":{"S1":{}}},"packet_candidates":1}
+        usage={"cooldown_until":None,"minute_used":0,"rpm_limit":2,
+               "day_used":30,"rpd_limit":30}
+        with patch.object(c.ai.ai_failover.ai_budgets,"usage",return_value=usage) as budget:
+            self.assertEqual(c.ai._committee_retry(previous,instant.isoformat(),
+                instant+timedelta(minutes=29)),[])
+            budget.assert_not_called()
+            self.assertEqual(c.ai._committee_retry(previous,instant.isoformat(),
+                instant+timedelta(minutes=30)),[])
+            usage["day_used"]=0
+            self.assertEqual(c.ai._committee_retry(previous,instant.isoformat(),
+                instant+timedelta(minutes=45)),["GEMINI"])
+            usage["cooldown_until"]="2026-12-11T01:00:00Z"
+            self.assertEqual(c.ai._committee_retry(previous,instant.isoformat(),
+                instant+timedelta(minutes=46)),[])
 
     def test_transient_committee_failure_retries_only_missing_member(self):
         import tempfile,sqlite3,json

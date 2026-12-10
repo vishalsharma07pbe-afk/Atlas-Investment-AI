@@ -35,6 +35,16 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["nse_attachment_issuers"],1)
         self.assertEqual(result["bse_attachment_issuers"],0)
         self.assertEqual(result["bulk_deal_issuers"],0)
+    def test_ter_watch_funnel_reports_consistent_aggregate_only(self):
+        a,b,c=self.fixtures()
+        watch={"target_count":15,"mapped_count":3,"current_count":1,
+               "unmapped_count":12,"mapped_without_current_count":2}
+        a["research_jobs"]={"official_fund_acquisition":{"ter":{"watch_coverage":{**watch,"unexpected":"not public"}}}}
+        self.assertEqual(assess_sources(a,b,c)["native_acquisition_observations"]["ter_watch_coverage"],watch)
+        watch["current_count"]=4
+        a["research_jobs"]["official_fund_acquisition"]["ter"]["watch_coverage"]=watch
+        self.assertIsNone(assess_sources(a,b,c)["native_acquisition_observations"]["ter_watch_coverage"])
+
     def test_only_public_read_endpoints(self):
         a,b,c=self.fixtures();calls=[]
         payloads=iter((a,b,c))

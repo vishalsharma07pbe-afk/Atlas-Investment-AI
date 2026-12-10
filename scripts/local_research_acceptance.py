@@ -1218,7 +1218,10 @@ def main():
     session=LocalSession(args.base_url)
     result=None
     try:
-        email=input("Local ATLAS account email: ").strip()
+        # Keep stdout machine-readable when the report is redirected or piped.
+        import sys
+        print("Local ATLAS account email: ",end="",file=sys.stderr,flush=True)
+        email=input().strip()
         password=getpass.getpass("Local ATLAS password: ")
         try:
             login=session.request("/api/v1/auth/login","POST",{"email":email,"password":password})
@@ -1245,6 +1248,7 @@ def main():
     print(json.dumps(result,indent=2,sort_keys=True))
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
+    if args.full_acceptance and (result.get("source_audit",{}).get("runtime")!="PASS" or result.get("source_audit",{}).get("status")!="CAPABILITY_AUDIT_COMPLETED"):return 1
     if args.require_advanced_engine_results and result["advanced_engine_acceptance"]["status"]!="INTEGRATED_OUTPUTS_OBSERVED":return 1
     if args.require_automated_valuations and result["advanced_engine_acceptance"]["automated_valuation_acceptance"]!="OBSERVED":return 1
     return 0 if result["runtime"]==result["stored_provider_evidence"]=="PASS" and (not args.require_live or result["live_feed"]=="OBSERVED") and (not args.advanced_audit or result["advanced_audit"]["status"]=="PASS") and (not args.recovery_audit or result["recovery_audit"]["status"]=="PASS") and (not args.require_research_results or result["result_acceptance"]["status"]=="POPULATED_RESEARCH_OBSERVED") and (not args.investment_analyst_audit or result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED") and (not args.require_analyst_results or (result["analyst_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["analyst_acceptance"]["populated_outputs_observed"] and (result["analyst_acceptance"]["model_reviews"] or 0)>0)) and (not args.require_multi_strategy_results or (result["multi_strategy_acceptance"]["status"]=="CONTRACTS_OBSERVED" and result["multi_strategy_acceptance"]["populated_results_observed"])) else 1

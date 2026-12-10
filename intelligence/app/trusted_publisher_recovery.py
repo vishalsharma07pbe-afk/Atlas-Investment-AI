@@ -195,11 +195,22 @@ def claim(connect,grants,instant):
           ((g["publisher"],g["objective"],g["identity"],g["url"],g["url"],g["kind"],stamp) for g in grants))
         if db.execute("SELECT 1 FROM trusted_publisher_work WHERE status='RUNNING' AND due>? LIMIT 1",(stamp,)).fetchone():return None
         keys=("publisher","objective","identity","url","root_url","kind")
-        rows=[dict(zip(keys,r)) for r in db.execute("""SELECT w.publisher,w.objective,w.identity,w.url,w.root_url,w.kind
-           FROM trusted_publisher_work w LEFT JOIN trusted_publisher_cooldown c ON c.publisher=w.publisher
+        # Scope the queue to current roots before ordering. An old, revoked
+        # backlog must not hide an authorized root behind an arbitrary LIMIT.
+        roots=sorted({(g["publisher"],g["objective"],g["url"]) for g in grants})
+        if not roots:return None
+        placeholders=",".join("(?,?,?)" for _ in roots)
+        params=tuple(v for root in roots for v in root)
+        cursor=db.execute("""WITH allowed(publisher,objective,root_url) AS (VALUES """+placeholders+""")
+           SELECT w.publisher,w.objective,w.identity,w.url,w.root_url,w.kind
+           FROM trusted_publisher_work w JOIN allowed a ON a.publisher=w.publisher
+              AND a.objective=w.objective AND a.root_url=w.root_url
+           LEFT JOIN trusted_publisher_cooldown c ON c.publisher=w.publisher
            WHERE w.due<=? AND coalesce(c.until_at,0)<=?
-           ORDER BY coalesce(w.attempted,0),CASE w.kind WHEN 'DOCUMENT' THEN 0 ELSE 1 END,w.url LIMIT 4000""",(stamp,stamp))]
-        chosen=next((row for row in rows if active(row,grants)),None)
+           ORDER BY coalesce(w.attempted,0),CASE w.kind WHEN 'DOCUMENT' THEN 0 ELSE 1 END,w.url""",
+           (*params,stamp,stamp))
+        chosen=next((row for row in (dict(zip(keys,r)) for r in cursor) if active(row,grants)),None)
+        cursor.close()
         if not chosen:return None
         token=uuid4().hex
         db.execute("""UPDATE trusted_publisher_work SET status='RUNNING',attempted=?,due=?,token=?
@@ -363,6 +374,7 @@ def refresh(report,connect,instant,loader=fetch):
     row=claim(connect,grants,instant)
     if not row:return False
     stamp=instant.timestamp();result=None;leads=[];reason=None;delay=timedelta(hours=6)
+    publisher_delay=None
     shared=row["identity"]==WATCH_SCOPE and row["kind"]=="INDEX"
     try:
         if not active(row,manifest(instant)):raise ValueError("GRANT_EXPIRED")
@@ -374,7 +386,8 @@ def refresh(report,connect,instant,loader=fetch):
         else:result=receipt(raw,row,instant,report)
     except httpx.HTTPStatusError as ex:
         _,reason,block=research_documents.retry(ex,instant,0)
-        if block:delay=max(delay,block-instant)
+        if block:
+            delay=max(delay,block-instant);publisher_delay=delay
     except (httpx.HTTPError,OSError):reason="TRANSPORT_FAILED"
     except (ValueError,TypeError,KeyError,UnicodeError):reason="DOCUMENT_REJECTED"
     with closing(connect()) as db,db:
@@ -388,8 +401,12 @@ def refresh(report,connect,instant,loader=fetch):
         if result and row["publisher"]=="BSE" and row["objective"]=="CORPORATE_ACTION":
             from . import official_bse_actions
             official_bse_actions.retain(db,row,result)
-        # A successful response needs ordinary request pacing, not a failure cooldown.
-        db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(row["publisher"],stamp+(SUCCESS_PACE_SECONDS if result else delay.total_seconds())))
+        # Unsupported document formats are row failures, not evidence of a
+        # publisher-wide outage. Preserve normal pacing for other authorized
+        # documents; transport failures and explicit denials retain cooldowns.
+        pace=(SUCCESS_PACE_SECONDS if result or reason=="DOCUMENT_REJECTED"
+              else (publisher_delay or delay).total_seconds())
+        db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(row["publisher"],stamp+pace))
         if result and row["kind"]=="INDEX":
             db.executemany("""INSERT OR IGNORE INTO trusted_publisher_work
                (publisher,objective,identity,url,root_url,kind,due,status) VALUES(?,?,?,?,?,'DOCUMENT',?,'PENDING')""",

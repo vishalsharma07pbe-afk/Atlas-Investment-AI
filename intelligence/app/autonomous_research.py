@@ -303,6 +303,19 @@ def fund_snapshot(category):
     prospective=result.get("prospective_validation") or {}
     if isinstance(prospective.get("status"),str):
         snapshot["prospective_validation"]={"status":prospective["status"]}
+    # Store only exact public acquisition identities, never ranking or holdings data.
+    targets=[]
+    for row in (result.get("fee_research_targets") or [])[:40]:
+        if not isinstance(row,dict):continue
+        code=row.get("identifier");isin=row.get("isin_growth")
+        try:
+            day=date.fromisoformat(row["nav_date"])
+            if (isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5,8}",code)
+                    and isinstance(isin,str) and re.fullmatch(r"INF[A-Z0-9]{9}",isin)
+                    and 0<=(now().astimezone(ZoneInfo("Asia/Kolkata")).date()-day).days<=7):
+                targets.append({"identifier":code,"isin_growth":isin,"nav_date":day.isoformat()})
+        except (TypeError,ValueError,KeyError):continue
+    if targets:snapshot["fee_research_targets"]=targets
     # Persist only fixed aggregate funnel counts, not NAV anchors or source URLs.
     from .fund_local_evidence import COVERAGE_KEYS
     tri_funnel=result.get("exact_tri_coverage") or {}
@@ -913,6 +926,35 @@ def _fund_watch_rows(current):
     return tuple(found)
 
 
+def _fund_fee_cohort(current,watches):
+    """Extend acquisition to the exact core category cohort, not just display picks."""
+    enabled,interval=config()
+    if not enabled:return tuple(watches)
+    try:snapshot=_read_sections(CATEGORIES,enabled,interval,current)
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):return tuple(watches)
+    today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    found=list(watches)
+    for section in snapshot["sections"]:
+        category=section.get("section");result=section.get("result") or {}
+        if (category not in ("LARGE_CAP","MID_CAP","SMALL_CAP") or section.get("status")!="READY"
+                or result.get("category")!=category):continue
+        for row in (result.get("fee_research_targets") or [])[:40]:
+            if not isinstance(row,dict):continue
+            code=row.get("identifier");isin=row.get("isin_growth")
+            try:
+                day=date.fromisoformat(row["nav_date"])
+                if (isinstance(code,str) and re.fullmatch(r"[1-9][0-9]{5,8}",code)
+                        and isinstance(isin,str) and re.fullmatch(r"INF[A-Z0-9]{9}",isin)
+                        and 0<=(today-day).days<=7):
+                    found.append((category,code,isin))
+            except (ValueError,TypeError,KeyError):continue
+    identities={}
+    for _,code,isin in found:
+        if isinstance(isin,str) and re.fullmatch(r"INF[A-Z0-9]{9}",isin):
+            identities.setdefault(code,set()).add(isin)
+    return tuple(dict.fromkeys(row for row in found if len(identities.get(row[1],()))<=1))
+
+
 def _fund_fee_targets(current):
     return tuple(sorted({code for _,code,_ in _fund_watch_rows(current)}))
 
@@ -1015,7 +1057,7 @@ def _execute_job(job):
     if job=="OFFICIAL_AMFI_TER":
         if not official_amfi_ter.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         current=now()
-        watches=_fund_watch_rows(current)
+        watches=_fund_fee_cohort(current,_fund_watch_rows(current))
         before=_fee_watch_facts(watches,current)
         collected=official_amfi_ter.refresh(current,preferred_codes=tuple(sorted({code for _,code,_ in watches})))
         if watches:

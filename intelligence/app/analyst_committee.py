@@ -100,7 +100,10 @@ def pack(report):
     return out
 
 def key(evidence,providers,today):
-    return sha256(json.dumps([VERSION,EVIDENCE_POLICY,today,evidence,providers],sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+    # A corrected model configuration must not inherit another model's failure or vote.
+    import os
+    models={p:os.getenv("ATLAS_"+p+"_MODEL",ai_failover.DEFAULT_MODELS.get(p,"")) for p in providers}
+    return sha256(json.dumps([VERSION,EVIDENCE_POLICY,today,evidence,providers,models],sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 PRIORITY_REASONS = {"JOINT_SCREEN", "BUSINESS_SCREEN", "STRATEGY_MATCH", "HISTORICAL_PEERS",
                     "GROWTH_DRIVERS", "POSITIVE_SCENARIO", "GROWTH_AND_VALUATION"}

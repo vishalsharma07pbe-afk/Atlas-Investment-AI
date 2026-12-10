@@ -96,6 +96,15 @@ def assess_sources(readiness,overview,archive):
             "current_ter_schemes":count(obj(native_fund.get("ter")).get("current_scheme_count")),
             "tri_available_chunks":count(obj(native_fund.get("tri")).get("available_chunk_count")),
             "tri_expected_chunks":count(obj(native_fund.get("tri")).get("expected_chunk_count"))}
+    # Report the actual acquisition funnel for the displayed watch set.
+    # Missing diagnostic keys are unknown, not a zero-match result.
+    watch=obj(obj(native_fund.get("ter")).get("watch_coverage"))
+    keys=("target_count","mapped_count","current_count","unmapped_count","mapped_without_current_count")
+    if all(type(watch.get(k)) is int and 0<=watch[k]<=1000 for k in keys):
+        if (watch["target_count"]==watch["mapped_count"]+watch["unmapped_count"]
+                and watch["mapped_count"]==watch["current_count"]+watch["mapped_without_current_count"]):
+            native["ter_watch_coverage"]={k:watch[k] for k in keys}
+    if "ter_watch_coverage" not in native:native["ter_watch_coverage"]=None
     macro_count=sum(r.get("status")=="REPORTED_OFFICIAL_OBSERVATION" and r.get("qualified") is False for r in rows(macro.get("items")))
     # Use exact existing analyst evidence gates instead of accepting a receipt.
     from local_research_acceptance import advanced_engine_acceptance
