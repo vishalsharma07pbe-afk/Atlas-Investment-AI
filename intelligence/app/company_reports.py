@@ -170,6 +170,8 @@ def attach(snapshot,instant):
         ownership=shareholding_research.summarize(shared,today) if shared else {}
         intelligence=finsight_research.company_context(isin,findings,shared_news,ownership,review,deal_venues)
         intelligence["official_announcement_leads"]=official_announcement_leads.current(alternate,isin,instant)
+        from . import finsight_disclosures
+        intelligence["official_disclosures"]=finsight_disclosures.current(alternate,isin,instant)
         reports[isin]={"finsight_research":intelligence,"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),

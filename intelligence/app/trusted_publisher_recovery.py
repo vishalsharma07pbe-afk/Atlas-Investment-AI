@@ -173,6 +173,7 @@ def eligible(report,grants,today=None):
         if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("isin"),str):
             wanted.add((r["isin"],"CORPORATE_ACTION"))
             wanted.add((r["isin"],"COMPANY_ANNOUNCEMENT"))
+            for objective in ("INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS"):wanted.add((r["isin"],objective))
             wanted.add((r["isin"],"VALUATION_CAPITAL"))
             wanted.add((r["isin"],"SHARE_CAPITAL"))
     for group in report.get("funds",[]):
@@ -294,6 +295,15 @@ def receipt(raw,row,instant,report):
         elif o=="EXPIRY_CONTEXT" and p=="NSE" and u.lower().endswith(".csv.zip"):
             from . import finsight_expiry
             out.update(status=finsight_expiry.STATUS,observation=finsight_expiry.parse(raw,u,today))
+        elif o=="INSIDER_DISCLOSURE" and p=="NSE" and u.lower().endswith((".html",".htm")):
+            from . import finsight_disclosures as d
+            out.update(status=d.PIT,observation=d.pit_html(raw,i,today))
+        elif o=="COMPANY_ANNOUNCEMENT" and p=="BSE" and raw.startswith(b"%PDF-"):
+            from . import finsight_disclosures as d,publisher_formats
+            out.update(status=d.BSE,observation=publisher_formats.extract_document(raw,"BSE_ANNOUNCEMENT",today,isin=i))
+        elif o in ("BULK_DEALS","BLOCK_DEALS") and p=="NSE" and u.lower().endswith(".csv"):
+            from . import finsight_disclosures as d
+            out.update(status=d.DEALS,observation=d.deals_csv(raw,i,today,o.split("_")[0]))
         elif o=="COMPANY_ANNOUNCEMENT" and p=="NSE" and u.lower().endswith(".csv"):
             from . import official_announcement_leads
             out.update(status=official_announcement_leads.STATUS,observation=official_announcement_leads.parse(raw,i,instant))
