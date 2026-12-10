@@ -62,8 +62,10 @@ def parse(root,today):
     if start is None or not 1825<=(days[-1]-days[start]).days<=3660:raise ValueError("FIVE_TO_TEN_YEAR_TEST_SPAN")
     return days,marks,members,terminal,benchmark,start
 
-def metrics(path,days):
-    if len(path)!=len(days) or len(path)<2 or any(not num(x,0,1e15) for x in path) or path[0]<=0 or any(b<=a for a,b in zip(days,days[1:])):raise ValueError("PORTFOLIO_PATH")
+def metrics(path,days,*,initial_same_session=False):
+    # The replay's explicit pre-cost initial mark is on the first execution
+    # date, not an additional session. All subsequent dates must increase.
+    if len(path)!=len(days) or len(path)<2 or any(not num(x,0,1e15) for x in path) or path[0]<=0 or days[-1]<=days[0] or any(b<=a and not (initial_same_session and i==0 and b==a) for i,(a,b) in enumerate(zip(days,days[1:]))):raise ValueError("PORTFOLIO_PATH")
     # A fully depleted portfolio cannot subsequently recover without external
     # capital; these paths describe self-financing simulations only.
     if any(a==0 and b>0 for a,b in zip(path,path[1:])):raise ValueError("PORTFOLIO_PATH")
@@ -135,7 +137,7 @@ def _replay(parsed,root,cost):
     index=[1.,*[v/benchmark[start] for v in benchmark[start:]]]
     result={"methodology":VERSION,"status":"OPERATOR_ATTESTED_BASELINE_COMPARISON","qualified":False,"start":days[start].isoformat(),"end":days[-1].isoformat(),
         "sessions":len(days)-start,"monthly_rebalances":rebalance,"min_eligible_companies":min(candidate_counts),"terminal_events_in_corpus":sum(map(len,terminal)),"cost_bps_per_side":round(10000*cost),"benchmark":root["benchmark"],
-        "momentum_top10":metrics(paths[0],dates),"equal_weight_eligible":metrics(paths[1],dates),"benchmark_tri":metrics(index,dates),
+        "momentum_top10":metrics(paths[0],dates,initial_same_session=True),"equal_weight_eligible":metrics(paths[1],dates,initial_same_session=True),"benchmark_tri":metrics(index,dates,initial_same_session=True),
         "trade_mark_events":{"momentum":turnover[0],"equal_weight":turnover[1]},"notice":NOTICE}
     # Predeclared chronological halves, with original portfolio path carried
     # forward. No parameter fitting or choosing the best period.
@@ -144,9 +146,9 @@ def _replay(parsed,root,cost):
     for a,b in ((0,cut+1),(cut,len(dates))):
         # A total loss is an observed result, not an invalid corpus. A later
         # subperiod starting at zero has undefined CAGR; never invent capital.
-        window={"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"benchmark":metrics(index[a:b],dates[a:b])}
+        window={"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"benchmark":metrics(index[a:b],dates[a:b],initial_same_session=a==0)}
         for j,label in enumerate(("momentum","equal_weight")):
-            window[label]=metrics(paths[j][a:b],dates[a:b]) if paths[j][a]>0 else None
+            window[label]=metrics(paths[j][a:b],dates[a:b],initial_same_session=a==0) if paths[j][a]>0 else None
         result["chronological_windows"].append(window)
     return result
 

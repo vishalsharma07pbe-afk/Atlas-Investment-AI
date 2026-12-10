@@ -167,16 +167,16 @@ def _comparison(parsed,schedule,lane,cost,nontradable=None):
     result={"status":"DESCRIPTIVE_MATCHED_VINTAGE_COMPARISON","qualified":False,
         "months":len(coverage),"ready_months":ready,"months_with_matches":matches,
         "mean_coverage_percent":round(100*mean(coverage),2),"mean_selected":round(mean(counts),2),
-        "strategy":history.metrics(paths[0],dates),"matched_control":history.metrics(paths[1],dates),
-        "benchmark_tri":history.metrics(index,dates),"trade_mark_events":events,
+        "strategy":history.metrics(paths[0],dates,initial_same_session=True),"matched_control":history.metrics(paths[1],dates,initial_same_session=True),
+        "benchmark_tri":history.metrics(index,dates,initial_same_session=True),"trade_mark_events":events,
         "cost_bps_per_side":round(cost*10000)}
     cut=len(dates)//2
     result["chronological_windows"]=[]
     for a,b in ((0,cut+1),(cut,len(dates))):
         if min(paths[0][a],paths[1][a])<=0:continue
         result["chronological_windows"].append({"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),
-            "strategy":history.metrics(paths[0][a:b],dates[a:b]),"matched_control":history.metrics(paths[1][a:b],dates[a:b]),
-            "benchmark_tri":history.metrics(index[a:b],dates[a:b])})
+            "strategy":history.metrics(paths[0][a:b],dates[a:b],initial_same_session=a==0),"matched_control":history.metrics(paths[1][a:b],dates[a:b],initial_same_session=a==0),
+            "benchmark_tri":history.metrics(index[a:b],dates[a:b],initial_same_session=a==0)})
     return result
 
 def replay(root,parsed,today):

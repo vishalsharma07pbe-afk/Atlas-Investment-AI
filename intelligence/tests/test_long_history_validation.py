@@ -95,3 +95,9 @@ class LongHistoryTest(unittest.TestCase):
         self.assertIsNone(rising["period_profit_factor"])
         with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,0,1],days[:3])
         with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100],days[:1])
+
+    def test_only_explicit_initial_same_session_baseline_is_allowed(self):
+        first=date(2026,1,1);last=first+timedelta(days=365)
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,99,110],[first,first,last])
+        self.assertEqual(l.metrics([100,99,110],[first,first,last],initial_same_session=True)["max_underwater_sessions"],1)
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,99,110,111],[first,first,last,last],initial_same_session=True)
