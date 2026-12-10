@@ -15,6 +15,7 @@ CACHE_VERSION = VERSION + ':' + EVIDENCE_VERSION + ':market-price-index-v1:signa
 
 IST=ZoneInfo("Asia/Kolkata")
 DESCRIPTIVE_WINDOW=316
+HOLDOUT_REVIEW_VERSION="QSA-HOLDOUT-RECOVERY-1"
 
 def recent_calendar_window(payload,calendar,exchange,today):
     """Predeclared latest 316 observations, not a search for a winning window.
@@ -89,7 +90,7 @@ def _registry_identity(row,exchange):
         and row.get("instrument_type") in ("EQUITY","EQ","STOCK") and exact_isin(row.get("isin")))
 
 
-def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,attempted=None):
+def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,attempted=None,*,preferred=()):
     """Resolve broad-scan hints omitted by the legacy turnover-ranked 200 rows.
     Read only local keyset pages, retain exact active identities, and never
     expand the general rotation pool with unrelated rows. Bound each job.
@@ -98,12 +99,13 @@ def _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,a
     hints=_ready_hints(snapshot,exchange,today)
     missing=set(hints)-set(registry)
     attempted=attempted or {}
+    preferred=set(preferred)
     for _ in range(10):
         if not missing:break
         # Starting at the smallest ID every job permanently hid later ready
         # listings once ten pages were exhausted. Reuse the durable audit
         # attempt timestamps: never-audited and oldest work goes first.
-        cursor=min(missing,key=lambda i:(attempted.get(i,""),i))-1
+        cursor=min(missing,key=lambda i:(i not in preferred,attempted.get(i,""),i))-1
         try:
             page=loader("/api/v1/market-data/discovery-universe-page?"+urlencode({
                 "exchange":exchange,"afterId":cursor,"cutoff":instant.isoformat()}))
@@ -129,6 +131,32 @@ def _payload(row):
         return value if isinstance(value,dict) else {}
     except (ValueError,TypeError,KeyError):
         return {}
+
+
+def _holdout_recovery_ids(existing,hints,listing_capture,instant,today):
+    """One-time scheduling hints; all current evidence is revalidated on refresh."""
+    items=listing_capture.get("items") or {}
+    result=set()
+    for i,(isin,_) in hints.items():
+        row=existing.get(i)
+        if row is None or row["status"]!="HISTORICAL_REPLAY_ONLY" or row["methodology"]!=CACHE_VERSION:
+            continue
+        p=_payload(row)
+        context=p.get("official_listing_context")
+        if (p.get("holdout_review_version")==HOLDOUT_REVIEW_VERSION or p.get("price_model_holdouts")
+            or p.get("calendar_basis") not in (None,"DAILY_OFFICIAL_SPECIAL_SESSIONS")
+            or p.get("isin")!=isin or not isinstance(context,dict)
+            or context.get("isin")!=isin or context.get("symbol")!=row["symbol"]):
+            continue
+        known=items.get(isin)
+        if not isinstance(known,dict) or known.get("symbol")!=row["symbol"] or known.get("listed_on")!=context.get("listed_on"):continue
+        try:
+            stamp=datetime.fromisoformat(row["attempted_at"])
+            as_of=date.fromisoformat(p["as_of"])
+            if not instant-timedelta(hours=48)<=stamp<=instant-timedelta(minutes=30) or not 1<=(today-as_of).days<=5:continue
+            result.add(i)
+        except (ValueError,TypeError,KeyError):continue
+    return result
 
 
 def refresh(snapshot,connect,loader=backend_json,instant=None,*,local_passes=1):
@@ -160,13 +188,13 @@ def refresh(snapshot,connect,loader=backend_json,instant=None,*,local_passes=1):
     start=monotonic();observed=False
     for index in range(local_passes):
         if index and monotonic()-start>=75:break
-        found,attempted=_refresh_pass(snapshot,connect,local_load,instant,today,listing_capture,ready_only=index>0)
+        found,attempted=_refresh_pass(snapshot,connect,local_load,instant,today,listing_capture,ready_only=index>0,prefer_recovery=index==1)
         observed=observed or found
         if not attempted:break
     return observed
 
 
-def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_only=False):
+def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_only=False,prefer_recovery=False):
     observed=False;attempted=False
     for exchange in ("NSE","BSE"):
         if not any(s["section"]==exchange and replay_section_usable(s) for s in snapshot["sections"]):
@@ -180,9 +208,12 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
             continue
         with closing(connect()) as db,db:
             _table(db)
-            attempted_at={r["instrument_id"]:r["attempted_at"] for r in db.execute(
-                "SELECT instrument_id,attempted_at FROM strategy_validation WHERE exchange=?",(exchange,))}
-        _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,attempted_at)
+            cached={r["instrument_id"]:r for r in db.execute(
+                "SELECT * FROM strategy_validation WHERE exchange=?",(exchange,))}
+        attempted_at={i:r["attempted_at"] for i,r in cached.items()}
+        recover=_holdout_recovery_ids(cached,_ready_hints(snapshot,exchange,today),listing_capture,instant,today) if exchange=="NSE" else set()
+        _supplement_ready_registry(snapshot,exchange,registry,today,instant,loader,attempted_at,
+                                   preferred=recover if prefer_recovery else ())
         if not registry:
             continue
         stamp=instant.isoformat()
@@ -191,6 +222,7 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
             db.execute("BEGIN IMMEDIATE")
             existing={r["instrument_id"]:r for r in db.execute("SELECT * FROM strategy_validation WHERE exchange=?",(exchange,))}
             ready=_ready_observations(snapshot,exchange,registry,today)
+            recover=_holdout_recovery_ids(existing,_ready_hints(snapshot,exchange,today),listing_capture,instant,today) & set(ready) if exchange=="NSE" else set()
             def due_now(i):
                 previous=existing.get(i)
                 if previous is None or previous["methodology"]!=CACHE_VERSION or previous["attempted_at"]<=(instant-timedelta(hours=24)).isoformat():
@@ -204,6 +236,8 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
                 payload=_payload(previous)
                 if payload.get("isin")!=registry[i]["isin"]:
                     return False
+                if i in recover and previous["symbol"]==registry[i]["symbol"]:
+                    return True
                 # Calendar recovery can resolve an existing candidate without
                 # a new trading day. Re-audit locally at most every two hours.
                 if (previous["status"] in ("HISTORICAL_SESSION_MISMATCH","HISTORICAL_CALENDAR_INCOMPLETE","HISTORICAL_CALENDAR_UNAVAILABLE")
@@ -235,7 +269,8 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
             prefer_ready=bool(eligible) and (ready_only or action_stale or not general or last_basis!="VALIDATED_RECENT_HISTORY_HINT")
             pool=eligible if prefer_ready else general
             basis="VALIDATED_RECENT_HISTORY_HINT" if prefer_ready else "GENERAL_REGISTRY_ROTATION"
-            selected=min(pool,key=lambda r:(existing[r["id"]]["attempted_at"] if r["id"] in existing else "",r["id"]))
+            preferred=[r for r in pool if r["id"] in recover and existing[r["id"]]["symbol"]==r["symbol"]] if prefer_recovery and prefer_ready else []
+            selected=min(preferred or pool,key=lambda r:(existing[r["id"]]["attempted_at"] if r["id"] in existing else "",r["id"]))
             i=selected["id"]
             previous_payload=_payload(existing[i]) if i in existing else {}
             prior_manifest=previous_payload.get("_history_manifest") if previous_payload.get("isin")==selected["isin"] else None
@@ -372,6 +407,7 @@ def _refresh_pass(snapshot,connect,loader,instant,today,listing_capture,*,ready_
         # Keep the last successful manifest through transient failures; raw
         # per-date digests stay in this local cache, not in research responses.
         result["isin"]=selected["isin"]
+        result["holdout_review_version"]=HOLDOUT_REVIEW_VERSION
         result["selection_basis"]=basis
         if i in ready:result["selection_observed_date"]=ready[i]
         if manifest is not None or prior_manifest is not None:
