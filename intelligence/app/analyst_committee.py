@@ -188,17 +188,28 @@ def refresh(report,connect,instant,runner=None,*,parallel=False):
                   "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
             local=p=="OLLAMA" and runner is None
             requested={k:v for k,v in evidence.items() if k not in obj(reviews.get(p))}
-            choices={k:v for k,v in local_choices.items() if v["candidate"] in requested}
             response_format=("Return one choice per requested candidate: candidate ID, colon, and an allowed reason. " if local else
                 "Return one decision per requested candidate. For each, set candidate and evidence_id to the same supplied candidate ID. "
                 "Choose a reason exactly as written in that candidate's reason_to_decision mapping and copy its corresponding decision. ")
-            prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
+            def build_prompt(selected,context):
+                return (role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
                 "Select the strongest research priority or caution. Keep the result to public evidence review. "+response_format+
-                "Review every requested candidate once, using LIMITED_EVIDENCE to defer where evidence is insufficient. Requested IDs: "+", ".join(requested)+". "
+                "Review every requested candidate once, using LIMITED_EVIDENCE to defer where evidence is insufficient. Requested IDs: "+", ".join(selected)+". "
                 "A score is not return probability. Earnings scenarios and valuation assumptions are conditional; historical TRI lag is not predictive. Evidence: "+
-                json.dumps(prompt_evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
+                json.dumps(context,separators=(",",":"),ensure_ascii=True,allow_nan=False))
+            prompt=build_prompt(requested,prompt_evidence)
+            # A retry must not repeatedly transmit an oversized complete packet.
+            # Keep the full context when possible; otherwise submit a bounded
+            # subset of the missing IDs. All results remain bound to the same
+            # full packet digest, and partial coverage is never a complete vote.
             if len(prompt)>12000:
-                return p,None,"PROMPT_LIMIT_EXCEEDED"
+                prompt=build_prompt(requested,{k:prompt_evidence[k] for k in requested})
+                while len(prompt)>12000 and len(requested)>1:
+                    requested.pop(next(reversed(requested)))
+                    prompt=build_prompt(requested,{k:prompt_evidence[k] for k in requested})
+                if len(prompt)>12000:
+                    return p,None,"PROMPT_LIMIT_EXCEEDED"
+            choices={k:v for k,v in local_choices.items() if v["candidate"] in requested}
             result=(ai_failover.local_committee_selection(prompt,choices) if local else
                     (runner or ai_failover.committee_research)(prompt,list(requested),providers=[p]))
             if result.get("status")=="MODEL_GROUNDED" and result.get("provider")==p:
