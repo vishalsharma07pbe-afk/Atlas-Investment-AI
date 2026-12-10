@@ -66,6 +66,23 @@ class SourceDiscoveryTests(unittest.TestCase):
             row["automated_valuation"]["reason"]="CONFLICTING_ARCHIVE_FILING_EVIDENCE"
             self.assertEqual(d.targets(report),{(isin,"ANNUAL_AUDITED"):0,(isin,"QUARTERLY_FILING"):0})
 
+    def test_long_scheme_document_is_receipt_only_not_a_mandate(self):
+        from pypdf import PdfWriter
+        from io import BytesIO
+        from hashlib import sha256
+        url="https://amc.ppfas.com/downloads/notice/scheme-information.pdf"
+        instant=datetime(2026,12,10,tzinfo=timezone.utc)
+        writer=PdfWriter()
+        for _ in range(5):writer.add_blank_page(width=72,height=72)
+        out=BytesIO();writer.write(out);raw=out.getvalue()
+        with patch("app.official_amc_factsheet.permitted",return_value=True):
+            value=d.document_receipt(url,["119250"],instant,
+                loader=lambda _:("application/pdf",raw))
+        self.assertEqual(value["status"],"PDF_BYTES_ONLY")
+        self.assertEqual(value["sha256"],sha256(raw).hexdigest())
+        self.assertFalse(value["financial_facts_verified"])
+        self.assertNotIn("mandate_change",value)
+
     def test_publisher_change_links_only_one_exact_direct_growth_scheme(self):
         url="https://www.dspim.com/media/pages/downloads/1b7885e7cb-1778074198/20.-notice-cum-addendum-to-sid-kim-change-in-benchmark-and-fund-manager.pdf"
         instant=datetime(2026,12,2,tzinfo=timezone.utc)
