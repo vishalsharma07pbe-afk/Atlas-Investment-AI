@@ -85,7 +85,7 @@ def link_candidates(raw,row):
         url=urljoin(row["url"],href.replace(" ","%20"))
         if not valid_url(url,row["publisher"]):continue
         path=unquote(urlsplit(url).path).lower()
-        if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".rss",".aspx")):continue
+        if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".xbrl",".rss",".aspx")):continue
         if not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
         if url!=row["url"]:out.append((url,label,path))
     return out
@@ -269,6 +269,10 @@ def receipt(raw,row,instant,report):
     try:
         if o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and u.lower().endswith((".html",".htm")):
             out.update(status="TYPED_STATEMENT_RESEARCH_ONLY",observation=statement(raw,i,o,today))
+        elif o in ("ANNUAL_AUDITED","QUARTERLY_FILING") and p in ("NSE","BSE") and u.lower().endswith((".xml",".xbrl")):
+            from . import structured_filing
+            # Inventory only: not a typed statement or valuation input.
+            out["structured_filing_lead"]=structured_filing.inventory(raw,i,today)
         elif o=="VALUATION_CAPITAL" and p in ISSUERS and raw.startswith(b"%PDF-"):
             from . import audited_capital,nse_financial_filings
             periods=[d for d in (date(today.year,3,31),date(today.year-1,3,31)) if nse_financial_filings.annual_period(d,today)]

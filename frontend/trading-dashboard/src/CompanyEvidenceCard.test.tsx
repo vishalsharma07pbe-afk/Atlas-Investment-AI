@@ -57,7 +57,7 @@ it("shows reported quarterly ownership changes without treating them as trades",
  render(<CompanyEvidenceCard evidence={evidence}/>);
  expect(screen.getByText("Three-quarter ownership trend")).toBeTruthy();
  expect(screen.getByText("48%")).toBeTruthy();
- expect(screen.getByText("-2 pp")).toBeTruthy();
+ expect(screen.getAllByText("-2 pp")).toHaveLength(2);
  expect(screen.getByText(/Review reported declines/)).toBeTruthy();
  expect(screen.getByText(/not proof of buying or selling/)).toBeTruthy();
 });
