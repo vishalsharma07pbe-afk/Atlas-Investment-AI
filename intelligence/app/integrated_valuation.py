@@ -145,8 +145,8 @@ def capital_counts(value):
     if not isinstance(value,dict) or any(type(value.get(k)) is not int or not 0<=value[k]<=10**15 for k in CAPITAL_FIELDS):
         return None
     cap={k:value[k] for k in CAPITAL_FIELDS}
-    if (cap["outstanding_shares"]<=0 or cap["partly_paid_shares"] or cap["depositary_receipt_shares"]
-            or cap["fully_paid_shares"]!=cap["outstanding_shares"]
+    if (cap["outstanding_shares"]<=0 or cap["partly_paid_shares"]
+            or cap["fully_paid_shares"]+cap["depositary_receipt_shares"]!=cap["outstanding_shares"]
             or cap["fully_diluted_shares"]!=cap["outstanding_shares"]+sum(cap[k] for k in
                 ("convertible_shares","warrant_shares","esop_shares"))):return None
     return cap
@@ -215,10 +215,10 @@ def share_basis(review,share,price,events):
         if cap.get("status")!="REPORTED_FULL_CONVERSION_CAPITAL" or share.get("source_sha256")!=review["share_sha256"] or not digest(share["source_sha256"]):return None
         start=date.fromisoformat(share["period"]);end=date.fromisoformat(price["price_date"])
         if not 0<=(end-start).days<=150 or review.get("share_basis_through")!=end.isoformat() or review.get("share_basis_complete_reviewed") is not True:return None
-        fields=("outstanding_shares","fully_paid_shares","partly_paid_shares","depositary_receipt_shares","convertible_shares","warrant_shares","esop_shares","fully_diluted_shares")
-        if any(type(cap.get(k)) is not int or not 0<=cap[k]<=10**15 for k in fields):return None
-        if cap["outstanding_shares"]<=0 or cap["partly_paid_shares"] or cap["depositary_receipt_shares"] or cap["fully_paid_shares"]!=cap["outstanding_shares"]:return None
-        if cap["fully_diluted_shares"]!=cap["outstanding_shares"]+sum(cap[k] for k in ("convertible_shares","warrant_shares","esop_shares")):return None
+        # Table I reports ordinary fully paid and DR-underlying shares in separate columns.
+        # Count the underlying shares exactly once; no DR receipt ratio is inferred.
+        cap=capital_counts(cap)
+        if cap is None:return None
         # Potential conversion proceeds/debt treatment cannot be inferred.
         if cap["fully_diluted_shares"]!=cap["outstanding_shares"] and review.get("dilution_financing_reviewed") is not True:return None
         actions=review["share_actions"]
