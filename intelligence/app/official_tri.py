@@ -318,6 +318,19 @@ def local_csv_exports(today,folder=PATH.parent):
     return result
 
 
+def local_csv_diagnostics(today,folder=PATH.parent):
+    """Aggregate readiness of the independent local CSV lane, not publisher licensing."""
+    loaded=local_csv_exports(today,folder)
+    indices=loaded["indices"]
+    categories={category:{"observations":len(indices.get(name,{})),
+                          "validated":name in indices}
+                for category,name in local.SEGMENTS.items()}
+    return {"status":loaded["status"],"valid_index_count":len(indices),
+            "invalid_count":loaded["invalid_count"],
+            "core_categories":categories,
+            "qualified":False}
+
+
 def conflicting_marks(first,second):
     """Check every shared date between two unspliced gross TRI series."""
     return any(abs(first[d]-second[d])>max(.000001,max(abs(first[d]),abs(second[d]))*1e-8)

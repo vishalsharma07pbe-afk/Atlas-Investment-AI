@@ -63,7 +63,14 @@ def assess_sources(readiness,overview,archive):
     jobs=obj(readiness.get("research_jobs"))
     native_company=obj(obj(jobs.get("official_company_acquisition")).get("lanes"))
     native_fund=obj(jobs.get("official_fund_acquisition"))
-    native={"filings":{k:{"enabled":obj(native_company.get(k)).get("enabled") is True,
+    local_tri=obj(native_fund.get("local_tri"))
+    local_status=next((s for s in ("DISABLED_OR_NOT_AUTHORIZED","AWAITING_LOCAL_CSV","LOCAL_CSV_AVAILABLE") if local_tri.get("status")==s),"UNKNOWN")
+    native={"local_tri":{"status":local_status,"valid_index_count":count(local_tri.get("valid_index_count")),
+                         "invalid_count":count(local_tri.get("invalid_count")),
+                         "core_categories":{k:{"observations":count(obj(obj(local_tri.get("core_categories")).get(k)).get("observations")),
+                                                "validated":obj(obj(local_tri.get("core_categories")).get(k)).get("validated") is True}
+                                            for k in CORE},"qualified":False},
+            "filings":{k:{"enabled":obj(native_company.get(k)).get("enabled") is True,
                           "fresh_receipts":count(obj(native_company.get(k)).get("fresh_receipts"))}
                        for k in ("annual","quarterly","shareholding")},
             "mapped_ter_schemes":count(obj(native_fund.get("ter")).get("mapped_scheme_count")),

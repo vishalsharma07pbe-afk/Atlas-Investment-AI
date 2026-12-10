@@ -115,3 +115,20 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["lanes"]["ANNUAL_AUDITED"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
         self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["positive_observations"],0)
         self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+
+    def test_manual_tri_and_online_tri_remain_distinct(self):
+        a,b,c=self.fixtures()
+        a["research_jobs"]={"official_fund_acquisition":{"tri":{"available_chunk_count":0,"expected_chunk_count":15},
+            "local_tri":{"status":"LOCAL_CSV_AVAILABLE","valid_index_count":3,"invalid_count":0,
+                "core_categories":{"LARGE_CAP":{"observations":744,"validated":True},
+                                   "MID_CAP":{"observations":744,"validated":True},
+                                   "SMALL_CAP":{"observations":744,"validated":True}},
+                "qualified":False,"source_url":"PRIVATE_UNTRUSTED"}}}
+        result=assess_sources(a,b,c)
+        native=result["native_acquisition_observations"]
+        self.assertEqual(native["tri_available_chunks"],0)
+        self.assertEqual(native["local_tri"]["valid_index_count"],3)
+        self.assertEqual(native["local_tri"]["core_categories"]["MID_CAP"]["observations"],744)
+        self.assertFalse(native["local_tri"]["qualified"])
+        self.assertNotIn("PRIVATE_UNTRUSTED",json.dumps(result))
+        self.assertEqual(result["decision_outputs"]["matched_mandate_tri"]["LARGE_CAP"],0)

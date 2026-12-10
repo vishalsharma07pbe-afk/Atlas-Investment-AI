@@ -642,7 +642,14 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
             "RESPONSE_DATE_INVALID","RESPONSE_DATE_DUPLICATE","RESPONSE_COST_INVALID","RESPONSE_COST_COMPONENT_MISMATCH",
             "RESPONSE_NOT_JSON","RESPONSE_REQUIRED_FIELD_MISSING","RESPONSE_SCHEMA_OR_SCOPE_INVALID"}
         document_errors=transport|{"DOCUMENT_NOT_FOUND","PDF_RESPONSE_INVALID","IDENTITY_MISMATCH","EXTRACTION_FAILED"}
+        local_tri=_obj(sources.get("local_tri"))
         evidence["official_fund_acquisition"]={
+            "local_tri":{"status":local_tri.get("status") if local_tri.get("status") in ("DISABLED_OR_NOT_AUTHORIZED","AWAITING_LOCAL_CSV","LOCAL_CSV_AVAILABLE") else None,
+                **{k:local_tri[k] for k in ("valid_index_count","invalid_count") if _count(local_tri.get(k))},
+                "core_categories":{k:{"observations":v["observations"],"validated":v["validated"]}
+                    for k,v in _obj(local_tri.get("core_categories")).items() if k in CORE_CATEGORIES and isinstance(v,dict)
+                    and _count(v.get("observations")) and type(v.get("validated")) is bool},
+                "qualified":False},
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
                 "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
                 **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count","identity_count") if _count(ter.get(k))},

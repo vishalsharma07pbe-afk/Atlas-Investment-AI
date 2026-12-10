@@ -300,3 +300,19 @@ class OfficialTRITest(unittest.TestCase):
                          {"indices":{NAME:short},"provenance":{NAME:{}}})
         self.assertEqual(result["indices"][NAME],full)
         self.assertEqual(result["tri_conflicts"],[])
+
+    def test_local_csv_diagnostics_reports_core_data_without_remote_transport(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)
+            (path/"tri-nifty-100-tri.csv").write_bytes(csv_bytes())
+            with patch.object(t.local,"permitted",return_value=False):
+                out=t.local_csv_diagnostics(NOW.date(),path)
+                self.assertEqual(out["valid_index_count"],0)
+                self.assertEqual(out["status"],"DISABLED_OR_NOT_AUTHORIZED")
+            with patch.object(t.local,"permitted",return_value=True):
+                out=t.local_csv_diagnostics(NOW.date(),path)
+                self.assertEqual(out["status"],"LOCAL_CSV_AVAILABLE")
+                self.assertEqual(out["core_categories"]["LARGE_CAP"],{"observations":157,"validated":True})
+                self.assertEqual(out["core_categories"]["MID_CAP"],{"observations":0,"validated":False})
+                self.assertFalse(out["qualified"])
+                self.assertEqual(out["valid_index_count"],1)
