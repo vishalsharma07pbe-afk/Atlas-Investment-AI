@@ -17,11 +17,13 @@ ACTIVE=LOCAL/"publisher-recovery.json"
 PROPOSED=LOCAL/"publisher-recovery.proposed.json"
 FLAGS=("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","MARKET_DATA_ENTITLEMENT_CONFIRMED",
        "ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED","ATLAS_NSE_ARCHIVE_AUTHORIZED","ATLAS_BSE_ARCHIVE_AUTHORIZED",
+       "ATLAS_UPSTOX_PRICE_ADJUSTED_NSE_CONFIRMED","ATLAS_UPSTOX_PRICE_ADJUSTED_BSE_CONFIRMED",
        "ATLAS_NSE_CORPORATE_ACTIONS_ENABLED","ATLAS_NSE_FINANCIAL_FILINGS_ENABLED","ATLAS_NSE_FINANCIAL_INDEX_ENABLED",
        "ATLAS_NSE_PLEDGE_FILINGS_ENABLED","ATLAS_MF_AMFI_TER_AUTO_ENABLED","ATLAS_MF_OFFICIAL_AMC_ENABLED",
        "ATLAS_MF_OFFICIAL_TRI_ENABLED","ATLAS_MF_TRI_WEBSITE_ENABLED","ATLAS_VALUATION_EVIDENCE_ENABLED",
        "ATLAS_LONG_HISTORY_VALIDATION_ENABLED")
-PINS=("ATLAS_VALUATION_REVIEW_TRUST_KEY_SHA256","ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256")
+PINS=("ATLAS_VALUATION_REVIEW_TRUST_KEY_SHA256","ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256",
+      "ATLAS_HISTORICAL_REVIEW_TRUST_KEY_SHA256")
 EXPIRES=("ATLAS_NSE_ARCHIVE_AUTHORIZED_UNTIL","ATLAS_BSE_ARCHIVE_AUTHORIZED_UNTIL")
 WANTED=set(FLAGS+PINS+EXPIRES+("ATLAS_SOURCE_GRANT_ACCOUNT","ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED"))
 
@@ -96,11 +98,16 @@ def audit(root,env,ambiguous,instant,existing,*,key_dir=LOCAL):
     entries=candidates(root)
     _,state,expired=scope.validate_manifest(existing,instant)
     flags={k:"AMBIGUOUS" if k in ambiguous else "ENABLED" if env.get(k,"").lower()=="true" else "DISABLED" if env.get(k,"").lower() in ("","false") else "INVALID" for k in FLAGS}
-    pins={PINS[0]:pin_state(env.get(PINS[0]),key_dir/"valuation-review-public-key.bin"),
-          PINS[1]:pin_state(env.get(PINS[1]),key_dir/"policy-review-public-key.bin")}
-    if env.get(PINS[0]) and env.get(PINS[0])==env.get(PINS[1]):pins={k:"CONFLICTING_REVIEW_PIN" for k in PINS}
+    names=("valuation-review-public-key.bin","policy-review-public-key.bin","historical-review-public-key.bin")
+    pins={k:"AMBIGUOUS" if k in ambiguous else pin_state(env.get(k),key_dir/name) for k,name in zip(PINS,names)}
+    for k in PINS:
+        if k not in ambiguous and env.get(k) and any(other!=k and other not in ambiguous and env.get(other)==env.get(k) for other in PINS):
+            pins[k]="CONFLICTING_REVIEW_PIN"
     expiries={}
     for k in EXPIRES:
+        if k in ambiguous:
+            expiries[k]="AMBIGUOUS"
+            continue
         try:
             t=datetime.fromisoformat(env.get(k,""));expiries[k]="DECLARED_CURRENT" if t.tzinfo is not None and t>instant else "EXPIRED_OR_INVALID"
         except (ValueError,TypeError):expiries[k]="MISSING_OR_INVALID"
