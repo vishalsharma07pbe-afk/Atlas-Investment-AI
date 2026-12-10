@@ -14,6 +14,8 @@ def _internal_path(path:str)->str:
         return "/api/v1/internal/feed/discovery-universe?"+path.split("?",1)[1]
     if path.startswith("/api/v1/market-data/discovery-candles?"):
         return "/api/v1/internal/feed/discovery-candles?"+path.split("?",1)[1]
+    if re.fullmatch(r"/api/v1/market-data/dated-cash-identities\?isin=INE[A-Z0-9]{8}[0-9]",path):
+        return "/api/v1/internal/feed/dated-cash-identities?"+path.split("?",1)[1]
     if path.startswith("/api/v1/market-data/instruments/"):
         return "/api/v1/internal/feed/instruments/"+path.removeprefix("/api/v1/market-data/instruments/")
     if path.startswith("/api/v1/instruments"):

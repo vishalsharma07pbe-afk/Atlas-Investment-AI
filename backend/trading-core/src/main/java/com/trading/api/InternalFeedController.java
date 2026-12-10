@@ -23,6 +23,8 @@ public class InternalFeedController {
   private final DataHealthController dataHealth;
   private final String serviceToken;
   @Value("${MARKET_DATA_USAGE_RIGHTS_CONFIRMED:false}") boolean capUsageRights;
+  @Value("${ATLAS_NSE_ARCHIVE_AUTHORIZED:false}") boolean nseArchiveAuthorized;
+  @Value("${ATLAS_NSE_ARCHIVE_AUTHORIZED_UNTIL:}") String nseArchiveUntil="";
 
   public InternalFeedController(JdbcTemplate jdbc, InstrumentController instruments,
       MarketDataController marketData, DataHealthController dataHealth,
@@ -54,6 +56,36 @@ public class InternalFeedController {
       @RequestParam(defaultValue="500") int limit) {
     requireServiceToken(request.getHeader("X-Atlas-Service-Token"));
     return marketData.candles(id,limit);
+  }
+
+  /** Exact same-date identity from retained official NSE cash archive only. */
+  @GetMapping("/dated-cash-identities")
+  public Map<String,Object> datedCashIdentities(HttpServletRequest request,@RequestParam String isin) {
+    requireServiceToken(request.getHeader("X-Atlas-Service-Token"));
+    if(isin==null||!isin.matches("INE[A-Z0-9]{8}[0-9]"))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid public equity identity");
+    boolean allowed=false;
+    try {allowed=nseArchiveAuthorized&&java.time.OffsetDateTime.parse(nseArchiveUntil).toInstant().isAfter(Instant.now());}
+    catch(java.time.DateTimeException ignored){}
+    if(!allowed)return Map.of("status","DISABLED_OR_NOT_AUTHORIZED","isin",isin,"items",List.of());
+    var items=jdbc.queryForList("""
+      SELECT DISTINCT to_char(o.session_date,'YYYY-MM-DD') AS trade_date,
+        o.observed_symbol AS symbol,o.observed_isin AS isin,r.artifact_sha256 AS source_sha256
+      FROM exchange_archive_observations o
+      JOIN data_sources ds ON ds.id=o.source_id AND ds.source_code='NSE_BHAVCOPY' AND ds.enabled
+      JOIN ingestion_runs r ON r.id=o.ingestion_run_id AND r.source_id=o.source_id
+        AND r.status='SUCCESS' AND r.artifact_sha256 ~ '^[0-9a-f]{64}$'
+      JOIN exchange_archive_attempts a ON a.exchange_code='NSE' AND a.session_date=o.session_date
+        AND a.status='SUCCESS' AND a.artifact_sha256=r.artifact_sha256
+      WHERE o.observed_isin=? AND o.observed_symbol IS NOT NULL
+        AND o.session_date BETWEEN (now() AT TIME ZONE 'Asia/Kolkata')::date-120
+          AND (now() AT TIME ZONE 'Asia/Kolkata')::date-1
+        AND NOT EXISTS(SELECT 1 FROM exchange_archive_observations other
+          WHERE other.source_id=o.source_id AND other.session_date=o.session_date
+          AND other.observed_symbol=o.observed_symbol AND other.observed_isin<>o.observed_isin)
+      ORDER BY trade_date DESC,symbol,source_sha256 LIMIT 240
+      """,isin);
+    return Map.of("status",items.isEmpty()?"AWAITING_DATED_ARCHIVE":"DATED_ARCHIVE_IDENTITIES","isin",isin,"items",items);
   }
 
   /** Public instrument identities with recent completed daily evidence; no holdings. */

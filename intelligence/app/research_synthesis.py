@@ -129,6 +129,7 @@ def thesis(row,is_fund):
     if row.get("risk")=="HIGH" or row.get("relative_risk")=="ABOVE_PEER_MEDIAN_DOWNSIDE":cautions.append("Observed historical risk warrants caution.")
     if obj(row.get("fund_evidence")).get("ter_status")=="CONFLICTING_SAME_DATE_TER":cautions.append("Conflicting fund expense evidence; do not use it for a new allocation.")
     if row.get("tier")=="DRIVER_REVIEW":cautions.append("Underlying business evidence requires review before a new SIP.")
+    if not is_fund and obj(row.get("material_disclosure_review")).get("status")=="REVIEW_REQUIRED":cautions.append("A current official disclosure review prompt requires reassessment; no confirmed adverse business conclusion.")
     if not cautions:cautions.append("No additional adverse observation in this bounded evidence set; this is not proof of low risk.")
     return {"status":"CONDITIONAL_EVIDENCE_THESIS","bull_case":support,"bear_case":cautions,
         "base_case":"Compare within the same fund category; confirm horizon, official costs and underlying exposure." if is_fund else "Verify current business, valuation and risk evidence before allocating; no price forecast.",

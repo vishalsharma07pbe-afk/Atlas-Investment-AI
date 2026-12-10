@@ -353,6 +353,10 @@ def analyze(snapshot,today,instant=None):
                     events[event["event_id"]]=event
         if events:
             row["issuer_filing_events"]=sorted(events.values(),key=lambda e:e["observed_at"],reverse=True)[:4]
+        company=obj(obj(snapshot.get("company_reports")).get("items")).get(row["isin"]) or {}
+        material=obj(obj(company.get("finsight_research")).get("material_review"))
+        if material.get("isin")==row["isin"] and material.get("qualified") is False:
+            row["material_disclosure_review"]=material
         row["research_thesis"]=research_synthesis.thesis(row,False)
     for group in funds:
         for row in group["items"]:row["research_thesis"]=research_synthesis.thesis(row,True)

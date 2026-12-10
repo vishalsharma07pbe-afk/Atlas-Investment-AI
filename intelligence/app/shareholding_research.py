@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 import calendar
 import re
+from statistics import mean, pstdev
 
 CATEGORIES=("promoters","fii","other_dii","mutual_funds","retail_and_other")
 MONTHS={"Mar":3,"Jun":6,"Sep":9,"Dec":12}
@@ -127,4 +128,31 @@ def summarize(report,today):
                              "two_quarter_change_pp":float(current-first)})
         result["velocity"]={"status":"THREE_RECONCILED_QUARTERS","periods":[older.isoformat(),prior.isoformat(),latest.isoformat()],
                             "categories":velocity}
+    # Contiguous reconciled quarters only; no interpolation or old-quarter fallback.
+    quarters=[latest]
+    cursor=latest
+    for _ in range(15):
+        month=cursor.month-3
+        year=cursor.year
+        if month<=0:month+=12;year-=1
+        previous=date(year,month,calendar.monthrange(year,month)[1])
+        if not reconciled(previous):break
+        quarters.append(previous)
+        cursor=previous
+    quarters.reverse()
+    history={"status":"INSUFFICIENT_CONTIGUOUS_QUARTERS","periods":[q.isoformat() for q in quarters],"categories":[]}
+    if len(quarters)>=5:
+        history["status"]="FOUR_QUARTER_VELOCITY"
+        for key in CATEGORIES:
+            values=[float(series[key][q]) for q in quarters]
+            changes=[b-a for a,b in zip(values,values[1:])]
+            accelerations=[b-a for a,b in zip(changes,changes[1:])]
+            prior_acc=accelerations[:-1]
+            z=None
+            if len(prior_acc)>=6 and pstdev(prior_acc)>0:
+                z=round((accelerations[-1]-mean(prior_acc))/pstdev(prior_acc),4)
+            history["categories"].append({"category":key,"rolling_four_quarter_change_pp":round(sum(changes[-4:]),6),
+                "mean_quarterly_change_pp":round(mean(changes[-4:]),6),"latest_acceleration_z":z,
+                "acceleration_review":abs(z)>=3 if z is not None else None})
+    result["historical_velocity"]=history
     return result

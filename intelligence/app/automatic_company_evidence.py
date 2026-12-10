@@ -233,6 +233,8 @@ def _archive_actions(db,report,isin,instant):
 
 def _archive(db,report,isin,instant):
     _archive_actions(db,report,isin,instant)
+    from . import finsight_event_study
+    finsight_event_study.retain(db,report,isin,instant)
     captured=annual_capture(report,isin,instant)
     if captured:
         db.execute("""INSERT INTO automatic_company_annual_archive VALUES(?,?,?)

@@ -18,7 +18,7 @@ from . import fund_local_evidence as local,research_documents
 
 PATH=Path("/app/filing-reports/publisher-recovery.json")
 from .publisher_scope import (VERSION,IST,MAX_INDEX,MAX_DOCUMENT,OBJECTIVES,HOSTS,STOCK,ISSUERS,AMCS,FUNDS,
-    WATCH_SCOPE,SUCCESS_PACE_SECONDS,MAX_WATCH_LINKS,group_scope,compatible,valid_url,load_json,validate_manifest)
+    WATCH_SCOPE,SUCCESS_PACE_SECONDS,MAX_WATCH_LINKS,group_scope,shared_deal_scope,compatible,valid_url,load_json,validate_manifest)
 
 def enabled():
     return os.getenv("ATLAS_TRUSTED_PUBLISHER_RECOVERY_ENABLED","false").lower()=="true" and os.getenv("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","false").lower()=="true"
@@ -158,7 +158,9 @@ def active(row,grants):
     for g in grants:
         if (row["publisher"]!=g["publisher"] or row["objective"]!=g["objective"] or row["root_url"]!=g["url"]
                 or not valid_url(row["url"],g["publisher"])):continue
-        if group_scope(g["publisher"],g["objective"],g["identity"],g["kind"]):
+        if shared_deal_scope(g["publisher"],g["objective"],g["identity"],g["kind"],g["url"]):
+            if row["identity"]==WATCH_SCOPE and row["kind"]=="DOCUMENT" and row["url"]==g["url"]:return True
+        elif group_scope(g["publisher"],g["objective"],g["identity"],g["kind"]):
             if row["kind"]=="INDEX" and row["identity"]==WATCH_SCOPE and row["url"]==g["url"]:return True
             if row["kind"]=="DOCUMENT" and row["url"]!=g["url"] and compatible(g["publisher"],g["objective"],row["identity"]):return True
         elif g.get("access_basis")=="MOSPI_CATEGORY_A_PUBLICATION":
@@ -172,6 +174,8 @@ def eligible(report,grants,today=None):
     for r in report.get("stocks",[]):
         if isinstance(r,dict) and r.get("qualified") is False and isinstance(r.get("isin"),str):
             wanted.add((r["isin"],"CORPORATE_ACTION"))
+            wanted.add((r["isin"],"COMPANY_ANNOUNCEMENT"))
+            for objective in ("INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS","GOVERNANCE_FILING"):wanted.add((r["isin"],objective))
             wanted.add((r["isin"],"VALUATION_CAPITAL"))
             wanted.add((r["isin"],"SHARE_CAPITAL"))
     for group in report.get("funds",[]):
@@ -290,6 +294,34 @@ def receipt(raw,row,instant,report):
         elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
             from . import publisher_formats
             out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
+        elif o=="EXPIRY_CONTEXT" and p=="NSE" and u.lower().endswith(".csv.zip"):
+            from . import finsight_expiry
+            out.update(status=finsight_expiry.STATUS,observation=finsight_expiry.parse(raw,u,today))
+        elif o=="GOVERNANCE_FILING" and p in ("NSE","BSE") and u.lower().endswith((".html",".htm")):
+            from . import finsight_governance as g
+            out.update(status=g.STATUS,observation=g.parse(raw,i,today))
+        elif o=="INSIDER_DISCLOSURE" and p=="NSE" and u.lower().endswith((".html",".htm")):
+            from . import finsight_disclosures as d
+            out.update(status=d.PIT,observation=d.pit_html(raw,i,today))
+        elif o=="COMPANY_ANNOUNCEMENT" and p in ("BSE","NSE") and raw.startswith(b"%PDF-"):
+            from . import finsight_disclosures as d,publisher_formats
+            out.update(status=d.BSE if p=="BSE" else d.NSE_PDF,observation=publisher_formats.extract_document(raw,p+"_ANNOUNCEMENT",today,isin=i))
+        elif o in ("BULK_DEALS","BLOCK_DEALS") and p=="NSE" and u.lower().endswith(".csv"):
+            from . import finsight_disclosures as d
+            from . import dated_source_identity
+            if shared_deal_scope(p,o,i,row["kind"],u):
+                # One authorized daily file, not a request for every company.
+                targets=group_targets(report,row,today)
+                from hashlib import sha256 as rank
+                order=sorted(targets,key=lambda k:rank((today.isoformat()+k).encode()).hexdigest())[:12]
+                values={k:d.deals_csv(raw,k,today,o.split("_")[0],dated_source_identity.read(k,today)) for k in order}
+                out.update(status=d.SHARED_DEALS,observation={"by_isin":values,"qualified":False})
+            else:
+                out.update(status=d.DEALS,observation=d.deals_csv(raw,i,today,o.split("_")[0],dated_source_identity.read(i,today)))
+        elif o=="COMPANY_ANNOUNCEMENT" and p=="NSE" and u.lower().endswith(".csv"):
+            from . import official_announcement_leads
+            from . import dated_source_identity
+            out.update(status=official_announcement_leads.STATUS,observation=official_announcement_leads.parse(raw,i,instant,dated_source_identity.read(i,today)))
         elif o=="CORPORATE_ACTION" and p=="BSE" and u.lower().endswith(".csv"):
             from . import official_bse_actions
             out.update(status=official_bse_actions.STATUS,observation=official_bse_actions.parse(raw,i,today))

@@ -32,6 +32,13 @@ def select(data,identity,objective,instant,*,allow_receipt_only=False):
     result=[]
     for r in data.get("receipts",[]):
         try:
+            if (r.get("identity")==p.WATCH_SCOPE and r.get("objective")==objective and objective in ("BULK_DEALS","BLOCK_DEALS") and r.get("status")=="OFFICIAL_SHARED_DEAL_FILE" and r.get("qualified") is False
+                and p.shared_deal_scope(r["publisher"],objective,p.WATCH_SCOPE,"DOCUMENT",r["url"]) and digest(r["sha256"])
+                and p.active({**r,"kind":"DOCUMENT","root_url":r.get("root_url",r["url"])},grants)):
+                stamp=datetime.fromisoformat(r["retrieved_at"]);v=obj(obj(r.get("observation")).get("by_isin")).get(identity)
+                if stamp.tzinfo is not None and instant-timedelta(hours=24)<=stamp<=instant and isinstance(v,dict) and v.get("isin")==identity and v.get("qualified") is False:
+                    result.append({**r,"identity":identity,"status":"OFFICIAL_DEAL_SIDES_EXACT_ISIN","observation":v})
+                continue
             if (r["identity"]!=identity or r["objective"]!=objective or r["qualified"] is not False
                 or not digest(r["sha256"]) or not p.valid_url(r["url"],r["publisher"])
                 or not p.active({**r,"kind":"DOCUMENT","root_url":r.get("root_url",r["url"])},grants)

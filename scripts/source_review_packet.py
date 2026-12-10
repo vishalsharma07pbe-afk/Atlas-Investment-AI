@@ -169,15 +169,38 @@ def xbrl_hints(overview):
             seen.add(h);out.append({"isin":i,"source_sha256":h,"source_url":r["url"],"objective":r["objective"],"candidate_selectors":choices[:100],"signed":False,"qualified":False})
     return out
 
+def event_review_hints(overview):
+    """Unsigned exact public receipt/article crosswalk; no article prose or signatures."""
+    if overview.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or overview.get("enabled") is not True:return []
+    reports=obj(obj(overview.get("company_reports")).get("items"))
+    allowed={"AUDITOR","GOING_CONCERN","RELATED_PARTY","REGULATORY","CAPITAL","PLEDGE","INSIDER","CORPORATE_EVENT"}
+    result=[];seen=set()
+    for isin,report in list(reports.items())[:100]:
+        if not isinstance(isin,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",isin) or obj(report).get("isin")!=isin or obj(report).get("qualified") is not False:continue
+        review=obj(obj(obj(obj(report).get("finsight_research")).get("material_review")).get("independent_event_review"))
+        items=review.get("review_candidates")
+        if review.get("qualified") is not False or not isinstance(items,list):continue
+        for c in items[:20]:
+            if not isinstance(c,dict) or c.get("isin")!=isin or c.get("qualified") is not False or not digest(c.get("source_sha256")) or not digest(c.get("article_sha256")) or not public_url(c.get("source_url")):continue
+            aid=c.get("article_id");topics=c.get("event_categories")
+            if not isinstance(aid,str) or not re.fullmatch(r"[a-f0-9]{40}",aid) or not isinstance(topics,list) or not topics or any(not isinstance(t,str) or t not in allowed for t in topics) or not iso(c.get("earliest_review_date")):continue
+            key=(isin,c["source_sha256"],aid,c["article_sha256"])
+            if key in seen:continue
+            seen.add(key)
+            result.append({k:c[k] for k in ("isin","source_sha256","article_id","article_sha256","source_url","event_categories","earliest_review_date")}|{"signed":False,"qualified":False})
+            if len(result)>=100:return result
+    return result
+
 def prepare_generated(overview,*,directory=REVIEW_DIR):
     """One command prepares an immutable, unsigned, content-addressed local packet.
     No automatic signing, grants, active manifest changes or overwrite of a reviewer file.
     """
     packet=prepare(overview)
-    hints=xbrl_hints(overview)
-    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"signed":False}
-    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints):return result
+    hints=xbrl_hints(overview);events=event_review_hints(overview)
+    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"event_review_candidates":len(events),"signed":False}
+    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints or events):return result
     packet["xbrl_mapping_hints"]=hints
+    packet["event_review_hints"]=events
     raw=(json.dumps(packet,sort_keys=True,indent=2,allow_nan=False)+"\n").encode()
     if len(raw)>2_000_000:return {**result,"status":"REVIEW_PACKET_SIZE_LIMIT"}
     name="unsigned-source-preparation-"+sha256(raw).hexdigest()+".json"

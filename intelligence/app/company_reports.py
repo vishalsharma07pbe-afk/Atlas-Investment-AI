@@ -42,7 +42,7 @@ def grouped(snapshot):
 def attach(snapshot,instant):
     reports={}
     venues=company_venues.collect(snapshot,instant)
-    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment, qsa_xbrl_annual, qsa_xbrl_statement
+    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment, qsa_xbrl_annual, qsa_xbrl_statement, finsight_research, shareholding_research, official_announcement_leads
     today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
     alternate=publisher_integration.ledger(instant)
     for isin,items in grouped(snapshot).items():
@@ -58,7 +58,10 @@ def attach(snapshot,instant):
         official={}
         brackets={}
         findings=set()
+        deal_venues=set()
         for horizon,row in items:
+            if (row.get("deal_evidence") or {}).get("status")=="LOCAL_REPORTED_ONLY":deal_venues.add(row["exchange"])
+            findings.update(v for v in (row.get("governance_review") or {}).get("findings",[]) if isinstance(v,str))
             key=(horizon,row["exchange"],row["id"],row["as_of"])
             ref={k:row.get(k) for k in ("id","symbol","exchange","as_of","close","adjustment_status","history_count","security_state")}
             ref["horizon"]=horizon
@@ -164,7 +167,14 @@ def attach(snapshot,instant):
             factor_review["listing_scores"]=qsa.complete(factor_review,reconciled,shared or {"isin":isin},[row for _,row in items],today,qsa.sector_review(isin,today),valuation_multiple_experiment.read)
         except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
             factor_review["listing_scores"]=[]
-        reports[isin]={"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
+        ownership=shareholding_research.summarize(shared,today) if shared else {}
+        intelligence=finsight_research.company_context(isin,findings,shared_news,ownership,review,deal_venues)
+        intelligence["official_announcement_leads"]=official_announcement_leads.current(alternate,isin,instant)
+        from . import finsight_disclosures
+        intelligence["official_disclosures"]=finsight_disclosures.current(alternate,isin,instant)
+        from . import finsight_material_review
+        intelligence["material_review"]=finsight_material_review.assess(isin,intelligence["official_announcement_leads"],intelligence["official_disclosures"],shared_news,instant)
+        reports[isin]={"finsight_research":intelligence,"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),
             "venue_observations":[{**r,"quote":company_venues.fresh_quote(r,instant)} for r in sorted(other,key=lambda r:(r["exchange"],r["id"]))],
