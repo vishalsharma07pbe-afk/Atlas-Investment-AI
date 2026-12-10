@@ -24,6 +24,51 @@ class MarketSchedulerIntegrationTest {
  @Autowired MarketCalendarService calendar;
  @Autowired FreshnessService freshness;
  @Autowired MarketIngestionScheduler worker;
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void datedArchiveIdentityUsesActualDatabaseAndRejectsAmbiguityAndRevocation(){
+  var api=new com.trading.api.InternalFeedController(jdbc,null,null,null,"test-service-only");
+  var request=org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
+  org.mockito.Mockito.when(request.getHeader("X-Atlas-Service-Token")).thenReturn("test-service-only");
+  org.springframework.test.util.ReflectionTestUtils.setField(api,"nseArchiveAuthorized",true);
+  org.springframework.test.util.ReflectionTestUtils.setField(api,"nseArchiveUntil",OffsetDateTime.now().plusHours(1).toString());
+  LocalDate day=LocalDate.now(MarketCalendarService.IST).minusDays(2);
+  String isin="INE999Z01019",other="INE999Z01027",symbol="DATEDTEST",hash="d".repeat(64);
+  long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='NSE_BHAVCOPY'",Long.class);
+  jdbc.update("UPDATE data_sources SET enabled=true WHERE id=?",source);
+  long first=jdbc.queryForObject("""
+    INSERT INTO instruments(exchange_id,symbol,series,source,isin)
+    VALUES ((SELECT id FROM exchanges WHERE code='NSE'),'DATEDTESTNOW','EQ','MANUAL_CSV',?) RETURNING id
+    """,Long.class,isin);
+  long second=jdbc.queryForObject("""
+    INSERT INTO instruments(exchange_id,symbol,series,source,isin)
+    VALUES ((SELECT id FROM exchanges WHERE code='NSE'),'DATEDTESTOTHER','EQ','MANUAL_CSV',?) RETURNING id
+    """,Long.class,other);
+  java.util.UUID run=jdbc.queryForObject("""
+    INSERT INTO ingestion_runs(source_id,job_name,status,started_at,artifact_sha256)
+    VALUES (?,'dated-identity-integration','SUCCESS',now(),?) RETURNING id
+    """,java.util.UUID.class,source,hash);
+  jdbc.update("""
+    INSERT INTO exchange_archive_attempts(exchange_code,session_date,claim_token,status,attempted_at,next_attempt_at,artifact_sha256)
+    VALUES ('NSE',?,?,'SUCCESS',now(),now(),?) ON CONFLICT(exchange_code,session_date)
+    DO UPDATE SET status='SUCCESS',artifact_sha256=excluded.artifact_sha256
+    """,day,java.util.UUID.randomUUID(),hash);
+  String insert="""
+    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume,observed_symbol,observed_isin)
+    VALUES (?,?,?,?,100,101,99,100,10,?,?)
+    """;
+  jdbc.update(insert,first,day,source,run,symbol,isin);
+  var observed=api.datedCashIdentities(request,isin);
+  assertThat(observed).containsEntry("status","DATED_ARCHIVE_IDENTITIES");
+  assertThat(observed.get("items")).isEqualTo(java.util.List.of(java.util.Map.of("trade_date",day.toString(),"symbol",symbol,"isin",isin,"source_sha256",hash)));
+  jdbc.update("UPDATE exchange_archive_attempts SET artifact_sha256=? WHERE exchange_code='NSE' AND session_date=?","e".repeat(64),day);
+  assertThat(api.datedCashIdentities(request,isin)).containsEntry("status","AWAITING_DATED_ARCHIVE");
+  jdbc.update("UPDATE exchange_archive_attempts SET artifact_sha256=? WHERE exchange_code='NSE' AND session_date=?",hash,day);
+  jdbc.update(insert,second,day,source,run,symbol,other);
+  assertThat(api.datedCashIdentities(request,isin)).containsEntry("status","AWAITING_DATED_ARCHIVE");
+  org.springframework.test.util.ReflectionTestUtils.setField(api,"nseArchiveUntil",OffsetDateTime.now().minusHours(1).toString());
+  assertThat(api.datedCashIdentities(request,isin)).containsEntry("status","DISABLED_OR_NOT_AUTHORIZED");
+ }
  @Test void workerPersistsTerminalFailureAtMaxRetry(){
   jdbc.update("INSERT INTO data_sources(source_code,display_name,source_class,access_mode,enabled) VALUES ('WORKER_FAIL_TEST','Worker failure test','MANUAL_FILE','LOCAL_UPLOAD',true) ON CONFLICT(source_code) DO UPDATE SET enabled=true");
   long src=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='WORKER_FAIL_TEST'",Long.class);

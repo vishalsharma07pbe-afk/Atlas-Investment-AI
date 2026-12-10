@@ -303,6 +303,12 @@ def fund_snapshot(category):
     prospective=result.get("prospective_validation") or {}
     if isinstance(prospective.get("status"),str):
         snapshot["prospective_validation"]={"status":prospective["status"]}
+    # Persist only fixed aggregate funnel counts, not NAV anchors or source URLs.
+    from .fund_local_evidence import COVERAGE_KEYS
+    tri_funnel=result.get("exact_tri_coverage") or {}
+    if tri_funnel.get("methodology")=="MF-EXACT-TRI-FUNNEL-1" and tri_funnel.get("qualified") is False:
+        counts=tri_funnel.get("counts") or {}
+        snapshot["exact_tri_coverage"]={"methodology":"MF-EXACT-TRI-FUNNEL-1","counts":{k:counts[k] for k in COVERAGE_KEYS if type(counts.get(k)) is int and 0<=counts[k]<=40},"qualified":False}
     # Keep only the bounded public shortlist, never the full report or
     # arbitrary secondary source payload. Qualification lists stay separate.
     shortlist=result.get("historical_research_shortlist") or {}

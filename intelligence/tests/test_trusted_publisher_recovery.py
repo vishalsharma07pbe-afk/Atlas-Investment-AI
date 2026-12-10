@@ -32,6 +32,13 @@ class TrustedPublisherRecoveryTests(unittest.TestCase):
             with patch.dict(os.environ,{"MARKET_DATA_USAGE_RIGHTS_CONFIRMED":"false"}):
                 self.assertEqual(p.manifest(NOW),[])
 
+    def test_configured_unattempted_roots_are_pending(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(p,"manifest",return_value=[ROOT]):
+            connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
+            coverage=p.current(connect,NOW)["objective_coverage"]["ANNUAL_AUDITED"]
+            self.assertEqual(coverage["configured_roots"],1)
+            self.assertEqual(coverage["pending"],1)
+            self.assertEqual(coverage["fresh_typed"],0)
     def test_expiry_scope_and_domain(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(p,"enabled",return_value=True):
             path=Path(tmp)/"sources.json"

@@ -28,19 +28,28 @@ def table(db):
     db.execute("""CREATE TRIGGER IF NOT EXISTS finsight_prospective_observed BEFORE UPDATE ON finsight_prospective WHEN OLD.status='OBSERVED'
       BEGIN SELECT RAISE(ABORT,'immutable outcome'); END""")
 
-def verified(raw,calendar,today,requested,isin,exchange):
+def history_diagnostic(raw,calendar,today,requested,isin,exchange):
     try:
         i=raw["instrument"];rows=raw["candles"]
         if (type(i.get("id")) is not int or i["id"]!=requested or i.get("isin")!=isin or not evidence.exact_isin(isin)
             or i.get("exchange")!=exchange or exchange not in ("NSE","BSE") or i.get("active") is not True
-            or i.get("listing_status")!="ACTIVE" or i.get("series")!="EQ" or i.get("instrument_type") not in ("EQ","EQUITY","STOCK")):return None
-        if not isinstance(rows,list) or not TRAIN<=len(rows)<=500:return None
+            or i.get("listing_status")!="ACTIVE" or i.get("series")!="EQ" or i.get("instrument_type") not in ("EQ","EQUITY","STOCK")):return "IDENTITY_MISMATCH",None
+        if not isinstance(rows,list) or not TRAIN<=len(rows)<=500:return "INSUFFICIENT_HISTORY",None
         manifest=evidence.full_manifest(rows,today)
-        if not manifest or len(manifest["observations"])!=len(rows):return None
-        if evidence.session_audit(manifest,calendar,exchange,today)["status"]!="STORED_SESSIONS_MATCHED":return None
-        if evidence.corporate_action_status(i,manifest,require_scope=True,today=today)!="NO_RECORDED_CROSSING_ACTION":return None
-        return rows
-    except (ValueError,KeyError,TypeError,AttributeError,ArithmeticError):return None
+        if not manifest or len(manifest["observations"])!=len(rows):return "ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED",None
+        if evidence.session_audit(manifest,calendar,exchange,today)["status"]!="STORED_SESSIONS_MATCHED":return "SESSION_RECONCILIATION_REQUIRED",None
+        if evidence.corporate_action_status(i,manifest,require_scope=True,today=today)!="NO_RECORDED_CROSSING_ACTION":return "ACTION_RECONCILIATION_REQUIRED",None
+        return "VERIFIED",rows
+    except (ValueError,KeyError,TypeError,AttributeError,ArithmeticError):return "INVALID_HISTORY_RESPONSE",None
+
+def verified(raw,calendar,today,requested,isin,exchange):
+    return history_diagnostic(raw,calendar,today,requested,isin,exchange)[1]
+
+DIAGNOSTICS=("IDENTITY_MISMATCH","INSUFFICIENT_HISTORY","ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED","SESSION_RECONCILIATION_REQUIRED","ACTION_RECONCILIATION_REQUIRED","INVALID_HISTORY_RESPONSE","BACKEND_UNAVAILABLE","CURRENT_ANCHOR_REQUIRED","MODEL_SAMPLE_REQUIRED","VERIFIED")
+def record_attempt(db,isin,exchange,instant,reason):
+    if reason not in DIAGNOSTICS:return
+    db.execute("CREATE TABLE IF NOT EXISTS finsight_sampling_attempts(isin TEXT,exchange TEXT,attempted TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(isin,exchange))")
+    db.execute("INSERT INTO finsight_sampling_attempts VALUES(?,?,?,?) ON CONFLICT(isin,exchange) DO UPDATE SET attempted=excluded.attempted,reason=excluded.reason",(isin,exchange,instant.isoformat(),reason))
 
 def freeze(rows,today):
     rows=rows[-TRAIN:]
@@ -81,7 +90,7 @@ def mature(frozen,rows,today):
         "baseline_brier":model._brier(frozen["baseline_fractions"],actual),"regime":frozen["regime"]}
 
 def refresh(snapshot,connect,instant,loader=backend_json):
-    from . import company_reports
+    from . import company_reports,company_venues
     if snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return
     today=instant.astimezone(IST).date()
     with closing(connect()) as db,db:
@@ -93,15 +102,15 @@ def refresh(snapshot,connect,instant,loader=backend_json):
             (VERSION,(today-timedelta(days=5)).isoformat(),(instant-timedelta(hours=6)).isoformat())).fetchall()
         recent=db.execute("""SELECT isin,exchange,anchor,status,outcome FROM finsight_prospective WHERE version=?
             AND anchor>=? ORDER BY anchor DESC""",(VERSION,(today-timedelta(days=45)).isoformat())).fetchall()
-    cache={};calendars={}
+    cache={};calendars={};reasons={}
     def load(isin,exchange,n):
         key=(isin,exchange,n)
         if key not in cache:
             try:
                 raw=loader(f"/api/v1/market-data/instruments/{n}/candles?limit=500")
                 if exchange not in calendars:calendars[exchange]=loader("/api/v1/market-data/strategy-calendar?exchange="+exchange)
-                cache[key]=verified(raw,calendars[exchange],today,n,isin,exchange)
-            except (HTTPException,OSError,ValueError,KeyError,TypeError):cache[key]=None
+                reasons[key],cache[key]=history_diagnostic(raw,calendars[exchange],today,n,isin,exchange)
+            except (HTTPException,OSError,ValueError,KeyError,TypeError):cache[key]=None;reasons[key]="BACKEND_UNAVAILABLE"
         return cache[key]
     for isin,exchange,n,anchor,payload in pending:
         rows=load(isin,exchange,n)
@@ -119,6 +128,14 @@ def refresh(snapshot,connect,instant,loader=backend_json):
         key=(r["isin"],r["exchange"])
         if key not in candidates:candidates[key]=r
         elif candidates[key] is None or candidates[key]["id"]!=r["id"]:candidates[key]=None
+    # Existing verified registry sample, not only top-ranked watch candidates.
+    # Do not infer a price date from an undated listing observation.
+    for isin,observations in company_venues.collect(snapshot,instant).items():
+        for r in observations:
+            key=(isin,r["exchange"])
+            if not isinstance(r.get("as_of"),str):continue
+            if key not in candidates:candidates[key]=r
+            elif candidates[key] is None or candidates[key]["id"]!=r["id"]:candidates[key]=None
     eligible=[]
     for key,r in candidates.items():
         if r is None:continue
@@ -131,8 +148,11 @@ def refresh(snapshot,connect,instant,loader=backend_json):
     rotation=instant.astimezone(IST).strftime("%Y-%m-%dT%H")
     for _,(isin,exchange),r in sorted(eligible,key=lambda v:(v[0],sha256((rotation+"|"+v[1][0]+"|"+v[1][1]).encode()).hexdigest()))[:1]:
         rows=load(isin,exchange,r["id"])
-        if not rows or rows[-1]["trade_date"]!=r["as_of"]:continue
-        frozen=freeze(rows,today)
+        reason=reasons[(isin,exchange,r["id"])]
+        if rows and rows[-1]["trade_date"]!=r["as_of"]:reason="CURRENT_ANCHOR_REQUIRED"
+        frozen=freeze(rows,today) if reason=="VERIFIED" else None
+        if reason=="VERIFIED" and frozen is None:reason="MODEL_SAMPLE_REQUIRED"
+        with closing(connect()) as db,db:record_attempt(db,isin,exchange,instant,reason)
         if frozen is None:continue
         with closing(connect()) as db,db:
             db.execute("BEGIN IMMEDIATE")
@@ -151,6 +171,9 @@ def summary(connect,isin=None,exchange=None):
             where="version=?"+(" AND isin=? AND exchange=?" if isin is not None else "")
             args=(VERSION,isin,exchange) if isin is not None else (VERSION,)
             base["counts"]={r[0]:r[1] for r in db.execute("SELECT status,count(*) FROM finsight_prospective WHERE "+where+" GROUP BY status",args)}
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='finsight_sampling_attempts' AND type='table'").fetchone():
+                clause=" WHERE isin=? AND exchange=?" if isin is not None else ""
+                base["sampling_diagnostics"]={reason:n for reason,n in db.execute("SELECT reason,count(*) FROM finsight_sampling_attempts"+clause+" GROUP BY reason",(isin,exchange) if isin is not None else ()) if reason in DIAGNOSTICS}
             results=[json.loads(r[0]) for r in db.execute("SELECT outcome FROM finsight_prospective WHERE "+where+" AND status='OBSERVED' ORDER BY anchor DESC LIMIT 2000",args)]
         for regime in ("RISING","FALLING","SIDEWAYS"):
             sample=[r for r in results if r["regime"]==regime]

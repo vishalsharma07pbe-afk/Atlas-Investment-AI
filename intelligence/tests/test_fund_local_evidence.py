@@ -40,6 +40,20 @@ class LocalEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):f.parse(json.dumps(data).encode(),TODAY)
         data,_,_=fixture();data["schemes"].append(data["schemes"][0])
         with self.assertRaises(ValueError):f.parse(json.dumps(data).encode(),TODAY)
+    def test_tri_funnel_distinguishes_mandate_and_dates(self):
+        from types import SimpleNamespace
+        data,row,days=fixture();loaded=f.parse(json.dumps(data).encode(),TODAY)
+        row.update(scheme_code=123456,isin_growth="INF179K01BB2",amfi_plan="DIRECT",amfi_option="GROWTH")
+        candidate=SimpleNamespace(identifier="123456",plan="DIRECT",option="GROWTH",category="LARGE_CAP",category_verified=True)
+        loaded["status"]="LOCAL_EXPORTS_LOADED"
+        report=f.reports([candidate],[row],loaded,TODAY)
+        counts=f.comparison_diagnostics([candidate],[row],loaded,TODAY,report)["counts"]
+        self.assertEqual(counts["disclosed_benchmark_compared"],1)
+        self.assertEqual(counts["mandate_history_missing"],1)
+        self.assertEqual(counts["mandate_compared"],0)
+        del loaded["indices"]["NIFTY 100 TRI"][days[8]]
+        counts=f.comparison_diagnostics([candidate],[row],loaded,TODAY,{})["counts"]
+        self.assertEqual(counts["index_anchor_dates_missing"],1)
     def test_changed_anchor_digest_rejected(self):
         data,row,_=fixture();loaded=f.parse(json.dumps(data).encode(),TODAY)
         row["matched_weekly_comparison"]["date_digest"]="b"*64

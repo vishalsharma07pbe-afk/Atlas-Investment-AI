@@ -27,6 +27,14 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertFalse(result["adjusted_history_verified"])
         self.assertEqual(result["status"],"CAPABILITY_AUDIT_COMPLETED")
         self.assertEqual(result["independent_source_coverage"],"NOT_ALL_LANE_SAMPLES_OBSERVED")
+    def test_attachment_counts_are_distinct_and_empty_rows_do_not_count(self):
+        a,b,c=self.fixtures();i="INE002A01018"
+        doc={"isin":i,"qualified":False,"source_sha256":"a"*64,"document_date":"2026-12-09","subject":"Auditor update","publisher":"NSE"}
+        b["company_reports"]={"items":{i:{"isin":i,"qualified":False,"finsight_research":{"official_disclosures":{"groups":{"COMPANY_ANNOUNCEMENT":{"receipts":[doc]},"BULK_DEALS":{"receipts":[{**doc,"rows":[]}]}}}}}}}
+        result=assess_sources(a,b,c)["finsight_observations"]
+        self.assertEqual(result["nse_attachment_issuers"],1)
+        self.assertEqual(result["bse_attachment_issuers"],0)
+        self.assertEqual(result["bulk_deal_issuers"],0)
     def test_only_public_read_endpoints(self):
         a,b,c=self.fixtures();calls=[]
         payloads=iter((a,b,c))

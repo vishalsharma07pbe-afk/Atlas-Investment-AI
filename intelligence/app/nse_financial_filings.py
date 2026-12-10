@@ -1010,7 +1010,7 @@ def partial_annual_rows(db,instant,today,links,annual_manifest_links,allow_index
                 # No partial cash leaves or share counts can be consumed as a
                 # completed annual filing via this distinct display contract.
                 found[isin]={k:value[k] for k in ("isin","period","board_approval_date","scope","units",
-                    "year_to_date","audit_opinion","source_url","source_sha256","parser_revision","acquisition_method",
+                    "year_to_date","year_to_date_start","year_to_date_audit_status","audit_opinion","source_url","source_sha256","parser_revision","acquisition_method",
                     "status","qualified","cash_flow_valuation_eligible")}
                 found[isin]["retrieved_at"]=row["attempted_at"]
                 found[isin]["missing_evidence"]=["COMPLETE_AUDITED_CASH_FLOW_REQUIRED"]

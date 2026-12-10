@@ -108,6 +108,8 @@ def attach(snapshot,instant):
                 elif k not in brackets:brackets[k]=value
             annual=row.get("independent_annual_financial_evidence") or {}
             if annual.get("isin")==isin:annuals.append(annual)
+            partial=row.get("partial_annual_income_evidence") or {}
+            if partial.get("isin")==isin and partial.get("status")=="REPORTED_AUDITED_INCOME_ONLY":annuals.append(partial)
             filing=row.get("independent_financial_evidence") or {}
             if filing.get("isin")==isin and filing.get("status")=="REPORTED_CONSOLIDATED_FILING":
                 financial.append(filing)
@@ -166,6 +168,7 @@ def attach(snapshot,instant):
             factor_review["financial_reconciliation"]=reconciled
             factor_review["listing_scores"]=qsa.complete(factor_review,reconciled,shared or {"isin":isin},[row for _,row in items],today,qsa.sector_review(isin,today),valuation_multiple_experiment.read)
         except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
+            factor_review.setdefault("financial_reconciliation",{"status":"RECONCILIATION_UNAVAILABLE","qualified":False})
             factor_review["listing_scores"]=[]
         ownership=shareholding_research.summarize(shared,today) if shared else {}
         intelligence=finsight_research.company_context(isin,findings,shared_news,ownership,review,deal_venues)

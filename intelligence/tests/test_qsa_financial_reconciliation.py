@@ -14,6 +14,16 @@ class QsaFinancialTest(unittest.TestCase):
             out=f.reconcile({},[a,b],a["isin"],date(2026,12,10))
             self.assertEqual(out["issuer_facts"]["REVENUE"],100)
             self.assertEqual(len(out["sources"]),2)
+    def test_native_units_and_income_only_not_cash_flow(self):
+        a={"isin":"INE002A01018","period":"2026-03-31","source_sha256":"a"*64,"source_url":"https://example.test/a","units":"INR_CRORE","year_to_date":{"revenue":100,"net_profit":20},"cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR","operating_cash_flow_cr":30}}
+        with patch.object(f,"valid_annual",return_value=True):
+            out=f.reconcile({},[a],a["isin"],date(2026,12,10))
+            self.assertEqual(out["issuer_units"]["REVENUE"],"INR_CRORE")
+            self.assertEqual(out["issuer_facts"]["OPERATING_CASH_FLOW"],30)
+            a["status"]="REPORTED_AUDITED_INCOME_ONLY"
+            out=f.reconcile({},[a],a["isin"],date(2026,12,10))
+            self.assertEqual(out["issuer_facts"]["REVENUE"],100)
+            self.assertNotIn("OPERATING_CASH_FLOW",out["issuer_facts"])
     def test_complete_conditional_score_and_withholding(self):
         domains=[q._domain(k,w,[q._test("OBSERVED",1,True,"TEST")]) for k,w in (("SOLVENCY",25),("VALUATION",20),("BUSINESS_QUALITY",20),("TECHNICAL",20),("OWNERSHIP",15))]
         base={"domains":domains,"venue_technical_criteria":[{"id":1,"exchange":"NSE","as_of":"2026-12-09","horizon":120,"criteria":[q._test("MOMENTUM",2,True,"TEST")]}]}
