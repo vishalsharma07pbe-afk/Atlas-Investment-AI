@@ -10,6 +10,7 @@ from random import Random
 from statistics import mean, median, pstdev
 from . import replay_evidence as evidence
 from .historical_diagnostics import quantile
+from . import finsight_research
 
 VERSION="ATLAS-QSA-PRICE-EXPERIMENT-1"
 HORIZONS={"3M":63,"6M":126,"1Y":252,"2Y":504,"3Y":756,"5Y":1260}
@@ -100,6 +101,7 @@ def report(raw,calendar,today,instrument_id):
     if action!="NO_RECORDED_CROSSING_ACTION":
         return {**result,"blockers":["CORPORATE_ACTION_RECONCILIATION_REQUIRED"],"action_status":action}
     prices=[float(r["close"]) for r in rows]
+    result["finsight_diagnostics"]=finsight_research.describe(rows)
     model=fit(prices[-(TRAIN+1):])
     if model is None:return {**result,"blockers":["MODEL_INPUTS_OUTSIDE_RESEARCH_BOUNDS"]}
     seed=int(sha256((VERSION+manifest["digest"]).encode()).hexdigest()[:16],16)
