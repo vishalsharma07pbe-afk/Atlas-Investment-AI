@@ -260,7 +260,8 @@ def status(connect,jobs,instant):
     for job in jobs:
         row=indexed.get(job)
         state=row["status"] if row else "PENDING"
-        if state=="RUNNING" and row["lease_until"]<=instant:
+        lease_expired=state=="RUNNING" and row["lease_until"]<=instant
+        if lease_expired:
             state="INTERRUPTED"
         items.append({"job":job,"status":state,
             "processing_group":_group(job),
@@ -272,6 +273,6 @@ def status(connect,jobs,instant):
             "recovery_candidate_count":demand.get(job,0),
             "consecutive_failures":row["failures"] if row else 0,
             "interrupted_attempts":row["interrupted"] if row else 0,
-            "error_code":"LEASE_EXPIRED" if state=="INTERRUPTED" else row["error_code"] if row else None})
+            "error_code":"LEASE_EXPIRED" if lease_expired else row["error_code"] if row else None})
     return {"status":"PERSISTED_LOCAL_JOB_LEDGER","jobs":items,
             "notice":"PASS_COMPLETED means the scheduled function returned, not that a provider supplied evidence. Source readiness and provider-specific states remain authoritative. Expired claims are retried. Stored equity scans and other research have separate bounded workers."}
