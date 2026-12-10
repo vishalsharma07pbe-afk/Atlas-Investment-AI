@@ -1,7 +1,7 @@
 """Reviewed, point-in-time log P/E mean-reversion experiment, never fair value."""
 from datetime import date,timedelta
 from math import exp,log,sqrt,isfinite
-from statistics import mean
+from statistics import mean,median
 from pathlib import Path
 from hashlib import sha256
 import json,re
@@ -79,7 +79,7 @@ def assess(body,isin,exchange,today):
             if samples:
                 review.update(interval_coverage_percent=round(100*mean(q[0]<=v<=q[2] for q,v,_ in samples),2),median_absolute_error=round(mean(abs(q[1]-v) for q,v,_ in samples),4),unchanged_absolute_error=round(mean(abs(last-v) for _,v,last in samples),4))
             horizons.append({"months":h,"p10_multiple":round(p[0],4),"p50_multiple":round(p[1],4),"p90_multiple":round(p[2],4),"historical_review":review})
-        return {**base,"status":"CONDITIONAL_MULTIPLE_EXPERIMENT","as_of":dates[-1].isoformat(),"reviewed_on":reviewed.isoformat(),"observations":len(values),"current_multiple":round(values[-1],4),"long_run_log_mean_multiple":round(exp(model[1]),4),"half_life_months":round(log(.5)/log(model[0]),4),"evidence_sha256":sha256(canonical(body)).hexdigest(),"horizons":horizons,"blockers":["INDEPENDENT_MODEL_CALIBRATION_REQUIRED"]}
+        return {**base,"status":"CONDITIONAL_MULTIPLE_EXPERIMENT","as_of":dates[-1].isoformat(),"reviewed_on":reviewed.isoformat(),"observations":len(values),"current_multiple":round(values[-1],4),"historical_median_multiple":round(median(values[:-1]),4),"long_run_log_mean_multiple":round(exp(model[1]),4),"half_life_months":round(log(.5)/log(model[0]),4),"evidence_sha256":sha256(canonical(body)).hexdigest(),"horizons":horizons,"blockers":["INDEPENDENT_MODEL_CALIBRATION_REQUIRED"]}
     except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):return base
 
 def read(isin,exchange,today,directory=DIRECTORY):

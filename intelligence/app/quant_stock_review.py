@@ -123,7 +123,7 @@ def summarize(report,pledge,observations,today):
         terms=obj(row.get("rank_components"))
         momentum=terms.get("momentum_percent");atr=row.get("atr_percent")
         if not num(momentum) or not num(atr) or atr<=0:continue
-        venues.append({"exchange":row["exchange"],"id":row["id"],"as_of":row["as_of"],"criteria":[_test("POSITIVE_HORIZON_MOMENTUM",momentum,momentum>0,"DATED_ADJUSTED_TECHNICAL"),_test("ATR_AT_MOST_FIVE_PERCENT",atr,atr<=5,"DATED_ADJUSTED_TECHNICAL")]})
+        venues.append({"exchange":row["exchange"],"id":row["id"],"as_of":row["as_of"],"horizon":row.get("review_horizon"),"criteria":[_test("POSITIVE_HORIZON_MOMENTUM",momentum,momentum>0,"DATED_ADJUSTED_TECHNICAL"),_test("ATR_AT_MOST_FIVE_PERCENT",atr,atr<=5,"DATED_ADJUSTED_TECHNICAL")]})
     # Different horizons and venues cannot be blended into a single score.
     technical=[_test("VENUE_SPECIFIC_TECHNICAL_SCORE",None,False,"SEE_SEPARATE_VENUE_CRITERIA")]
     domains=[_domain("SOLVENCY",25,solvency),_domain("VALUATION",20,valuation),_domain("BUSINESS_QUALITY",20,quality),_domain("TECHNICAL",20,technical),_domain("OWNERSHIP",15,owner)]

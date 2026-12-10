@@ -42,6 +42,9 @@ def grouped(snapshot):
 def attach(snapshot,instant):
     reports={}
     venues=company_venues.collect(snapshot,instant)
+    from . import publisher_integration, qsa_financial_reconciliation as qsa, valuation_multiple_experiment
+    today=instant.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    alternate=publisher_integration.ledger(instant)
     for isin,items in grouped(snapshot).items():
         observations={}
         conflict=False
@@ -50,6 +53,7 @@ def attach(snapshot,instant):
         news=[]
         pledges=[]
         financial=[]
+        annuals=[]
         comparative={}
         official={}
         brackets={}
@@ -99,6 +103,8 @@ def attach(snapshot,instant):
                     findings.add("CONFLICTING_BRACKET_EVIDENCE")
                     brackets[k]=None
                 elif k not in brackets:brackets[k]=value
+            annual=row.get("independent_annual_financial_evidence") or {}
+            if annual.get("isin")==isin:annuals.append(annual)
             filing=row.get("independent_financial_evidence") or {}
             if filing.get("isin")==isin and filing.get("status")=="REPORTED_CONSOLIDATED_FILING":
                 financial.append(filing)
@@ -141,7 +147,16 @@ def attach(snapshot,instant):
             shared_financial["comparison"]=compare(shared_financial,shared)
         elif source:findings.add("CONFLICTING_FINANCIAL_FILING_EVIDENCE")
         from . import quant_stock_review
-        factor_review=quant_stock_review.summarize(shared,shared_pledge,[row for _,row in items],instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
+        factor_review=quant_stock_review.summarize(shared,shared_pledge,[row for _,row in items],today)
+        try:
+            for receipt in publisher_integration.select(alternate,isin,"ANNUAL_AUDITED",instant):
+                typed=publisher_integration.statement(receipt,today)
+                if typed:annuals.append(typed)
+            reconciled=qsa.reconcile(shared or {},annuals,isin,today)
+            factor_review["financial_reconciliation"]=reconciled
+            factor_review["listing_scores"]=qsa.complete(factor_review,reconciled,shared or {"isin":isin},[row for _,row in items],today,qsa.sector_review(isin,today),valuation_multiple_experiment.read)
+        except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
+            factor_review["listing_scores"]=[]
         reports[isin]={"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),

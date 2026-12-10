@@ -11,7 +11,8 @@ from functools import lru_cache
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
-import os,re
+import os,re,threading,time
+import httpx
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 from . import entitlement_registry as ent
@@ -30,7 +31,7 @@ def _flag(name):
 
 def permitted(venue,dataset,now=None):
     now=now or datetime.now(timezone.utc)
-    gate={"EQUITY_QUOTES":"ATLAS_GROWW_QUOTES_AUTHORIZED","EQUITY_DAILY":"ATLAS_GROWW_HISTORY_AUTHORIZED"}.get(dataset)
+    gate={"EQUITY_QUOTES":"ATLAS_GROWW_QUOTES_AUTHORIZED","EQUITY_DAILY":"ATLAS_GROWW_HISTORY_AUTHORIZED","LISTING_MASTER":"ATLAS_GROWW_MASTER_FETCH_AUTHORIZED"}.get(dataset)
     account=os.getenv("ATLAS_SOURCE_GRANT_ACCOUNT","").strip()
     if not gate or venue not in ("NSE","BSE") or not account or not all(_flag(k) for k in (gate,"MARKET_DATA_USAGE_RIGHTS_CONFIRMED","MARKET_DATA_ENTITLEMENT_CONFIRMED")) or not os.getenv("ATLAS_GROWW_ACCESS_TOKEN","").strip():return False
     entries,error=ent.load_manifest()
@@ -63,13 +64,42 @@ def _cached_master(path,pin,signature):
     if (st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=signature:raise ValueError("GROWW_MASTER_CHANGED")
     return parse_master(raw)
 
-def master(now=None):
+_MASTER_LOCK=threading.Lock()
+_REMOTE_MASTER={"pin":None,"value":{},"attempt":-1e12}
+MASTER_URL="https://growwapi-assets.groww.in/instruments/instrument.csv"
+
+def remote_master(pin,now,*,allow_fetch):
+    # The full documented master spans both venues; do not request it unless both scoped grants exist.
+    if not all(permitted(v,"LISTING_MASTER",now) for v in ("NSE","BSE")):return {}
+    with _MASTER_LOCK:
+        if _REMOTE_MASTER["pin"]==pin and _REMOTE_MASTER["value"]:return _REMOTE_MASTER["value"]
+        if not allow_fetch or time.monotonic()-_REMOTE_MASTER["attempt"]<1800:return {}
+        _REMOTE_MASTER.update(pin=pin,value={},attempt=time.monotonic())
+        try:
+            chunks=[];size=0
+            with httpx.Client(timeout=15,follow_redirects=False,trust_env=False) as client:
+                with client.stream("GET",MASTER_URL,headers={"User-Agent":"ATLAS-Research/1.0","Accept":"text/csv"}) as response:
+                    if response.status_code!=200:return {}
+                    for chunk in response.iter_bytes():
+                        size+=len(chunk)
+                        if size>40_000_000:return {}
+                        chunks.append(chunk)
+            raw=b"".join(chunks)
+            if sha256(raw).hexdigest()!=pin:return {}
+            value=parse_master(raw)
+            if not all(permitted(v,"LISTING_MASTER") for v in ("NSE","BSE")):return {}
+            _REMOTE_MASTER["value"]=value
+            return value
+        except (httpx.HTTPError,OSError,ValueError,TypeError,UnicodeError,csv.Error):return {}
+
+def master(now=None,*,allow_fetch=False):
     now=now or datetime.now(timezone.utc)
     pin=os.getenv("ATLAS_GROWW_MASTER_SHA256","")
     try:
         if not re.fullmatch(r"[a-f0-9]{64}",pin):return {}
         expires=ent._date(os.getenv("ATLAS_GROWW_MASTER_VALID_UNTIL",""))
         if not now<expires<=now+timedelta(days=31):return {}
+        if not os.path.lexists(MASTER):return remote_master(pin,now,allow_fetch=allow_fetch)
         st=MASTER.stat(follow_symlinks=False)
         return _cached_master(str(MASTER),pin,(st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns))
     except (OSError,ValueError,TypeError,UnicodeError,csv.Error):return {}
@@ -80,7 +110,7 @@ def resolve(symbol,key,dataset,now=None):
     if not match:return None
     venue,isin=match.groups()
     if not permitted(venue,dataset,now):return None
-    found=master(now).get((venue,symbol))
+    found=master(now,allow_fetch=True).get((venue,symbol))
     return (venue,isin,found[1]) if found and found[0]==isin else None
 
 def quote_mapping(mapping):
