@@ -78,23 +78,47 @@ public class OwnerCapitalService {
         (SELECT * FROM portfolio_capital_plans p WHERE p.user_id=m.user_id AND p.mandate_revision=m.revision
          ORDER BY generated_at DESC,id DESC LIMIT 1) p ON true WHERE m.user_id=?
       """,owner);
-    if(rows.isEmpty())return Map.of("revision",0,"active",false,"plan",OwnerCapitalSizing.held("MANDATE_REQUIRED",0));
+    if(rows.isEmpty())return Map.of("revision",0,"active",false,"availability","MANDATE_REQUIRED","plan",OwnerCapitalSizing.held("MANDATE_REQUIRED",0));
     var r=rows.getFirst();boolean active=Boolean.TRUE.equals(r.get("active"));
     JsonNode mandate=decode((String)r.get("mandate"));long cash=mandate.path("cash").asLong();
     var reply=new LinkedHashMap<String,Object>();
     reply.put("revision",r.get("revision"));reply.put("active",active);reply.put("mandate",mandate);
     reply.put("acknowledgedActions",actions.recent(owner));
     String status=!active?"MANDATE_REVOKED":!enabled?"SCHEDULER_DISABLED":"AWAITING_CURRENT_PLAN";
-    if(active && enabled && OwnerCapitalSizing.VERSION.equals(r.get("methodology"))
-        && r.get("expires_at") instanceof java.sql.Timestamp expires && expires.toInstant().isAfter(Instant.now())
-        && currentCashRevision(owner, mandate, r.get("cash_revision"))
-        && r.get("sip_revision") instanceof String sipRevision
-        && sipRevision.equals(PortfolioSipComparison.revision(db,owner))
-        && Objects.equals(r.get("holdings_revision"),holdingsRevision(owner)) && Objects.equals(r.get("current_journal"),r.get("journal_revision"))){
-      reply.put("plan",decode((String)r.get("plan")));reply.put("expiresAt",expires.toInstant());reply.put("generatedAt",((java.sql.Timestamp)r.get("generated_at")).toInstant());
-      reply.put("planId",r.get("plan_id"));
-    }else reply.put("plan",OwnerCapitalSizing.held(status,cash));
+    String availability=status;
+    Instant now=Instant.now();
+    if(active && enabled){
+      if(!currentMandate(mandate,now))availability="MANDATE_INVALID_OR_EXPIRED";
+      else if(r.get("plan_id")==null)availability="AWAITING_CURRENT_PLAN";
+      else if(!OwnerCapitalSizing.VERSION.equals(r.get("methodology")))availability="PLAN_METHOD_CHANGED";
+      else if(!(r.get("generated_at") instanceof java.sql.Timestamp generated)
+          ||!(r.get("expires_at") instanceof java.sql.Timestamp expires)
+          ||!planWindowCurrent(generated.toInstant(),expires.toInstant(),now))availability="PLAN_EXPIRED_OR_INVALID";
+      else if(!currentCashRevision(owner,mandate,r.get("cash_revision"))
+          ||!(r.get("sip_revision") instanceof String sipRevision)
+          ||!sipRevision.equals(PortfolioSipComparison.revision(db,owner))
+          ||!Objects.equals(r.get("holdings_revision"),holdingsRevision(owner))
+          ||!Objects.equals(r.get("current_journal"),r.get("journal_revision")))availability="OWNER_INPUT_REVISION_CHANGED";
+      else{
+        reply.put("plan",decode((String)r.get("plan")));reply.put("expiresAt",expires.toInstant());reply.put("generatedAt",generated.toInstant());
+        reply.put("planId",r.get("plan_id"));availability="CURRENT_PLAN";
+      }
+    }
+    reply.put("availability",availability);
+    if(!"CURRENT_PLAN".equals(availability))reply.put("plan",OwnerCapitalSizing.held(status,cash));
     return reply;
+  }
+
+  private boolean currentMandate(JsonNode mandate,Instant now){
+    try{
+      var value=json.treeToValue(mandate,CapitalMandate.class);
+      return value!=null&&value.valid(now.atZone(MarketCalendarService.IST).toLocalDate());
+    }catch(JsonProcessingException|IllegalArgumentException ex){return false;}
+  }
+
+  static boolean planWindowCurrent(Instant generated,Instant expires,Instant now){
+    return generated!=null&&expires!=null&&now!=null&&!generated.isAfter(now)
+        &&expires.isAfter(now)&&!expires.isAfter(generated.plusSeconds(180));
   }
 
   public void acknowledge(UUID owner, long planId, String identity) {

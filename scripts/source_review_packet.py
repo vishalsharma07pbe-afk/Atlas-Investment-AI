@@ -191,16 +191,71 @@ def event_review_hints(overview):
             if len(result)>=100:return result
     return result
 
+def fund_mandate_hints(overview):
+    """Prepare exact public scheme review targets; never construct a mandate."""
+    if overview.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or overview.get("enabled") is not True:return []
+    a=obj(overview.get("investment_analyst"));today=a.get("research_date")
+    if a.get("methodology")!="INVESTMENT-ANALYST-1" or not iso(today):return []
+    # Same fixed validators used by the engine; the CLI is also tested from
+    # the intelligence package's standalone working directory.
+    try:
+        from intelligence.app import fund_mandates as m,fund_local_evidence as local
+    except ModuleNotFoundError:
+        from app import fund_mandates as m,fund_local_evidence as local
+    today=date.fromisoformat(today)
+    groups=a.get("funds")
+    if not isinstance(groups,list):return []
+    out=[];seen=set()
+    for group in groups[:20]:
+        category=obj(group).get("category")
+        if category not in ("LARGE_CAP","MID_CAP","SMALL_CAP"):continue
+        items=obj(group).get("items")
+        if not isinstance(items,list):continue
+        for row in items[:10]:
+            if not isinstance(row,dict) or row.get("qualified") is not False:continue
+            code=row.get("identifier");isin=row.get("isin_growth");nav_date=row.get("nav_date")
+            if (not isinstance(code,str) or not re.fullmatch(r"[1-9][0-9]{5,8}",code)
+                    or not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)
+                    or not iso(nav_date) or not 0<=(today-date.fromisoformat(nav_date)).days<=7):continue
+            context=obj(row.get("fund_evidence"));benchmark=obj(context.get("benchmark_context"))
+            if benchmark.get("basis")==m.BASIS and m.valid_context(benchmark,code,nav_date,isin):continue
+            if (code,isin) in seen:continue
+            seen.add((code,isin))
+            notices=[]
+            values=context.get("reported_mandate_changes")
+            for v in values[:32] if isinstance(values,list) else []:
+                if (not m._valid_observation(v,today) or v.get("scheme_code")!=code
+                        or v.get("isin_growth")!=isin):continue
+                notices.append({k:v[k] for k in ("published_on","effective_on","old_benchmark",
+                                                "new_benchmark","source_url","source_sha256")})
+            anchors=None
+            first=benchmark.get("tri_from_close")
+            if (iso(first) and benchmark.get("tri_through_close")==nav_date
+                    and 1050<=(date.fromisoformat(nav_date)-date.fromisoformat(first)).days<=1120
+                    and benchmark.get("benchmark") in local.INDEXES
+                    and digest(benchmark.get("tri_marks_sha256"))):
+                anchors={"from_close":first,"through_close":nav_date,
+                    "comparison_only_benchmark":benchmark["benchmark"],
+                    "tri_marks_sha256":benchmark["tri_marks_sha256"]}
+            out.append({"scheme_code":code,"isin_growth":isin,"category":category,
+                "nav_date":nav_date,"comparison_anchors":anchors,"observed_notice_candidates":notices,
+                "required":["ORIGINAL_MANDATE_AND_COMPLETE_NOTICE_HISTORY_REQUIRED",
+                            "EXACT_TRANSITION_CLOSE_AND_GROSS_TRI_REQUIRED"],
+                "signed":False,"qualified":False})
+    return out[:30]
+
+
 def prepare_generated(overview,*,directory=REVIEW_DIR):
     """One command prepares an immutable, unsigned, content-addressed local packet.
     No automatic signing, grants, active manifest changes or overwrite of a reviewer file.
     """
     packet=prepare(overview)
-    hints=xbrl_hints(overview);events=event_review_hints(overview)
-    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"event_review_candidates":len(events),"signed":False}
-    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints or events):return result
+    hints=xbrl_hints(overview);events=event_review_hints(overview);mandates=fund_mandate_hints(overview)
+    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"event_review_candidates":len(events),"fund_mandate_review_targets":len(mandates),"signed":False}
+    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints or events or mandates):return result
     packet["xbrl_mapping_hints"]=hints
     packet["event_review_hints"]=events
+    packet["fund_mandate_review_hints"]=mandates
     raw=(json.dumps(packet,sort_keys=True,indent=2,allow_nan=False)+"\n").encode()
     if len(raw)>2_000_000:return {**result,"status":"REVIEW_PACKET_SIZE_LIMIT"}
     name="unsigned-source-preparation-"+sha256(raw).hexdigest()+".json"

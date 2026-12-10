@@ -108,6 +108,30 @@ class SourceReviewPacketTests(unittest.TestCase):
             assert json.loads(files[0].read_text())["signed"] is False
             assert stat.S_IMODE(files[0].stat().st_mode)==0o600
 
+    def test_mandate_review_packet_contains_only_exact_public_research_targets(self):
+        from source_review_packet import fund_mandate_hints,prepare_generated
+        item={"identifier":"119250","isin_growth":"INF740K01PR3","nav_date":"2026-12-09","qualified":False,
+              "private_field":"never export", "fund_evidence":{"benchmark_context":{
+                  "benchmark":"NIFTY 100 TRI","basis":"MATCHED_LOCAL_TRI_EXPORT",
+                  "tri_from_close":"2023-12-13","tri_through_close":"2026-12-09",
+                  "tri_marks_sha256":"a"*64}}}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{
+            "methodology":"INVESTMENT-ANALYST-1","research_date":"2026-12-10","stocks":[],
+            "funds":[{"category":"LARGE_CAP","items":[item,{**item,"identifier":"bad"}]}]}}
+        hints=fund_mandate_hints(overview)
+        self.assertEqual(len(hints),1)
+        self.assertEqual(hints[0]["comparison_anchors"]["comparison_only_benchmark"],"NIFTY 100 TRI")
+        self.assertFalse(hints[0]["signed"]);self.assertFalse(hints[0]["qualified"])
+        self.assertNotIn("never export",json.dumps(hints))
+        self.assertNotIn("mandate_history",hints[0])
+        with TemporaryDirectory() as tmp:
+            result=prepare_generated(overview,directory=Path(tmp))
+            self.assertEqual(result["status"],"UNSIGNED_PACKET_PREPARED")
+            self.assertEqual(result["fund_mandate_review_targets"],1)
+            self.assertNotIn("119250",json.dumps(result))
+        item["nav_date"]="2026-11-01"
+        self.assertEqual(fund_mandate_hints(overview),[])
+
     def test_xbrl_hints_are_not_approved_mappings(self):
         from source_review_packet import xbrl_hints
         isin="INE002A01018"

@@ -98,6 +98,32 @@ class LocalEvidenceTests(unittest.TestCase):
         self.assertIsNone(conflict["disclosure"]["ter_percent"])
         self.assertEqual(conflict["ter_components_evidence"]["status"],"CONFLICTING_SAME_DATE_TER")
 
+    def test_mandate_only_evidence_does_not_require_unrelated_fee_or_riskometer(self):
+        from types import SimpleNamespace
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        data,row,days=fixture()
+        scheme=data["schemes"][0]
+        scheme.update(ter_date=None,ter_percent=None,riskometer=None,riskometer_date=None)
+        raw=b"%PDF-1.4 fixture";digest=sha256(raw).hexdigest()
+        scheme["mandate_history"]=[{"benchmark":"NIFTY 100 TRI","from_close":days[0].isoformat(),
+            "through_close":days[-1].isoformat(),"published_on":(days[0]-timedelta(days=1)).isoformat(),
+            "source_sha256":digest,"source_url":"https://www.amfiindia.com/mandate.pdf"}]
+        row.update(scheme_code=123456,isin_growth=scheme["isin_growth"],amfi_plan="DIRECT",amfi_option="GROWTH")
+        candidate=SimpleNamespace(identifier="123456",plan="DIRECT",option="GROWTH",category="LARGE_CAP",category_verified=True)
+        with TemporaryDirectory() as tmp:
+            directory=Path(tmp);(directory/(digest+".pdf")).write_bytes(raw)
+            loaded={**f.parse(json.dumps(data).encode(),TODAY),"status":"LOCAL_EXPORTS_LOADED","mandate_directory":directory}
+            report=f.reports([candidate],[row],loaded,TODAY)["123456"]
+            self.assertEqual(report["benchmark_comparison"]["status"],f.fund_mandates.BASIS)
+            self.assertIsNone(report["disclosure"]["ter_percent"])
+            self.assertIsNone(report["disclosure"]["riskometer"])
+            (directory/(digest+".pdf")).unlink()
+            report=f.reports([candidate],[row],loaded,TODAY)["123456"]
+            self.assertNotEqual(report["benchmark_comparison"]["status"],f.fund_mandates.BASIS)
+        scheme["ter_percent"]=.5
+        with self.assertRaises(ValueError):f.parse(json.dumps(data).encode(),TODAY)
+
     def test_category_tri_without_disclosure_never_fabricates_mandate_or_cost(self):
         from types import SimpleNamespace
         data,row,days=fixture()
