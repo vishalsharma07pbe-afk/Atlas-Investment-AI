@@ -92,3 +92,18 @@ class SourceReviewPacketTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),saved)
         v["missing_reviews"]=["UNRECOGNIZED_CODE"]
         self.assertEqual(prepare(overview)["issuer_packets"],[])
+
+    def test_automatic_packet_is_unsigned_idempotent_and_does_not_replace_manual(self):
+        from source_review_packet import prepare_generated
+        v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],"missing_reviews":["EXACT_SHARE_FILING_REQUIRED"]}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            manual=root/"unsigned-public-review-packet.json";manual.write_text("preserve")
+            assert prepare_generated(overview,directory=root)["status"]=="UNSIGNED_PACKET_PREPARED"
+            assert prepare_generated(overview,directory=root)["status"]=="UNSIGNED_PACKET_ALREADY_PREPARED"
+            assert manual.read_text()=="preserve"
+            files=list(root.glob("unsigned-source-preparation-*.json"));assert len(files)==1
+            assert json.loads(files[0].read_text())["signed"] is False
+            assert stat.S_IMODE(files[0].stat().st_mode)==0o600

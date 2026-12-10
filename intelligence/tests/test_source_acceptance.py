@@ -25,7 +25,8 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["lanes"]["SCHEME_TER"]["state"],"DOCUMENT_FORMAT_OR_IDENTITY_REVIEW")
         self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["state"],"AWAITING_POSITIVE_EVIDENCE")
         self.assertFalse(result["adjusted_history_verified"])
-        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+        self.assertEqual(result["status"],"CAPABILITY_AUDIT_COMPLETED")
+        self.assertEqual(result["independent_source_coverage"],"NOT_ALL_LANE_SAMPLES_OBSERVED")
     def test_only_public_read_endpoints(self):
         a,b,c=self.fixtures();calls=[]
         payloads=iter((a,b,c))
@@ -69,7 +70,7 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         with TemporaryDirectory() as d:
             session=Session()
             passed,written=run(session,directory=Path(d))
-            self.assertFalse(passed);self.assertTrue(written)
+            self.assertTrue(passed);self.assertTrue(written)
             self.assertIsNone(session.token)
             path=Path(d)/REPORT_NAME
             self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o600)
@@ -82,7 +83,7 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
             self.assertEqual(report["lanes"]["NSE_RAW_DAILY"]["written_rows"],0)
             # A subsequent diagnostic atomically replaces the generated report.
             publisher["manifest_status"]="ACTIVE_DECLARATIONS"
-            self.assertEqual(run(Session(),directory=Path(d)),(False,True))
+            self.assertEqual(run(Session(),directory=Path(d)),(True,True))
             self.assertEqual(json.loads(path.read_text())["manifest_status"],"ACTIVE_DECLARATIONS")
 
     def test_failed_current_request_replaces_stale_positive_report(self):
@@ -114,7 +115,8 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["native_acquisition_observations"]["filings"]["annual"]["fresh_receipts"],24)
         self.assertEqual(result["lanes"]["ANNUAL_AUDITED"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
         self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["positive_observations"],0)
-        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+        self.assertEqual(result["status"],"CAPABILITY_AUDIT_COMPLETED")
+        self.assertEqual(result["independent_source_coverage"],"NOT_ALL_LANE_SAMPLES_OBSERVED")
 
     def test_manual_tri_and_online_tri_remain_distinct(self):
         a,b,c=self.fixtures()
@@ -143,7 +145,8 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertEqual(lane["state"],"RAW_PRICE_RECONCILIATION_REQUIRED")
         self.assertEqual(lane["raw_overlap_conflict_sessions"],2)
         self.assertNotIn("UNTRUSTED_PRIVATE_STRING",json.dumps(result))
-        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+        self.assertEqual(result["status"],"CAPABILITY_AUDIT_COMPLETED")
+        self.assertEqual(result["independent_source_coverage"],"NOT_ALL_LANE_SAMPLES_OBSERVED")
 
     def test_archive_revision_and_registry_replay_are_distinct_blockers(self):
         a,b,c=self.fixtures()

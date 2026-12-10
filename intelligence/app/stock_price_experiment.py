@@ -74,6 +74,10 @@ def _historical_review(prices,horizon,seed,jump):
             "loss_brier":round(mean((d["negative_fraction"]-(v<1))**2 for d,v in rows),6),
             "qualified":False}
 
+def holdout_diagnostics(prices):
+    """Bounded historical diagnostics; fixed seeds do not depend on later observations."""
+    return {name:{label:_historical_review(prices,h,41000+h,jump) for label,jump in (("LOGNORMAL",False),("JUMP_DIFFUSION",True))} for name,h in HORIZONS.items()}
+
 def report(raw,calendar,today,instrument_id):
     result={"methodology":VERSION,"status":"WITHHELD","qualified":False,"instrument_id":instrument_id,"horizons":[],"notice":NOTICE}
     identity=raw.get("instrument",{}) if isinstance(raw,dict) else {}
@@ -109,7 +113,7 @@ def report(raw,calendar,today,instrument_id):
                 "p10_price":round(prices[-1]*dist["p10_factor"],4),"p50_price":round(prices[-1]*dist["p50_factor"],4),
                 "p90_price":round(prices[-1]*dist["p90_factor"],4),
                 "negative_path_percent":round(100*dist["negative_fraction"],3),
-                "historical_review":_historical_review(prices,h,seed+h,jump)})
+                "historical_review":_historical_review(prices,h,41000+h,jump)})
         result["horizons"].append({"horizon":name,"approximate_sessions":h,"models":models})
     result.update(status="CONDITIONAL_PRICE_DISTRIBUTIONS",as_of=manifest["last_date"],reference_close=prices[-1],
         history_count=len(rows),history_fingerprint=manifest["digest"],source=rows[-1]["source_code"],

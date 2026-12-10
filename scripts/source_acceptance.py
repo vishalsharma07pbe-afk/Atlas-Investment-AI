@@ -3,6 +3,13 @@
 No external traffic, no raw records, source URLs, credentials or owner data.
 A source observation is not adjusted history, coverage or a qualified decision.
 """
+from datetime import datetime,timezone
+from pathlib import Path
+import sys
+from zoneinfo import ZoneInfo
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from intelligence.app.capability_evidence import summarize as capability_summary
+
 OBJECTIVES=("ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","SHARE_CAPITAL",
             "CORPORATE_ACTION","SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE","BENCHMARK_TRI",
             "MARKET_CONTEXT","MACRO_NUMERIC")
@@ -97,14 +104,26 @@ def assess_sources(readiness,overview,archive):
             "SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE","BENCHMARK_TRI","MACRO_NUMERIC")
     observed={"TYPED_SAMPLE_OBSERVED","RAW_SESSION_SAMPLE_OBSERVED","POSITIVE_SAMPLE_OBSERVED"}
     sample=valid and all(lanes[k]["state"] in observed for k in needed) and positive>0 and macro_count>0
-    return {"methodology":"SOURCE-ACCEPTANCE-1","runtime":"PASS" if valid else "BLOCKED",
-            "status":"SOURCE_SAMPLE_OBSERVED" if sample else "SOURCE_EVIDENCE_INCOMPLETE",
+    capabilities=capability_summary(overview,datetime.now(ZoneInfo("Asia/Kolkata")).date())
+    # Native receipts are not equivalent to reconciled facts. A disabled
+    # optional lane is not a missing mandatory provider connection.
+    for lane in lanes.values():
+        lane["role"]="OPTIONAL_ACQUISITION_ROUTE"
+    return {"methodology":"SOURCE-ACCEPTANCE-2","runtime":"PASS" if valid else "BLOCKED",
+            "status":"CAPABILITY_AUDIT_COMPLETED" if valid else "SOURCE_DIAGNOSTIC_FAILED",
+            "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
+            "capabilities":capabilities,
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
             "lanes":lanes,"native_acquisition_observations":native,"decision_outputs":decisions,
             "adjusted_history_verified":False,"investment_qualification_verified":False,
+            "verification_scope":{"adjusted_history":"NOT_CERTIFIED_BY_THIS_AUDIT","investment_qualification":"NOT_CERTIFIED_BY_THIS_AUDIT"},
             "notice":"Aggregate sample observations only. Permissions, complete coverage, adjustment basis, signed reviews and qualification remain separate."}
 
-def collect_sources(request):
-    return assess_sources(request("/intelligence/api/v1/intelligence/data-readiness"),
-                          request("/intelligence/api/v1/intelligence/research/overview"),
-                          request("/api/v1/data-health/exchange-archive"))
+def collect_sources(request,*,prepare_review=None):
+    readiness=request("/intelligence/api/v1/intelligence/data-readiness")
+    overview=request("/intelligence/api/v1/intelligence/research/overview")
+    archive=request("/api/v1/data-health/exchange-archive")
+    report=assess_sources(readiness,overview,archive)
+    if prepare_review is not None and report["runtime"]=="PASS":
+        report["unsigned_review_preparation"]=prepare_review(overview)
+    return report
