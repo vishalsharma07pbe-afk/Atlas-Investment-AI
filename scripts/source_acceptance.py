@@ -121,18 +121,18 @@ def assess_sources(readiness,overview,archive):
                 fund_tri_funnel[category]={k:count(obj(v.get("counts")).get(k)) for k in COVERAGE_KEYS}
             else:fund_tri_funnel[category]={"state":"AWAITING_CURRENT_CATEGORY_SCAN"}
     # Count only populated exact-company observations, not an adapter or an empty receipt.
-    finsight={k:0 for k in ("governance_issuers","insider_issuers","bulk_deal_issuers","block_deal_issuers","nse_announcement_issuers","bse_attachment_issuers","signed_event_assessment_issuers","mature_model_outcomes")}
+    finsight={k:0 for k in ("governance_issuers","insider_issuers","bulk_deal_issuers","block_deal_issuers","nse_announcement_issuers","nse_attachment_issuers","bse_attachment_issuers","signed_event_assessment_issuers","mature_model_outcomes")}
     if valid:
         import re
         for isin,r in list(obj(obj(overview.get("company_reports")).get("items")).items())[:500]:
             if not isinstance(isin,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",isin) or obj(r).get("isin")!=isin or obj(r).get("qualified") is not False:continue
             v=obj(obj(r).get("finsight_research"));groups=obj(obj(v.get("official_disclosures")).get("groups"))
-            for objective,key in (("GOVERNANCE_FILING","governance_issuers"),("INSIDER_DISCLOSURE","insider_issuers"),("BULK_DEALS","bulk_deal_issuers"),("BLOCK_DEALS","block_deal_issuers"),("COMPANY_ANNOUNCEMENT","bse_attachment_issuers")):
+            for objective,key in (("GOVERNANCE_FILING","governance_issuers"),("INSIDER_DISCLOSURE","insider_issuers"),("BULK_DEALS","bulk_deal_issuers"),("BLOCK_DEALS","block_deal_issuers"),("COMPANY_ANNOUNCEMENT","bse_attachment_issuers"),("COMPANY_ANNOUNCEMENT","nse_attachment_issuers")):
                 receipts=rows(obj(groups.get(objective)).get("receipts"))
                 matches=[x for x in receipts if x.get("isin")==isin and x.get("qualified") is False and isinstance(x.get("source_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",x["source_sha256"])]
                 if objective in ("INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS"):matches=[x for x in matches if rows(x.get("rows"))]
                 elif objective=="GOVERNANCE_FILING":matches=[x for x in matches if isinstance(x.get("declarations"),dict) and type(x["declarations"].get("compliance_report")) is bool]
-                else:matches=[x for x in matches if x.get("publisher")=="BSE" and isinstance(x.get("document_date"),str)]
+                else:matches=[x for x in matches if x.get("publisher")==("BSE" if key=="bse_attachment_issuers" else "NSE") and isinstance(x.get("document_date"),str) and isinstance(x.get("subject"),str) and bool(x["subject"].strip())]
                 finsight[key]+=bool(matches)
             finsight["nse_announcement_issuers"]+=bool([x for x in rows(obj(v.get("official_announcement_leads")).get("events")) if x.get("isin")==isin and isinstance(x.get("source_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",x["source_sha256"])])
             reviewed=obj(obj(v.get("material_review")).get("independent_event_review"))

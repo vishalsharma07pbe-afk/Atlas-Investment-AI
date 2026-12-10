@@ -36,6 +36,8 @@ class CapabilityEvidenceTests(unittest.TestCase):
         self.assertEqual(stocks["provider_reported_ownership"]["observations"],1)
         self.assertEqual(stocks["ownership"]["observations"],0)
         self.assertFalse(stocks["provider_reported_ownership"]["qualified"])
+        report["review_findings"]=["CONFLICTING_COMPANY_SOURCE_CAPTURE"]
+        self.assertEqual(summarize(overview,today)["stocks"]["provider_reported_ownership"]["observations"],0)
     def test_holdouts_reproducible_no_qualification(self):
         rng=Random(17);prices=[100.]
         for _ in range(440):prices.append(prices[-1]*exp(rng.gauss(.0002,.01)))

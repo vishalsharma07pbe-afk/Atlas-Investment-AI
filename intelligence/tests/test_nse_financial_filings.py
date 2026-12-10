@@ -181,6 +181,19 @@ class FinancialFilingTests(unittest.TestCase):
                     self.assertEqual(result[ISIN]["status"],"REPORTED_AUDITED_INCOME_ONLY")
                     self.assertFalse(result[ISIN]["cash_flow_valuation_eligible"])
                     self.assertNotIn("cash_flow_ytd",result[ISIN])
+                    # Exercise the actual retained projection through the real downstream validator.
+                    from app import qsa_financial_reconciliation as qsa
+                    retained=result[ISIN]
+                    self.assertTrue(f.annual_income_valid(retained,ISIN,march,URL,TODAY))
+                    self.assertTrue(qsa.valid_annual(retained,ISIN,TODAY))
+                    reconciled=qsa.reconcile({},[retained],ISIN,TODAY)
+                    self.assertEqual(reconciled["status"],"ISSUER_REPORTED_ONLY")
+                    self.assertEqual(reconciled["issuer_fact_basis"],"AUDITED_INCOME_ONLY")
+                    self.assertIn("REVENUE",reconciled["issuer_facts"])
+                    self.assertNotIn("OPERATING_CASH_FLOW",reconciled["issuer_facts"])
+                    self.assertFalse(reconciled["qualified"])
+                    self.assertFalse(qsa.valid_annual({**retained,"cash_flow_valuation_eligible":True},ISIN,TODAY))
+                    self.assertFalse(qsa.valid_annual({**retained,"year_to_date_audit_status":"Unaudited"},ISIN,TODAY))
                     self.assertEqual(f.partial_annual_rows(db,instant,TODAY,{}, {},False,identities={ISIN}),{})
                     self.assertEqual(f.partial_annual_rows(db,instant+timedelta(days=8),TODAY,{}, {ISIN:(march,URL)},False,identities={ISIN}),{})
 

@@ -20,7 +20,7 @@ def valid_annual(value,isin,today):
         period=date.fromisoformat(value["period"])
         if value.get("acquisition_method")==pub.VERSION:return pub.valid_annual(value,today)
         if value.get("status")=="REPORTED_AUDITED_INCOME_ONLY":
-            return filings.annual_income_valid(value,isin,period,value["source_url"],today)
+            return (value.get("cash_flow_valuation_eligible") is False and filings.annual_income_valid(value,isin,period,value["source_url"],today))
         return filings.annual_document_valid(value,isin,period,value["source_url"],today)
     except (TypeError,ValueError,KeyError,AttributeError):return False
 
@@ -60,7 +60,8 @@ def reconcile(report,annuals,isin,today,*,structured=()):
     # Select a whole source, never splice different audited documents.
     chosen=max(known.values(),key=lambda r:(len(r["facts"]),r["source_sha256"]));data=chosen["facts"]
     if not data:return {**result,"status":"NO_TYPED_ISSUER_FACTS"}
-    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],issuer_units={k:q.obj(chosen.get("units")).get(k,"INR_CRORE") for k in data},status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"))
+    result.update(issuer_facts=data,issuer_source_sha256=chosen["source_sha256"],issuer_units={k:q.obj(chosen.get("units")).get(k,"INR_CRORE") for k in data},status="ISSUER_REPORTED_ONLY",audit_opinion=chosen.get("audit_opinion"),
+                  issuer_fact_basis="AUDITED_INCOME_ONLY" if chosen.get("status")=="REPORTED_AUDITED_INCOME_ONLY" else "SOURCE_REPORTED_STATEMENT")
     for metric,aliases in (("REVENUE",("REVENUE","TOTAL_INCOME")),("NET_PROFIT",("NET_PROFIT","OWNERS_PROFIT")),("OPERATING_CASH_FLOW",("OPERATING_CASH_FLOW",)),("TOTAL_ASSETS",("TOTAL_ASSETS",))):
         r=q.annual(report,metric);refs=[(k,data[k]) for k in aliases if k in data]
         if not refs or not r or r.get("latest_period")!=period[:7]:continue
@@ -93,7 +94,7 @@ def sector_review(isin,today,directory=Path("/app/filing-reports")):
 def complete(base,reconciliation,report,observations,today,sector,read_multiple):
     """One 100-point conditional review per exact listing/horizon, never a pooled rank."""
     facts=reconciliation.get("issuer_facts",{});out=[];multiples={}
-    valid=bool(sector and reconciliation.get("status") in ("COMPARISON_AVAILABLE","ISSUER_REPORTED_ONLY") and sector.get("annual_source_sha256")==reconciliation.get("issuer_source_sha256") and sector.get("period")==reconciliation.get("period"))
+    valid=bool(sector and reconciliation.get("issuer_fact_basis")!="AUDITED_INCOME_ONLY" and reconciliation.get("status") in ("COMPARISON_AVAILABLE","ISSUER_REPORTED_ONLY") and sector.get("annual_source_sha256")==reconciliation.get("issuer_source_sha256") and sector.get("period")==reconciliation.get("period"))
     for venue in base["venue_technical_criteria"]:
         if not venue.get("horizon"):continue
         domains={d["domain"]:d for d in base["domains"]}
