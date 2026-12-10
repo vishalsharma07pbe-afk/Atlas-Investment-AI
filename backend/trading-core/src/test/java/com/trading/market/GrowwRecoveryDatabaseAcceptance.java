@@ -87,7 +87,7 @@ public final class GrowwRecoveryDatabaseAcceptance {
      VALUES (?,'1d',?,?,?,?,?,?,?,?,true,'PROVIDER_VALIDATED','RAW_UNADJUSTED')
      """,id,java.sql.Timestamp.from(first.atStartOfDay(MarketCalendarService.IST).toInstant()),primary,rawRun,new BigDecimal("200"),new BigDecimal("202"),new BigDecimal("199"),new BigDecimal("201"),120);
    service.persistAdjusted(work,batch);
-   assertEquals(new BigDecimal("201.000000"),db.queryForObject("SELECT close FROM exchange_archive_observations WHERE instrument_id=? AND session_date=? AND source_id=?",BigDecimal.class,id,first));
+   assertEquals(new BigDecimal("201.000000"),db.queryForObject("SELECT close FROM exchange_archive_observations WHERE instrument_id=? AND session_date=? AND source_id=?",BigDecimal.class,id,first,primary));
    assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM market_candles WHERE instrument_id=? AND adjustment_status='ADJUSTED' AND source_revision='GROWW_REVIEWED_PRICE_ADJUSTED_V1'",Integer.class,id));
    assertEquals(bars.size(),db.queryForObject("SELECT count(*)::int FROM groww_adjusted_observations WHERE instrument_id=?",Integer.class,id));
    db.update("UPDATE groww_history_attempts SET status='RUNNING',next_attempt_at=now()+interval '5 minutes' WHERE instrument_id=?",id);
