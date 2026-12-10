@@ -5,7 +5,7 @@ alerts and external exports continue to consume their existing strict contracts.
 No private holdings, new network requests, model calls, or stored data changes.
 """
 from collections import Counter
-from datetime import date
+from datetime import date,timedelta
 from math import isfinite
 import re
 from . import company_reports, company_venues, steady_momentum, fip_research, forward_earnings, quarterly_financials
@@ -74,7 +74,7 @@ def current_issuer_growth(row,snapshot,instant):
     try:
         hashes=native.get("anchor_hashes")
         if (official.permitted() and native.get("official_basis")==official.VERSION
-                and research_synthesis.current_baseline(native,isin,instant)
+                and research_synthesis.current_baseline(native,isin,instant,max_age=timedelta(days=7))
                 and isinstance(hashes,dict) and 3<=len(hashes)<=5
                 and all(re.fullmatch(r"[a-f0-9]{64}",h) for h in hashes.values())
                 and all(date.fromisoformat(d).isoformat()==d for d in hashes)
