@@ -78,3 +78,20 @@ class LongHistoryTest(unittest.TestCase):
             l.parse(root,date(2027,1,1))
         row["observations"][key]=[0,0];row["terminal"]=[key]
         self.assertIn(key,l.parse(root,date(2027,1,1))[3][root["sessions"].index(row)])
+
+    def test_return_period_diagnostics_and_drawdown_duration(self):
+        days=[date(2026,1,1)+timedelta(days=i) for i in range(6)]
+        out=l.metrics([100,110,100,95,110,110],days)
+        self.assertEqual(out["max_underwater_sessions"],2)
+        self.assertEqual(out["current_underwater_sessions"],0)
+        self.assertEqual(out["positive_return_periods"],2)
+        self.assertEqual(out["negative_return_periods"],2)
+        self.assertEqual(out["flat_return_periods"],1)
+        self.assertEqual(out["observed_return_periods"],5)
+        self.assertGreater(out["period_profit_factor"],1)
+        self.assertIsNotNone(out["calmar_ratio"])
+        rising=l.metrics([100,101,102],days[:3])
+        self.assertIsNone(rising["calmar_ratio"])
+        self.assertIsNone(rising["period_profit_factor"])
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,0,1],days[:3])
+        with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100],days[:1])

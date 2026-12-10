@@ -156,6 +156,7 @@ def _valuation(report,compatible):
         metrics.append({"metric":metric,"company_value":value,"peer_median":mid,
                         "peer_min":min(values),"peer_max":max(values),"peer_count":len(matched),
                         "premium_discount_percent":round(premium,4),"company_retrieved_at":stamp.isoformat(),
+                        "distribution":_distribution(value,values),
                         "observation_period":"UNVERIFIED","peers":matched})
     quality=report.get("fundamental_quality") or {}
     warnings=quality.get("warnings") or []
@@ -168,6 +169,26 @@ def _valuation(report,compatible):
             "quality_status":quality.get("status","UNAVAILABLE"),
             "observation_period_verified":False,"fair_value":None,"valuation_eligible":False,
             "notice":"Positive provider-reported company multiples within a 24-hour retrieval window, not matched valuation dates or earnings bases. Same-sector and same-industry sample only; not an industry-wide ranking. A discount is not undervaluation, and a premium is not overvaluation. No price target or forecast."}
+
+
+def _distribution(value, observations):
+    """Descriptive empirical position within the supplied peers only.
+
+    Midrank handles ties without pretending this small sample is a population.
+    No clipping, favorable-direction conversion, grade or qualification.
+    """
+    values=sorted(observations)
+    def quantile(fraction):
+        index=(len(values)-1)*fraction
+        low=int(index)
+        high=min(low+1,len(values)-1)
+        return values[low]+(values[high]-values[low])*(index-low)
+    below=sum(point<value for point in values)
+    tied=sum(point==value for point in values)
+    return {"method":"EMPIRICAL_PEER_MIDRANK",
+            "peer_percentile":round(100*(below+0.5*tied)/len(values),4),
+            "peer_q1":quantile(.25),"peer_q3":quantile(.75),
+            "peer_min":values[0],"peer_max":values[-1],"peers_equal":tied}
 
 
 def summarize(report,reports):
@@ -195,7 +216,7 @@ def summarize(report,reports):
                         "peer_median":mid,"peer_count":len(matched),
                         "peers_above":sum(r["value"]>value for r in matched),
                         "peers_below":sum(r["value"]<value for r in matched),
-                        "peers":matched})
+                        "peers":matched,"distribution":_distribution(value,[r["value"] for r in matched])})
     return {"status":"SAMPLED_PEER_COMPARISON" if metrics else "INSUFFICIENT_COMPARABLE_PEERS",
             "selected_peer_count":len(peers),"cached_same_sector_count":len(compatible),
             "minimum_peers_per_metric":3,"sample_limit":MAX_PEERS,"metrics":metrics,
@@ -260,7 +281,8 @@ def _classification_sample(report,cohort,instant,*,industry):
         metrics.append({"metric":key,"period":period,"unit":unit,"company_value":value,
                         "peer_count":len(observed),"peer_median":median(r["value"] for r in observed),
                         "peers_above":sum(r["value"]>value for r in observed),
-                        "peers_below":sum(r["value"]<value for r in observed),"peers":observed})
+                        "peers_below":sum(r["value"]<value for r in observed),"peers":observed,
+                        "distribution":_distribution(value,[r["value"] for r in observed])})
     valuation=_valuation(report,selected if industry else [])
     status=("CACHED_INDUSTRY_COMPARISON" if metrics or valuation["metrics"] else "INSUFFICIENT_COMPARABLE_INDUSTRY_SAMPLE") if industry else (
         "CACHED_SECTOR_COMPARISON" if metrics else "INSUFFICIENT_COMPARABLE_SECTOR_SAMPLE")

@@ -19,7 +19,7 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-6"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-7"
 # Bounds allow genuine broad-index snapshots and temporary corporate-action
 # additions without treating a member count as independently certified.
 MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
@@ -63,15 +63,29 @@ def parse(root,today):
     return days,marks,members,terminal,benchmark,start
 
 def metrics(path,days):
-    if len(path)!=len(days) or any(not num(x,0,1e15) for x in path) or path[0]<=0:raise ValueError("PORTFOLIO_PATH")
+    if len(path)!=len(days) or len(path)<2 or any(not num(x,0,1e15) for x in path) or path[0]<=0 or any(b<=a for a,b in zip(days,days[1:])):raise ValueError("PORTFOLIO_PATH")
+    # A fully depleted portfolio cannot subsequently recover without external
+    # capital; these paths describe self-financing simulations only.
+    if any(a==0 and b>0 for a,b in zip(path,path[1:])):raise ValueError("PORTFOLIO_PATH")
     changes=[b/a-1 for a,b in zip(path,path[1:]) if a>0]
     years=(days[-1]-days[0]).days/365.2425
     peak=path[0];drawdown=0
+    underwater=longest=0
     for value in path:
         peak=max(peak,value);drawdown=min(drawdown,value/peak-1)
+        underwater=underwater+1 if value<peak else 0
+        longest=max(longest,underwater)
     sd=pstdev(changes) if changes else 0
     downside=sqrt(mean([min(0,x)**2 for x in changes])) if changes else 0
-    return {"total_return_percent":round(100*(path[-1]/path[0]-1),4),"cagr_percent":round(100*((path[-1]/path[0])**(1/years)-1),4),
+    cagr=(path[-1]/path[0])**(1/years)-1
+    gains=sum(x for x in changes if x>0)
+    losses=-sum(x for x in changes if x<0)
+    return {"total_return_percent":round(100*(path[-1]/path[0]-1),4),"cagr_percent":round(100*cagr,4),
+        "max_underwater_sessions":longest,"current_underwater_sessions":underwater,
+        "calmar_ratio":round(cagr/-drawdown,4) if drawdown else None,
+        "positive_return_periods":sum(x>0 for x in changes),"negative_return_periods":sum(x<0 for x in changes),
+        "flat_return_periods":sum(x==0 for x in changes),"observed_return_periods":len(changes),
+        "period_profit_factor":round(gains/losses,4) if losses else None,
         "max_drawdown_percent":round(100*drawdown,4),"annualized_volatility_percent":round(100*sd*sqrt(252),4),
         "annualized_downside_deviation_percent":round(100*downside*sqrt(252),4),
         "annualized_sharpe_rf_zero":round(mean(changes)/sd*sqrt(252),4) if sd else None,

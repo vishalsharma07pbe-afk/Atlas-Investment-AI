@@ -148,3 +148,16 @@ class PeerResearchTests(unittest.TestCase):
         self.assertEqual(industry_sample(target,cohort,instant)["metrics"],[])
         cohort[PEERS[0]][1]["sections"]["profile"]["source"]["retrieved_at"]=(instant-timedelta(hours=25)).isoformat()
         self.assertEqual(sector_sample(target,cohort,instant)["metrics"],[])
+
+    def test_peer_distribution_is_descriptive_and_tie_aware(self):
+        target=report(TARGET,100)
+        peers={p:report(p,r) for p,r in zip(PEERS,(80,100,120))}
+        rows={r["metric"]:r for r in summarize(target,peers)["metrics"]}
+        distribution=rows["REVENUE"]["distribution"]
+        self.assertEqual(distribution["peer_percentile"],50)
+        self.assertEqual(distribution["peer_q1"],90)
+        self.assertEqual(distribution["peer_q3"],110)
+        self.assertEqual(distribution["peers_equal"],1)
+        self.assertEqual(rows["REVENUE_GROWTH"]["distribution"]["peer_percentile"],50)
+        self.assertEqual(rows["REVENUE"]["peer_count"],3)
+        self.assertFalse(summarize(target,peers)["valuation_research"]["valuation_eligible"])
