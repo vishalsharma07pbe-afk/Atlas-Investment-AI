@@ -42,6 +42,22 @@ class InternalFeedControllerTest {
     verifyNoInteractions(jdbc);
   }
 
+  @Test void datedCashIdentityRequiresTokenAndCurrentGrant() {
+    JdbcTemplate jdbc=mock(JdbcTemplate.class);
+    HttpServletRequest request=mock(HttpServletRequest.class);
+    var api=controller(jdbc,"service-secret");
+    assertThatThrownBy(()->api.datedCashIdentities(request,"INE002A01018")).isInstanceOf(ResponseStatusException.class);
+    when(request.getHeader("X-Atlas-Service-Token")).thenReturn("service-secret");
+    assertThat(api.datedCashIdentities(request,"INE002A01018")).containsEntry("status","DISABLED_OR_NOT_AUTHORIZED");
+    api.nseArchiveAuthorized=true;
+    api.nseArchiveUntil=java.time.OffsetDateTime.now().plusHours(1).toString();
+    assertThatThrownBy(()->api.datedCashIdentities(request,"INVALID")).isInstanceOf(ResponseStatusException.class);
+    verifyNoInteractions(jdbc);
+    when(jdbc.queryForList(contains("observed_isin"),eq("INE002A01018"))).thenReturn(List.of(Map.of("trade_date","2026-12-08","symbol","RELIANCE","isin","INE002A01018","source_sha256","a".repeat(64))));
+    assertThat(api.datedCashIdentities(request,"INE002A01018")).containsEntry("status","DATED_ARCHIVE_IDENTITIES");
+    verify(jdbc).queryForList(contains("a.artifact_sha256=r.artifact_sha256"),eq("INE002A01018"));
+  }
+
   @Test void discoveryBatchRequiresTokenAndBoundedUniqueIds() {
     JdbcTemplate jdbc=mock(JdbcTemplate.class);
     HttpServletRequest request=mock(HttpServletRequest.class);
