@@ -812,6 +812,9 @@ def read_overview():
             row["stock_shadow_policy"] = stock_shadow_policy.proposal(row, report, day)
     from . import autonomous_workflow
     report["autonomous_workflow"]=autonomous_workflow.assess(snapshot,report,instant)
+    # Display-only capability audit, appended after every decision consumer.
+    from . import capability_evidence
+    report["source_capabilities"]=capability_evidence.summarize(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
     snapshot.pop("_trusted_publisher_evidence",None)
     snapshot.pop("_provider_earnings_baselines",None)
     snapshot.pop("_official_earnings_baselines",None)

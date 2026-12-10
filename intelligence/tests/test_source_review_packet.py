@@ -92,3 +92,30 @@ class SourceReviewPacketTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),saved)
         v["missing_reviews"]=["UNRECOGNIZED_CODE"]
         self.assertEqual(prepare(overview)["issuer_packets"],[])
+
+    def test_automatic_packet_is_unsigned_idempotent_and_does_not_replace_manual(self):
+        from source_review_packet import prepare_generated
+        v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],"missing_reviews":["EXACT_SHARE_FILING_REQUIRED"]}
+        overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            manual=root/"unsigned-public-review-packet.json";manual.write_text("preserve")
+            assert prepare_generated(overview,directory=root)["status"]=="UNSIGNED_PACKET_PREPARED"
+            assert prepare_generated(overview,directory=root)["status"]=="UNSIGNED_PACKET_ALREADY_PREPARED"
+            assert manual.read_text()=="preserve"
+            files=list(root.glob("unsigned-source-preparation-*.json"));assert len(files)==1
+            assert json.loads(files[0].read_text())["signed"] is False
+            assert stat.S_IMODE(files[0].stat().st_mode)==0o600
+
+    def test_xbrl_hints_are_not_approved_mappings(self):
+        from source_review_packet import xbrl_hints
+        isin="INE002A01018"
+        receipt={"identity":isin,"qualified":False,"status":"DOCUMENT_RECEIPT_ONLY","objective":"QUARTERLY_FILING","publisher":"NSE","sha256":"b"*64,"url":"https://nsearchives.nseindia.com/corporate/statement.xml",
+          "structured_filing_lead":{"isin":isin,"qualified":False,"concept_candidates":[{"namespace":"urn:issuer","concept":"RevenueFromOperations","context_id":"quarter","unit_id":"money","unit_candidate":"INR_CRORE","period":{"start":"2026-07-01","end":"2026-09-30","dimensional_context":False}}]}}
+        overview={"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True,"investment_analyst":{"trusted_publisher_recovery":{"status":"RESEARCH_RECEIPTS_AVAILABLE","receipts":[receipt]}}}
+        hints=xbrl_hints(overview)
+        self.assertEqual(len(hints),1);self.assertFalse(hints[0]["signed"]);self.assertFalse(hints[0]["qualified"])
+        self.assertEqual(hints[0]["candidate_selectors"][0]["suggested_concept"],"REVENUE")
+        receipt["structured_filing_lead"]["concept_candidates"][0]["unit_candidate"]="SHARES"
+        self.assertEqual(xbrl_hints(overview),[])

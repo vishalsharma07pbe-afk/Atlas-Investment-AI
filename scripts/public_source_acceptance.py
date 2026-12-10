@@ -9,7 +9,7 @@ from datetime import datetime,timezone
 from pathlib import Path
 from local_research_acceptance import BASES,LocalSession
 from source_acceptance import collect_sources
-from source_review_packet import export_local
+from source_review_packet import export_local,prepare_generated
 
 DIRECTORY=Path(__file__).resolve().parents[1]/"data/filing-reports"
 REPORT_NAME="source-acceptance-redacted.json"
@@ -32,7 +32,7 @@ def write_report(report,*,directory=DIRECTORY):
         if name is not None:Path(name).unlink(missing_ok=True)
 
 def failed_report():
-    return {"methodology":"SOURCE-ACCEPTANCE-1","runtime":"BLOCKED",
+    return {"methodology":"SOURCE-ACCEPTANCE-2","runtime":"BLOCKED",
             "status":"SOURCE_DIAGNOSTIC_FAILED","lanes":{},
             "notice":"Current diagnostic failed; no prior observations are presented as current."}
 
@@ -59,7 +59,7 @@ def run(session,*,review=False,directory=DIRECTORY):
         if review:
             packet_written=export_local(session.request("/intelligence/api/v1/intelligence/research/overview"),directory=directory)["packet_written"] is True
         else:
-            report=collect_sources(session.request)
+            report=collect_sources(session.request,prepare_review=lambda overview:prepare_generated(overview,directory=directory))
     except (RuntimeError,ValueError,TypeError,KeyError,AttributeError,OSError):
         if review:raise
         report=failed_report()
@@ -76,7 +76,7 @@ def run(session,*,review=False,directory=DIRECTORY):
         report["runtime"]="BLOCKED"
         report["checks"]={"session_logout":"BLOCKED"}
     write_report(report,directory=directory)
-    return report["runtime"]=="PASS" and report["status"]=="SOURCE_SAMPLE_OBSERVED",True
+    return report["runtime"]=="PASS" and report["status"]=="CAPABILITY_AUDIT_COMPLETED",True
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -98,8 +98,8 @@ def main():
         else:print("BLOCKED: REVIEW_PACKET_NOT_WRITTEN_OR_LOGOUT_FAILED")
     elif written:
         print("REDACTED_SOURCE_REPORT_WRITTEN: data/filing-reports/source-acceptance-redacted.json")
-        if passed:print("SOURCE_SAMPLE_OBSERVED")
-        else:print("SOURCE_EVIDENCE_INCOMPLETE_OR_RUNTIME_BLOCKED")
+        if passed:print("CAPABILITY_AUDIT_COMPLETED: inspect individual evidence states; not investment acceptance")
+        else:print("SOURCE_DIAGNOSTIC_OR_RUNTIME_BLOCKED")
     else:print("BLOCKED: SOURCE_REPORT_NOT_WRITTEN")
     return 0 if passed else 1
 

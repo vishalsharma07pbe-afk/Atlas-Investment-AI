@@ -125,3 +125,75 @@ def export_local(overview,*,directory=REVIEW_DIR):
     except FileExistsError:return {**summary,"status":"REVIEW_PACKET_ALREADY_EXISTS"}
     except (OSError,ValueError,TypeError):return {**summary,"status":"LOCAL_REVIEW_EXPORT_FAILED"}
     return {**summary,"runtime":"PASS","status":"UNSIGNED_LOCAL_REVIEW_PACKET_WRITTEN","packet_written":True}
+
+
+# Fixed vocabulary concept hints, not semantic mappings or review approvals.
+# Export only exact-ISIN receipt candidates from the existing authorized ledger.
+XBRL_HINTS={
+    "REVENUE":("RevenueFromOperations","RevenueFromOperationsNet"),
+    "NET_PROFIT":("ProfitLoss","ProfitLossForPeriod"),
+    "TOTAL_ASSETS":("Assets","TotalAssets"),
+    "TOTAL_LIABILITIES":("Liabilities","TotalLiabilities"),
+    "TOTAL_EQUITY":("Equity","TotalEquity"),
+    "DILUTED_EPS":("DilutedEarningsLossPerShare","DilutedEarningsPerShare"),
+    "BASIC_EPS":("BasicEarningsLossPerShare","BasicEarningsPerShare"),
+    "OPERATING_CASH_FLOW":("NetCashFlowsFromUsedInOperatingActivities","CashFlowsFromUsedInOperatingActivities"),
+    "WEIGHTED_AVERAGE_DILUTED_SHARES":("WeightedAverageNumberOfSharesOutstandingDiluted",),
+}
+def xbrl_hints(overview):
+    if overview.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY" or overview.get("enabled") is not True:return []
+    a=obj(overview.get("investment_analyst"));p=obj(a.get("trusted_publisher_recovery"))
+    if p.get("status") not in ("RESEARCH_RECEIPTS_AVAILABLE","PARTIAL_RESEARCH_RECEIPTS_AVAILABLE","RESEARCH_ONLY"):return []
+    receipts=p.get("receipts",[])
+    if not isinstance(receipts,list):return []
+    out=[];seen=set()
+    for r in receipts[:30]:
+        if not isinstance(r,dict) or r.get("qualified") is not False or r.get("status")!="DOCUMENT_RECEIPT_ONLY" or r.get("objective") not in ("ANNUAL_AUDITED","QUARTERLY_FILING") or r.get("publisher") not in ("NSE","BSE"):continue
+        i=r.get("identity");h=r.get("sha256")
+        if not isinstance(i,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",i) or not digest(h) or h in seen or not public_url(r.get("url")):continue
+        lead=obj(r.get("structured_filing_lead"))
+        if lead.get("isin")!=i or lead.get("qualified") is not False:continue
+        items=lead.get("concept_candidates",[])
+        if not isinstance(items,list):continue
+        choices=[]
+        for row in items[:1200]:
+            if not isinstance(row,dict):continue
+            label=next((k for k,names in XBRL_HINTS.items() if row.get("concept") in names),None)
+            unit="INR_PER_SHARE" if label in ("BASIC_EPS","DILUTED_EPS") else "SHARES" if label=="WEIGHTED_AVERAGE_DILUTED_SHARES" else "INR_CRORE"
+            selector={k:row.get(k) for k in ("namespace","concept","context_id","unit_id")}
+            if not label or row.get("unit_candidate")!=unit or not all(isinstance(x,str) and re.fullmatch(r"[A-Za-z0-9_.:/#-]{1,300}",x) for x in selector.values()):continue
+            period=obj(row.get("period"))
+            if not iso(period.get("end")) or (period.get("start") is not None and not iso(period["start"])) or type(period.get("dimensional_context")) is not bool:continue
+            choices.append({"suggested_concept":label,"selector":selector,"unit":unit,"period":{k:period.get(k) for k in ("start","end","dimensional_context")}})
+        if choices:
+            seen.add(h);out.append({"isin":i,"source_sha256":h,"source_url":r["url"],"objective":r["objective"],"candidate_selectors":choices[:100],"signed":False,"qualified":False})
+    return out
+
+def prepare_generated(overview,*,directory=REVIEW_DIR):
+    """One command prepares an immutable, unsigned, content-addressed local packet.
+    No automatic signing, grants, active manifest changes or overwrite of a reviewer file.
+    """
+    packet=prepare(overview)
+    hints=xbrl_hints(overview)
+    result={"status":"AWAITING_REVIEWABLE_EVIDENCE","issuer_packets":len(packet["issuer_packets"]),"xbrl_receipts":len(hints),"signed":False}
+    if packet["runtime"]!="PASS" or not (packet["issuer_packets"] or hints):return result
+    packet["xbrl_mapping_hints"]=hints
+    raw=(json.dumps(packet,sort_keys=True,indent=2,allow_nan=False)+"\n").encode()
+    if len(raw)>2_000_000:return {**result,"status":"REVIEW_PACKET_SIZE_LIMIT"}
+    name="unsigned-source-preparation-"+sha256(raw).hexdigest()+".json"
+    try:
+        if directory.is_symlink() or not directory.is_dir():return {**result,"status":"LOCAL_REVIEW_DIRECTORY_UNAVAILABLE"}
+        fd=os.open(directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try:
+            with os.fdopen(fd,"wb") as out:out.write(raw)
+        except OSError:
+            (directory/name).unlink(missing_ok=True);raise
+    except FileExistsError:
+        try:
+            fd=os.open(directory/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,"rb") as existing:
+                if existing.read(len(raw)+1)==raw:return {**result,"status":"UNSIGNED_PACKET_ALREADY_PREPARED"}
+        except OSError:pass
+        return {**result,"status":"LOCAL_REVIEW_EXPORT_FAILED"}
+    except (OSError,ValueError,TypeError):return {**result,"status":"LOCAL_REVIEW_EXPORT_FAILED"}
+    return {**result,"status":"UNSIGNED_PACKET_PREPARED"}
