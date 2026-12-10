@@ -54,7 +54,8 @@ public class ExchangeArchiveHistoryScheduler {
     int delay=ex.status==404?86400:Math.max(3600,ex.retryAfter);
     fail(work,ex.status==401||ex.status==403?"SOURCE_ACCESS_REJECTED":
       ex.status==429?"SOURCE_RATE_LIMITED":ex.status==404?"ARCHIVE_NOT_FOUND":"SOURCE_HTTP_FAILED",delay,block);
-   }catch(IllegalArgumentException ex){fail(work,"ARCHIVE_VALIDATION_FAILED",86400,false);}
+   }catch(RawOverlapConflict ex){fail(work,"ARCHIVE_RAW_OVERLAP_CONFLICT",86400,false);}
+   catch(IllegalArgumentException ex){fail(work,"ARCHIVE_VALIDATION_FAILED",86400,false);}
    catch(IOException ex){fail(work,"SOURCE_TRANSPORT_FAILED",3600,true);}
    catch(Exception ex){fail(work,"ARCHIVE_INGESTION_FAILED",3600,false);}
   }
@@ -145,6 +146,24 @@ public class ExchangeArchiveHistoryScheduler {
   }
   return registry;
  }
+ static final class RawOverlapConflict extends IllegalStateException{
+  RawOverlapConflict(){super("ARCHIVE_RAW_OVERLAP_CONFLICT");}
+ }
+ // Check both arrival orders: the Upstox writer already checks retained
+ // archive projections; the archive writer must reject contrary existing
+ // provider-validated raw prices before its transaction can succeed.
+ static void verifyRawOverlap(JdbcTemplate jdbc,UUID run){
+  if(Boolean.TRUE.equals(jdbc.queryForObject("""
+    SELECT EXISTS(SELECT 1 FROM exchange_archive_observations obs
+      JOIN market_candles c ON c.instrument_id=obs.instrument_id AND c.timeframe='1d'
+        AND c.candle_time>=obs.session_date::timestamp AT TIME ZONE 'Asia/Kolkata'
+        AND c.candle_time<(obs.session_date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+      WHERE obs.ingestion_run_id=? AND c.adjustment_status='RAW_UNADJUSTED'
+        AND c.quality_status='PROVIDER_VALIDATED' AND c.is_complete
+        AND (obs.open,obs.high,obs.low,obs.close,obs.volume)
+          IS DISTINCT FROM (c.open,c.high,c.low,c.close,c.volume))
+    """,Boolean.class,run)))throw new RawOverlapConflict();
+ }
  private void persist(Work work,Artifact artifact,List<ExchangeDailyArchive.Bar> bars){
   if(!authorized(work.venue(),Instant.now()))throw new IllegalStateException("SOURCE_GRANT_EXPIRED");
   var claims=jdbc.queryForList("""
@@ -203,6 +222,7 @@ public class ExchangeArchiveHistoryScheduler {
     """,evidence);
   if(retained.length!=matched||Arrays.stream(retained).anyMatch(n->n!=1))
     throw new IllegalStateException("ARCHIVE_EVIDENCE_WRITE_UNCONFIRMED");
+  verifyRawOverlap(jdbc,run);
   // Fill missing sessions only. Do not overwrite a manual/provider candle,
   // create a second timestamp for one session or mix raw into adjusted series.
   int[] written=jdbc.batchUpdate("""
