@@ -29,6 +29,24 @@ class AutonomousResearchTests(unittest.TestCase):
             section["status"]="STALE"
             self.assertEqual(research._fund_fee_targets(instant),())
 
+    def test_fee_cohort_excludes_stale_conflicting_and_non_core_targets(self):
+        instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
+        watch=("LARGE_CAP","119250","INF123456789")
+        rows=[
+            {"identifier":"119251","isin_growth":"INF123456780","nav_date":"2026-12-07"},
+            {"identifier":"119252","isin_growth":"INF123456781","nav_date":"2026-11-20"},
+            {"identifier":"119250","isin_growth":"INF000000001","nav_date":"2026-12-07"},
+        ]
+        section={"section":"LARGE_CAP","status":"READY","result":{"category":"LARGE_CAP","fee_research_targets":rows}}
+        other={"section":"FLEXI_CAP","status":"READY","result":{"category":"FLEXI_CAP","fee_research_targets":[
+            {"identifier":"119253","isin_growth":"INF123456782","nav_date":"2026-12-07"}]}}
+        with patch.object(research,"_read_sections",return_value={"sections":[section,other]}):
+            self.assertEqual(research._fund_fee_cohort(instant,(watch,)),
+                (("LARGE_CAP","119251","INF123456780"),))
+            rows.pop()
+            self.assertEqual(research._fund_fee_cohort(instant,(watch,)),
+                (watch,("LARGE_CAP","119251","INF123456780")))
+
     def test_exact_mandate_targets_exclude_proxy_future_and_wrong_identity(self):
         from app import fund_local_evidence as local,fund_mandates
         instant=datetime(2026,12,8,5,tzinfo=timezone.utc)
