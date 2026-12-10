@@ -1268,6 +1268,9 @@ def _execute_job(job):
             fip_research.publish(snapshot,_connect,current)
         except (ValueError,TypeError,OSError,sqlite3.Error):pass
         watch_outcomes.refresh(snapshot,_connect)
+        from . import finsight_prospective
+        try:finsight_prospective.refresh(snapshot,_connect,now())
+        except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError):pass
         return "PASS_COMPLETED"
     if job=="COMPANY_EVIDENCE":
         # Use the same current public strategy selection as the official

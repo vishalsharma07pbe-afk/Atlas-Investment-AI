@@ -30,14 +30,14 @@ def _features(prices, volumes, t):
 def _regime(f):
     return "RISING" if f[-1] >= .05 else "FALLING" if f[-1] <= -.05 else "SIDEWAYS"
 
-def _fit_predict(training, current):
+def _fit_predict(training, current, *, exclude=None):
     # Same-regime nearest neighbors with training-only scaling; no silent
     # cross-regime fallback when the relevant regime is underrepresented.
     sample = [(f,y) for f,y in training if _regime(f)==_regime(current)]
     if len(sample) < MIN_TRAIN:
         return None
     scales = [pstdev([f[i] for f,_ in sample]) for i in range(len(FEATURES))]
-    active = [i for i,s in enumerate(scales) if s>1e-12]
+    active = [i for i,s in enumerate(scales) if s>1e-12 and i!=exclude]
     if not active:
         return None
     nearest = sorted(enumerate(sample), key=lambda pair: (
@@ -92,16 +92,23 @@ def describe(rows):
             return result
         def training(t):
             return [(features[j],y) for j,y in labels.items() if j+HORIZON<=t]
-        scores=[]; matrix=[[0]*3 for _ in range(3)]; reliability=[[[] for _ in range(5)] for _ in range(3)]
+        scores=[]; matrix=[[0]*3 for _ in range(3)]; reliability=[[[] for _ in range(5)] for _ in range(3)]; ablation=[[] for _ in FEATURES]
         for t in range(60,len(prices)-HORIZON,HORIZON):
             if t not in labels or _regime(features[t])!=_regime(latest):
                 continue
             # Only labels whose full horizon ended by this feature observation.
-            fitted=_fit_predict(training(t),features[t])
+            train=training(t)
+            fitted=_fit_predict(train,features[t])
             if fitted is None:
                 continue
             p,b,_=fitted;y=labels[t]
-            scores.append((_brier(p,y),_brier(b,y)))
+            full=_brier(p,y)
+            scores.append((full,_brier(b,y)))
+            # Fixed feature exclusions on identical chronological holdouts.
+            # Never choose a model using these diagnostic results.
+            for k in range(len(FEATURES)):
+                reduced=_fit_predict(train,features[t],exclude=k)
+                if reduced:ablation[k].append(_brier(reduced[0],y)-full)
             for k,prob in enumerate(p):reliability[k][min(4,int(prob*5))].append((prob,int(y==k)))
             matrix[y][max(range(3),key=lambda k:p[k])]+=1
         current=_fit_predict(training(len(prices)-1),latest)
@@ -109,6 +116,7 @@ def describe(rows):
                      "confusion_matrix":matrix,"horizon_sessions":HORIZON,
                      "classes":["DOWN_GT_2_PERCENT","WITHIN_2_PERCENT","UP_GT_2_PERCENT"]}
         if scores:
+            diagnostics["feature_ablation"]=[{"feature":name,"matched_windows":len(values),"brier_increase_without_feature":round(mean(values),6)} for name,values in zip(FEATURES,ablation) if len(values)>=MIN_TEST]
             diagnostics["reliability_bins"]=[{"class":k,"bin":j,"observations":len(values),"mean_fraction":round(mean(x for x,_ in values),4),"observed_frequency":round(mean(y for _,y in values),4)} for k,bins in enumerate(reliability) for j,values in enumerate(bins) if values]
             diagnostics.update(model_brier=round(mean(x for x,_ in scores),6),
                                baseline_brier=round(mean(y for _,y in scores),6))

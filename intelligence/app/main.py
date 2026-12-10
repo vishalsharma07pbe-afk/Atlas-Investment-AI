@@ -231,6 +231,8 @@ def stock_price_experiment(instrument_id:int):
         isin=result["isin"]
         events=official_announcement_leads.current(publisher_integration.ledger(instant),isin,instant)["events"] if exchange=="NSE" else []
         result["event_study"]=finsight_event_study.study(raw["candles"],finsight_event_study.read(_connect,isin,instant),events,instant)
+        from . import finsight_prospective
+        result["prospective_calibration"]=finsight_prospective.summary(_connect,isin,exchange)
     from .valuation_multiple_experiment import read as read_multiple
     from . import reviewed_joint_forecast
     if result.get("isin") and result.get("exchange"):
