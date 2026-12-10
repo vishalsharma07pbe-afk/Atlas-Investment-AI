@@ -87,7 +87,8 @@ def summarize(report,pledge,observations,today):
     assets=annual(report,"TOTAL_ASSETS");liab=annual(report,"TOTAL_LIABILITIES")
     comparable=bool(assets and liab and assets["latest_period"]==liab["latest_period"] and assets["latest_value"]>0 and liab["latest_value"]>=0)
     equity=assets["latest_value"]-liab["latest_value"] if comparable else None
-    # This is a reported accounting residual, not independently verified equity.
+    # Total liabilities may include equity in a provider presentation.
+    # Preserve the numerical difference, not an equity or solvency inference.
     # Leverage and current-ratio thresholds are sector-specific, so no universal
     # debt-equity or Altman rejection is inferred from them.
     period=profit.get("latest_period")
@@ -98,7 +99,7 @@ def summarize(report,pledge,observations,today):
     pe=_ratio(report,"PE");pb=_ratio(report,"PB")
     # Undated provider multiples remain observations, not valuation points.
     valuation=[{"criterion":k+"_REPORTED_COMPARISON","status":"MISSING","observed":v.get("company"),"basis":"UNDATED_MULTIPLE_NOT_VALUATION_SCORE"} for k,v in (("PE",pe),("PB",pb))]
-    solvency=[_test("REPORTED_ASSETS_EXCEED_LIABILITIES",equity,equity is not None and equity>0,"MATCHED_REPORTED_ANNUAL"),
+    solvency=[{"criterion":"INDEPENDENT_EQUITY_BASIS_REQUIRED","status":"MISSING","observed":equity,"basis":"REPORTED_ASSET_LIABILITY_DIFFERENCE_NOT_VERIFIED_EQUITY"},
               _test("OPERATING_CASH_POSITIVE",oc,oc is not None and oc>0,"MATCHED_REPORTED_ANNUAL")]
     quality=[_test("REVENUE_GROWTH_POSITIVE",growth,growth is not None and growth>0,"REPORTED_ANNUAL"),
              _test("NET_PROFIT_POSITIVE",pc,pc is not None and pc>0,"REPORTED_ANNUAL"),
@@ -127,7 +128,7 @@ def summarize(report,pledge,observations,today):
     technical=[_test("VENUE_SPECIFIC_TECHNICAL_SCORE",None,False,"SEE_SEPARATE_VENUE_CRITERIA")]
     domains=[_domain("SOLVENCY",25,solvency),_domain("VALUATION",20,valuation),_domain("BUSINESS_QUALITY",20,quality),_domain("TECHNICAL",20,technical),_domain("OWNERSHIP",15,owner)]
     warnings=[]
-    if equity is not None and equity<=0:warnings.append("NONPOSITIVE_REPORTED_EQUITY_RESIDUAL_REVIEW")
+    if equity is not None and equity<0:warnings.append("REPORTED_ASSET_LIABILITY_DIFFERENCE_REVIEW")
     if pc is not None and pc<0:warnings.append("REPORTED_NET_LOSS_REVIEW")
     if enc is not None and enc>15:warnings.append("REPORTED_PROMOTER_ENCUMBRANCE_OVER_15_PERCENT_REVIEW")
     series=rows(profit.get("annual_observations"))
