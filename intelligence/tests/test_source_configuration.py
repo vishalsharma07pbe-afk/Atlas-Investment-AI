@@ -37,3 +37,25 @@ class SourceConfigurationTests(unittest.TestCase):
         for name in ("docker-compose.yml","docker-compose.production.yml"):
             text=(c.ROOT/name).read_text()
             self.assertIn("ATLAS_VALUATION_REVIEW_TRUST_KEY_SHA256: $"+"{ATLAS_VALUATION_REVIEW_TRUST_KEY_SHA256:-}",text)
+    def test_stock_adjustment_and_historical_pin_diagnostics(self):
+        root,_,existing=self.fixture()
+        with TemporaryDirectory() as d:
+            path=Path(d)
+            (path/"historical-review-public-key.bin").write_bytes(b"h"*32)
+            pin=sha256(b"h"*32).hexdigest()
+            hist=c.PINS[2]
+            nse="ATLAS_UPSTOX_PRICE_ADJUSTED_NSE_CONFIRMED"
+            bse="ATLAS_UPSTOX_PRICE_ADJUSTED_BSE_CONFIRMED"
+            expiry=c.EXPIRES[0]
+            env={hist:pin,nse:"true",bse:"false",expiry:"2027-01-01T00:00:00Z"}
+            report=c.audit(root,env,set(),NOW,existing,key_dir=path)
+            self.assertEqual(report["review_pins"][hist],"PIN_MATCHES_PUBLIC_KEY")
+            self.assertEqual(report["flags"][nse],"ENABLED")
+            self.assertEqual(report["flags"][bse],"DISABLED")
+            self.assertNotIn(pin,str(report))
+            report=c.audit(root,{**env,c.PINS[0]:pin},set(),NOW,existing,key_dir=path)
+            self.assertEqual(report["review_pins"][hist],"CONFLICTING_REVIEW_PIN")
+            self.assertEqual(report["review_pins"][c.PINS[0]],"CONFLICTING_REVIEW_PIN")
+            report=c.audit(root,env,{hist,expiry},NOW,existing,key_dir=path)
+            self.assertEqual(report["review_pins"][hist],"AMBIGUOUS")
+            self.assertEqual(report["archive_expiries"][expiry],"AMBIGUOUS")
