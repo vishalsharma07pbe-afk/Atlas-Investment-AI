@@ -96,6 +96,24 @@ class TrustedPublisherRecoveryTests(unittest.TestCase):
         self.assertFalse(p.active(child,[{**root,"url":"https://www.bseindia.com/other"}]))
         self.assertFalse(p.active(child,[]))
 
+    def test_revoked_receipts_do_not_hide_current_authorized_evidence(self):
+        root={**ROOT,"kind":"DOCUMENT","url":"https://www.ril.com/annual.pdf"}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(p,"manifest",return_value=[root]):
+            connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
+            self.assertTrue(p.refresh({"stocks":[],"funds":[]},connect,NOW,
+                loader=lambda *_:b"%PDF-1.4 fixture"))
+            with connect() as db:
+                db.executemany("""INSERT INTO trusted_publisher_work
+                    (publisher,objective,identity,url,root_url,kind,due,attempted,status)
+                    VALUES(?,?,?,?,?,?,?,?,'UNAVAILABLE')""",
+                    [("RELIANCE","ANNUAL_AUDITED",ISIN,
+                      f"https://www.ril.com/old{i:05d}.pdf","https://www.ril.com/revoked",
+                      "DOCUMENT",0,NOW.timestamp()+1) for i in range(4001)])
+            value=p.current(connect,NOW+timedelta(minutes=1))
+            self.assertEqual(len(value["receipts"]),1)
+            self.assertEqual(value["receipts"][0]["url"],root["url"])
+            self.assertEqual(value["objective_coverage"]["ANNUAL_AUDITED"]["receipt_only"],1)
+
     def test_revoked_queue_rows_do_not_starve_authorized_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             connect=lambda:sqlite3.connect(Path(tmp)/"publisher.db")
