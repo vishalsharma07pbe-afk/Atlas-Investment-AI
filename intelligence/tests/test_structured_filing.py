@@ -37,3 +37,7 @@ class StructuredFilingTest(unittest.TestCase):
         self.assertFalse(lead["normalized_units_verified"])
         self.assertEqual(s.inventory(raw.replace(b'http://www.xbrl.org/2003/iso4217',b'urn:fake'),ISIN,TODAY)["explicit_unit_candidate_count"],0)
         self.assertEqual(s.inventory(fixture(),ISIN,TODAY)["explicit_unit_candidate_count"],0)
+
+    def test_currency_prefix_declared_outside_measure_scope_is_not_resolved(self):
+        raw=fixture().replace(b'<xbrli:unit id="money">',b'<ind:extra xmlns:iso="http://www.xbrl.org/2003/iso4217"/><xbrli:unit id="money">').replace(b'>INR</xbrli:measure>',b'>iso:INR</xbrli:measure>')
+        self.assertEqual(s.inventory(raw,ISIN,TODAY)["explicit_unit_candidate_count"],0)

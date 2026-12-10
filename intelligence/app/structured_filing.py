@@ -24,23 +24,29 @@ def inventory(raw,isin,today):
     if not isinstance(raw,bytes) or not 0<len(raw)<=2_000_000 or not re.fullmatch(r"INE[A-Z0-9]{9}",isin):raise ValueError("XBRL_INPUT")
     text=raw.decode("utf-8-sig")
     if "\x00" in text or "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():raise ValueError("XBRL_UNSAFE")
-    # Resolve lexical unit QNames only for globally unambiguous prefixes.
+    # Resolve lexical unit QNames within the declaring XML element's scope.
     # Never infer currency from an arbitrary unit ID or the spelling "INR".
-    namespaces={};ambiguous=set()
+    scopes=[];pending=[];measures={}
     try:
-        parser=ET.iterparse(StringIO(text),events=("start-ns","end"))
+        parser=ET.iterparse(StringIO(text),events=("start-ns","start","end"))
         for event,value in parser:
-            if event!="start-ns":continue
-            prefix,uri=value
-            if prefix in namespaces and namespaces[prefix]!=uri:ambiguous.add(prefix)
-            namespaces[prefix]=uri
+            if event=="start-ns":
+                pending.append(value)
+            elif event=="start":
+                scope=dict(scopes[-1]) if scopes else {}
+                scope.update(pending);pending.clear()
+                scopes.append(scope)
+                if len(scopes)>100 or len(scope)>256:raise ValueError("XBRL_NAMESPACE_LIMIT")
+            else:
+                if value.tag==NS+"measure":
+                    match=re.fullmatch(r"([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)",(value.text or "").strip())
+                    if match and match[1] in scopes[-1]:
+                        measures[value]=(scopes[-1][match[1]],match[2])
+                scopes.pop()
         root=parser.root
     except ET.ParseError:raise ValueError("XBRL_PARSE") from None
     def qname(node):
-        if node is None:return None
-        match=re.fullmatch(r"([A-Za-z_][\w.-]*):([A-Za-z_][\w.-]*)",(node.text or "").strip())
-        if not match or match[1] in ambiguous or match[1] not in namespaces:return None
-        return namespaces[match[1]],match[2]
+        return measures.get(node)
     def unit_kind(unit):
         money=("http://www.xbrl.org/2003/iso4217","INR")
         shares=("http://www.xbrl.org/2003/instance","shares")
