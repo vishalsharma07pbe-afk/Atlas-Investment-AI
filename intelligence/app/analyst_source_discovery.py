@@ -17,6 +17,8 @@ OBJECTIVES={
     "QUARTERLY_FILING":"the latest official consolidated quarterly results and financial statements",
     "ANNUAL_AUDITED":"the latest audited consolidated annual report with cash-flow and diluted capital notes",
     "PUBLISHER_CORRECTION":"a corrected or revised official consolidated financial filing",
+    "SHARE_CAPITAL":"the latest official issuer shareholding pattern with exact equity share capital, full conversion and dilution counts",
+    "VALUATION_CAPITAL":"the official audited capital, diluted EPS, options and share-count reconciliation notes",
     "SCHEME_TER":"the publisher’s latest official dated Direct Growth expense disclosure",
     "SCHEME_MANDATE":"the official scheme information document and dated benchmark change addenda",
 }
@@ -70,6 +72,16 @@ def targets(report):
         filing=obj(r.get("filing_context"))
         status=filing.get("status")
         valuation=obj(r.get("automated_valuation"))
+        missing=set(x for x in rows(valuation.get("missing_dependencies")) if isinstance(x,str))
+        packet=obj(valuation.get("source_bound_input_packet"))
+        review_gaps=set(x for x in rows(packet.get("missing_reviews")) if isinstance(x,str))
+        # Explicit gaps trigger separate official document discovery, not
+        # a guessed capital value or automatic source grant.
+        if "EXACT_SHARE_FILING_REQUIRED" in missing:
+            target[r["isin"],"SHARE_CAPITAL"]=1
+        if ("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED" in review_gaps
+                or "CONFLICTING_REPORTED_PERIOD_CAPITAL" in review_gaps):
+            target[r["isin"],"VALUATION_CAPITAL"]=1
         if valuation.get("reason")=="CONFLICTING_ARCHIVE_FILING_EVIDENCE":
             # The conflicting receipt may be annual, quarterly or both.
             # Re-discover each separately instead of routing an annual
