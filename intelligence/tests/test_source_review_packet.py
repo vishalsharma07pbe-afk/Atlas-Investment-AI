@@ -107,3 +107,15 @@ class SourceReviewPacketTests(unittest.TestCase):
             files=list(root.glob("unsigned-source-preparation-*.json"));assert len(files)==1
             assert json.loads(files[0].read_text())["signed"] is False
             assert stat.S_IMODE(files[0].stat().st_mode)==0o600
+
+    def test_xbrl_hints_are_not_approved_mappings(self):
+        from source_review_packet import xbrl_hints
+        isin="INE002A01018"
+        receipt={"identity":isin,"qualified":False,"status":"DOCUMENT_RECEIPT_ONLY","objective":"QUARTERLY_FILING","publisher":"NSE","sha256":"b"*64,"url":"https://nsearchives.nseindia.com/corporate/statement.xml",
+          "structured_filing_lead":{"isin":isin,"qualified":False,"concept_candidates":[{"namespace":"urn:issuer","concept":"RevenueFromOperations","context_id":"quarter","unit_id":"money","unit_candidate":"INR_CRORE","period":{"start":"2026-07-01","end":"2026-09-30","dimensional_context":False}}]}}
+        overview={"scope":"PUBLIC_MARKET_RESEARCH_ONLY","enabled":True,"investment_analyst":{"trusted_publisher_recovery":{"status":"RESEARCH_RECEIPTS_AVAILABLE","receipts":[receipt]}}}
+        hints=xbrl_hints(overview)
+        self.assertEqual(len(hints),1);self.assertFalse(hints[0]["signed"]);self.assertFalse(hints[0]["qualified"])
+        self.assertEqual(hints[0]["candidate_selectors"][0]["suggested_concept"],"REVENUE")
+        receipt["structured_filing_lead"]["concept_candidates"][0]["unit_candidate"]="SHARES"
+        self.assertEqual(xbrl_hints(overview),[])
