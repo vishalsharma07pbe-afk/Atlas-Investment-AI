@@ -268,7 +268,8 @@ class DiscoveryHistorySchedulerTest {
     when(stocks.adjustedDiscoveryEnabled("NSE")).thenReturn(true);
     scheduler.refreshExchange("NSE",end);
     verify(db).queryForList(argThat(sql->sql.contains("g.first_missing_date IS NOT NULL")
-      &&sql.contains("h.managed_dates<253 AND i.listed_on IS NOT NULL")
+      &&sql.contains("h.managed_dates<253 AND (i.listed_on<=?::date")
+      &&sql.contains("i.listed_on IS NOT NULL AND h.managed_dates<(SELECT count(*) FROM expected s")
       &&sql.contains("s.session_date>=h.first_managed_date")
       &&sql.contains("FROM mapped u") && sql.contains("h.observed_managed_dates")
       &&sql.replaceAll("\\s+"," ").contains("count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date) FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED' AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates")
