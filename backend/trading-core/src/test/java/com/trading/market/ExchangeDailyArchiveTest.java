@@ -69,12 +69,24 @@ class ExchangeDailyArchiveTest {
  }
  @Test void conflictingExistingRawProjectionBlocksArchiveAcceptance(){
   var db=mock(JdbcTemplate.class);
-  var run=java.util.UUID.randomUUID();
-  when(db.queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(run))).thenReturn(true,false);
+  long source=12L;
+  when(db.queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(source),eq(DAY))).thenReturn(true,false);
   assertEquals("ARCHIVE_RAW_OVERLAP_CONFLICT",
     assertThrows(ExchangeArchiveHistoryScheduler.RawOverlapConflict.class,
-      ()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,run)).getMessage());
-  assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,run));
-  verify(db,times(2)).queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(run));
+      ()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,source,DAY)).getMessage());
+  assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,source,DAY));
+  verify(db,times(2)).queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(source),eq(DAY));
+ }
+ @Test void archiveReplayCannotReplacePreviouslyAcceptedArtifact(){
+  assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyArtifactRevision(null,"first"));
+  assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyArtifactRevision("first","first"));
+  assertThrows(ExchangeArchiveHistoryScheduler.ArchiveRevisionConflict.class,
+    ()->ExchangeArchiveHistoryScheduler.verifyArtifactRevision("first","different"));
+ }
+ @Test void registryFingerprintUsesStableIdentityFieldsNotQuoteTimestamps(){
+  var db=mock(JdbcTemplate.class);
+  when(db.queryForObject(contains("jsonb_build_array"),eq(String.class),eq("NSE"))).thenReturn("a".repeat(32));
+  assertEquals("a".repeat(32),ExchangeArchiveHistoryScheduler.registryFingerprint(db,"NSE"));
+  verify(db).queryForObject(contains("i.listed_on,i.delisted_on"),eq(String.class),eq("NSE"));
  }
 }
