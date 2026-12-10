@@ -66,6 +66,21 @@ class CompanyReportTests(unittest.TestCase):
         reports.attach(data,NOW)
         self.assertEqual(data["company_reports"]["items"],{})
 
+    def test_qsa_venue_factors_survive_missing_provider_financials_without_duplicate_scores(self):
+        data=fixture()
+        for _,row in reports.entries(data):
+            row.pop("company_evidence",None)
+            row["replay_evidence_hash"]="a"*64
+            row["rank_components"]={"momentum_percent":10}
+        reports.attach(data,NOW)
+        result=data["company_reports"]["items"][ISIN]
+        factors=result["quantitative_factor_review"]
+        self.assertIsNone(result["company_evidence"])
+        self.assertEqual(len(factors["venue_technical_criteria"]),5)
+        self.assertEqual({v["horizon"] for v in factors["venue_technical_criteria"]},{"SWING","LONG_TERM","ELITE"})
+        self.assertTrue(all(v["total_score"] is None for v in factors["listing_scores"]))
+        self.assertFalse(factors["qualified"])
+
     def test_bracket_venue_and_horizon_separation(self):
         data=fixture()
         row=data["sections"][0]["result"]["horizons"]["SWING"]["candidates"][0]

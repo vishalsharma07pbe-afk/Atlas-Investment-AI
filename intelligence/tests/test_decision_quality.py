@@ -58,6 +58,16 @@ class FinalDecisionQualityTest(unittest.TestCase):
         self.assertIn("INDEPENDENT_FILING_CONFLICT",row["decision_quality"]["adverse_findings"])
         self.assertIn("SOURCE_BOUND_VALUE_SCENARIO",row["decision_quality"]["missing_checks"])
 
+    def test_reviewed_qsa_conflict_withholds_current_quarter_and_valuation(self):
+        row=stock()
+        row["qsa_financial_review"]={"status":"CONFLICT_REVIEW","qualified":False,
+                                     "codes":["QSA_QUARTERLY_RECONCILIATION_CONFLICT"]}
+        result=q.stock(row,TODAY)
+        self.assertEqual(result["state"],"REVIEW_REQUIRED")
+        self.assertIn("QSA_QUARTERLY_RECONCILIATION_CONFLICT",result["adverse_findings"])
+        self.assertIn("CURRENT_QUARTER_SCENARIO",result["missing_checks"])
+        self.assertIn("SOURCE_BOUND_VALUE_SCENARIO",result["missing_checks"])
+
     def test_final_action_and_observed_performance_hold(self):
         a=stock();b=stock();b["isin"]="INE467B01029";b["risk"]="HIGH"
         report={"status":"RESEARCH_AVAILABLE","stocks":[b,a],"funds":[],"next_steps":["Review"],

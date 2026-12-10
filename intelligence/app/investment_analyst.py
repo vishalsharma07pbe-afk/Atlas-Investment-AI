@@ -394,9 +394,30 @@ def analyze(snapshot,today,instant=None):
     if instant is not None and snapshot.get("_trusted_publisher_evidence"):
         from . import publisher_integration
         publisher_integration.apply(out,snapshot,instant)
-        for row in stocks:row["research_thesis"]=research_synthesis.thesis(row,False)
         for group in funds:
             for row in group["items"]:row["research_thesis"]=research_synthesis.thesis(row,True)
+    # Apply reviewed QSA conflicts after alternate-publisher projection, so a
+    # later enrichment cannot restore a withheld financial conclusion.
+    from . import qsa_financial_reconciliation as qsa
+    for row in stocks:
+        company=obj(obj(obj(snapshot.get("company_reports")).get("items")).get(row["isin"]))
+        if (company.get("isin")==row["isin"] and company.get("qualified") is False
+                and any(isinstance(v,dict) and v.get("as_of")==row["as_of"]
+                        for v in rows(company.get("observations")))):
+            factor=obj(company.get("quantitative_factor_review"))
+            if factor.get("methodology")=="ATLAS-QSA-FACTOR-REVIEW-1" and factor.get("qualified") is False:
+                codes=qsa.conflict_codes(obj(factor.get("financial_reconciliation")),factor.get("quarterly_reconciliation"),
+                    native_conflict="CONFLICTING_FINANCIAL_FILING_EVIDENCE" in rows(company.get("review_findings")))
+                if codes:
+                    row["qsa_financial_review"]={"status":"CONFLICT_REVIEW","qualified":False,"codes":codes}
+                    row["action"]="WATCH_FOR_CONFIRMATION"
+                    row["growth_outlook"]=None
+                    row.pop("valuation_scenario",None)
+                    row.pop("personal_cash_scenarios",None)
+                    row["automated_valuation"]={"status":"AWAITING_EVIDENCE","qualified":False,
+                        "reason":"CONFLICTING_EXACT_ISSUER_EVIDENCE",
+                        "missing_dependencies":["REVIEWED_SOURCE_BASIS_REQUIRED"]}
+        row["research_thesis"]=research_synthesis.thesis(row,False)
     if stocks:out["next_steps"].append("Review the highest evidence-tier stock first; confirm current price and independent business evidence before allocating cash.")
     else:out["next_steps"].append("Do not force a new equity position from the current sample.")
     if any(r["tier"]=="DRIVER_SUPPORTED" for f in funds for r in f["items"]):out["next_steps"].append("Compare driver-supported funds within their own category and match risk and holding horizon before starting a SIP.")

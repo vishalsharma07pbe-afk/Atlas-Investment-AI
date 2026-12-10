@@ -152,7 +152,11 @@ def attach(snapshot,instant):
             shared_financial["comparison"]=compare(shared_financial,shared)
         elif source:findings.add("CONFLICTING_FINANCIAL_FILING_EVIDENCE")
         from . import quant_stock_review
-        factor_review=quant_stock_review.summarize(shared,shared_pledge,[row for _,row in items],today)
+        # Company identity is known from the current listing registry even
+        # when provider financials are unavailable. Preserve independent venue
+        # evidence and the actual originating horizon without synthesizing facts.
+        factor_rows=[{**row,"review_horizon":horizon} for horizon,row in items]
+        factor_review=quant_stock_review.summarize(shared or {"isin":isin},shared_pledge,factor_rows,today)
         try:
             structured=[];quarterly=[]
             receipts=publisher_integration.select(alternate,isin,"ANNUAL_AUDITED",instant,allow_receipt_only=True)+publisher_integration.select(alternate,isin,"QUARTERLY_FILING",instant,allow_receipt_only=True)
@@ -166,6 +170,10 @@ def attach(snapshot,instant):
             factor_review["quarterly_reconciliation"]=qsa_xbrl_statement.quarterly(structured,[*financial,*quarterly])
             reconciled=qsa.reconcile(shared or {},annuals,isin,today,structured=structured)
             factor_review["financial_reconciliation"]=reconciled
+            conflicts=qsa.conflict_codes(reconciled,factor_review["quarterly_reconciliation"],
+                native_conflict="CONFLICTING_FINANCIAL_FILING_EVIDENCE" in findings)
+            factor_review["financial_review_conflicts"]=conflicts
+            findings.update(conflicts)
             factor_review["listing_scores"]=qsa.complete(factor_review,reconciled,shared or {"isin":isin},[row for _,row in items],today,qsa.sector_review(isin,today),valuation_multiple_experiment.read)
         except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
             factor_review.setdefault("financial_reconciliation",{"status":"RECONCILIATION_UNAVAILABLE","qualified":False})
