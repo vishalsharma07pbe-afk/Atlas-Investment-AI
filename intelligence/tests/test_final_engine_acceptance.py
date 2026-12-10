@@ -84,3 +84,31 @@ class FinalEngineAcceptanceTests(unittest.TestCase):
         out=a.final_engine_audit(*args,instant=NOW)
         self.assertEqual(out["checks"]["chronological_replay_contract"],"PASS")
         self.assertEqual(out["observations"]["shared_capital_chronological_validation"],"OBSERVED")
+
+
+class AcceptanceTransportTests(unittest.TestCase):
+    def test_large_overview_is_read_with_endpoint_specific_bound(self):
+        from unittest.mock import MagicMock
+        session=a.LocalSession(a.BASES[0])
+        response=MagicMock()
+        response.read.return_value=b'{"research":"'+b'x'*13_000_000+b'"}'
+        session.opener=MagicMock()
+        session.opener.open.return_value.__enter__.return_value=response
+        result=session.request("/intelligence/api/v1/intelligence/research/overview")
+        self.assertEqual(len(result["research"]),13_000_000)
+        response.read.assert_called_once_with(64_000_001)
+        response.read.reset_mock()
+        with self.assertRaisesRegex(RuntimeError,"LOCAL_RESPONSE_UNAVAILABLE"):
+            session.request("/api/v1/portfolio/review")
+        response.read.assert_called_once_with(8_000_001)
+
+    def test_overview_remains_bounded(self):
+        from unittest.mock import MagicMock
+        session=a.LocalSession(a.BASES[0])
+        response=MagicMock()
+        response.read.return_value=b'x'*64_000_001
+        session.opener=MagicMock()
+        session.opener.open.return_value.__enter__.return_value=response
+        with self.assertRaisesRegex(RuntimeError,"LOCAL_RESPONSE_UNAVAILABLE"):
+            session.request("/intelligence/api/v1/intelligence/research/overview")
+        response.read.assert_called_once_with(64_000_001)
