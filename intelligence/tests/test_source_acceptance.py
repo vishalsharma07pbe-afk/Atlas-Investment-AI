@@ -132,3 +132,27 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
         self.assertFalse(native["local_tri"]["qualified"])
         self.assertNotIn("PRIVATE_UNTRUSTED",json.dumps(result))
         self.assertEqual(result["decision_outputs"]["matched_mandate_tri"]["LARGE_CAP"],0)
+
+    def test_archive_conflict_blocks_even_when_prior_success_exists(self):
+        a,b,c=self.fixtures()
+        c["exchanges"][0]["failures"]=[
+            {"error_code":"ARCHIVE_RAW_OVERLAP_CONFLICT","sessions":2},
+            {"error_code":"UNTRUSTED_PRIVATE_STRING","sessions":1}]
+        result=assess_sources(a,b,c)
+        lane=result["lanes"]["NSE_RAW_DAILY"]
+        self.assertEqual(lane["state"],"RAW_PRICE_RECONCILIATION_REQUIRED")
+        self.assertEqual(lane["raw_overlap_conflict_sessions"],2)
+        self.assertNotIn("UNTRUSTED_PRIVATE_STRING",json.dumps(result))
+        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+
+    def test_archive_revision_and_registry_replay_are_distinct_blockers(self):
+        a,b,c=self.fixtures()
+        lane=c["exchanges"][0]
+        lane["pending_registry_replay"]=3
+        result=assess_sources(a,b,c)["lanes"]["NSE_RAW_DAILY"]
+        self.assertEqual(result["state"],"REGISTRY_REPLAY_PENDING")
+        self.assertEqual(result["pending_registry_replay"],3)
+        lane["failures"]=[{"error_code":"ARCHIVE_ARTIFACT_REVISION_CONFLICT","sessions":1}]
+        result=assess_sources(a,b,c)["lanes"]["NSE_RAW_DAILY"]
+        self.assertEqual(result["state"],"ARCHIVE_REVISION_REVIEW_REQUIRED")
+        self.assertEqual(result["artifact_revision_conflict_sessions"],1)

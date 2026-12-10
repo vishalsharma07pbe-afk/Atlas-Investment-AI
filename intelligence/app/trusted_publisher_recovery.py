@@ -285,6 +285,9 @@ def receipt(raw,row,instant,report):
         elif o=="QUARTERLY_FILING" and p=="INFOSYS" and raw.startswith(b"%PDF-"):
             from . import publisher_formats
             out.update(status="ISSUER_PDF_QUARTER_RESEARCH_ONLY",observation=publisher_formats.extract_document(raw,"INFOSYS_QUARTER",today))
+        elif o=="CORPORATE_ACTION" and p=="BSE" and u.lower().endswith(".csv"):
+            from . import official_bse_actions
+            out.update(status=official_bse_actions.STATUS,observation=official_bse_actions.parse(raw,i,today))
         elif o=="MACRO_NUMERIC":
             from . import publisher_formats
             if p=="RBI" and not raw.startswith(b"%PDF-"):
@@ -345,6 +348,9 @@ def refresh(report,connect,instant,loader=fetch):
            ("AVAILABLE" if result else "UNAVAILABLE",json.dumps(result,allow_nan=False) if result else None,reason,
             stamp+(timedelta(hours=6 if row["kind"]=="INDEX" else 12) if result else delay).total_seconds(),*key(row),row["token"])).rowcount
         if changed!=1:return False
+        if result and row["publisher"]=="BSE" and row["objective"]=="CORPORATE_ACTION":
+            from . import official_bse_actions
+            official_bse_actions.retain(db,row,result)
         # A successful response needs ordinary request pacing, not a failure cooldown.
         db.execute("INSERT OR REPLACE INTO trusted_publisher_cooldown VALUES(?,?)",(row["publisher"],stamp+(SUCCESS_PACE_SECONDS if result else delay.total_seconds())))
         if result and row["kind"]=="INDEX":
@@ -395,7 +401,8 @@ def current(connect,instant,*,limit=30):
                     "VALUATION_CAPITAL":{"AUDITED_CAPITAL_CANDIDATE"},"SHARE_CAPITAL":{"TYPED_SHARE_CAPITAL_CANDIDATE"},
                     "SCHEME_TER":{"TYPED_FUND_DISCLOSURE_CANDIDATE"},"SCHEME_HOLDINGS":{"TYPED_FUND_DISCLOSURE_CANDIDATE"},
                     "SCHEME_MANDATE":{"MANDATE_CHANGE_CANDIDATE"},"BENCHMARK_TRI":{"GROSS_TRI_CANDIDATE"},
-                    "MARKET_CONTEXT":{"DATED_PUBLISHER_RELEASES"},"MACRO_NUMERIC":{"TYPED_MACRO_OBSERVATIONS"}}
+                    "MARKET_CONTEXT":{"DATED_PUBLISHER_RELEASES"},"MACRO_NUMERIC":{"TYPED_MACRO_OBSERVATIONS"},
+                     "CORPORATE_ACTION":{"BSE_EXACT_ACTION_OBSERVATIONS"}}
                 kind="receipt_only"
                 if isinstance(value.get("observation"),dict):
                     kind="fresh_typed" if value["status"] in accepted.get(row["objective"],set()) else "partial_typed"
@@ -504,7 +511,10 @@ def attach(report,snapshot,connect,instant):
         value.pop("root_url",None)
         v=value.get("observation")
         if not isinstance(v,dict):continue
-        if "points" in v:
+        if value.get("status")=="BSE_EXACT_ACTION_OBSERVATIONS":
+            value["observation"]={k:x for k,x in v.items() if k!="events"}
+            value["observation"]["positive_event_count"]=len(v["events"])
+        elif "points" in v:
             points=v["points"];value["observation"]={"benchmark":v["benchmark"],"point_count":len(points),
                 "first_date":points[0]["date"],"last_date":points[-1]["date"]}
         elif "holdings" in v:

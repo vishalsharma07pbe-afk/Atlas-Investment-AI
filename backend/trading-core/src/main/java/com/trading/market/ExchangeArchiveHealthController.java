@@ -1,6 +1,7 @@
 package com.trading.market;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +33,14 @@ public class ExchangeArchiveHealthController {
      SELECT error_code,count(*) AS sessions FROM exchange_archive_attempts
      WHERE exchange_code=? AND status='FAILED' GROUP BY error_code ORDER BY error_code
      """,venue));
+   LocalDate end=now.atZone(MarketCalendarService.IST).toLocalDate().minusDays(1);
+   LocalDate floor=end.minusMonths(15).isAfter(ExchangeDailyArchive.FIRST_DAY)?
+       end.minusMonths(15):ExchangeDailyArchive.FIRST_DAY;
+   String fingerprint=ExchangeArchiveHistoryScheduler.registryFingerprint(jdbc,venue);
+   result.put("pending_registry_replay",jdbc.queryForObject("""
+     SELECT count(*) FROM exchange_archive_attempts WHERE exchange_code=? AND status='SUCCESS'
+       AND session_date BETWEEN ? AND ? AND registry_fingerprint IS DISTINCT FROM ?
+     """,Long.class,venue,floor,end,fingerprint));
    result.put("blocked",Boolean.TRUE.equals(jdbc.queryForObject("""
      SELECT EXISTS(SELECT 1 FROM exchange_archive_attempts WHERE exchange_code=? AND venue_blocked AND next_attempt_at>now())
      """,Boolean.class,venue)));

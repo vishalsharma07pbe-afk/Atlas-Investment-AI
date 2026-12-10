@@ -452,6 +452,7 @@ import org.springframework.transaction.annotation.Transactional;
     FOR UPDATE OF c
     """,exchange+"_BHAVCOPY",exchange+"_UDIFF_RAW_V1",instrument,from,to);
   var byDate=new HashMap<LocalDate,PriceBar>();for(var b:bars)byDate.put(b.date(),b);
+  verifyRetainedRawPrices(retainedRaw(instrument,exchange,from,to),byDate);
   Set<LocalDate> existingDates=new HashSet<>(),retainedDates=new HashSet<>();
   for(var old:existing){
     Object t=old.get("candle_time");
@@ -503,11 +504,37 @@ import org.springframework.transaction.annotation.Transactional;
  static boolean archiveMatchesRaw(Map<String,Object> old,PriceBar incoming){
    return Boolean.TRUE.equals(old.get("retained_archive"))
       &&"RAW_UNADJUSTED".equals(old.get("adjustment_status"))&&"PROVIDER_VALIDATED".equals(old.get("quality_status"))
-      &&old.get("open") instanceof BigDecimal o&&o.compareTo(incoming.open())==0
+      &&sameRawPrices(old,incoming);
+ }
+ static boolean sameRawPrices(Map<String,Object> old,PriceBar incoming){
+   return old.get("open") instanceof BigDecimal o&&o.compareTo(incoming.open())==0
       &&old.get("high") instanceof BigDecimal h&&h.compareTo(incoming.high())==0
       &&old.get("low") instanceof BigDecimal l&&l.compareTo(incoming.low())==0
       &&old.get("close") instanceof BigDecimal c&&c.compareTo(incoming.close())==0
       &&old.get("volume") instanceof Number v&&v.longValue()==incoming.volume();
+ }
+ private List<Map<String,Object>> retainedRaw(long instrument,String exchange,LocalDate from,LocalDate to){
+   return jdbc.queryForList("""
+     SELECT obs.session_date,obs.open,obs.high,obs.low,obs.close,obs.volume
+     FROM exchange_archive_observations obs JOIN data_sources ds ON ds.id=obs.source_id
+     WHERE obs.instrument_id=? AND ds.source_code=? AND obs.session_date BETWEEN ? AND ?
+     """,instrument,exchange+"_BHAVCOPY",from,to);
+ }
+ static void verifyRetainedRawPrices(List<Map<String,Object>> retained,Map<LocalDate,PriceBar> incoming){
+   for(var row:retained){
+     LocalDate day=asLocalDate(row.get("session_date"));
+     if(day==null)throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+     var bar=incoming.get(day);
+     if(bar!=null&&!sameRawPrices(row,bar))throw new IllegalStateException("RAW_WINDOW_PROTECTED_OR_CONFLICTING");
+   }
+ }
+ static void verifyRetainedAdjustedCoverage(List<Map<String,Object>> retained,Set<LocalDate> incoming){
+   // Raw and adjusted prices have different bases. Compare exact session
+   // coverage, not numerical equality or an invented adjustment factor.
+   for(var row:retained){
+     LocalDate day=asLocalDate(row.get("session_date"));
+     if(day==null||!incoming.contains(day))throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
+   }
  }
  private static LocalDate asLocalDate(Object value){
    return value instanceof java.sql.Date d?d.toLocalDate():value instanceof LocalDate d?d:null;
@@ -525,7 +552,7 @@ import org.springframework.transaction.annotation.Transactional;
   // Recheck mapping and lease after the network request; transaction rollback
   // protects the entire existing series if any conflict occurs.
   var mapped=jdbc.queryForList("""
-    SELECT i.id FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
+    SELECT i.id,i.listed_on,i.delisted_on FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
     JOIN discovery_quote_universe m ON m.instrument_id=i.id AND m.exchange=e.code AND m.isin=i.isin
     JOIN discovery_history_attempts a ON a.instrument_id=i.id
     WHERE i.id=? AND e.code=? AND m.instrument_key=? AND i.active AND i.series='EQ' AND i.listing_status='ACTIVE'
@@ -533,6 +560,10 @@ import org.springframework.transaction.annotation.Transactional;
     FOR UPDATE OF i,a
     """,instrument,exchange,key,claim,to);
   if(mapped.size()!=1)throw new IllegalStateException("ADJUSTED_WINDOW_CLAIM_LOST");
+  var identity=mapped.getFirst();
+  LocalDate listed=asLocalDate(identity.get("listed_on")),delisted=asLocalDate(identity.get("delisted_on"));
+  if(bars.stream().anyMatch(b->(listed!=null&&b.date().isBefore(listed))||(delisted!=null&&!b.date().isBefore(delisted))))
+    throw new IllegalStateException("ADJUSTED_WINDOW_PROTECTED_OR_INCOMPLETE");
   long source=jdbc.queryForObject("SELECT id FROM data_sources WHERE source_code='UPSTOX'",Long.class);
   var existing=jdbc.queryForList("""
     SELECT candle_time,source_id,quality_status,adjustment_status,source_revision,
@@ -548,6 +579,7 @@ import org.springframework.transaction.annotation.Transactional;
     """,exchange+"_BHAVCOPY",exchange+"_UDIFF_RAW_V1",instrument,from,to);
   Set<Instant> times=new HashSet<>();Set<LocalDate> dates=new HashSet<>(),seenDates=new HashSet<>();
   for(var b:bars){times.add(b.time());dates.add(b.date());}
+  verifyRetainedAdjustedCoverage(retainedRaw(instrument,exchange,from,to),dates);
   List<Instant> archiveProjections=new ArrayList<>();
   for(var old:existing){
    Object t=old.get("candle_time");

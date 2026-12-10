@@ -1049,6 +1049,7 @@ def _execute_job(job):
         report=investment_analyst.analyze(snapshot,instant.astimezone(ZoneInfo("Asia/Kolkata")).date(),instant)
         if trusted_publisher_recovery.refresh(report,_connect,instant):
             research_jobs.request_fund_rescan(_connect,CATEGORIES,CATEGORIES,now().timestamp())
+            _request_action_rescan(read_market_snapshot())
             return "PASS_COMPLETED"
         return "WAITING_EVIDENCE"
     if job=="OFFICIAL_CORPORATE_ACTIONS":

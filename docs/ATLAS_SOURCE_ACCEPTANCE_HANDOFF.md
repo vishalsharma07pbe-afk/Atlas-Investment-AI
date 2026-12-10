@@ -58,3 +58,25 @@ The review-packet command now uses a separate result path and emits only a fixed
 ### Dedicated public acceptance entry point
 
 The existing full-engine CLI retains its pre-PR implementation. The two public modes dispatch to a separate loopback-only entry point. `python3 scripts/local_research_acceptance.py --source-acceptance` now writes only the aggregate redacted report to `data/filing-reports/source-acceptance-redacted.json` (owner-only, atomically refreshed). The terminal contains fixed status labels, not authenticated response values. To inspect or share the redacted diagnostic, use `cat data/filing-reports/source-acceptance-redacted.json`. The detailed unsigned reviewer packet remains a separate protected file and should not be shared as an acceptance report. Existing grants and environment files are untouched.
+
+## Stock Batch 1 consolidated owner checkpoint
+
+After the existing local stack is backed up and the reviewed main branch is deployed using LOCAL_DEPLOYMENT_VERIFICATION.md, run the following from the root of the same checkout:
+
+```sh
+python3 -m intelligence.app.source_configuration
+python3 scripts/local_research_acceptance.py --source-acceptance
+cat data/filing-reports/source-acceptance-redacted.json
+```
+
+A source acceptance exit of 1 may indicate missing evidence; inspect the redacted report. The second command covers funds as well as stocks; its overall sample status is not a standalone Stock Batch 1 pass. For stock scope, examine both venue lanes, annual/interim/share-capital and corporate-action observations, native receipt counts, and valuation outputs. The preflight also checks each venue's adjusted-price declaration and the separate historical review key fingerprint. Duplicate local declarations are ambiguous; neither a flag nor a fingerprint proves actual entitlement or approval. Do not share .env, token values, private signing keys or detailed unsigned review packets.
+
+The archive writer now rejects a conflicting complete provider-validated raw OHLCV overlap regardless of whether the archive arrives after the other provider; the session transaction rolls back, leaving previous projections unchanged. The redacted report identifies such failed sessions as RAW_PRICE_RECONCILIATION_REQUIRED even when earlier sessions succeeded. This is a fail-closed acquisition check, not automatic adjudication, a historical conflict scan, or proof of adjusted-price equivalence. Registry expansion now triggers bounded replay of previously processed dates (V50); changed source hashes and raw-price conflicts remain explicit review blockers. Adjusted-history scheduling admits only same-venue raw projections with exact retained provenance, and adjusted-window acceptance requires all retained same-venue raw session dates. Raw and adjusted values are not equated: economic adjustment reconciliation still requires actual authorized basis and reviewed action evidence.
+
+Owner actions are limited to maintaining the local market-data token if needed; supplying real source grants/expiry and exact adjusted-price permissions where missing; obtaining independent valuation and historical review signatures from a distinct reviewer; and running the existing local acceptance and isolated recovery checks. Engineering owns acquisition, mapping, parsing, conflict investigation and review packet preparation. Use existing licensed alternatives where sufficient; do not assume a public download permits automated retention or purchase anything merely to clear a diagnostic.
+
+### BSE action document acceptance
+
+Use the existing publisher manifest with an actual permitted BSE document URL and objective CORPORATE_ACTION, scoped to the exact issuer ISIN. The new adapter accepts a bounded CSV export containing Security Code, ISIN, Ex Date and Purpose, with explicit six-digit security code, valid equity ISIN and unambiguous dated association. An export lacking ISIN or a conflicting date/code mapping remains receipt-only. No inferred ISIN from names, ticker aliases or a current undated security master. This is an input contract for an explicitly authorized export, not a claim that the currently inaccessible BSE public website emits that layout. The public BSE corporate action page and RSS were not accessible during verification; an actual licensed/authorized export (or a separately verified dated identity mapping for code-only data) is still needed.
+
+Positive exact BSE events are retained under the original grant and fed into the existing crossing guards, rescans, valuation and replay checks without depending on Upstox permission. No action absence, adjustment factor, settlement or full coverage is inferred. Source revisions are retained as positive cautions rather than authorizing adjustments. Live transport and actual document format acceptance are pending.
