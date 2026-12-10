@@ -926,7 +926,11 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
             if worksheet:balance["issuer_cash_reconciliation"]=worksheet
         if annual_allowed and share_allowed and not alternate_share:
             capital=reported_share_checkpoints(annual,share,today)
-            if capital:balance["reported_share_checkpoints"]=capital
+            if capital:
+                balance["reported_share_checkpoints"]=capital
+                if issuer_events is not None:
+                    fiscal_bridge=capital_reconciliation.fiscal_bridge(capital,issuer_events)
+                    if fiscal_bridge:balance["fiscal_capital_reconciliation"]=fiscal_bridge
         packet=source_bound_input_packet(annual,share if share_allowed else {},price,today,capital=balance.get("reported_share_checkpoints"),
             balances=checkpoints,alternate=alternate,alternate_share=alternate_share) if annual_allowed else None
         if packet:
@@ -1002,6 +1006,8 @@ def attach(stocks,evidence,snapshot,instant,path=PATH):
         if packet:
             if "capital_reconciliation" in balance:
                 packet["capital_reconciliation"]=balance["capital_reconciliation"]
+            if "fiscal_capital_reconciliation" in balance:
+                packet["fiscal_capital_reconciliation"]=balance["fiscal_capital_reconciliation"]
             if "issuer_cash_reconciliation" in balance:
                 packet["issuer_cash_reconciliation"]=balance["issuer_cash_reconciliation"]
             # A deterministic arithmetic candidate is not a reviewed discount

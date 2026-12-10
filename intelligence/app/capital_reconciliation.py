@@ -102,7 +102,10 @@ def merge_events(archived,venues,through):
             if event.get("multiplier_conflict") is True:ratios.add("CONFLICT")
             if event.get("multiplier_exact") is not None:
                 ratio=multiplier(event["multiplier_exact"])
-                if ratio is not None:ratios.add(str(ratio))
+                if ratio is not None and kind in ("SPLIT","BONUS") and (kind!="BONUS" or ratio>1):
+                    ratios.add(str(ratio))
+                else:
+                    ratios.add("CONFLICT")
         except (ValueError,TypeError,KeyError,AttributeError):continue
     return [{"date":d,"action_type":k,**({"multiplier_conflict":True} if len(rs)>1 or "CONFLICT" in rs else
              {"multiplier_exact":next(iter(rs))} if rs else {})} for (d,k),rs in sorted(found.items())]
@@ -132,8 +135,9 @@ def worksheet(share,events,price):
             a,b=groups[start][0]["counts"],groups[end][0]["counts"]
             crossing=[e for e in events if start<e["date"]<=end and e["action_type"]!="DIVIDEND"]
             factor=Fraction(1)
-            usable=all(e["action_type"] in ("SPLIT","BONUS") and not e.get("multiplier_conflict")
-                and multiplier(e.get("multiplier_exact")) is not None for e in crossing)
+            usable=(len({e["date"] for e in crossing})==len(crossing)
+                and all(e["action_type"] in ("SPLIT","BONUS") and not e.get("multiplier_conflict")
+                    and multiplier(e.get("multiplier_exact")) is not None for e in crossing))
             if usable:
                 for e in crossing:factor*=multiplier(e["multiplier_exact"])
             residual={k:str(Fraction(b[k])-Fraction(a[k])*factor) for k in a} if usable else None
@@ -151,3 +155,39 @@ def worksheet(share,events,price):
         result["worksheet_sha256"]=sha256(json.dumps(result,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
         return result
     except (ValueError,KeyError,TypeError,AttributeError,OverflowError,ArithmeticError):return None
+
+
+def fiscal_bridge(capital,events):
+    """Reconcile only fiscal-close outstanding shares and disclosed options.
+
+    Weighted-average EPS shares never substitute for fiscal-close capital.
+    Even a zero residual does not establish completeness or a price-date basis.
+    """
+    try:
+        if (capital.get("status")!="DATED_REPORTED_CAPITAL_CHECKPOINTS"
+                or capital.get("qualified") is not False or not exact_isin(capital["isin"])
+                or len(capital["source_hashes"])!=2 or len(set(capital["source_hashes"]))!=2
+                or not all(digest(h) for h in capital["source_hashes"])):return None
+        start=date.fromisoformat(capital["audited_period"]);end=date.fromisoformat(capital["quarterly_period"])
+        if end<start:return None
+        before=capital["audited_fiscal_close_shares"];after=capital["quarterly_outstanding_shares"]
+        if any(type(n) is not int or not 0<n<=10**15 for n in (before,after)):return None
+        crossing=[e for e in events if start<date.fromisoformat(e["date"])<=end and e["action_type"]!="DIVIDEND"]
+        usable=(len({e["date"] for e in crossing})==len(crossing)
+                and all(e["action_type"] in ("SPLIT","BONUS") and not e.get("multiplier_conflict")
+                    and multiplier(e.get("multiplier_exact")) is not None for e in crossing))
+        factor=Fraction(1)
+        if usable:
+            for e in crossing:factor*=multiplier(e["multiplier_exact"])
+        residual=Fraction(after)-before*factor if usable else None
+        result={"methodology":"AUDITED-FISCAL-CAPITAL-BRIDGE-1","isin":capital["isin"],
+                "from_period":start.isoformat(),"to_period":end.isoformat(),
+                "source_hashes":capital["source_hashes"],"reported_fiscal_outstanding":before,
+                "reported_quarterly_outstanding":after,"observed_actions":crossing,
+                "known_action_multiplier":str(factor) if usable else None,
+                "unexplained_outstanding_change":str(residual) if residual is not None else None,
+                "status":"REPORTED_OUTSTANDING_MATCHED" if residual==0 else "CAPITAL_MOVEMENT_REVIEW_REQUIRED",
+                "qualified":False,"notice":NOTICE}
+        result["worksheet_sha256"]=sha256(json.dumps(result,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        return result
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError,ArithmeticError):return None

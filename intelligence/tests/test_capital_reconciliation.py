@@ -44,3 +44,25 @@ class CapitalReconciliationTests(unittest.TestCase):
         self.assertFalse(c.matches_ratio(events[0],Fraction(2)))
         self.assertEqual(c.merge_events([{"date":"2026-11-01","action_type":"SPLIT"}],
             [{"recorded_capital_actions":a}],date(2026,11,27)),a)
+
+
+    def test_fiscal_bridge_uses_outstanding_not_weighted_eps_shares(self):
+        capital={"status":"DATED_REPORTED_CAPITAL_CHECKPOINTS","qualified":False,"isin":ISIN,
+                 "audited_period":"2026-03-31","quarterly_period":"2026-09-30",
+                 "audited_fiscal_close_shares":50,"audited_weighted_diluted_shares":49,
+                 "quarterly_outstanding_shares":100,"source_hashes":["a"*64,"b"*64]}
+        event={"date":"2026-08-01","action_type":"SPLIT","multiplier_exact":"2"}
+        result=c.fiscal_bridge(capital,[event])
+        self.assertEqual(result["status"],"REPORTED_OUTSTANDING_MATCHED")
+        self.assertEqual(result["unexplained_outstanding_change"],"0")
+        self.assertFalse(result["qualified"])
+        self.assertEqual(c.fiscal_bridge(capital,[])["unexplained_outstanding_change"],"50")
+        ambiguous=c.fiscal_bridge(capital,[event,{**event,"action_type":"BONUS"}])
+        self.assertEqual(ambiguous["status"],"CAPITAL_MOVEMENT_REVIEW_REQUIRED")
+        self.assertIsNone(ambiguous["unexplained_outstanding_change"])
+
+    def test_invalid_explicit_action_ratio_is_not_silently_discarded(self):
+        bad={"date":"2026-08-01","action_type":"BONUS","multiplier_exact":"1/2"}
+        events=c.merge_events([bad],[],date(2026,11,27))
+        self.assertTrue(events[0]["multiplier_conflict"])
+        self.assertFalse(c.matches_ratio(events[0],Fraction(2)))
