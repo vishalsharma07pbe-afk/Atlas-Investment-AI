@@ -846,6 +846,13 @@ def read_overview():
     from . import yahoo_history_research
     report["supplementary_history"]=yahoo_history_research.summarize(snapshot,instant,
         lambda venue:backend_json(f"/api/v1/market-data/strategy-calendar?exchange={venue}"))
+    # Functional QSA is a separate research and comparison view. It cannot
+    # alter qualified decisions, strict scoring or canonical price marks.
+    from . import qsa_functional
+    try:
+        report["qsa_functional"]=qsa_functional.summarize(snapshot,instant)
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError):
+        report["qsa_functional"]={"methodology":qsa_functional.VERSION,"status":"UNAVAILABLE","qualified":False,"items":[],"notice":qsa_functional.NOTICE}
     snapshot.pop("_trusted_publisher_evidence",None)
     snapshot.pop("_provider_earnings_baselines",None)
     snapshot.pop("_official_earnings_baselines",None)

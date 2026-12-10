@@ -101,6 +101,27 @@ def project3_diagnostics(overview,readiness):
             "qualified":False}
 
 
+def project3_functional(overview,valid):
+    # Distinct from strict evidence acceptance; only bounded aggregate output.
+    f=obj(obj(overview.get("investment_analyst")).get("qsa_functional"))
+    current=valid and f.get("methodology")=="ATLAS-QSA-FUNCTIONAL-1" and f.get("qualified") is False
+    items=[r for r in rows(f.get("items"))[:500] if r.get("qualified") is False and r.get("exchange") in ("NSE","BSE")] if current else []
+    positive=lambda r,k: type(r.get(k)) in (float,int) and 0<r[k]<=100
+    counts={"current_listing_research":len(items),
+        "partial_factor_outputs":sum(positive(r,"observed_weight") for r in items),
+        "same_basis_ranked_listings":sum(type(r.get("comparison_rank")) is int and r["comparison_rank"]>0 for r in items),
+        "reported_annual_metrics":sum(bool(rows(r.get("annual_metrics"))) for r in items),
+        "reported_quarterly_metrics":sum(obj(r.get("quarterly")).get("status")=="REPORTED_QUARTERLY_COMPARISONS" for r in items),
+        "reported_ownership":sum(obj(r.get("ownership")).get("status") in ("COMPARABLE_QUARTERS","LATEST_QUARTER_ONLY") for r in items),
+        "reported_adjusted_technical":sum(any(d.get("domain")=="TECHNICAL" and positive(d,"observed_weight") for d in rows(r.get("domains"))) for r in items),
+        "fiscal_cash_sensitivity":sum(obj(r.get("cash_sensitivity")).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" for r in items)}
+    daily=[r for r in rows(f.get("daily_adjusted_samples"))[:100] if r.get("qualified") is False and r.get("exchange") in ("NSE","BSE") and r.get("observations")==253] if current else []
+    counts.update({"nse_matched_daily_research":sum(r["exchange"]=="NSE" for r in daily),"bse_matched_daily_research":sum(r["exchange"]=="BSE" for r in daily)})
+    return {"methodology":"ATLAS-QSA-FUNCTIONAL-ACCEPTANCE-1","runtime":"PASS" if current else "BLOCKED",
+            "observations":counts,"pending_samples":[k for k,v in counts.items() if not v],"qualified":False,
+            "independent_certification":"NOT_CERTIFIED"}
+
+
 def project3_acceptance(capabilities,valid):
     """Stock-only sample acceptance; unrelated fund and owner gaps never gate QSA.
 
@@ -272,6 +293,7 @@ def assess_sources(readiness,overview,archive):
             "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
             "capabilities":capabilities,"project3_acceptance":project3_acceptance(capabilities,valid),
             "project3_diagnostics":project3_diagnostics(overview,readiness) if valid else {},
+            "project3_functional":project3_functional(overview,valid),
             "finsight_observations":finsight,"fund_tri_funnel":fund_tri_funnel,"worker_states":worker_states,
             "prospective_sampling_diagnostics":{k:count(obj(obj(overview.get("finsight_prospective")).get("sampling_diagnostics")).get(k)) for k in ("IDENTITY_MISMATCH","INSUFFICIENT_HISTORY","ADJUSTED_SINGLE_SOURCE_HISTORY_REQUIRED","SESSION_RECONCILIATION_REQUIRED","ACTION_RECONCILIATION_REQUIRED","INVALID_HISTORY_RESPONSE","BACKEND_UNAVAILABLE","CURRENT_ANCHOR_REQUIRED","MODEL_SAMPLE_REQUIRED","VERIFIED","VERIFIED_WITH_OFFICIAL_SPECIAL")} if valid else {},
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),

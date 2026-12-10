@@ -190,6 +190,15 @@ def attach(snapshot,instant):
         except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
             factor_review.setdefault("financial_reconciliation",{"status":"RECONCILIATION_UNAVAILABLE","qualified":False})
             factor_review["listing_scores"]=[]
+        # Independent aggregate fiscal cash sensitivity, not dependent on
+        # price-date shares, signed assumptions or the strict valuation lane.
+        from . import qsa_functional
+        fiscal_sensitivity=None
+        if not factor_review.get("financial_review_conflicts") and "CONFLICTING_COMPANY_SOURCE_CAPTURE" not in findings:
+            try:
+                fiscal_sensitivity=qsa_functional.cash_sensitivity(annuals,factor_review.get("financial_reconciliation") or {},isin,instant)
+            except (ValueError,TypeError,KeyError,AttributeError,OSError,ArithmeticError):
+                pass
         ownership=shareholding_research.summarize(shared,today) if shared else {}
         intelligence=finsight_research.company_context(isin,findings,shared_news,ownership,review,deal_venues)
         intelligence["official_announcement_leads"]=official_announcement_leads.current(alternate,isin,instant)
@@ -197,7 +206,7 @@ def attach(snapshot,instant):
         intelligence["official_disclosures"]=finsight_disclosures.current(alternate,isin,instant)
         from . import finsight_material_review
         intelligence["material_review"]=finsight_material_review.assess(isin,intelligence["official_announcement_leads"],intelligence["official_disclosures"],shared_news,instant)
-        reports[isin]={"finsight_research":intelligence,"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
+        reports[isin]={"qsa_fiscal_cash_sensitivity":fiscal_sensitivity,"finsight_research":intelligence,"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),
             "venue_observations":[{**r,"quote":company_venues.fresh_quote(r,instant)} for r in sorted(other,key=lambda r:(r["exchange"],r["id"]))],

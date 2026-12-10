@@ -277,6 +277,7 @@ def history(rows, category="category"):
 
 
 def normalize(report, isin, instant):
+    from .qsa_functional import DETAIL_FIELDS as QSA_DETAIL_FIELDS
     if report.get("isin")!=isin or not isinstance(report.get("sections"),dict):
         raise ValueError("COMPANY_IDENTITY_MISMATCH")
     sections={}
@@ -306,13 +307,13 @@ def normalize(report, isin, instant):
                       "statement_type":text(raw.get("type")),"time_period":text(raw.get("time_period"))}
                 if key=="cash_flow" and data["statement_type"]=="consolidated" and data["time_period"]=="yearly":
                     data["detail_rows"]=[r for r in history(raw.get("full_statement"),category="particular")
-                                         if r["name"].strip().casefold() in (DETAIL_NAMES["cash_flow"]|{"proceeds from issue of equity shares","dividends paid","repurchase of equity shares"})]
+                                         if r["name"].strip().casefold() in (DETAIL_NAMES["cash_flow"]|QSA_DETAIL_FIELDS["cash_flow"])]
                 if key=="income_statement" and data["statement_type"]=="consolidated" and data["time_period"]=="yearly":
                     # Full statement EPS lines have a different dimensional meaning
                     # from the aggregate monetary statement. Do not apply crore units.
                     detailed=history(raw.get("full_statement"),category="particular")
                     data["eps_rows"]=[r for r in detailed if r["name"].strip().casefold() in ("eps - basic","eps - diluted")]
-                    data["detail_rows"]=[r for r in detailed if r["name"].strip().casefold() in (INCOME_NAMES|{"gross profit"})]
+                    data["detail_rows"]=[r for r in detailed if r["name"].strip().casefold() in (INCOME_NAMES|QSA_DETAIL_FIELDS["income_statement"])]
         elif key=="balance_sheet" and isinstance(raw,dict):
             rows=[]
             for point in raw.get("history",[])[:5] if isinstance(raw.get("history"),list) else []:
@@ -326,7 +327,7 @@ def normalize(report, isin, instant):
                       "statement_type":text(raw.get("type")),"time_period":text(raw.get("time_period"))}
                 if data["statement_type"]=="consolidated" and data["time_period"]=="yearly":
                     data["detail_rows"]=[r for r in history(raw.get("full_statement"),category="particular")
-                                         if r["name"].strip().casefold() in (DETAIL_NAMES["balance_sheet"]|{"long term borrowings"})]
+                                         if r["name"].strip().casefold() in (DETAIL_NAMES["balance_sheet"]|QSA_DETAIL_FIELDS["balance_sheet"])]
         elif key=="shareholding":
             data=history(raw)
         elif key=="competitors" and isinstance(raw,list):

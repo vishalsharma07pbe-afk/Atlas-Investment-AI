@@ -175,3 +175,14 @@ it("shows imported Yahoo daily research without treating it as qualified or exch
  expect(screen.getByText("12.30%")).toBeTruthy();
  expect(screen.getByText("Not independently verified exchange OHLCV")).toBeTruthy();
 });
+
+it("shows functional QSA missing weight and matched daily research separately from strict decisions",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",qsa_functional:{methodology:"ATLAS-QSA-FUNCTIONAL-1",status:"FUNCTIONAL_RESEARCH_AVAILABLE",qualified:false,notice:"Missing weights are not normalized",items:[{isin:"INE002A01018",instrument_id:1,symbol:"RELIANCE",exchange:"NSE",horizon:"SWING",as_of:"2026-12-09",sector:"Energy",price_basis:"RAW_UNADJUSTED",close:100,status:"PARTIAL_RESEARCH_AVAILABLE",qualified:false,financial_conflict:false,ownership_conflict:false,earned_weight:10,observed_weight:20,comparison_rank:null,comparison_count:0,domains:[{domain:"VALUATION",weight:20,earned_weight:10,observed_weight:20,criteria:[{criterion:"REPORTED_PE",status:"MET",observed:12,basis:"UNDATED_PROVIDER",period:null}]}],annual_metrics:[],quarterly:{status:"UNAVAILABLE",latest_period:null},ownership:{status:"UNAVAILABLE",latest_period:null,categories:[]},detail_rows:[]}],daily_adjusted_samples:[{isin:"INE002A01018",instrument_id:1,symbol:"RELIANCE",exchange:"NSE",as_of:"2026-12-09",calendar_basis:"OFFICIAL_SPECIAL",observations:253,return_252_percent:12.3,annualized_volatility_percent:20,max_drawdown_percent:-10,above_sma200:true,qualified:false}]}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("Quant Stock Analyzer · functional research")).toBeTruthy();
+ expect(screen.getByText("10.0 / 100")).toBeTruthy();
+ expect(screen.getByText("20.0 / 100")).toBeTruthy();
+ expect(screen.getByText("No matched cohort")).toBeTruthy();
+ expect(screen.getByText(/Calendar-matched daily adjusted research/)).toBeTruthy();
+ expect(screen.getByText("OFFICIAL SPECIAL")).toBeTruthy();
+});
