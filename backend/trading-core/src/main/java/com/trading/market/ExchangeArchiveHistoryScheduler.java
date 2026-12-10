@@ -229,6 +229,13 @@ public class ExchangeArchiveHistoryScheduler {
     INSERT INTO ingestion_runs(source_id,job_name,status,started_at,artifact_name,artifact_sha256,source_revision)
     VALUES (?,'exchange-udiff-daily','RUNNING',now(),?,?,?) RETURNING id
     """,UUID.class,source,ExchangeDailyArchive.filename(work.venue(),work.day()),artifact.sha(),revision);
+  Map<Long,UUID> retainedRuns=new HashMap<>();
+  for(var old:jdbc.queryForList("""
+    SELECT instrument_id,ingestion_run_id FROM exchange_archive_observations
+    WHERE source_id=? AND session_date=?
+    """,source,work.day())){
+   retainedRuns.put(((Number)old.get("instrument_id")).longValue(),(UUID)old.get("ingestion_run_id"));
+  }
   var args=new ArrayList<Object[]>();var evidence=new ArrayList<Object[]>();int matched=0;
   for(var bar:bars){
    var identity=registry.get(bar.isin());if(identity==null)continue;
@@ -236,7 +243,7 @@ public class ExchangeArchiveHistoryScheduler {
    matched++;
    long id=((Number)identity.get("id")).longValue();
    evidence.add(new Object[]{id,work.day(),source,run,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume()});
-   args.add(new Object[]{id,java.sql.Timestamp.from(stamp),source,run,revision,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),
+   args.add(new Object[]{id,java.sql.Timestamp.from(stamp),source,retainedRuns.getOrDefault(id,run),revision,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),
      id,id,work.day(),work.day()});
   }
   if(matched==0)throw new IllegalStateException("ARCHIVE_NO_EXACT_REGISTRY_MATCH");
