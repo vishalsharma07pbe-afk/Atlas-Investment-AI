@@ -70,12 +70,12 @@ class ExchangeDailyArchiveTest {
  @Test void conflictingExistingRawProjectionBlocksArchiveAcceptance(){
   var db=mock(JdbcTemplate.class);
   long source=12L;
-  when(db.queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(source),eq(DAY))).thenReturn(true,false);
+  when(db.queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(source),eq(DAY),eq(source),eq(DAY))).thenReturn(true,false);
   assertEquals("ARCHIVE_RAW_OVERLAP_CONFLICT",
     assertThrows(ExchangeArchiveHistoryScheduler.RawOverlapConflict.class,
       ()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,source,DAY)).getMessage());
   assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyRawOverlap(db,source,DAY));
-  verify(db,times(2)).queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(source),eq(DAY));
+  verify(db,times(2)).queryForObject(contains("IS DISTINCT FROM"),eq(Boolean.class),eq(source),eq(DAY),eq(source),eq(DAY));
  }
  @Test void archiveReplayCannotReplacePreviouslyAcceptedArtifact(){
   assertDoesNotThrow(()->ExchangeArchiveHistoryScheduler.verifyArtifactRevision(null,"first"));

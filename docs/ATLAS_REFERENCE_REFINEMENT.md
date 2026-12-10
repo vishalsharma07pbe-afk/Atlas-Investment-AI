@@ -87,3 +87,5 @@ New independently signed fixed-share-basis daily price and dated diluted TTM EPS
 ### Final source-bound XBRL and overlap guards
 
 Optional signed per-document XBRL mappings (`qsa-xbrl-<receipt sha256>.json`) now normalize exact authorized annual NSE/BSE receipt concepts, INR units, audited consolidated context and balanced assets/liabilities/equity into the separate QSA reconciliation layer. Unknown taxonomies remain inventory-only; no general valuation eligibility is conferred. Retained raw archive observations are cross-checked even after adjusted projection replaces a raw canonical candle. Recovery rechecks active equity classification and suspension before commit.
+
+PostgreSQL acceptance fixture exercises the actual authorized writer on the migrated database, verifying raw provenance, identical retries and rollback of a partial batch when a later row conflicts. The test rolls back its isolated fixture and performs no network requests.
