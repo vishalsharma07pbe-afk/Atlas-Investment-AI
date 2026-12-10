@@ -304,3 +304,53 @@ def overview(loaded,today):
                         if name in loaded.get("downloaded_tri_provenance",{}):item["status"]="AUTHORIZED_WEBSITE_TRI_OBSERVATION" if loaded["downloaded_tri_provenance"][name].get("status")=="AUTHORIZED_WEBSITE_JSON" else "AUTHORIZED_DIRECT_TRI_OBSERVATION"
         result.append(item)
     return result
+
+# Separate source readiness from positive comparisons. All counts refer to
+# the same exact-identity candidate funnel; no automatic mandate inference.
+COVERAGE_KEYS=("eligible_schemes","identity_unmatched","nav_anchors_missing","index_series_missing","index_anchor_dates_missing","index_conflicts","category_proxy_compared","disclosed_benchmark_compared","mandate_history_missing","mandate_document_missing","mandate_dates_missing","mandate_compared")
+def comparison_diagnostics(candidates,source_rows,loaded,today,results):
+    counts=dict.fromkeys(COVERAGE_KEYS,0)
+    by_code={}
+    for row in source_rows:
+        if isinstance(row,dict) and type(row.get("scheme_code")) is int:by_code.setdefault(str(row["scheme_code"]),[]).append(row)
+    verified={}
+    for f in candidates[:40]:
+        if f.plan!="DIRECT" or f.option!="GROWTH" or getattr(f,"category_verified",False) is not True:continue
+        counts["eligible_schemes"]+=1
+        matches=by_code.get(f.identifier,[])
+        if len(matches)!=1:
+            counts["identity_unmatched"]+=1;continue
+        r=matches[0];isin=r.get("isin_growth")
+        if not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin) or r.get("amfi_plan")!="DIRECT" or r.get("amfi_option")!="GROWTH":
+            counts["identity_unmatched"]+=1;continue
+        points=r.get("weekly_anchor_series")
+        try:
+            if not isinstance(points,list) or len(points)!=157:raise ValueError("NAV_ANCHORS")
+            dates=[day(p["date"]) for p in points];block=r["matched_weekly_comparison"]
+            if block["methodology"]!="MF-WEEKLY-MATCH-1" or block["date_digest"]!=sha256("".join(d.isoformat()+"\n" for d in dates).encode()).hexdigest() or dates[-1].isoformat()!=r["nav_date"] or not 0<=(today-dates[-1]).days<=7:raise ValueError("NAV_ANCHORS")
+        except (ValueError,TypeError,KeyError,AttributeError):
+            counts["nav_anchors_missing"]+=1;continue
+        s=loaded.get("schemes",{}).get(int(f.identifier))
+        if s and (s.get("isin_growth")!=isin or not 0<=(today-day(s["disclosure_date"])).days<=60):s=None
+        name=s["benchmark"] if s else SEGMENTS.get(getattr(f,"category",None))
+        marks=loaded.get("indices",{}).get(name,{})
+        if name in loaded.get("tri_conflicts",[]):counts["index_conflicts"]+=1
+        elif not marks:counts["index_series_missing"]+=1
+        elif any(d not in marks for d in dates):counts["index_anchor_dates_missing"]+=1
+        result=(results.get(f.identifier) or {}).get("benchmark_comparison") or {}
+        scope=result.get("benchmark_scope")
+        if scope=="CATEGORY_PROXY_NOT_FUND_MANDATE":counts["category_proxy_compared"]+=1
+        elif scope=="DISCLOSED_BENCHMARK":counts["disclosed_benchmark_compared"]+=1
+        if result.get("status")==fund_mandates.BASIS:
+            counts["mandate_compared"]+=1;continue
+        history=s.get("mandate_history") if s else None
+        if not history:
+            counts["mandate_history_missing"]+=1;continue
+        directory=loaded.get("mandate_directory");missing=False
+        for interval in history:
+            digest=interval["source_sha256"]
+            if digest not in verified:verified[digest]=bool(directory and fund_mandates.verify_document(directory,digest))
+            if not verified[digest]:missing=True
+        if missing:counts["mandate_document_missing"]+=1
+        else:counts["mandate_dates_missing"]+=1
+    return {"methodology":"MF-EXACT-TRI-FUNNEL-1","counts":counts,"qualified":False}

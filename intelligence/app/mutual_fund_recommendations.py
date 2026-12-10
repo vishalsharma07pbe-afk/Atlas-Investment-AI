@@ -691,6 +691,7 @@ def dashboard(category:str="LARGE_CAP",horizon_months:int=60,risk_tolerance:str=
       "growth_driver_review":fund_growth_drivers.readiness(category,reports,portfolios,today),
       "portfolio_overlap":fund_portfolios.overlap(disclosed),
       "research_reports":reports,
+      "exact_tri_coverage":fund_local_evidence.comparison_diagnostics(official,source_rows,local_export,today,local_reports),
       "local_export_evidence":{"status":local_export["status"],"matched_disclosures":sum(bool(r["disclosure"].get("disclosure_date")) for r in local_reports.values()),"matched_tri_comparisons":sum(r["benchmark_comparison"] is not None for r in local_reports.values()),"notice":fund_local_evidence.NOTICE},
       "portfolio_evidence":{"status":"SECONDARY_COMPOSITION_ONLY" if portfolios else "NOT_AVAILABLE_OR_NOT_AUTHORIZED",
           "items":portfolios,"notice":"Selected fund coverage only. Reported weights and existing cached company evidence are not verified forward earnings or valuation coverage."},

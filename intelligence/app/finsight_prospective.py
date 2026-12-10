@@ -81,7 +81,7 @@ def mature(frozen,rows,today):
         "baseline_brier":model._brier(frozen["baseline_fractions"],actual),"regime":frozen["regime"]}
 
 def refresh(snapshot,connect,instant,loader=backend_json):
-    from . import company_reports
+    from . import company_reports,company_venues
     if snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return
     today=instant.astimezone(IST).date()
     with closing(connect()) as db,db:
@@ -119,6 +119,14 @@ def refresh(snapshot,connect,instant,loader=backend_json):
         key=(r["isin"],r["exchange"])
         if key not in candidates:candidates[key]=r
         elif candidates[key] is None or candidates[key]["id"]!=r["id"]:candidates[key]=None
+    # Existing verified registry sample, not only top-ranked watch candidates.
+    # Do not infer a price date from an undated listing observation.
+    for isin,observations in company_venues.collect(snapshot,instant).items():
+        for r in observations:
+            key=(isin,r["exchange"])
+            if not isinstance(r.get("as_of"),str):continue
+            if key not in candidates:candidates[key]=r
+            elif candidates[key] is None or candidates[key]["id"]!=r["id"]:candidates[key]=None
     eligible=[]
     for key,r in candidates.items():
         if r is None:continue

@@ -105,6 +105,15 @@ def assess_sources(readiness,overview,archive):
     observed={"TYPED_SAMPLE_OBSERVED","RAW_SESSION_SAMPLE_OBSERVED","POSITIVE_SAMPLE_OBSERVED"}
     sample=valid and all(lanes[k]["state"] in observed for k in needed) and positive>0 and macro_count>0
     capabilities=capability_summary(overview,datetime.now(ZoneInfo("Asia/Kolkata")).date())
+    from intelligence.app.fund_local_evidence import COVERAGE_KEYS
+    fund_tri_funnel={}
+    if valid:
+        for category in CORE:
+            matches=[r for r in rows(overview.get("sections")) if r.get("section")==category and r.get("status")=="READY"]
+            v=obj(obj(matches[0].get("result")).get("exact_tri_coverage")) if len(matches)==1 else {}
+            if v.get("methodology")=="MF-EXACT-TRI-FUNNEL-1" and v.get("qualified") is False:
+                fund_tri_funnel[category]={k:count(obj(v.get("counts")).get(k)) for k in COVERAGE_KEYS}
+            else:fund_tri_funnel[category]={"state":"AWAITING_CURRENT_CATEGORY_SCAN"}
     # Count only populated exact-company observations, not an adapter or an empty receipt.
     finsight={k:0 for k in ("governance_issuers","insider_issuers","bulk_deal_issuers","block_deal_issuers","nse_announcement_issuers","bse_attachment_issuers","signed_event_assessment_issuers","mature_model_outcomes")}
     if valid:
@@ -131,7 +140,7 @@ def assess_sources(readiness,overview,archive):
     return {"methodology":"SOURCE-ACCEPTANCE-2","runtime":"PASS" if valid else "BLOCKED",
             "status":"CAPABILITY_AUDIT_COMPLETED" if valid else "SOURCE_DIAGNOSTIC_FAILED",
             "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
-            "capabilities":capabilities,"finsight_observations":finsight,
+            "capabilities":capabilities,"finsight_observations":finsight,"fund_tri_funnel":fund_tri_funnel,
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
             "lanes":lanes,"native_acquisition_observations":native,"decision_outputs":decisions,
             "adjusted_history_verified":False,"investment_qualification_verified":False,
