@@ -639,6 +639,8 @@ def read_snapshot(include_ai=True):
         stock_qualification.attach(snapshot,current.astimezone(ZoneInfo("Asia/Kolkata")).date(),current)
         snapshot["daily_briefing"] = daily_briefing.summarize(snapshot)
         company_reports.attach(snapshot,current)
+        from . import finsight_prospective
+        snapshot["finsight_prospective"]=finsight_prospective.summary(_connect) if enabled else {"status":"DISABLED","qualified":False}
         from . import multi_strategy
         try:
             snapshot["multi_strategy"]=multi_strategy.summarize(snapshot,_connect,current)

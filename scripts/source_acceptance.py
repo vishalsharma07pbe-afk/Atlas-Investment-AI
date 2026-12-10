@@ -12,7 +12,7 @@ from intelligence.app.capability_evidence import summarize as capability_summary
 
 OBJECTIVES=("ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","SHARE_CAPITAL",
             "CORPORATE_ACTION","SCHEME_TER","SCHEME_HOLDINGS","SCHEME_MANDATE","BENCHMARK_TRI",
-            "MARKET_CONTEXT","MACRO_NUMERIC")
+            "MARKET_CONTEXT","MACRO_NUMERIC","COMPANY_ANNOUNCEMENT","GOVERNANCE_FILING","INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS","EXPIRY_CONTEXT")
 CORE=("LARGE_CAP","MID_CAP","SMALL_CAP")
 MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLARATIONS_EXPIRED",
                  "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID","PUBLISHED_TERMS_SOURCES"}
@@ -105,6 +105,25 @@ def assess_sources(readiness,overview,archive):
     observed={"TYPED_SAMPLE_OBSERVED","RAW_SESSION_SAMPLE_OBSERVED","POSITIVE_SAMPLE_OBSERVED"}
     sample=valid and all(lanes[k]["state"] in observed for k in needed) and positive>0 and macro_count>0
     capabilities=capability_summary(overview,datetime.now(ZoneInfo("Asia/Kolkata")).date())
+    # Count only populated exact-company observations, not an adapter or an empty receipt.
+    finsight={k:0 for k in ("governance_issuers","insider_issuers","bulk_deal_issuers","block_deal_issuers","nse_announcement_issuers","bse_attachment_issuers","signed_event_assessment_issuers","mature_model_outcomes")}
+    if valid:
+        import re
+        for isin,r in list(obj(obj(overview.get("company_reports")).get("items")).items())[:500]:
+            if not isinstance(isin,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",isin) or obj(r).get("isin")!=isin or obj(r).get("qualified") is not False:continue
+            v=obj(obj(r).get("finsight_research"));groups=obj(obj(v.get("official_disclosures")).get("groups"))
+            for objective,key in (("GOVERNANCE_FILING","governance_issuers"),("INSIDER_DISCLOSURE","insider_issuers"),("BULK_DEALS","bulk_deal_issuers"),("BLOCK_DEALS","block_deal_issuers"),("COMPANY_ANNOUNCEMENT","bse_attachment_issuers")):
+                receipts=rows(obj(groups.get(objective)).get("receipts"))
+                matches=[x for x in receipts if x.get("isin")==isin and x.get("qualified") is False and isinstance(x.get("source_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",x["source_sha256"])]
+                if objective in ("INSIDER_DISCLOSURE","BULK_DEALS","BLOCK_DEALS"):matches=[x for x in matches if rows(x.get("rows"))]
+                elif objective=="GOVERNANCE_FILING":matches=[x for x in matches if isinstance(x.get("declarations"),dict) and type(x["declarations"].get("compliance_report")) is bool]
+                else:matches=[x for x in matches if x.get("publisher")=="BSE" and isinstance(x.get("document_date"),str)]
+                finsight[key]+=bool(matches)
+            finsight["nse_announcement_issuers"]+=bool([x for x in rows(obj(v.get("official_announcement_leads")).get("events")) if x.get("isin")==isin and isinstance(x.get("source_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",x["source_sha256"])])
+            reviewed=obj(obj(v.get("material_review")).get("independent_event_review"))
+            finsight["signed_event_assessment_issuers"]+=bool([x for x in rows(reviewed.get("assessments")) if x.get("isin")==isin and x.get("qualified") is False and isinstance(x.get("review_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",x["review_sha256"])])
+        model=obj(overview.get("finsight_prospective"))
+        if model.get("methodology")=="FINSIGHT-PROSPECTIVE-1" and model.get("qualified") is False:finsight["mature_model_outcomes"]=count(obj(model.get("counts")).get("OBSERVED"))
     # Native receipts are not equivalent to reconciled facts. A disabled
     # optional lane is not a missing mandatory provider connection.
     for lane in lanes.values():
@@ -112,7 +131,7 @@ def assess_sources(readiness,overview,archive):
     return {"methodology":"SOURCE-ACCEPTANCE-2","runtime":"PASS" if valid else "BLOCKED",
             "status":"CAPABILITY_AUDIT_COMPLETED" if valid else "SOURCE_DIAGNOSTIC_FAILED",
             "independent_source_coverage":"ALL_LANE_SAMPLES_OBSERVED" if sample else "NOT_ALL_LANE_SAMPLES_OBSERVED",
-            "capabilities":capabilities,
+            "capabilities":capabilities,"finsight_observations":finsight,
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
             "lanes":lanes,"native_acquisition_observations":native,"decision_outputs":decisions,
             "adjusted_history_verified":False,"investment_qualification_verified":False,

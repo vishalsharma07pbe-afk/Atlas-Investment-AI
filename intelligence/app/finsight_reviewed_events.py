@@ -32,7 +32,7 @@ def candidates(isin,disclosures,news,instant):
             if r["isin"]!=isin or r["qualified"] is not False or not digest(r["source_sha256"]) or not valid_url(r["source_url"],r["publisher"]) or not r["source_url"].lower().endswith(".pdf"):continue
             if not 0<=(instant.astimezone(IST).date()-document_date).days<=30:continue
             topics=sorted(set(r["topics"])&set(CATEGORIES))
-            if topics:docs.setdefault(r["source_url"],{})[r["source_sha256"]]=topics
+            if topics:docs.setdefault(r["source_url"],{})[r["source_sha256"]]=(topics,document_date)
         except (ValueError,TypeError,KeyError,AttributeError):continue
     out=[]
     for article in news.get("articles",[])[:100]:
@@ -43,9 +43,9 @@ def candidates(isin,disclosures,news,instant):
             if not isinstance(ident,str) or not re.fullmatch(r"[a-f0-9]{40}",ident):continue
             options=docs.get(article["url"],{})
             if len(options)!=1:continue # revision conflict requires a fresh exact match
-            source,topics=next(iter(options.items()))
+            source,(topics,document_date)=next(iter(options.items()))
             fingerprint=sha256(canonical({k:article[k] for k in ("id","headline","url","published_at")})).hexdigest()
-            out.append({"isin":isin,"source_sha256":source,"article_id":ident,"article_sha256":fingerprint,"event_categories":topics,"source_url":article["url"],"qualified":False})
+            out.append({"isin":isin,"source_sha256":source,"article_id":ident,"article_sha256":fingerprint,"event_categories":topics,"source_url":article["url"],"earliest_review_date":max(document_date,stamp.astimezone(IST).date()).isoformat(),"qualified":False})
         except (ValueError,TypeError,KeyError,AttributeError):continue
     return sorted(out,key=lambda x:(x["source_sha256"],x["article_id"]))[:20]
 
@@ -54,7 +54,7 @@ def valid(body,candidate,today):
         if not isinstance(body,dict) or set(body)!=KEYS or body["schema"]!=VERSION:return False
         if any(body[k]!=candidate[k] for k in ("isin","source_sha256","article_id","article_sha256")):return False
         reviewed,expires=(date.fromisoformat(body[k]) for k in ("reviewed_on","expires_on"))
-        return (reviewed<=today<=expires<=reviewed+timedelta(days=7) and body["event_category"] in candidate["event_categories"] and body["assessment"] in DIRECTIONS)
+        return (date.fromisoformat(candidate["earliest_review_date"])<=reviewed<=today<=expires<=reviewed+timedelta(days=7) and body["event_category"] in candidate["event_categories"] and body["assessment"] in DIRECTIONS)
     except (ValueError,KeyError,TypeError):return False
 
 def assess(isin,disclosures,news,instant,directory=DIRECTORY):
