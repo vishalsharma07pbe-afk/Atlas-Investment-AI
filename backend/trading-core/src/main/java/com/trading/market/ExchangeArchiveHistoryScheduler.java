@@ -31,7 +31,7 @@ public class ExchangeArchiveHistoryScheduler {
    default->false;
   };
  }
- record Work(String venue,LocalDate day,UUID token){}
+ record Work(String venue,LocalDate day,UUID token,String registryFingerprint){}
  record Artifact(byte[] bytes,String sha){}
  @Scheduled(initialDelayString="${atlas.exchange-archive.initial-ms:90000}",
    fixedDelayString="${atlas.exchange-archive.poll-ms:900000}")
@@ -42,6 +42,7 @@ public class ExchangeArchiveHistoryScheduler {
    Work work=tx.execute(status->claim(venue));
    if(work==null)continue;
    try{
+    if(Thread.currentThread().isInterrupted())throw new InterruptedException("archive cancelled");
     if(!authorized(venue,Instant.now())){fail(work,"SOURCE_GRANT_EXPIRED",86400,false);continue;}
     byte[] bytes=download(work);
     var bars=ExchangeDailyArchive.parse(venue,work.day(),bytes);
@@ -55,10 +56,20 @@ public class ExchangeArchiveHistoryScheduler {
     fail(work,ex.status==401||ex.status==403?"SOURCE_ACCESS_REJECTED":
       ex.status==429?"SOURCE_RATE_LIMITED":ex.status==404?"ARCHIVE_NOT_FOUND":"SOURCE_HTTP_FAILED",delay,block);
    }catch(RawOverlapConflict ex){fail(work,"ARCHIVE_RAW_OVERLAP_CONFLICT",86400,false);}
+   catch(ArchiveRevisionConflict ex){fail(work,"ARCHIVE_ARTIFACT_REVISION_CONFLICT",86400,false);}
    catch(IllegalArgumentException ex){fail(work,"ARCHIVE_VALIDATION_FAILED",86400,false);}
    catch(IOException ex){fail(work,"SOURCE_TRANSPORT_FAILED",3600,true);}
    catch(Exception ex){fail(work,"ARCHIVE_INGESTION_FAILED",3600,false);}
   }
+ }
+ // Fingerprint only mapping/eligibility fields, not volatile quote or import timestamps.
+ static String registryFingerprint(JdbcTemplate jdbc,String venue){
+  return jdbc.queryForObject("""
+    SELECT md5(coalesce(string_agg(jsonb_build_array(i.id,i.isin,i.symbol,i.listed_on,i.delisted_on)::text,
+      ',' ORDER BY i.id),'')) FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
+    WHERE e.code=? AND i.active AND i.listing_status='ACTIVE' AND i.series='EQ'
+      AND i.instrument_type IN ('EQ','EQUITY','STOCK') AND i.isin IS NOT NULL
+    """,String.class,venue);
  }
  private Work claim(String venue){
   if(!authorized(venue,Instant.now()))return null;
@@ -75,6 +86,8 @@ public class ExchangeArchiveHistoryScheduler {
   LocalDate end=LocalDate.now(MarketCalendarService.IST).minusDays(1);
   LocalDate floor=end.minusMonths(15).isAfter(ExchangeDailyArchive.FIRST_DAY)?
       end.minusMonths(15):ExchangeDailyArchive.FIRST_DAY;
+  String fingerprint=registryFingerprint(jdbc,venue);
+  if(fingerprint==null)return null;
   var dates=jdbc.queryForList("""
     SELECT ms.session_date FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
     LEFT JOIN exchange_archive_attempts a ON a.exchange_code=e.code AND a.session_date=ms.session_date
@@ -86,9 +99,12 @@ public class ExchangeArchiveHistoryScheduler {
       AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=ms.session_date)
       AND NOT EXISTS(SELECT 1 FROM market_sessions x WHERE x.exchange_id=ms.exchange_id
         AND x.session_date=ms.session_date AND x.is_trading_day AND x.session_type<>'REGULAR')
-      AND (a.status IS NULL OR (a.status<>'SUCCESS' AND a.next_attempt_at<=now()))
-    ORDER BY ms.session_date DESC LIMIT 1
-    """,LocalDate.class,venue,floor,end);
+      AND (a.status IS NULL OR (a.next_attempt_at<=now() AND
+        (a.status<>'SUCCESS' OR a.registry_fingerprint IS DISTINCT FROM ?)))
+    ORDER BY CASE WHEN a.artifact_sha256 IS NULL THEN 0 ELSE 1 END,
+      CASE WHEN a.artifact_sha256 IS NOT NULL THEN a.attempted_at END ASC NULLS FIRST,
+      ms.session_date DESC LIMIT 1
+    """,LocalDate.class,venue,floor,end,fingerprint);
   if(dates.isEmpty())return null;
   LocalDate day=dates.getFirst();UUID token=UUID.randomUUID();
   int changed=jdbc.update("""
@@ -96,9 +112,10 @@ public class ExchangeArchiveHistoryScheduler {
     VALUES (?,?,?,'RUNNING',now(),now()+interval '30 minutes')
     ON CONFLICT(exchange_code,session_date) DO UPDATE SET claim_token=EXCLUDED.claim_token,
       status='RUNNING',attempted_at=now(),next_attempt_at=now()+interval '30 minutes',venue_blocked=false,error_code=NULL
-    WHERE exchange_archive_attempts.status<>'SUCCESS' AND exchange_archive_attempts.next_attempt_at<=now()
-    """,venue,day,token);
-  return changed==1?new Work(venue,day,token):null;
+    WHERE exchange_archive_attempts.next_attempt_at<=now() AND
+      (exchange_archive_attempts.status<>'SUCCESS' OR exchange_archive_attempts.registry_fingerprint IS DISTINCT FROM ?)
+    """,venue,day,token,fingerprint);
+  return changed==1?new Work(venue,day,token,fingerprint):null;
  }
  static final class ArchiveHttpFailure extends IOException{
   final int status,retryAfter;
@@ -146,31 +163,38 @@ public class ExchangeArchiveHistoryScheduler {
   }
   return registry;
  }
+ static final class ArchiveRevisionConflict extends IllegalStateException{
+  ArchiveRevisionConflict(){super("ARCHIVE_ARTIFACT_REVISION_CONFLICT");}
+ }
+ static void verifyArtifactRevision(String previous,String incoming){
+  if(previous!=null&&!previous.equals(incoming))throw new ArchiveRevisionConflict();
+ }
  static final class RawOverlapConflict extends IllegalStateException{
   RawOverlapConflict(){super("ARCHIVE_RAW_OVERLAP_CONFLICT");}
  }
  // Check both arrival orders: the Upstox writer already checks retained
  // archive projections; the archive writer must reject contrary existing
  // provider-validated raw prices before its transaction can succeed.
- static void verifyRawOverlap(JdbcTemplate jdbc,UUID run){
+ static void verifyRawOverlap(JdbcTemplate jdbc,long source,LocalDate day){
   if(Boolean.TRUE.equals(jdbc.queryForObject("""
     SELECT EXISTS(SELECT 1 FROM exchange_archive_observations obs
       JOIN market_candles c ON c.instrument_id=obs.instrument_id AND c.timeframe='1d'
         AND c.candle_time>=obs.session_date::timestamp AT TIME ZONE 'Asia/Kolkata'
         AND c.candle_time<(obs.session_date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-      WHERE obs.ingestion_run_id=? AND c.adjustment_status='RAW_UNADJUSTED'
+      WHERE obs.source_id=? AND obs.session_date=? AND c.adjustment_status='RAW_UNADJUSTED'
         AND c.quality_status='PROVIDER_VALIDATED' AND c.is_complete
         AND (obs.open,obs.high,obs.low,obs.close,obs.volume)
           IS DISTINCT FROM (c.open,c.high,c.low,c.close,c.volume))
-    """,Boolean.class,run)))throw new RawOverlapConflict();
+    """,Boolean.class,source,day)))throw new RawOverlapConflict();
  }
  private void persist(Work work,Artifact artifact,List<ExchangeDailyArchive.Bar> bars){
   if(!authorized(work.venue(),Instant.now()))throw new IllegalStateException("SOURCE_GRANT_EXPIRED");
   var claims=jdbc.queryForList("""
-    SELECT 1 FROM exchange_archive_attempts WHERE exchange_code=? AND session_date=?
+    SELECT artifact_sha256 FROM exchange_archive_attempts WHERE exchange_code=? AND session_date=?
       AND claim_token=? AND status='RUNNING' AND next_attempt_at>now() FOR UPDATE
     """,work.venue(),work.day(),work.token());
   if(claims.size()!=1)throw new IllegalStateException("ARCHIVE_CLAIM_LOST");
+  verifyArtifactRevision((String)claims.getFirst().get("artifact_sha256"),artifact.sha());
   var sessions=jdbc.queryForList("""
     SELECT ms.close_time FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
     WHERE e.code=? AND ms.session_date=? AND ms.session_type='REGULAR' AND ms.is_trading_day
@@ -219,10 +243,15 @@ public class ExchangeArchiveHistoryScheduler {
   int[] retained=jdbc.batchUpdate("""
     INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume)
     VALUES (?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(instrument_id,session_date,source_id) DO UPDATE
+      SET ingestion_run_id=exchange_archive_observations.ingestion_run_id
+      WHERE (exchange_archive_observations.open,exchange_archive_observations.high,
+        exchange_archive_observations.low,exchange_archive_observations.close,exchange_archive_observations.volume)
+        =(EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume)
     """,evidence);
   if(retained.length!=matched||Arrays.stream(retained).anyMatch(n->n!=1))
     throw new IllegalStateException("ARCHIVE_EVIDENCE_WRITE_UNCONFIRMED");
-  verifyRawOverlap(jdbc,run);
+  verifyRawOverlap(jdbc,source,work.day());
   // Fill missing sessions only. Do not overwrite a manual/provider candle,
   // create a second timestamp for one session or mix raw into adjusted series.
   int[] written=jdbc.batchUpdate("""
@@ -243,9 +272,9 @@ public class ExchangeArchiveHistoryScheduler {
     """,bars.size(),count,run);
   if(jdbc.update("""
     UPDATE exchange_archive_attempts SET status='SUCCESS',artifact_sha256=?,rows_seen=?,rows_matched=?,rows_written=?,
-      next_attempt_at=now(),error_code=NULL,venue_blocked=false
+      next_attempt_at=now(),error_code=NULL,venue_blocked=false,registry_fingerprint=?
     WHERE exchange_code=? AND session_date=? AND claim_token=? AND status='RUNNING'
-    """,artifact.sha(),bars.size(),matched,count,work.venue(),work.day(),work.token())!=1)
+    """,artifact.sha(),bars.size(),matched,count,work.registryFingerprint(),work.venue(),work.day(),work.token())!=1)
     throw new IllegalStateException("ARCHIVE_CLAIM_LOST");
  }
 }
