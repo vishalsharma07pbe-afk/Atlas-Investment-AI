@@ -55,3 +55,7 @@ No external runtime, paid API, broker action or external repository integration.
 ## Project 01 price-model implementation
 
 Native on-demand conditional lognormal and empirical jump-diffusion distributions (six horizons, 4096 outcomes each). Exact active equity, single-source adjusted bars, matched stored sessions and recorded-action review required. No default growth, volatility or jump parameters. Includes chronological held-out interval/error/loss diagnostics and unchanged baseline; descriptive only. Stock Explorer exposes the models without altering selection or qualification.
+
+## Project 01 authorized source adapter
+
+Optional Groww authenticated read-only quote and daily preview, based on the documented official API (https://groww.in/trade-api/docs/curl/backtesting and https://groww.in/trade-api/docs/curl/live-data). No website scraping or paid activation. Requires valid source-account/venue/dataset grants, token, explicit flags and exact pinned local instrument master (https://groww.in/trade-api/docs/curl/instruments). Master valid-until is operator-reviewed, max 31 days. Daily naive IST semantics require separate confirmation. Quote uses pinned exact request identity and provider timestamp, existing cooldown/failover; history remains unverified adjustment preview, not canonical imports. Official API has no documented fundamentals endpoint in reviewed material. No financial evidence inferred.

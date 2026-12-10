@@ -1172,6 +1172,26 @@ def multi_provider_adapter_status():
     from .multi_provider_quotes import provider_status
     return provider_status()
 
+@app.get("/api/v1/intelligence/data-hub/groww/status")
+def groww_source_status():
+    from .groww_source import status
+    return status()
+
+@app.get("/api/v1/intelligence/data-hub/groww/daily-preview")
+def groww_daily_preview(instrument_id:int,from_date:str,to_date:str):
+    from datetime import date
+    from .groww_source import daily
+    from .provider_router import ProviderFailure
+    if instrument_id<=0:raise HTTPException(status_code=422,detail="Invalid instrument")
+    raw=backend_json(f"/api/v1/market-data/instruments/{instrument_id}/candles?limit=1")
+    identity=raw.get("instrument",{})
+    if identity.get("id")!=instrument_id or identity.get("exchange") not in ("NSE","BSE") or identity.get("active") is not True or identity.get("series")!="EQ" or identity.get("listing_status")!="ACTIVE":
+        raise HTTPException(status_code=422,detail="Exact active equity required")
+    try:
+        return daily(identity.get("symbol"),identity["exchange"]+"_EQ|"+str(identity.get("isin")),date.fromisoformat(from_date),date.fromisoformat(to_date))
+    except ValueError as exc:raise HTTPException(status_code=422,detail="Invalid historical range") from exc
+    except ProviderFailure as exc:raise HTTPException(status_code=503,detail="Authorized Groww evidence unavailable") from exc
+
 @app.get("/api/v1/intelligence/data-hub/ohlcv/{market}/{symbol}")
 def ohlcv_history(market: str, symbol: str, limit: int = 365):
     """Read-only imported daily candles; includes source and age."""

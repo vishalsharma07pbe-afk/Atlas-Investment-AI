@@ -9,7 +9,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
-PROVIDERS=("UPSTOX","POLYGON","DHAN")
+PROVIDERS=("UPSTOX","POLYGON","DHAN","GROWW")
 GLOBAL_PROVIDERS=("FRED","EIA","US_TREASURY","TWELVE_DATA","ECB","FED","BLS")
 LEASE=30
 CODES={"PROVIDER_ACCESS_REJECTED":900,"PROVIDER_RATE_LIMITED":60,
@@ -56,7 +56,7 @@ def finish(provider,token,reason=None,retry_after=None,now=None):
         if not row:
             return False
         failures=row["failures"]+1 if reason in CODES else 0
-        delay=1 if provider=="DHAN" else 0
+        delay=1 if provider in ("DHAN","GROWW") else 0
         if reason in CODES:
             delay=min(3600,CODES[reason]*2**min(failures-1,5))
             if provider in GLOBAL_PROVIDERS:
