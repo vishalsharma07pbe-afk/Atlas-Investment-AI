@@ -46,6 +46,10 @@ import org.springframework.transaction.annotation.Transactional;
    if(root==null||!root.isArray()||root.isEmpty())throw new MasterImportException(exchange,MasterFailure.INVALID_ENVELOPE);
    int accepted=0;
    Set<String> seen=new HashSet<>();
+   // Retain the observed roster, not an inferred historical constituent list.
+   boolean retainRoster=marketRights&&marketEntitlement;
+   List<Object[]> roster=new ArrayList<>();
+   OffsetDateTime observedAt=OffsetDateTime.now(ZoneOffset.UTC);
    for(JsonNode item:root){
     String key=item.path("instrument_key").asText(""),symbol=item.path("trading_symbol").asText("");
     String type=item.path("instrument_type").asText("");
@@ -59,6 +63,8 @@ import org.springframework.transaction.annotation.Transactional;
     if(!validEquityIdentity(exchange,key,isin))continue;
     if(key.matches("BSE_EQ[|][0-9]{1,10}")&&!key.equals("BSE_EQ|"+item.path("exchange_token").asText("")))continue;
     if(!seen.add(key))throw new MasterImportException(exchange,MasterFailure.DUPLICATE_KEY);
+    Object[] observation={key,isin,symbol,type,securityType(item),false};
+    if(retainRoster)roster.add(observation);
     // Do not relabel existing historical observations to a different security.
     int mapped;
     try{
@@ -105,11 +111,39 @@ import org.springframework.transaction.annotation.Transactional;
       """,key,exchange,isin,symbol,"EQ",displayName,securityType(item));}
     catch(org.springframework.dao.DataAccessException ex){throw new MasterImportException(exchange,MasterFailure.MAPPING_WRITE_FAILED);}
     if(written!=1)throw new MasterImportException(exchange,MasterFailure.IDENTITY_CONFLICT);
+    observation[5]=true;
     count++;accepted++;
    }
    if(accepted==0)throw new MasterImportException(exchange,MasterFailure.NO_VALID_EQUITIES);
+   if(retainRoster)captureMasterRoster(exchange,payload,observedAt,roster);
   }
   return count;
+ }
+ /** Both venue captures and the registry writes share the master import transaction.
+  * A missing key is an observed roster difference, not a delisting event. */
+ void captureMasterRoster(String exchange,byte[] payload,OffsetDateTime observedAt,List<Object[]> roster)throws java.security.NoSuchAlgorithmException{
+  if(!marketRights||!marketEntitlement)return;
+  if(!Set.of("NSE","BSE").contains(exchange)||roster.isEmpty()||roster.size()>20000)
+    throw new IllegalArgumentException("MASTER_ROSTER_BOUND");
+  String digest=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(payload));
+  LocalDate day=observedAt.atZoneSameInstant(MarketCalendarService.IST).toLocalDate();
+  UUID capture=UUID.randomUUID();
+  long mapped=roster.stream().filter(v->Boolean.TRUE.equals(v[5])).count();
+  int inserted=jdbc.update("""
+    INSERT INTO market_listing_master_receipts(id,exchange,observed_on,observed_at,source_sha256,observed_count,mapped_count)
+    VALUES (?,?,?,?,?,?,?) ON CONFLICT(exchange,observed_on,source_sha256) DO NOTHING
+    """,capture,exchange,day,observedAt,digest,roster.size(),mapped);
+  if(inserted==1){
+    List<Object[]> args=new ArrayList<>(roster.size());
+    for(Object[] row:roster)args.add(new Object[]{capture,row[0],row[1],row[2],row[3],row[4],row[5]});
+    int[] written=jdbc.batchUpdate("""
+      INSERT INTO market_listing_master_observations(capture_id,instrument_key,isin,symbol,provider_type,security_type,registry_mapped)
+      VALUES (?,?,?,?,?,?,?)
+      """,args);
+    if(written.length!=args.size()||Arrays.stream(written).anyMatch(n->n!=1&&n!=java.sql.Statement.SUCCESS_NO_INFO))
+      throw new IllegalStateException("MASTER_ROSTER_INCOMPLETE");
+  }
+  jdbc.update("DELETE FROM market_listing_master_receipts WHERE observed_on<?",day.minusDays(1100));
  }
  static String securityType(JsonNode item){
   String type=item.path("security_type").asText("");

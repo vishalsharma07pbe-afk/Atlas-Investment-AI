@@ -177,6 +177,21 @@ class DiscoveryHistorySchedulerTest {
     }finally{Thread.interrupted();}
   }
 
+  @Test void successfulShortCatchupSchedulesDepthRepairBeforeNextSession()throws Exception{
+    JdbcTemplate db=mock(JdbcTemplate.class);
+    UpstoxFeedService stocks=mock(UpstoxFeedService.class);
+    var scheduler=new DiscoveryHistoryScheduler(db,stocks,mock(MarketCalendarService.class));
+    scheduler.accessToken="test-only";
+    LocalDate end=LocalDate.of(2026,11,20);
+    when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
+      Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",50L,"latest_date",end.minusDays(2))));
+    when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusDays(1)),eq(end))).thenReturn(1);
+    when(db.queryForObject(contains("FROM market_candles"),eq(Boolean.class),eq(7L),eq(end),eq(end))).thenReturn(true);
+    scheduler.refreshExchange("NSE",end);
+    verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("SUCCESS"),eq(1),eq(30),eq(7L),any(UUID.class));
+  }
+
   @Test void sharedCooldownSkipsClaimsAndRequests(){
     JdbcTemplate db=mock(JdbcTemplate.class);
     UpstoxFeedService stocks=mock(UpstoxFeedService.class);

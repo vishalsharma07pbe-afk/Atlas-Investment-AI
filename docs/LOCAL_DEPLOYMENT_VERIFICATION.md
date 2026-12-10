@@ -10,7 +10,11 @@ ATLAS is a private, local-first, research-only application. The stock and fund c
 4. Run `docker compose up --build -d` and `docker compose ps` using the same project and ports. Verify healthy PostgreSQL and backend plus running frontend, intelligence and Redis. Never run `docker compose down -v`, reset the database or change the project name to recover a failed upgrade.
 5. Open `http://127.0.0.1:5173` and sign in with your existing local account. Verify Overview, My Portfolio, and Settings.
 6. If services fail, inspect logs locally. Never share tokens, credentials, holdings or unredacted logs.
-7. To stop, run `docker compose down` without volume deletion.
+7. To stop, run `docker compose stop` (retain containers) or `docker compose down` without volume deletion. Local services default to `unless-stopped`: unexpected exits can restart while Docker is running; explicitly stopped containers stay stopped. Set `ATLAS_LOCAL_RESTART_POLICY=no` for opt-out and recreate containers. Docker Desktop must be running; this cannot wake a sleeping Mac.
+
+### Local recovery and dated roster acceptance
+
+After deployment inspect the five restart policies with `docker compose ps -q | xargs -n 1 docker inspect --format '{{.Name}} {{.HostConfig.RestartPolicy.Name}}'`. Exercise recovery in an isolated maintenance environment; never kill a live database. The master import records dated, exact provider roster observations only under both existing rights and entitlement flags. The data-health `listingMasterHistory` summary reports observed additions, absences and symbol changes, never inferred delistings or certified historical membership. V49 follows the existing V48 exchange archive migration. Validate actual master import, duplicate receipt handling and recovery locally; no new source permissions are implied.
 
 ## Functional acceptance using authorized evidence
 
