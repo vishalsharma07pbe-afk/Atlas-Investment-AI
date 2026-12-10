@@ -17,3 +17,28 @@ This is original ATLAS implementation, not an integration of external applicatio
 - Portfolio Performance: independently evaluate local CAS import, cash/lot reconciliation and expected-session diagnostics; no copied EPL code. https://github.com/portfolio-performance/portfolio
 
 Remaining reference candidates are not implemented or accepted by this batch. Actual financial evidence, rights, independent reviews and local acceptance remain separate from software tests.
+
+## Consolidated changes on PR 362
+
+- Ownership velocity and acceleration across three adjacent reconciled quarters, with review-only interpretation and missing evidence left unavailable.
+- Source recovery UI displays actual raw/adjusted failure reasons and outstanding adjusted-history work, rather than equating raw coverage with adjusted coverage.
+- Company research is isolated from optional news and macro requests. Superseded responses cannot overwrite a newer company selection.
+- Native bounded XML/XBRL filing receipt inventory: exact ISIN context, periods, unit identifiers, numerical concepts and ambiguity checks. Reject DTD/entity declarations. Receipt-only: no normalized cash, share or earnings assertions without reconciliation.
+- Owner-reviewed local CAS text import: exact AMFI identity, chronological zero-opening purchase/redemption unit reconciliation, decimal arithmetic, atomic authenticated journal write, repeat-import idempotence and conflicting existing history rejection. Raw statement text, folio/account numbers and private records never go to public providers. No statutory tax-lot claim or synthetic holdings.
+- Native historical five-session block resampling of observed baseline paths; fixed 60-session horizon and 512 reproducible samples. No predicted return or calibrated loss probability. Existing historical performance metrics and actual committee review coverage are visible in the analyst workspace.
+
+## Preserve existing ATLAS capabilities
+
+- Entitlement-aware quote routing, source cooldowns, scheduled raw and adjusted history repair, stored-calendar interior-gap/depth checks and missing/unexpected session audits.
+- Objective-specific authorized publisher recovery, exact filing evidence, independently reviewed FCFF/FCFE and financial-sector valuation, scenario sensitivity and reverse valuation.
+- Four-provider role-specific committee, bounded evidence packets, consent, budgets, partial retries, disagreement/adversarial review and immutable evidence references.
+- Existing strategy catalog, chronological folds, shared-capital and channel replay, prospective and as-issued policy outcomes.
+- Existing FIFO journal, cash-adjusted portfolio return, XIRR, risk/benchmark metrics, exact fund identities, NAV, fees, mandates and benchmark matching.
+
+## Outstanding implementation versus external acceptance
+
+Engineering remaining: actual publisher-taxonomy normalization (units, scope, audit status, period and share/cash bridges) and additional permitted source adapters based on real format evidence; expanded CAS PDF extraction, fees, switches, distributions, multiple folios and statutory lot reconciliation; calibrated independent predictive model validation and complete feature-by-feature acceptance against the reference register. None is assigned to the owner as an engineering task.
+
+External acceptance: actual source-specific permissions and receipts, complete adjusted histories and corporate actions, exact issuer valuation inputs and independent review, exact TER and mandate-matched TRI (use existing three-year datasets where valid), actual four-provider responses and local runtime acceptance, and optional owner-local records for portfolio reconciliation. Do not weaken gates or ask for secrets or private records in chat.
+
+No external runtime, paid API, broker action or external repository integration. Seven identifiable external references are linked above; ATLAS is the implementation codebase. No separate eighth external repository has been identified.

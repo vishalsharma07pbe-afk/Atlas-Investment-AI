@@ -133,3 +133,14 @@ it("distinguishes packet-level candidate coverage and blocked recovery routes",(
  expect(screen.getByText(/2 scheduled routes.*1 waiting or failed.*1 manual review.*1 disabled or unauthorized/)).toBeTruthy();
  expect(screen.getByText("No investment certification.")).toBeTruthy();
 });
+
+it("distinguishes recorded review coverage and historical stress from future forecasts",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-09",stocks:[],funds:[],next_steps:[],notice:"Research only",
+ long_history_validation:{status:"OPERATOR_ATTESTED_BASELINE_COMPARISON",momentum_top10:{cagr_percent:12,max_drawdown_percent:-20,annualized_sharpe_rf_zero:1,total_return_percent:100,max_underwater_sessions:20,calmar_ratio:.6,period_profit_factor:1.3},resampled_path_stress:{momentum_top10:{status:"HISTORICAL_BLOCK_STRESS",qualified:false,notice:"Historical only",horizon_sessions:60,block_sessions:5,resamples:512,terminal_return_p05_percent:-10,terminal_return_p50_percent:1,terminal_return_p95_percent:15,drawdown_p05_percent:-12,negative_terminal_resamples_percent:40}}},
+ committee:{status:"PARTIAL",reviewed_providers:1,configured_reviewers:4,notice:"Evidence only",coverage:{packet_candidates:5,reviewed_candidates:2,all_configured_review_candidates:0,local_risk_review_candidates:1,disagreement_candidates:1,deferred_candidates:3,provider_candidate_counts:{OLLAMA:2}},provider_diagnostics:{CHATGPT_PLAN:"TOKEN_REQUIRED"}}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText(/20 underwater sessions/)).toBeTruthy();
+ expect(screen.getByText("Historical block stress · not a forecast")).toBeTruthy();
+ expect(screen.getByText(/2\/5 candidates reviewed/)).toBeTruthy();
+ expect(screen.getByText("TOKEN_REQUIRED")).toBeTruthy();
+});

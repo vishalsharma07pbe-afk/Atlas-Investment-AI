@@ -34,6 +34,7 @@ class LongHistoryTest(unittest.TestCase):
         self.assertGreater(costs[1]["momentum_cagr_percent"],costs[2]["momentum_cagr_percent"])
         self.assertEqual(len({x["benchmark_cagr_percent"] for x in costs}),1)
         self.assertEqual(out["replay_version"],l.REPLAY_VERSION)
+        self.assertEqual(out["resampled_path_stress"]["momentum_top10"]["observed_return_periods"],out["sessions"]-1)
         self.assertEqual(out["fundamental_validation"]["status"],"AWAITING_AUTHORIZED_FUNDAMENTAL_VINTAGES")
         self.assertFalse(out["fundamental_validation"]["qualified"])
 
@@ -101,3 +102,17 @@ class LongHistoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,99,110],[first,first,last])
         self.assertEqual(l.metrics([100,99,110],[first,first,last],initial_same_session=True)["max_underwater_sessions"],1)
         with self.assertRaisesRegex(ValueError,"PORTFOLIO_PATH"):l.metrics([100,99,110,111],[first,first,last,last],initial_same_session=True)
+
+    def test_block_stress_is_reproducible_and_not_a_forecast(self):
+        growing=[1.01**i for i in range(130)]
+        out=l.block_stress(growing)
+        self.assertEqual(out,l.block_stress(growing))
+        self.assertFalse(out["qualified"])
+        self.assertEqual(out["resamples"],512)
+        self.assertAlmostEqual(out["terminal_return_p05_percent"],100*(1.01**60-1),places=3)
+        self.assertEqual(out["negative_terminal_resamples_percent"],0)
+        falling=l.block_stress([.99**i for i in range(130)])
+        self.assertEqual(falling["negative_terminal_resamples_percent"],100)
+        self.assertAlmostEqual(falling["drawdown_p05_percent"],100*(.99**60-1),places=3)
+        for bad in ([1]*126,[1]*129+[0],[1]*129+[float("nan")]):
+            self.assertEqual(l.block_stress(bad)["status"],"INSUFFICIENT_OR_INVALID_OBSERVED_PATH")

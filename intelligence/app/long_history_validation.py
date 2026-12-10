@@ -11,6 +11,7 @@ from math import isfinite,sqrt
 from statistics import mean,median,pstdev
 from pathlib import Path
 import json,os,stat
+from random import Random
 from .replay_evidence import exact_isin
 from . import historical_security_events
 from .independent_valuation import bounded_read
@@ -19,7 +20,7 @@ VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-7"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-8"
 # Bounds allow genuine broad-index snapshots and temporary corporate-action
 # additions without treating a member count as independently certified.
 MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
@@ -93,7 +94,32 @@ def metrics(path,days,*,initial_same_session=False):
         "annualized_sharpe_rf_zero":round(mean(changes)/sd*sqrt(252),4) if sd else None,
         "annualized_sortino_rf_zero":round(mean(changes)/downside*sqrt(252),4) if downside else None}
 
-def _replay(parsed,root,cost):
+def block_stress(path):
+    """Resample contiguous observed daily-return blocks, not a forward forecast."""
+    notice="Historical block resampling only; not a calibrated forecast or probability of future loss."
+    unavailable={"status":"INSUFFICIENT_OR_INVALID_OBSERVED_PATH","qualified":False,"notice":notice}
+    if not 127<=len(path)<=3000 or any(not num(x,1e-12,1e15) for x in path):return unavailable
+    changes=[b/a for a,b in zip(path,path[1:])]
+    if any(not num(x,1e-6,100) for x in changes):return unavailable
+    rng=Random(362);horizon=60;block=5;count=512
+    returns=[];drawdowns=[]
+    for _ in range(count):
+        wealth=peak=1.;drawdown=0.
+        for _ in range(horizon//block):
+            start=rng.randrange(len(changes)-block+1)
+            for factor in changes[start:start+block]:
+                wealth*=factor;peak=max(peak,wealth);drawdown=min(drawdown,wealth/peak-1)
+        returns.append(100*(wealth-1));drawdowns.append(100*drawdown)
+    def percentile(values,q):
+        ordered=sorted(values);index=(len(ordered)-1)*q;lower=int(index)
+        return round(ordered[lower]+(ordered[min(lower+1,len(ordered)-1)]-ordered[lower])*(index-lower),4)
+    return {"status":"HISTORICAL_BLOCK_STRESS","qualified":False,"observed_return_periods":len(changes),
+        "horizon_sessions":horizon,"block_sessions":block,"resamples":count,
+        "terminal_return_p05_percent":percentile(returns,.05),"terminal_return_p50_percent":percentile(returns,.5),
+        "terminal_return_p95_percent":percentile(returns,.95),"drawdown_p05_percent":percentile(drawdowns,.05),
+        "negative_terminal_resamples_percent":round(100*sum(x<0 for x in returns)/count,4),"notice":notice}
+
+def _replay(parsed,root,cost,*,include_stress=False):
     days,marks,members,terminal,benchmark,start=parsed
     cash=[1.,1.];held=[{},{}];paths=[[1.],[1.]];turnover=[0,0];rebalance=0;candidate_counts=[]
     for i in range(start,len(days)):
@@ -139,6 +165,9 @@ def _replay(parsed,root,cost):
         "sessions":len(days)-start,"monthly_rebalances":rebalance,"min_eligible_companies":min(candidate_counts),"terminal_events_in_corpus":sum(map(len,terminal)),"cost_bps_per_side":round(10000*cost),"benchmark":root["benchmark"],
         "momentum_top10":metrics(paths[0],dates,initial_same_session=True),"equal_weight_eligible":metrics(paths[1],dates,initial_same_session=True),"benchmark_tri":metrics(index,dates,initial_same_session=True),
         "trade_mark_events":{"momentum":turnover[0],"equal_weight":turnover[1]},"notice":NOTICE}
+    if include_stress:
+        # Omit the synthetic pre-cost initial mark; preserve actual consecutive session returns.
+        result["resampled_path_stress"]={k:block_stress(v[1:]) for k,v in (("momentum_top10",paths[0]),("equal_weight_eligible",paths[1]),("benchmark_tri",index))}
     # Predeclared chronological halves, with original portfolio path carried
     # forward. No parameter fitting or choosing the best period.
     cut=len(dates)//2
@@ -154,7 +183,7 @@ def _replay(parsed,root,cost):
 
 def replay(root,today):
     parsed=parse(root,today)
-    result=_replay(parsed,root,COST)
+    result=_replay(parsed,root,COST,include_stress=True)
     result["replay_version"]=REPLAY_VERSION
     result["historical_security_review"]=historical_security_events.review_corpus(parsed)
     result["cost_sensitivity"]=[]
