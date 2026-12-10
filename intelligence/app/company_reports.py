@@ -140,7 +140,9 @@ def attach(snapshot,instant):
             from .nse_financial_filings import compare
             shared_financial["comparison"]=compare(shared_financial,shared)
         elif source:findings.add("CONFLICTING_FINANCIAL_FILING_EVIDENCE")
-        reports[isin]={"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
+        from . import quant_stock_review
+        factor_review=quant_stock_review.summarize(shared,shared_pledge,[row for _,row in items],instant.astimezone(ZoneInfo("Asia/Kolkata")).date())
+        reports[isin]={"quantitative_factor_review":factor_review,"isin":isin,"status":"REVIEW_REQUIRED" if findings else "RESEARCH_ONLY",
             "observations":[observations[k] for k in sorted(observations)],
             "observed_venues":sorted({r["exchange"] for r in observations.values()}|{r["exchange"] for r in other}),
             "venue_observations":[{**r,"quote":company_venues.fresh_quote(r,instant)} for r in sorted(other,key=lambda r:(r["exchange"],r["id"]))],
