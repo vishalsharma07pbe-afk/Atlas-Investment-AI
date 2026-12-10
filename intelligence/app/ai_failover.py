@@ -24,7 +24,7 @@ RESPONSES_ENDPOINTS = {
     "XAI": ("https://api.x.ai/v1/responses", "XAI_API_KEY"),
 }
 DEFAULT_MODELS = {"OLLAMA":"llama3.2", "GEMINI":"gemini-3.5-flash-lite",
-                  "GROQ":"llama-3.3-70b-versatile", "OPENAI":"gpt-4.1-mini",
+                  "GROQ":"openai/gpt-oss-120b", "OPENAI":"gpt-4.1-mini",
                   "XAI":"grok-4.7", "CHATGPT_PLAN":"account-selected"}
 BLOCKED = re.compile(r"(?:bearer\s+\S+|(?:api[_ -]?key|access[_ -]?token|password|account[_ -]?id)\s*[:=]|sk-[a-zA-Z0-9_-]{12,})", re.I)
 _LAST_SUCCESS = {}
@@ -197,6 +197,12 @@ def _configuration_status(provider):
             return "PAID_DISABLED"
         if provider in ("GEMINI","GROQ") and os.getenv("ATLAS_"+provider+"_FREE_TIER_CONFIRMED","false").lower()!="true":
             return "FREE_TIER_CONFIRMATION_REQUIRED"
+    if provider=="GROQ" and os.getenv("ATLAS_AI_INCLUDED_ONLY","false").lower()=="true":
+        # These IDs were retired for free/developer accounts on 2026-08-16.
+        # Never silently reinterpret an explicit model selection or incur charges.
+        if os.getenv("ATLAS_GROQ_MODEL",DEFAULT_MODELS["GROQ"]) in (
+                "llama-3.1-8b-instant","llama-3.3-70b-versatile","qwen/qwen3.6-27b"):
+            return "MODEL_MIGRATION_REQUIRED"
     key_var="GEMINI_API_KEY" if provider=="GEMINI" else (CHAT_ENDPOINTS.get(provider) or RESPONSES_ENDPOINTS[provider])[1]
     if not os.getenv(key_var):
         return "API_KEY_REQUIRED"
@@ -253,9 +259,16 @@ def _generate(provider, prompt, schema=VERDICT_SCHEMA, schema_name="atlas_verdic
         # Send the explicit schema without changing the model, budget,
         # endpoint or citation validation.
         contract="Return exactly one JSON object matching this JSON Schema, no markdown or extra keys: "+json.dumps(schema,separators=(",",":"),ensure_ascii=True)
-        body=_post(url,{"Authorization":"Bearer "+os.environ[key_var]},{
-            "model":model,"messages":[{"role":"system","content":contract},{"role":"user","content":prompt}],
-            "max_completion_tokens":1200,"response_format":{"type":"json_object"}})
+        payload={"model":model,"messages":[{"role":"system","content":contract},{"role":"user","content":prompt}],
+            "max_completion_tokens":1200,"response_format":{"type":"json_object"}}
+        # GPT-OSS supports strict structured outputs; keep exact schema and
+        # downstream semantic/citation validation. Low reasoning leaves room
+        # for the typed decision payload within the existing token ceiling.
+        if model in ("openai/gpt-oss-120b","openai/gpt-oss-20b"):
+            payload.update(reasoning_effort="low",include_reasoning=False,
+                response_format={"type":"json_schema","json_schema":{
+                    "name":schema_name,"strict":True,"schema":schema}})
+        body=_post(url,{"Authorization":"Bearer "+os.environ[key_var]},payload)
         choices=body.get("choices") or []
         answer=choices[0].get("message",{}).get("content") if choices else None
     else:
