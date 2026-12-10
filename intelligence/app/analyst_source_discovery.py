@@ -190,9 +190,16 @@ def _receipt(url,ids,instant,loader):
             from io import BytesIO
             from pypdf import PdfReader
             pdf=PdfReader(BytesIO(body),strict=True)
-            if pdf.is_encrypted or not 1<=len(pdf.pages)<=4:raise ValueError("DOCUMENT_PAGES")
-            mandate_change=fund_mandates.reported_change(" ".join(page.extract_text() or "" for page in pdf.pages),url,sha256(body).hexdigest())
-            if mandate_change:state="PUBLISHER_REPORTED_MANDATE_CHANGE_UNLINKED"
+            if pdf.is_encrypted:raise ValueError("DOCUMENT_PAGES")
+            pages=len(pdf.pages)
+            if not 1<=pages<=4:
+                # A long scheme information document can be a genuine source
+                # lead even though the short-notice parser cannot read it.
+                # Preserve its byte receipt only; do not parse or infer a mandate.
+                state="PDF_BYTES_ONLY"
+            else:
+                mandate_change=fund_mandates.reported_change(" ".join(page.extract_text() or "" for page in pdf.pages),url,sha256(body).hexdigest())
+                if mandate_change:state="PUBLISHER_REPORTED_MANDATE_CHANGE_UNLINKED"
     elif mime in ("text/html","application/xhtml+xml"):
         parser=VisibleText();parser.feed(body.decode("utf-8",errors="replace"));parser.close()
         visible=" ".join(parser.parts)
