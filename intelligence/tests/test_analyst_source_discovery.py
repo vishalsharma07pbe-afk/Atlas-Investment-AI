@@ -36,6 +36,18 @@ class SourceDiscoveryTests(unittest.TestCase):
         row["filing_context"]["status"]="CONFLICT_REVIEW"
         self.assertEqual(set(d.targets(report)),{(isin,"PUBLISHER_CORRECTION")})
 
+    def test_capital_discovery_targets_exact_explicit_valuation_gaps(self):
+        isin="INE002A01018"
+        row={"isin":isin,"qualified":False,"filing_context":{
+            "status":"CORROBORATED_REPORTED_QUARTER","annual_valuation_inputs":{"source":"audited"}},
+            "automated_valuation":{"missing_dependencies":["EXACT_SHARE_FILING_REQUIRED"],
+                "source_bound_input_packet":{"missing_reviews":["RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED"]}}}
+        report={"status":"RESEARCH_AVAILABLE","stocks":[row],"funds":[]}
+        self.assertEqual(d.targets(report),{(isin,"SHARE_CAPITAL"):1,(isin,"VALUATION_CAPITAL"):1})
+        row["automated_valuation"]["missing_dependencies"]=[]
+        row["automated_valuation"]["source_bound_input_packet"]["missing_reviews"]=[]
+        self.assertEqual(d.targets(report),{})
+
     def test_native_annual_packet_avoids_redundant_annual_search_without_quarter(self):
         from app import nse_financial_filings as filings,filing_recovery
         isin="INE002A01018"
