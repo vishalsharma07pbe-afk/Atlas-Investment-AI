@@ -12,7 +12,7 @@ from . import automatic_ai_review as ai, ai_failover
 from .investment_analyst import obj, rows, num
 
 VERSION="ANALYST-COMMITTEE-1"
-EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V6_TYPED_DECISIONS"
+EVIDENCE_POLICY="CONDITIONAL_VALUE_FILING_ADVERSARIAL_V7_FULL_PACKET"
 NOTICE="Model judgments are conditional research priorities, not independently verified facts, return probabilities or order instructions. Disagreement is caution, not a vote to trade."
 TIERS={"ADJUSTED_JOINT","REPORTED_JOINT","BUSINESS_SCREEN","TECHNICAL_LEAD","MULTI_STRATEGY_RESEARCH","DRIVER_SUPPORTED","HISTORICAL_ONLY","DRIVER_REVIEW"}
 REASONS={
@@ -125,10 +125,10 @@ def validate(response,evidence):
     if "decisions" in response:
         findings = [{"statement": json.dumps({k:r.get(k) for k in ("candidate","decision","reason")}),
                      "evidence_ids": [r.get("evidence_id")]}
-                    for r in rows(response["decisions"])[:4] if isinstance(r, dict)]
+                    for r in rows(response["decisions"])[:15] if isinstance(r, dict)]
     else:
         # Historical snapshots and deterministic fixture runners use findings.
-        findings = rows(response.get("findings"))[:8]
+        findings = rows(response.get("findings"))[:15]
     for r in findings:
         try:
             if not isinstance(r,dict) or not isinstance(r.get("statement"),str) or len(r["statement"])>500:continue
@@ -187,29 +187,42 @@ def refresh(report,connect,instant,runner=None,*,parallel=False):
                   "OLLAMA":"Independent adversarial reviewer: identify downside and missing evidence.",
                   "GROQ":"Independent quantitative reviewer: challenge price momentum and risk interpretation."}.get(p,"Independent evidence reviewer.")
             local=p=="OLLAMA" and runner is None
-            response_format=("Return 1 to 4 choices that each combine one candidate ID, a colon, and a reason from that candidate. " if local else
-                "Return one to four decisions. For each, set candidate and evidence_id to the same supplied candidate ID. "
+            requested={k:v for k,v in evidence.items() if k not in obj(reviews.get(p))}
+            response_format=("Return one choice per requested candidate: candidate ID, colon, and an allowed reason. " if local else
+                "Return one decision per requested candidate. For each, set candidate and evidence_id to the same supplied candidate ID. "
                 "Choose a reason exactly as written in that candidate's reason_to_decision mapping and copy its corresponding decision. ")
-            prompt=(role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
+            def build_prompt(selected,context):
+                return (role+" Act as an investment research committee member. Compare candidates only within their group and evidence tier. "
                 "Select the strongest research priority or caution. Keep the result to public evidence review. "+response_format+
-                "Prefer distinct groups and omit unsupported candidates. "
+                "Review every requested candidate once, using LIMITED_EVIDENCE to defer where evidence is insufficient. Requested IDs: "+", ".join(selected)+". "
                 "A score is not return probability. Earnings scenarios and valuation assumptions are conditional; historical TRI lag is not predictive. Evidence: "+
-                json.dumps(prompt_evidence,separators=(",",":"),ensure_ascii=True,allow_nan=False))
+                json.dumps(context,separators=(",",":"),ensure_ascii=True,allow_nan=False))
+            prompt=build_prompt(requested,prompt_evidence)
+            # A retry must not repeatedly transmit an oversized complete packet.
+            # Keep the full context when possible; otherwise submit a bounded
+            # subset of the missing IDs. All results remain bound to the same
+            # full packet digest, and partial coverage is never a complete vote.
             if len(prompt)>12000:
-                return p,None,"PROMPT_LIMIT_EXCEEDED"
-            result=(ai_failover.local_committee_selection(prompt,local_choices) if local else
-                    (runner or ai_failover.committee_research)(prompt,list(evidence),providers=[p]))
+                prompt=build_prompt(requested,{k:prompt_evidence[k] for k in requested})
+                while len(prompt)>12000 and len(requested)>1:
+                    requested.pop(next(reversed(requested)))
+                    prompt=build_prompt(requested,{k:prompt_evidence[k] for k in requested})
+                if len(prompt)>12000:
+                    return p,None,"PROMPT_LIMIT_EXCEEDED"
+            choices={k:v for k,v in local_choices.items() if v["candidate"] in requested}
+            result=(ai_failover.local_committee_selection(prompt,choices) if local else
+                    (runner or ai_failover.committee_research)(prompt,list(requested),providers=[p]))
             if result.get("status")=="MODEL_GROUNDED" and result.get("provider")==p:
                 response=result.get("response")
                 if local:
-                    response={"decisions":[local_choices[value] for value in response["choices"]]}
-                valid=validate(response,evidence)
-                if valid:return p,valid,"REVIEW_VALIDATED"
+                    response={"decisions":[choices[value] for value in response["choices"]]}
+                valid=validate(response,requested)
+                if valid:return p,valid,"REVIEW_VALIDATED" if set(valid)|set(obj(reviews.get(p)))==set(evidence) else "REVIEW_PARTIAL"
                 return p,None,"NO_VALID_DECISIONS"
             return p,None,_failure(result,p)
         except Exception:
             return p,None,"REVIEW_FAILED"
-    missing=[p for p in providers if p not in reviews and (retry_scope is None or p in retry_scope)]
+    missing=[p for p in providers if set(obj(reviews.get(p)))!=set(evidence) and (retry_scope is None or p in retry_scope)]
     # Distinct providers only; atomic existing per-provider reservations still
     # run in each router call. No same-provider fan-out or additional calls.
     if parallel and len(missing)>1:
@@ -220,10 +233,10 @@ def refresh(report,connect,instant,runner=None,*,parallel=False):
     for p,valid,code in results:
         diagnostics[p]=code
         attempted_at[p]=instant.isoformat()
-        if valid:reviews[p]=valid
-    status="COMPLETE" if set(reviews)==set(providers) else "PARTIAL" if reviews else "UNAVAILABLE"
+        if valid:reviews[p]={**obj(reviews.get(p)),**valid}
+    status="COMPLETE" if all(set(obj(reviews.get(p)))==set(evidence) for p in providers) else "PARTIAL" if reviews else "UNAVAILABLE"
     ai._finish(connect,digest,instant,status,{"decisions":reviews,"attempted":providers,"provider_diagnostics":diagnostics,
-                                            "provider_attempted_at":attempted_at})
+                                            "provider_attempted_at":attempted_at,"packet_candidates":len(evidence)})
     return bool(reviews)
 
 def attach(report,connect,instant):
@@ -241,7 +254,7 @@ def attach(report,connect,instant):
         stamp=datetime.fromisoformat(cached[0])
         if stamp.tzinfo is None or not instant-timedelta(hours=24)<=stamp<=instant:return report
     except (TypeError,ValueError):return report
-    codes=FAILURE_CODES|{"REVIEW_VALIDATED","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE","PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED"}
+    codes=FAILURE_CODES|{"REVIEW_VALIDATED","REVIEW_PARTIAL","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE","PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED"}
     result["provider_diagnostics"]={p:v for p,v in obj(obj(cached[2]).get("provider_diagnostics")).items()
         if p in providers and isinstance(v,str) and v in codes}
     decisions=obj(obj(cached[2]).get("decisions"))

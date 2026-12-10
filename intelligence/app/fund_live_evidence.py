@@ -34,6 +34,18 @@ def marks_digest(segments,loaded):
         return sha256(json.dumps(rows,separators=(",",":"),allow_nan=False).encode()).hexdigest()
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
+SINGLE_TRI_BASES={"MATCHED_LOCAL_TRI_EXPORT":"LOCAL_EXPORT",
+    "MATCHED_AUTHORIZED_DIRECT_TRI_CSV":"DIRECT_CSV",
+    "MATCHED_AUTHORIZED_WEBSITE_TRI":"WEBSITE_JSON",
+    "MATCHED_AUTHORIZED_TRUSTED_PUBLISHER_TRI":"TRUSTED_PUBLISHER_CSV"}
+
+def single_tri_digest(benchmark,first,last,basis,loaded):
+    """Bind a non-mandate comparison to its full compared gross-return range."""
+    transport=SINGLE_TRI_BASES.get(basis)
+    if not transport or benchmark not in local.INDEXES:return None
+    return marks_digest([{"benchmark":benchmark,"from_close":first,
+                          "through_close":last,"transport":transport}],loaded)
+
 class CurrentSources:
     def __init__(self,instant):
         self.instant=instant;self.today=instant.astimezone(mandates.IST).date()
@@ -72,6 +84,17 @@ class CurrentSources:
                 candidates.append((row["ter_date"],basis,row["ter_percent"]))
             except (ValueError,TypeError,KeyError):continue
         return candidates
+    def single_tri_current(self,code,isin,nav_date,b):
+        if b.get("basis") not in SINGLE_TRI_BASES:return False
+        if b.get("tri_through_close")!=nav_date:return False
+        if b.get("benchmark_scope") not in ("DISCLOSED_BENCHMARK","CATEGORY_PROXY_NOT_FUND_MANDATE"):return False
+        if b["benchmark_scope"]=="DISCLOSED_BENCHMARK":
+            s=self.scheme(code,isin)
+            if not s or s.get("benchmark")!=b.get("benchmark"):return False
+        digest=b.get("tri_marks_sha256")
+        if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):return False
+        return single_tri_digest(b.get("benchmark"),b.get("tri_from_close"),nav_date,
+                                 b["basis"],self.indices())==digest
     def mandate_current(self,code,isin,nav_date,b):
         if not mandates.valid_context(b,code,nav_date,isin):return False
         digest=b.get("mandate_marks_sha256")
@@ -91,6 +114,46 @@ class CurrentSources:
             expected.append((a.isoformat(),z.isoformat(),row["benchmark"],row["published_on"],h))
         saved=[tuple(row[k] for k in ("from_close","through_close","benchmark","published_on","source_sha256")) for row in b["mandate_segments"]]
         return expected==saved and marks_digest(b["mandate_segments"],self.indices())==digest
+
+def project_current_fee(context,item,sources):
+    """Attach a current exact fee observation to an existing research watch.
+
+    This changes neither historical ranking nor fund qualification. It uses
+    the same authorized local source reader as cached-evidence revalidation,
+    and deliberately leaves an existing dated conflict unresolved.
+    """
+    c=dict(context)
+    code=item.get("identifier");isin=item.get("isin_growth")
+    if (not isinstance(code,str) or not re.fullmatch(r"[1-9][0-9]{5,8}",code)
+            or not isinstance(isin,str) or not re.fullmatch(r"INF[A-Z0-9]{9}",isin)):
+        return c
+    if c.get("ter_status")=="CONFLICTING_SAME_DATE_TER":return c
+    def withhold():
+        if c.get("ter_status")=="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED":
+            for k in ("ter_percent","ter_date","ter_basis","ter_source_sha256","ter_status"):c.pop(k,None)
+            c["ter_status"]="CURRENT_TER_COMPARISON_UNAVAILABLE"
+        return c
+    try:
+        if not 0<=(sources.today-local.day(item["nav_date"])).days<=7:return withhold()
+        candidates=sources.fee_candidates(code,isin)
+        if not candidates:return withhold()
+        latest=max(v[0] for v in candidates)
+        same=[v for v in candidates if v[0]==latest]
+        if max(v[2] for v in same)-min(v[2] for v in same)>.0002:
+            for k in ("ter_percent","ter_date","ter_basis","ter_source_sha256"):c.pop(k,None)
+            c.update(ter_status="CONFLICTING_SAME_DATE_TER",ter_conflict_date=latest)
+        else:
+            day,basis,fee=same[0]
+            # Do not mix this directly observed research value with a
+            # different stored source digest or an older conflict date.
+            for k in ("ter_conflict_date","ter_source_sha256"):c.pop(k,None)
+            c.update(ter_status="REPORTED_NOT_INDEPENDENTLY_AUTHENTICATED",
+                     ter_date=day,ter_basis=basis,ter_percent=fee)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):
+        # Do not manufacture a positive result on a failed source read.
+        return withhold()
+    return c
+
 
 def revalidate(context,item,sources):
     """Remove superseded positive evidence; do not automatically upgrade a row."""
@@ -121,5 +184,11 @@ def revalidate(context,item,sources):
         if not valid:
             c.pop("benchmark_context",None)
             findings.append("FUND_MANDATE_OR_TRI_SOURCE_CHANGED_OR_UNAVAILABLE")
+    elif isinstance(b,dict) and b.get("basis") in SINGLE_TRI_BASES:
+        try:valid=sources.single_tri_current(code,isin,item.get("nav_date"),b)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):valid=False
+        if not valid:
+            c.pop("benchmark_context",None)
+            findings.append("FUND_TRI_SOURCE_CHANGED_OR_UNAVAILABLE")
     if findings:c["source_revalidation"]={"methodology":VERSION,"status":"RESCAN_REQUIRED","findings":findings,"notice":NOTICE}
     return c

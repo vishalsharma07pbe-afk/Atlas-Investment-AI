@@ -137,6 +137,53 @@ class FinancialFilingTests(unittest.TestCase):
                     f.attach(snapshot,connect,instant,path=manifest)
                     self.assertNotIn("recovered_annual_financial_evidence",item)
 
+    def test_audited_income_only_receipt_survives_cash_flow_gap_without_valuation(self):
+        from pathlib import Path
+        instant=datetime(2026,11,27,10,tzinfo=timezone.utc)
+        march=date(2026,3,31)
+        annual=html()
+        for old,new in ((b"01-04-2026",b"01-04-2025"),(b"31-03-2027",b"31-03-2026"),
+                        (b"04-11-2026",b"02-05-2026"),(b"30-09-2026",b"31-03-2026"),
+                        (b"01-07-2026",b"01-01-2026"),(b"Second quarter",b"Fourth quarter")):
+            annual=annual.replace(old,new)
+        evidence={**f.parse(annual,ISIN,march,TODAY,annual=True),
+                  "source_url":URL,"source_sha256":"c"*64,"cash_flow_ytd":None}
+        self.assertTrue(f.annual_income_valid(evidence,ISIN,march,URL,TODAY))
+        self.assertFalse(f.annual_document_valid(evidence,ISIN,march,URL,TODAY))
+        self.assertFalse(f.annual_income_valid({**evidence,"isin":"INE467B01029"},ISIN,march,URL,TODAY))
+        corrupt={**evidence,"year_to_date":{**evidence["year_to_date"],"total_income":1}}
+        self.assertFalse(f.annual_income_valid(corrupt,ISIN,march,URL,TODAY))
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"partial.sqlite")
+                db.row_factory=sqlite3.Row
+                return db
+            snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY"}
+            manifest=Path(folder)/"financial-links.json"
+            with patch.object(f,"permitted",return_value=True), \
+                 patch.object(f,"index_permitted",return_value=False), \
+                 patch.object(f,"read_manifest",return_value={}), \
+                 patch.object(f,"annual_manifest",return_value={ISIN:(march,URL)}), \
+                 patch.object(f,"_targets",return_value=({ISIN:None},{ISIN})):
+                # Seed a recent quarter so the first eligible claim is annual.
+                with connect() as db:
+                    f._table(db)
+                    prior=instant-timedelta(hours=1)
+                    db.execute("INSERT INTO nse_financial_filings VALUES (?,?,?,?,?,'AVAILABLE',?)",
+                               (ISIN,PERIOD.isoformat(),URL,prior.isoformat(),
+                                (instant+timedelta(days=1)).isoformat(),
+                                json.dumps({"acquisition_method":f.INDEX_METHOD,"parser_revision":f.PARSER_REVISION})))
+                self.assertFalse(f.refresh(snapshot,connect,instant,path=manifest,
+                                           annual_loader=lambda *_:evidence))
+                self.assertEqual(f.cached_current_annuals(connect,instant,{ISIN},path=manifest),{})
+                with connect() as db:
+                    result=f.partial_annual_rows(db,instant,TODAY,{}, {ISIN:(march,URL)},False,identities={ISIN})
+                    self.assertEqual(result[ISIN]["status"],"REPORTED_AUDITED_INCOME_ONLY")
+                    self.assertFalse(result[ISIN]["cash_flow_valuation_eligible"])
+                    self.assertNotIn("cash_flow_ytd",result[ISIN])
+                    self.assertEqual(f.partial_annual_rows(db,instant,TODAY,{}, {},False,identities={ISIN}),{})
+                    self.assertEqual(f.partial_annual_rows(db,instant+timedelta(days=8),TODAY,{}, {ISIN:(march,URL)},False,identities={ISIN}),{})
+
     def test_annual_balance_sheet_reconciles_sections_and_preserves_absence(self):
         start=date(2025,4,1);end=date(2026,3,31)
         rows=[[f.PERIOD_START,"01-04-2025"],[f.PERIOD_END,"31-03-2026"],[f.SCOPE,"Consolidated"],
@@ -252,6 +299,79 @@ class FinancialFilingTests(unittest.TestCase):
                      payload([{**row,"consolidated":"Standalone"}]),payload([{**row,"ixbrl":"https://evil.test/a"}])):
             with self.assertRaises(ValueError):f.select_index(data,"TEST",TODAY)
 
+    def test_complete_paginated_index_requires_stable_total_and_distinct_pages(self):
+        from unittest.mock import patch
+        from hashlib import sha256
+        rows=[{"symbol":"TEST","qe_Date":"30-Sep-2026","consolidated":"Standalone","id":i}
+              for i in range(40)]
+        last={"symbol":"TEST","qe_Date":"30-Sep-2026","consolidated":"Consolidated","ixbrl":URL}
+        first={"page":1,"totalCount":41,"data":rows}
+        second={"page":2,"totalCount":41,"data":[last]}
+        encode=lambda value:json.dumps(value).encode()
+        with patch.object(f,"fetch",side_effect=[encode(first),encode(second)]) as fetch:
+            index,digest=f.complete_index(None,"TEST")
+            self.assertEqual(f.select_index(index,"TEST",TODAY),(PERIOD,URL))
+            self.assertEqual(len(digest),64)
+            self.assertEqual(fetch.call_args_list[1].args[2]["page"],2)
+        for bad in ({**second,"page":1},{**second,"totalCount":42},
+                    {**second,"data":[rows[0]]},{**second,"data":[]}):
+            with patch.object(f,"fetch",side_effect=[encode(first),encode(bad)]):
+                with self.assertRaises(ValueError):f.complete_index(None,"TEST")
+        single=encode({"page":0,"totalCount":1,"data":[last]})
+        with patch.object(f,"fetch",return_value=single):
+            self.assertEqual(f.complete_index(None,"TEST")[1],sha256(single).hexdigest())
+
+    def test_exact_historical_anchors_recover_current_scenario_without_backdating(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from app import issuer_filing_lifecycle as life,official_earnings_validation as official
+        instant=datetime(2026,11,27,5,tzinfo=timezone.utc)
+        item={"isin":ISIN,"exchange":"NSE","id":1,"symbol":"TEST","as_of":"2026-11-26"}
+        snapshot={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","research_date":TODAY.isoformat(),
+            "sections":[{"section":"NSE","status":"READY","result":{
+            "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),
+                "expected_session":item["as_of"]},"venue_observations":[dict(item)],
+            "horizons":{"SWING":{"candidates":[item]}}}}]}
+        prior_url=URL.replace("_209923_","_209924_")
+        target_url=URL.replace("_209923_","_209925_")
+        rows=[{"symbol":"TEST","qe_Date":day,"consolidated":"Consolidated","ixbrl":url}
+              for day,url in (("30-Sep-2026",URL),("30-Sep-2025",prior_url),("31-Dec-2025",target_url))]
+        index={"page":1,"totalCount":len(rows),"data":rows}
+        leads=f.historical_index_leads(index,"TEST",TODAY,PERIOD)
+        self.assertEqual(leads,{"2025-09-30":prior_url,"2025-12-31":target_url})
+        current={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,
+            "acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
+            "historical_document_leads":leads,"audit_opinion":"NOT_ESTABLISHED",
+            "quarter":{"revenue":110,"net_profit":110}}
+        with tempfile.TemporaryDirectory() as d:
+            def connect():
+                db=sqlite3.connect(Path(d)/"history.db");db.row_factory=sqlite3.Row;return db
+            manifest=Path(d)/"missing.json"
+            def loader(isin,period,url,today):
+                amount=100 if period.month==9 else 120
+                return {**current,"isin":isin,"period":period.isoformat(),"source_url":url,
+                    "source_sha256":("c" if period.month==9 else "d")*64,
+                    "board_approval_date":(period+timedelta(days=20)).isoformat(),
+                    "quarter":{"revenue":amount,"net_profit":amount}}
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:current))
+                first=instant+timedelta(minutes=15)
+                self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader),(True,True))
+                self.assertEqual(f.refresh_historical(snapshot,connect,first+timedelta(minutes=15),path=manifest,loader=loader),(False,False))
+                second=first+timedelta(hours=1)
+                self.assertEqual(f.refresh_historical(snapshot,connect,second,path=manifest,loader=loader),(True,True))
+                receipts=f.cached_current_quarters(connect,second,{ISIN},path=manifest)
+                with connect() as db:
+                    scenario=official.freeze(db,receipts[ISIN],second)
+                    self.assertEqual(scenario["metrics"]["revenue"]["persistence_amount_cr"],132)
+                    self.assertFalse(scenario["qualified"])
+                    stored=db.execute("SELECT observed_at,payload FROM issuer_filing_versions WHERE period='2025-09-30'").fetchone()
+                    self.assertEqual(stored["observed_at"],first.isoformat())
+                    self.assertEqual(json.loads(stored["payload"])["status"],"HISTORICAL_ANCHOR_OBSERVED")
+                    with patch.object(f,"index_permitted",return_value=False):
+                        self.assertIsNone(official.freeze(db,receipts[ISIN],second))
+                self.assertEqual(f.refresh_historical(snapshot,connect,second+timedelta(hours=1),path=manifest,loader=loader),(False,False))
+
     def test_public_index_refresh_and_private_read_only_reuse(self):
         from datetime import datetime,timezone,timedelta
         from pathlib import Path
@@ -361,6 +481,17 @@ class FinancialFilingTests(unittest.TestCase):
                 self.assertEqual(item["independent_financial_evidence"]["period"],PERIOD.isoformat())
                 self.assertEqual(item["independent_annual_financial_evidence"]["period"],march.isoformat())
                 self.assertFalse(item["independent_annual_financial_evidence"]["qualified"])
+                # An old successful quarter remains a valid annual lead for
+                # 30 days, independently of its current quarter display.
+                old_quarter=instant-timedelta(days=8)
+                with connect() as db:
+                    db.execute("UPDATE nse_financial_filings SET attempted_at=? WHERE isin=?",
+                        (old_quarter.isoformat(),ISIN))
+                self.assertEqual(f.cached_current_quarters(connect,later,{ISIN},path=manifest),{})
+                self.assertEqual(f.cached_current_annuals(connect,later,{ISIN},path=manifest)[ISIN]["source_sha256"],"c"*64)
+                f.attach(snapshot,connect,later,path=manifest)
+                self.assertNotIn("independent_financial_evidence",item)
+                self.assertEqual(item["independent_annual_financial_evidence"]["period"],march.isoformat())
                 with connect() as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM nse_annual_financial_filings").fetchone()[0],1)
                 with patch.object(f,"index_permitted",return_value=False):

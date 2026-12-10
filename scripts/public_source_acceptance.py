@@ -5,6 +5,7 @@ source report is written to a fixed, owner-local generated file; the terminal
 receives only fixed status labels. The legacy full-engine CLI is unchanged.
 """
 import argparse,getpass,json,os,stat,tempfile
+from datetime import datetime,timezone
 from pathlib import Path
 from local_research_acceptance import BASES,LocalSession
 from source_acceptance import collect_sources
@@ -23,12 +24,17 @@ def write_report(report,*,directory=DIRECTORY):
     try:
         with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=directory,prefix=".source-acceptance-",delete=False) as out:
             name=out.name
-            json.dump(report,out,indent=2,sort_keys=True,allow_nan=False)
+            json.dump({**report,"generated_at":datetime.now(timezone.utc).isoformat()},out,indent=2,sort_keys=True,allow_nan=False)
             out.write("\n")
         os.replace(name,target)
         name=None
     finally:
         if name is not None:Path(name).unlink(missing_ok=True)
+
+def failed_report():
+    return {"methodology":"SOURCE-ACCEPTANCE-1","runtime":"BLOCKED",
+            "status":"SOURCE_DIAGNOSTIC_FAILED","lanes":{},
+            "notice":"Current diagnostic failed; no prior observations are presented as current."}
 
 def authenticated_session(base):
     session=LocalSession(base)
@@ -54,6 +60,9 @@ def run(session,*,review=False,directory=DIRECTORY):
             packet_written=export_local(session.request("/intelligence/api/v1/intelligence/research/overview"),directory=directory)["packet_written"] is True
         else:
             report=collect_sources(session.request)
+    except (RuntimeError,ValueError,TypeError,KeyError,AttributeError,OSError):
+        if review:raise
+        report=failed_report()
     finally:
         if session.token:
             try:
@@ -79,6 +88,9 @@ def main():
     try:
         passed,written=run(authenticated_session(args.base_url),review=args.review_packet)
     except (EOFError,RuntimeError,ValueError,TypeError,KeyError,AttributeError,OSError):
+        if not args.review_packet:
+            try:write_report(failed_report())
+            except (OSError,ValueError):pass
         print("BLOCKED: LOCAL_ACCEPTANCE_OR_EXPORT_FAILED")
         return 1
     if args.review_packet:

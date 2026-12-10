@@ -409,7 +409,8 @@ def _revalidate_reported_actions(sections,current):
     if not identities:return
     events=automatic_company_evidence.cached_action_events(_connect,identities,current)
     for section,rows in work:
-        if any(archived_crossings(events.get(isin),first,last) for isin,first,last in rows if isin in events):
+        today=current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+        if any(archived_crossings(events.get(isin),first,max(last,today)) for isin,first,last in rows if isin in events):
             section["status"]="STALE"
             section["error_code"]="NEW_REPORTED_ACTION_RESCAN_REQUIRED"
 
@@ -486,14 +487,14 @@ def read_market_snapshot():
     return _read_sections(("NSE","BSE"),enabled,interval,now())
 
 
-def _filing_priority_snapshot(instant):
+def _filing_priority_snapshot(instant, snapshot=None):
     """Reuse current public strategy research to order official-source work.
 
     Strategy selection reads the local cache only. A failed or stale ranking
     leaves the existing filing queue unchanged; no source permission, provider
     cadence, financial qualification or analyst publication is altered.
     """
-    snapshot=read_market_snapshot()
+    if snapshot is None:snapshot=read_market_snapshot()
     if not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":
         return snapshot
     try:
@@ -522,7 +523,13 @@ def read_snapshot(include_ai=True):
             snapshot["strategy_validation"] = automatic_strategy_validation.read(_connect,current,snapshot=snapshot) if enabled else {"status":"DISABLED"}
         except (ValueError, OSError, sqlite3.Error):
             snapshot["strategy_validation"] = {"status":"UNAVAILABLE"}
-        from . import long_history_validation, policy_replay
+        from . import long_history_validation, policy_replay, historical_membership, historical_security_events
+        # Derived membership is a distinct offline research input; never
+        # replace the authorized point-in-time corpus or its replay result.
+        snapshot["derived_historical_membership"]=historical_membership.research_report() if enabled else {"status":"DISABLED","qualified":False}
+        snapshot["historical_security_events"]=historical_security_events.research_report() if enabled else {"status":"DISABLED","qualified":False}
+        from . import complex_action_entitlements
+        snapshot["complex_corporate_action_review"]=complex_action_entitlements.research_report() if enabled else {"status":"DISABLED","qualified":False}
         try:
             snapshot["long_history_validation"]=long_history_validation.read(_connect) if enabled else {"status":"DISABLED"}
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError):
@@ -672,9 +679,13 @@ def read_snapshot(include_ai=True):
         try:
             from . import official_earnings_validation
             snapshot["official_earnings_validation"]=official_earnings_validation.summary(_connect,current) if enabled else {"status":"DISABLED"}
-            snapshot["_official_earnings_baselines"]=official_earnings_validation.current_baselines(snapshot,_connect,current)
         except (ValueError,TypeError,OSError,sqlite3.Error):
             snapshot["official_earnings_validation"]={"status":"UNAVAILABLE","qualified":False}
+        # Historical experiment summary availability must not suppress current
+        # authorized issuer evidence. The two projections are independent.
+        try:
+            snapshot["_official_earnings_baselines"]=official_earnings_validation.current_baselines(snapshot,_connect,current)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError,sqlite3.Error):
             snapshot["_official_earnings_baselines"]={}
         try:
             snapshot["unified_decision"]=unified_decision.summarize(snapshot,current.astimezone(ZoneInfo("Asia/Kolkata")).date())
@@ -829,7 +840,9 @@ def job_status():
         ter=official_amfi_ter.read(current.astimezone(ZoneInfo("Asia/Kolkata")).date(),
                                    preferred_codes=_fund_fee_targets(current))
         tri=official_tri.read(current)
+        local_tri=official_tri.local_csv_diagnostics(current.astimezone(ZoneInfo("Asia/Kolkata")).date())
         result["official_fund_acquisition"]={
+            "local_tri":local_tri,
             "ter":{k:ter[k] for k in ("status","crosswalk_status","mapped_scheme_count","attempt_counts","failure_counts","publisher_cooldown_active","directory_lead_count","identity_count","directory_status","ssd_attempt_counts","ssd_failure_counts","watch_coverage","scheme_rejection_counts") if k in ter} | {"current_scheme_count":len(ter["items"])},
             "tri":{k:tri[k] for k in ("status","configured_count","last_good_count","failed_count","expected_chunk_count","available_chunk_count","archived_chunk_count","failed_chunk_count") if k in tri}
                 | {"current_index_count":len(tri["indices"]),"publisher_cooldown_active":bool(tri.get("publisher_blocked_until")),"failure_counts":tri.get("failure_counts",{})}}
@@ -1053,6 +1066,8 @@ def _execute_job(job):
         if not attempted:
             attempted,available=filing_recovery.refresh(snapshot,_connect,instant)
         if not attempted:
+            attempted,available=nse_financial_filings.refresh_historical(snapshot,_connect,instant)
+        if not attempted:
             available=nse_financial_filings.refresh(snapshot,_connect,instant)
         return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
     if job=="NSE_PLEDGE_FILINGS":
@@ -1111,14 +1126,16 @@ def _execute_job(job):
             return "DISABLED_OR_NOT_AUTHORIZED"
         return "PASS_COMPLETED" if automatic_deals.refresh(_connect) else "WAITING_EVIDENCE"
     if job=="FORWARD_EARNINGS_BASELINE":
-        if not automatic_company_evidence.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
+        from . import official_earnings_validation
+        provider=automatic_company_evidence.permitted()
+        official=official_earnings_validation.permitted()
+        if not (provider or official):return "DISABLED_OR_NOT_AUTHORIZED"
         enabled,interval=config()
         if not enabled:return "DISABLED_OR_NOT_AUTHORIZED"
         current=now()
-        snapshot=_read_sections(("NSE","BSE"),enabled,interval,current)
-        forward_earnings.refresh(snapshot,_connect,current)
-        from . import official_earnings_validation
-        official_earnings_validation.refresh(snapshot,_connect,current)
+        snapshot=_filing_priority_snapshot(current,_read_sections(("NSE","BSE"),enabled,interval,current))
+        if provider:forward_earnings.refresh(snapshot,_connect,current)
+        if official:official_earnings_validation.refresh(snapshot,_connect,current)
         return "PASS_COMPLETED"
     if job=="FUND_WATCH_OUTCOMES":
         enabled,interval=config()
@@ -1249,6 +1266,9 @@ def _execute_job(job):
         watch_outcomes.refresh(snapshot,_connect)
         return "PASS_COMPLETED"
     if job=="COMPANY_EVIDENCE":
+        # Use the same current public strategy selection as the official
+        # source worker, not only the lightweight horizon candidates.
+        snapshot=_filing_priority_snapshot(now(),snapshot)
         followups=forward_earnings.due_identities(_connect,now())
         if not followups and not any(s["section"] in ("NSE","BSE") and s["status"]=="READY" for s in snapshot["sections"]):
             return "WAITING_EVIDENCE"

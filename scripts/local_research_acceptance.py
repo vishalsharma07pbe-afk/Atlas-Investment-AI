@@ -38,8 +38,11 @@ class LocalSession:
             data=json.dumps(body).encode() if body is not None else None)
         try:
             with self.opener.open(request,timeout=20) as response:
-                raw=response.read(8_000_001)
-                if len(raw)>8_000_000:raise ValueError("RESPONSE_TOO_LARGE")
+                # The authenticated public overview includes bounded research histories.
+                # Keep all other routes at their existing limit.
+                limit=64_000_000 if method=="GET" and path=="/intelligence/api/v1/intelligence/research/overview" else 8_000_000
+                raw=response.read(limit+1)
+                if len(raw)>limit:raise ValueError("RESPONSE_TOO_LARGE")
                 value=json.loads(raw)
                 if not isinstance(value,dict):raise ValueError("INVALID_RESPONSE")
                 return value
@@ -639,7 +642,14 @@ def recovery_audit(history,readiness,overview,providers,instant=None):
             "RESPONSE_DATE_INVALID","RESPONSE_DATE_DUPLICATE","RESPONSE_COST_INVALID","RESPONSE_COST_COMPONENT_MISMATCH",
             "RESPONSE_NOT_JSON","RESPONSE_REQUIRED_FIELD_MISSING","RESPONSE_SCHEMA_OR_SCOPE_INVALID"}
         document_errors=transport|{"DOCUMENT_NOT_FOUND","PDF_RESPONSE_INVALID","IDENTITY_MISMATCH","EXTRACTION_FAILED"}
+        local_tri=_obj(sources.get("local_tri"))
         evidence["official_fund_acquisition"]={
+            "local_tri":{"status":local_tri.get("status") if local_tri.get("status") in ("DISABLED_OR_NOT_AUTHORIZED","AWAITING_LOCAL_CSV","LOCAL_CSV_AVAILABLE") else None,
+                **{k:local_tri[k] for k in ("valid_index_count","invalid_count") if _count(local_tri.get(k))},
+                "core_categories":{k:{"observations":v["observations"],"validated":v["validated"]}
+                    for k,v in _obj(local_tri.get("core_categories")).items() if k in CORE_CATEGORIES and isinstance(v,dict)
+                    and _count(v.get("observations")) and type(v.get("validated")) is bool},
+                "qualified":False},
             "ter":{"status":ter.get("status") if ter.get("status") in status_allow else None,
                 "crosswalk_status":ter.get("crosswalk_status") if isinstance(ter.get("crosswalk_status"),str) and ter.get("crosswalk_status") in crosswalk_allow else None,
                 **{k:ter[k] for k in ("mapped_scheme_count","current_scheme_count","directory_lead_count","identity_count") if _count(ter.get(k))},
@@ -848,7 +858,7 @@ def advanced_engine_acceptance(overview,review):
     required={"CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"}
     providers=sorted({v for v in _list(_obj(a.get("committee")).get("reviewed_provider_ids")) if isinstance(v,str) and v in required})
     # Fixed status vocabulary only; never include raw prompts, exceptions or tokens.
-    diagnostic_codes={"REVIEW_VALIDATED","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE",
+    diagnostic_codes={"REVIEW_VALIDATED","REVIEW_PARTIAL","NO_VALID_DECISIONS","NO_VALID_GROUNDED_RESPONSE",
         "PROMPT_LIMIT_EXCEEDED","REVIEW_FAILED","BUDGET_EXHAUSTED","DISABLED",
         "AUTHENTICATION_FAILED","ACCESS_DENIED","PAYMENT_REQUIRED","RATE_LIMITED","MODEL_NOT_FOUND",
         "INVALID_PROVIDER_REQUEST","PROVIDER_TIMEOUT","PROVIDER_BUSY","PROVIDER_UNAVAILABLE",
@@ -1092,14 +1102,46 @@ def final_engine_audit(readiness,overview,review,capital,owner,instant=None):
     audit=_obj(a.get("daily_action_audit"))
     observe("scheduled_decision_observations",stage_ok and audit.get("status")=="OBSERVED_SCHEDULED_DAYS"
         and _count(audit.get("observed_days")) and audit["observed_days"]>0,"SCHEDULED_DECISION_OBSERVATIONS_REQUIRED")
+    # Report observable personal-research functionality separately from
+    # independently reviewed evidence and the conservative allocation gate.
+    # Never promote an unsigned sensitivity into source-bound valuation counts.
+    cash_models={"FCFF":0,"FCFE":0}
+    for row in _list(a.get("stocks")) if current else []:
+        if not isinstance(row,dict) or row.get("qualified") is not False:continue
+        value=_obj(row.get("personal_cash_scenarios"))
+        if (value.get("methodology")!="PERSONAL-CASH-SENSITIVITY-1"
+                or value.get("status")!="HISTORICAL_CASH_INPUT_SENSITIVITY"
+                or value.get("qualified") is not False or value.get("independently_reviewed") is not False
+                or not isinstance(value.get("source_sha256"),str)
+                or not re.fullmatch(r"[a-f0-9]{64}",value["source_sha256"])):continue
+        for model in cash_models:
+            item=_obj(_obj(value.get("models")).get(model))
+            scenarios=_list(item.get("scenarios"))
+            if (len(scenarios)==3 and all(isinstance(s,dict) for s in scenarios)
+                    and [s.get("case") for s in scenarios]==["LOW","MIDDLE","HIGH"]
+                    and all(type(s.get("discounted_cash_stream_cr")) in (int,float)
+                        and 0<=s["discounted_cash_stream_cr"]<=1e15 for s in scenarios)):
+                cash_models[model]+=1
+    personal={
+        "contract_status":"PASS" if all(v=="PASS" for v in checks.values()) else "BLOCKED",
+        "market_scan":evidence["both_venue_current_scans"],
+        "fund_scan":evidence["core_fund_current_scans"],
+        "reported_cash_sensitivity_models":cash_models,
+        "historical_price_research":evidence["shared_capital_chronological_validation"],
+        "manual_owner_review":evidence["current_manual_owner_review"],
+        "integrated_portfolio_review":evidence["integrated_portfolio_review"],
+        "benchmark_comparison":evidence["current_fund_ter_and_mandate_tri"],
+        "model_review":evidence["four_provider_packet_review"],
+        "notice":"Observed local research outputs only; a successful scan is not full coverage, and an unsigned sensitivity is not a reviewed fair value. The original certification and allocation checks are unchanged."}
     return {"methodology":"ATLAS-FINAL-ENGINE-AUDIT-1","contract_status":"PASS" if all(v=="PASS" for v in checks.values()) else "BLOCKED",
         "evidence_status":"OBSERVED" if not blockers else "BLOCKED","checks":checks,"observations":evidence,
+        "personal_research_readiness":personal,
         "owner_manual_checks":{k:owner_states[k] for k in sorted(OWNER_CHECKS)} if owner_ok else {},
         "blockers":blockers,"broker_verification":"DEFERRED_OWNER_AUTHORIZATION",
         "investment_qualification":"NOT_CERTIFIED","product_acceptance":"NOT_CERTIFIED",
         "notice":"Observed contracts and bounded research outputs only. Independent statutory tax, complete source rights and coverage, mature effectiveness, exact-release CI and authenticated deployment/recovery remain separate gates. No private values or identifiers."}
 
-def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False,include_final_engine_audit=False):
+def collect(request,include_qualification_audit=False,include_advanced_audit=False,include_recovery_audit=False,include_result_acceptance=False,include_analyst_audit=False,include_multi_strategy_audit=False,include_advanced_engine_audit=False,include_final_engine_audit=False,include_source_audit=False):
     readiness=request("/intelligence/api/v1/intelligence/data-readiness")
     overview=request("/intelligence/api/v1/intelligence/research/overview")
     review=request("/api/v1/portfolio/review")
@@ -1131,6 +1173,15 @@ def collect(request,include_qualification_audit=False,include_advanced_audit=Fal
         history=request("/api/v1/data-health/history-recovery")
         providers=request("/intelligence/api/v1/intelligence/data-hub/provider-adapters")
         result["recovery_audit"]=recovery_audit(history,readiness,overview,providers)
+    if include_source_audit:
+        # Reuse the authenticated readiness and overview already collected.
+        # An independent archive failure must not erase the main report.
+        try:
+            from source_acceptance import assess_sources
+            archive=request("/api/v1/data-health/exchange-archive")
+            result["source_audit"]=assess_sources(readiness,overview,archive)
+        except (RuntimeError,ValueError,TypeError,KeyError,AttributeError,ImportError):
+            result["source_audit"]={"runtime":"BLOCKED","status":"SOURCE_DIAGNOSTIC_FAILED"}
     if include_final_engine_audit:
         # The existing owner acceptance POST is a read-only owner-authorized
         # diagnostic; it neither changes the portfolio nor contacts a broker.
@@ -1178,7 +1229,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit)
+        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit,include_source_audit=args.full_acceptance)
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1

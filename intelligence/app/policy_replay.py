@@ -19,7 +19,7 @@ from . import action_effectiveness as audit, capital_eligibility, decision_quali
 from .independent_valuation import bounded_read
 
 VERSION = "AS-ISSUED-SHARED-CAPITAL-1"
-CALCULATION_VERSION = 8
+CALCULATION_VERSION = 10
 PATH = history.PATH.with_name("policy-replay-execution.json")
 IST = ZoneInfo("Asia/Kolkata")
 MAX_SESSIONS = 3000
@@ -144,8 +144,19 @@ def _mark(key, row, day):
     stock = STOCK.fullmatch(key)
     if not stock and not FUND.fullmatch(key):
         raise ValueError("EXECUTION_IDENTITY")
+    if stock:
+        from .historical_security_events import assert_tradable
+        assert_tradable(key[2:], day)
     if row["basis"] != ("UNADJUSTED_OHLC" if stock else "OFFICIAL_NAV"):
         raise ValueError("UNSUPPORTED_EXECUTION_BASIS_OR_ACTION")
+    # Complex economic entitlements must not be silently ignored when a
+    # supplied corpus marks the security as continuous. They require a
+    # separate dated settlement reconciliation, not a split adjustment.
+    unsupported_action_fields = {"rights_issue","rights_action","demerger","merger",
+                                 "complex_action","buyback","capital_reduction",
+                                 "stock_distribution","security_entitlement"}
+    if unsupported_action_fields.intersection(row):
+        raise ValueError("UNRECONCILED_COMPLEX_ACTION")
     action = row.get("share_action")
     ratio = (1, 1)
     fractional_cash = None
@@ -393,6 +404,7 @@ def _comparison(parsed, signals, stress):
     gross_fractional_cash = fractional_cash_tax = D(0)
     dated_settlement_sales = 0
     buys = sales = capacity_skips = overlapping = absent_marks = mandate_skips = capital_limit_skips = 0
+    action_entry_skips = 0
     for index, (day, prices) in enumerate(zip(dates, marks)):
         cash += pending.pop(index, D(0)) + receivables.pop(day, D(0))
         # A calendar-day gap is not extended into a fresh instruction. Use
@@ -464,8 +476,9 @@ def _comparison(parsed, signals, stress):
                     absent_marks += 1
                     continue
                 # An intervening action invalidates the original per-share entry levels.
-                if any(key not in row or row[key].share_ratio != (1, 1)
+                if any(key not in row or row[key].share_ratio != (1, 1) or row[key].dividend is not None
                        for row in marks[bisect_right(dates, observed):index+1]):
+                    action_entry_skips += 1
                     capacity_skips += 1
                     continue
             elif (strict or mark.mandate_series_id is not None or origin and origin.mandate_series_id is not None) and (
@@ -563,6 +576,7 @@ def _comparison(parsed, signals, stress):
             "turnover":round(float(turnover),2),"charges":round(float(fees),2),"scenario_tax":round(float(taxes),2),
             "execution_slippage":round(float(execution_friction),2),"fund_mandate_entries_withheld":mandate_skips,
             "capital_limit_entries_withheld":capital_limit_skips,
+            "action_crossing_entries_withheld":action_entry_skips,
             "gross_dividends":round(float(gross_dividends),2),"scenario_dividend_tax":round(float(dividend_tax),2),
             "dividend_receivable":round(float(sum(receivables.values())),2),
             "gross_fractional_cash":round(float(gross_fractional_cash),2),"scenario_fractional_cash_tax":round(float(fractional_cash_tax),2),

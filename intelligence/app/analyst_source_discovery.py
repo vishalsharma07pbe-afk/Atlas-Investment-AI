@@ -328,8 +328,10 @@ def native_document_receipts(report,snapshot,connect,instant):
                      "financial_facts_verified":False,"qualified":False}
             if previous is None or previous["retrieved_at"]<receipt["retrieved_at"]:records[key]=receipt
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return
+    annuals=filings.cached_current_annuals(connect,instant,ids)
     for isin in sorted(ids):
         if isin in quarters:add(isin,quarters[isin],"QUARTERLY_FILING",7)
+        if isin in annuals:add(isin,annuals[isin],"ANNUAL_AUDITED",30)
     evidence=list(company_reports.entries(snapshot))
     evidence.extend(("PRIORITY",r) for r,_ in company.identify_priority(snapshot))
     for _,row in evidence:

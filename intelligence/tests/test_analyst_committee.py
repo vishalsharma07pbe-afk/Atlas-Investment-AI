@@ -216,3 +216,76 @@ class CommitteeTest(unittest.TestCase):
             self.assertEqual(summary["coverage"]["local_risk_review_candidates"],1)
             self.assertEqual(summary["coverage"]["deferred_candidates"],1)
             self.assertEqual(len(summary["evidence_packet_sha256"]),64)
+
+    def test_full_fifteen_candidate_packet_and_partial_member_recovery(self):
+        import tempfile,sqlite3
+        from datetime import datetime,timezone,timedelta
+        from unittest.mock import patch
+        from pathlib import Path
+        instant=datetime(2026,12,9,5,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-12-09",
+            "stocks":[{"isin":"INE"+str(i).zfill(9),"tier":"TECHNICAL_LEAD",
+                       "qualified":False,"as_of":"2026-12-08"} for i in range(1,7)],
+            "funds":[{"category":cat,"items":[{"identifier":str(123450+3*j+i),
+                "tier":"HISTORICAL_ONLY","qualified":False,"nav_date":"2026-12-08"}
+                for i in range(3)]} for j,cat in enumerate(("LARGE_CAP","MID_CAP","SMALL_CAP"))]}
+        providers=["CHATGPT_PLAN","GEMINI","OLLAMA","GROQ"]
+        calls=[]
+        def runner(prompt,ids,providers):
+            p=providers[0];calls.append((p,len(ids)))
+            chosen=ids[:4] if p=="CHATGPT_PLAN" and len(ids)==15 else ids
+            return {"status":"MODEL_GROUNDED","provider":p,"response":{"decisions":[
+                {"candidate":k,"evidence_id":k,"decision":"DEFER_REVIEW",
+                 "reason":"LIMITED_EVIDENCE"} for k in chosen]}}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(c.ai,"providers",return_value=providers):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertEqual(len(c.pack(report)),15)
+            self.assertTrue(c.refresh(report,connect,instant,runner))
+            self.assertEqual(calls,[(p,15) for p in providers])
+            summary=c.attach(report,connect,instant)["committee"]
+            self.assertEqual(summary["coverage"]["all_configured_review_candidates"],4)
+            self.assertEqual(summary["provider_diagnostics"]["CHATGPT_PLAN"],"REVIEW_PARTIAL")
+            self.assertFalse(c.refresh(report,connect,instant+timedelta(minutes=15),runner))
+            self.assertTrue(c.refresh(report,connect,instant+timedelta(hours=6),runner))
+            self.assertEqual(calls[-1],("CHATGPT_PLAN",11))
+            self.assertEqual(len(calls),5)
+            summary=c.attach(report,connect,instant+timedelta(hours=6))["committee"]
+            self.assertEqual(summary["coverage"]["all_configured_review_candidates"],15)
+            self.assertEqual(summary["coverage"]["local_risk_review_candidates"],15)
+            self.assertEqual(summary["coverage"]["provider_candidate_counts"],{p:15 for p in providers})
+            self.assertFalse(c.refresh(report,connect,instant+timedelta(hours=7),runner))
+
+    def test_oversized_packet_recovers_in_bounded_missing_subsets(self):
+        import tempfile, sqlite3
+        from datetime import datetime, timezone, timedelta
+        from pathlib import Path
+        from unittest.mock import patch
+        instant=datetime(2026,12,9,5,tzinfo=timezone.utc)
+        report={"status":"RESEARCH_AVAILABLE","research_date":"2026-12-09",
+                "stocks":[],"funds":[]}
+        evidence={f"S{i}":{"identity":f"INE{i:09d}","group":"EQUITY",
+                  "tier":"TECHNICAL_LEAD","allowed_reasons":["LIMITED_EVIDENCE"],
+                  "facts":{"fixture_padding":"x"*4000}} for i in range(1,5)}
+        calls=[]
+        def runner(prompt,ids,providers):
+            self.assertLessEqual(len(prompt),12000)
+            self.assertEqual(providers,["GEMINI"])
+            calls.append(list(ids))
+            return {"status":"MODEL_GROUNDED","provider":"GEMINI","response":{
+                "decisions":[{"candidate":k,"evidence_id":k,
+                              "decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"} for k in ids]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(c,"pack",return_value=evidence), \
+             patch.object(c.ai,"providers",return_value=["GEMINI"]):
+            def connect():return sqlite3.connect(Path(tmp)/"cache.sqlite")
+            self.assertTrue(c.refresh(report,connect,instant,runner))
+            first=c.attach(report,connect,instant)["committee"]
+            self.assertEqual(first["provider_diagnostics"]["GEMINI"],"REVIEW_PARTIAL")
+            self.assertLess(first["coverage"]["reviewed_candidates"],4)
+            self.assertTrue(c.refresh(report,connect,instant+timedelta(hours=6),runner))
+            final=c.attach(report,connect,instant+timedelta(hours=6))["committee"]
+            self.assertEqual(final["coverage"]["all_configured_review_candidates"],4)
+            self.assertEqual(final["provider_diagnostics"]["GEMINI"],"REVIEW_VALIDATED")
+            self.assertEqual(len(calls),2)
+            self.assertFalse(set(calls[0]) & set(calls[1]))
+            self.assertEqual(set(calls[0]+calls[1]),set(evidence))

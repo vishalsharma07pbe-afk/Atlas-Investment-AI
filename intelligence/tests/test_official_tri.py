@@ -56,6 +56,29 @@ class OfficialTRITest(unittest.TestCase):
                 path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"sources":[]}))
                 self.assertEqual(t.read(NOW,path=path,connect=connect)["indices"],{})
 
+    def test_invalid_direct_cache_row_does_not_suppress_other_benchmarks(self):
+        other="NIFTY 50 TRI"
+        other_url="https://www.niftyindices.com/second-example.csv"
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"sources.json"
+            path.write_text(json.dumps({"schema":t.VERSION,"authorization_attested":True,"sources":[
+                {"benchmark":NAME,"url":URL},{"benchmark":other,"url":other_url}]}))
+            def connect():
+                db=sqlite3.connect(Path(d)/"cache.sqlite");db.row_factory=sqlite3.Row;return db
+            points=t.parse(csv_bytes(),NAME,NOW.date())
+            with connect() as db:
+                t._table(db)
+                db.execute("INSERT INTO official_tri_downloads VALUES(?,?,?,?,?,?)",
+                    (NAME,URL,NOW.isoformat(),"AVAILABLE","a"*64,json.dumps(points)))
+                db.execute("INSERT INTO official_tri_downloads VALUES(?,?,?,?,?,?)",
+                    (other,other_url,NOW.isoformat(),"AVAILABLE","b"*64,"invalid-json"))
+            with patch.object(t,"permitted",return_value=True),patch.object(t,"website_permitted",return_value=False):
+                result=t.read(NOW,path=path,connect=connect)
+                self.assertEqual(result["status"],"CURRENT_TRI_AVAILABLE")
+                self.assertEqual(set(result["indices"]),{NAME})
+                self.assertEqual(result["invalid_cached_count"],1)
+                self.assertNotIn(other,result["provenance"])
+
     def test_failed_refresh_retains_archive_and_respects_shared_publisher_cooldown(self):
         import httpx
         with tempfile.TemporaryDirectory() as d:
@@ -267,3 +290,29 @@ class OfficialTRITest(unittest.TestCase):
                     t.refresh_website(NOW+timedelta(minutes=15*step),connect=connect,loader=loader,
                         preferred_names=(names[1],names[2]),exclude=(names[2],))
                 self.assertEqual(called,[names[1],names[1],names[0],names[1]])
+
+    def test_compatible_shorter_same_end_tri_does_not_replace_deeper_history(self):
+        start=NOW.date()-timedelta(days=6)
+        days=[start+timedelta(days=i) for i in range(5)]
+        full={days[i]:100+i for i in (0,1,3,4)}
+        short={days[i]:100+i for i in (2,3,4)}
+        result=t.combine({"indices":{NAME:full}},
+                         {"indices":{NAME:short},"provenance":{NAME:{}}})
+        self.assertEqual(result["indices"][NAME],full)
+        self.assertEqual(result["tri_conflicts"],[])
+
+    def test_local_csv_diagnostics_reports_core_data_without_remote_transport(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)
+            (path/"tri-nifty-100-tri.csv").write_bytes(csv_bytes())
+            with patch.object(t.local,"permitted",return_value=False):
+                out=t.local_csv_diagnostics(NOW.date(),path)
+                self.assertEqual(out["valid_index_count"],0)
+                self.assertEqual(out["status"],"DISABLED_OR_NOT_AUTHORIZED")
+            with patch.object(t.local,"permitted",return_value=True):
+                out=t.local_csv_diagnostics(NOW.date(),path)
+                self.assertEqual(out["status"],"LOCAL_CSV_AVAILABLE")
+                self.assertEqual(out["core_categories"]["LARGE_CAP"],{"observations":157,"validated":True})
+                self.assertEqual(out["core_categories"]["MID_CAP"],{"observations":0,"validated":False})
+                self.assertFalse(out["qualified"])
+                self.assertEqual(out["valid_index_count"],1)

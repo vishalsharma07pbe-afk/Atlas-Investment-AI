@@ -260,15 +260,21 @@ def read(instant,*,path=PATH,connect=None):
         for row in rows:
             name=row["benchmark"]
             if links.get(name)!=row["url"]:continue
-            stamp=datetime.fromisoformat(row["attempted_at"])
-            if stamp.tzinfo is None or not timedelta(0)<=instant-stamp<=timedelta(hours=48) or not re.fullmatch(r"[a-f0-9]{64}",row["source_hash"] or ""):continue
-            points=json.loads(row["observations"])
-            # Revalidate every cached observation under the current date.
-            data={"schema":local.VERSION,"authorization_attested":True,"indices":[{"benchmark":name,"source_url":local.TRI_SOURCE,"series_type":"GROSS_TOTAL_RETURN_INDEX","observations":points}],"schemes":[]}
-            values=local.parse(json.dumps(data,allow_nan=False).encode(),today)["indices"][name]
-            if today-max(values)>timedelta(days=7):continue
-            out["indices"][name]=values
-            out["provenance"][name]={"source_url":row["url"],"source_sha256":row["source_hash"],"retrieved_at":row["attempted_at"],"status":"AUTHORIZED_DIRECT_CSV"}
+            try:
+                stamp=datetime.fromisoformat(row["attempted_at"])
+                if stamp.tzinfo is None or not timedelta(0)<=instant-stamp<=timedelta(hours=48) or not re.fullmatch(r"[a-f0-9]{64}",row["source_hash"] or ""):continue
+                points=json.loads(row["observations"])
+                # Revalidate every cached observation under the current date.
+                data={"schema":local.VERSION,"authorization_attested":True,"indices":[{"benchmark":name,"source_url":local.TRI_SOURCE,"series_type":"GROSS_TOTAL_RETURN_INDEX","observations":points}],"schemes":[]}
+                values=local.parse(json.dumps(data,allow_nan=False).encode(),today)["indices"][name]
+                if today-max(values)>timedelta(days=7):continue
+                out["indices"][name]=values
+                out["provenance"][name]={"source_url":row["url"],"source_sha256":row["source_hash"],"retrieved_at":row["attempted_at"],"status":"AUTHORIZED_DIRECT_CSV"}
+            except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+                # A corrupted cached benchmark must not suppress unrelated
+                # validated gross-return series. Withhold this benchmark only.
+                out["invalid_cached_count"]=out.get("invalid_cached_count",0)+1
+                continue
         if website_permitted():
             website=read_website(instant,connect=connect)
             out["configured_count"]=len(set(links) | set(WEBSITE_NAMES))
@@ -312,6 +318,19 @@ def local_csv_exports(today,folder=PATH.parent):
     return result
 
 
+def local_csv_diagnostics(today,folder=PATH.parent):
+    """Aggregate readiness of the independent local CSV lane, not publisher licensing."""
+    loaded=local_csv_exports(today,folder)
+    indices=loaded["indices"]
+    categories={category:{"observations":len(indices.get(name,{})),
+                          "validated":name in indices}
+                for category,name in local.SEGMENTS.items()}
+    return {"status":loaded["status"],"valid_index_count":len(indices),
+            "invalid_count":loaded["invalid_count"],
+            "core_categories":categories,
+            "qualified":False}
+
+
 def conflicting_marks(first,second):
     """Check every shared date between two unspliced gross TRI series."""
     return any(abs(first[d]-second[d])>max(.000001,max(abs(first[d]),abs(second[d]))*1e-8)
@@ -341,7 +360,13 @@ def combine(loaded,downloaded,operator_csv=None):
                 indices.pop(name,None);provenance.pop(name,None);local_provenance.pop(name,None);conflicts.add(name);continue
             # Preserve the full compatible local series when the new source
             # simply returns a shorter strict subset. Never splice histories.
-            if old.keys() > series.keys():
+            if not series or old.keys() > series.keys():
+                continue
+            # At the same last observation, do not discard a longer history
+            # merely because another transport has a different missing date.
+            # Keep each series intact; never fill gaps from another vintage.
+            if old and max(old)==max(series) and (min(old)<min(series) or
+                    min(old)==min(series) and len(old)>len(series)):
                 continue
             indices[name]=series
             local_provenance.pop(name,None)

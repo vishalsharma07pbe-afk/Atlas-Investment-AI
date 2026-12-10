@@ -88,6 +88,23 @@ class AIFailoverTests(unittest.TestCase):
                              "BUDGET_EXHAUSTED")
             generate.assert_not_called()
 
+    def test_full_committee_packet_fits_one_budgeted_call_per_provider(self):
+        import json
+        ids=["S"+str(i) for i in range(1,16)]
+        decisions={"decisions":[{"candidate":k,"evidence_id":k,
+            "decision":"DEFER_REVIEW","reason":"LIMITED_EVIDENCE"} for k in ids]}
+        choices={k+":LIMITED_EVIDENCE":{} for k in ids}
+        with patch.object(ai,"_order",return_value=["GROQ","OLLAMA"]), \
+             patch.object(ai,"_enabled",return_value=True),patch.object(ai,"_record_success"), \
+             patch.object(ai.ai_budgets,"reserve",return_value=True) as reserve, \
+             patch.object(ai,"_generate",return_value=json.dumps(decisions)) as generate:
+            self.assertEqual(ai.committee_research("Review supplied evidence",ids,["GROQ"])["response"],decisions)
+            self.assertEqual(generate.call_args.args[2]["properties"]["decisions"]["maxItems"],15)
+            generate.return_value=json.dumps({"choices":list(choices)})
+            self.assertEqual(ai.local_committee_selection("Review supplied evidence",choices)["response"]["choices"],list(choices))
+            self.assertEqual(generate.call_args.args[2]["properties"]["choices"]["maxItems"],15)
+            self.assertEqual(reserve.call_count,2)
+
     def test_groq_grounded_research_receives_exact_schema(self):
         import json
         answer={"answer":"Review","findings":[{"statement":"Evidence","evidence_ids":["S1"]}],

@@ -12,13 +12,18 @@ from statistics import mean,median,pstdev
 from pathlib import Path
 import json,os,stat
 from .replay_evidence import exact_isin
+from . import historical_security_events
 from .independent_valuation import bounded_read
 
 VERSION="ATLAS-LONG-HISTORY-1"
 PATH=Path("/app/filing-reports/long-history.json")
 MAX_BYTES=64_000_000
 COST=.003
-REPLAY_VERSION="BASELINE-COST-SENSITIVITY-3"
+REPLAY_VERSION="BASELINE-COST-SENSITIVITY-6"
+# Bounds allow genuine broad-index snapshots and temporary corporate-action
+# additions without treating a member count as independently certified.
+MEMBER_LIMITS={"NIFTY 50 TRI":75,"NIFTY 100 TRI":150,"NIFTY MIDCAP 150 TRI":200,
+               "NIFTY SMALLCAP 250 TRI":300,"NIFTY 500 TRI":550}
 NOTICE="Operator-attested historical membership, adjusted total-return marks and terminal events. Fixed monthly momentum versus equal-weight eligible universe and gross TRI; next-session closing mark, fractional return-index units, full turnover friction at 15/30/60 bps per side, including terminal proceeds. No point-in-time financial inputs, execution, tax, independent source certification or qualification."
 
 def permitted():
@@ -28,7 +33,8 @@ def num(x,a,b):return type(x) in (int,float) and isfinite(x) and a<=x<=b
 
 def parse(root,today):
     if root.get("methodology")!=VERSION or not all(root.get(k) is True for k in ("authorization_attested","historical_membership_attested","total_return_and_terminal_events_attested")):raise ValueError("ATTESTATION")
-    if root.get("benchmark") not in ("NIFTY 100 TRI","NIFTY MIDCAP 150 TRI","NIFTY SMALLCAP 250 TRI","NIFTY 500 TRI","NIFTY 50 TRI"):raise ValueError("BENCHMARK")
+    if root.get("benchmark") not in MEMBER_LIMITS:raise ValueError("BENCHMARK")
+    member_limit=MEMBER_LIMITS[root["benchmark"]]
     rows=root.get("sessions")
     if not isinstance(rows,list) or not 1250<=len(rows)<=3000:raise ValueError("SESSION_COUNT")
     days=[];marks=[];members=[];terminal=[];benchmark=[];ended=set()
@@ -36,11 +42,20 @@ def parse(root,today):
         day=date.fromisoformat(row["date"]);known=date.fromisoformat(row["membership_known_on"])
         if day>=today or known>day or days and not 1<=(day-days[-1]).days<=7:raise ValueError("DATE")
         universe=row["members"];obs=row["observations"];end=row.get("terminal",[])
-        if not isinstance(universe,list) or not 10<=len(universe)<=150 or len(set(universe))!=len(universe) or any(not exact_isin(k) or k in ended for k in universe):raise ValueError("MEMBERSHIP")
-        if not isinstance(obs,dict) or not len(universe)<=len(obs)<=250 or any(not exact_isin(k) or k in ended for k in obs) or not set(universe)<=set(obs):raise ValueError("OBSERVATIONS")
+        if not isinstance(universe,list) or not 10<=len(universe)<=member_limit or len(set(universe))!=len(universe) or any(not exact_isin(k) or k in ended for k in universe):raise ValueError("MEMBERSHIP")
+        if not isinstance(obs,dict) or not len(universe)<=len(obs)<=member_limit+250 or any(not exact_isin(k) or k in ended for k in obs) or not set(universe)<=set(obs):raise ValueError("OBSERVATIONS")
         if not isinstance(end,list) or len(set(end))!=len(end) or not set(end)<=set(obs) or set(end)&set(universe):raise ValueError("TERMINAL")
+        # A suspended predecessor may still have an entitlement valuation,
+        # but must not remain a tradable constituent on subsequent sessions.
+        for k in universe:
+            historical_security_events.assert_tradable(k,day)
         for k,v in obs.items():
             if not isinstance(v,list) or len(v)!=2 or not num(v[0],0 if k in end else .00000001,1e12) or not num(v[1],0,1e12):raise ValueError("MARK")
+            event=historical_security_events.BY_ISIN.get(k)
+            if event:
+                suspended=day>=date.fromisoformat(event.suspended_from)
+                if k in end and not suspended:raise ValueError("TERMINAL_BEFORE_KNOWN_SUSPENSION")
+                if suspended and v[1]>0:raise ValueError("KNOWN_SUSPENDED_SECURITY_TRADE")
         if not num(row["benchmark_tri"],.000001,1e12):raise ValueError("TRI")
         ended.update(end);days.append(day);marks.append(obs);members.append(universe);terminal.append(set(end));benchmark.append(row["benchmark_tri"])
     start=next((i for i in range(127,len(days)) if days[i].month!=days[i-1].month),None)
@@ -87,10 +102,12 @@ def _replay(parsed,root,cost):
                 # Close-confirmed signal is executed at following session's
                 # closing return-index mark, not same-session close.
                 for k,units in held[j].items():
+                    historical_security_events.assert_tradable(k,days[i])
                     proceeds=units*current[k][0];cash[j]+=proceeds*(1-cost);turnover[j]+=1
                 held[j]={}
                 amount=cash[j]/len(selection)/(1+cost)
                 for _,k in selection:
+                    historical_security_events.assert_tradable(k,days[i])
                     if k not in current or current[k][0]<=0 or k in terminal[i]:raise ValueError("MISSING_NEXT_SESSION_ENTRY_MARK")
                     held[j][k]=amount/current[k][0];cash[j]-=amount*(1+cost);turnover[j]+=1
                 cash[j]=max(0,cash[j])
@@ -107,13 +124,21 @@ def _replay(parsed,root,cost):
     # Predeclared chronological halves, with original portfolio path carried
     # forward. No parameter fitting or choosing the best period.
     cut=len(dates)//2
-    result["chronological_windows"]=[{"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"momentum":metrics(paths[0][a:b],dates[a:b]),"equal_weight":metrics(paths[1][a:b],dates[a:b]),"benchmark":metrics(index[a:b],dates[a:b])} for a,b in ((0,cut+1),(cut,len(dates)))]
+    result["chronological_windows"]=[]
+    for a,b in ((0,cut+1),(cut,len(dates))):
+        # A total loss is an observed result, not an invalid corpus. A later
+        # subperiod starting at zero has undefined CAGR; never invent capital.
+        window={"start":dates[a].isoformat(),"end":dates[b-1].isoformat(),"benchmark":metrics(index[a:b],dates[a:b])}
+        for j,label in enumerate(("momentum","equal_weight")):
+            window[label]=metrics(paths[j][a:b],dates[a:b]) if paths[j][a]>0 else None
+        result["chronological_windows"].append(window)
     return result
 
 def replay(root,today):
     parsed=parse(root,today)
     result=_replay(parsed,root,COST)
     result["replay_version"]=REPLAY_VERSION
+    result["historical_security_review"]=historical_security_events.review_corpus(parsed)
     result["cost_sensitivity"]=[]
     for bps in (15,30,60):
         r=result if bps==30 else _replay(parsed,root,bps/10000)

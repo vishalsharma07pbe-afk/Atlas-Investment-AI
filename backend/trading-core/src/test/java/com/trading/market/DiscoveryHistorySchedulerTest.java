@@ -19,7 +19,7 @@ class DiscoveryHistorySchedulerTest {
 
   @Test void recoveryBudgetIsBoundedAndDefaultsToExistingTenPerVenue(){
     var scheduler=new DiscoveryHistoryScheduler(mock(JdbcTemplate.class),mock(UpstoxFeedService.class),mock(MarketCalendarService.class));
-    assertEquals(1,scheduler.recoveryBatches());
+    assertEquals(2,scheduler.recoveryBatches());
     scheduler.batchesPerCycle=0;assertEquals(1,scheduler.recoveryBatches());
     scheduler.batchesPerCycle=3;assertEquals(3,scheduler.recoveryBatches());
     scheduler.batchesPerCycle=100;assertEquals(4,scheduler.recoveryBatches());

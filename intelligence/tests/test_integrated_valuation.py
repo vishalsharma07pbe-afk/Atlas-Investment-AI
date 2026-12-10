@@ -69,6 +69,25 @@ class IntegratedValuationTests(unittest.TestCase):
         self.assertEqual(automated["source_bound_input_packet"]["issuer_cash_reconciliation"],worksheet)
         self.assertFalse(worksheet["qualified"])
         self.assertNotIn("valuation_scenario",row)
+        research=row["personal_cash_scenarios"]
+        self.assertFalse(research["qualified"])
+        self.assertFalse(research["independently_reviewed"])
+        self.assertEqual(research["models"]["FCFE"]["cash_base_cr"],85)
+        self.assertEqual(research["source_sha256"],annual["source_sha256"])
+        self.assertNotIn("conditional_value_per_share",research["models"]["FCFE"]["scenarios"][0])
+        self.assertEqual(automated["status"],"AWAITING_EVIDENCE")
+
+    def test_unsigned_sensitivity_never_accepts_wrong_or_adverse_source(self):
+        from unittest.mock import patch
+        _,annual,share,price=inputs()
+        with patch.object(v.filings,"annual_document_valid",return_value=True):
+            packet=v.source_bound_input_packet(annual,share,price,DAY)
+        research=v.personal_cash_scenarios(packet,annual,DAY)
+        self.assertEqual(research["status"],"HISTORICAL_CASH_INPUT_SENSITIVITY")
+        self.assertEqual(research["models"]["FCFE"]["cash_base_cr"],85)
+        self.assertIsNone(v.personal_cash_scenarios(packet,{**annual,"source_sha256":"b"*64},DAY))
+        self.assertIsNone(v.personal_cash_scenarios(packet,{**annual,"audit_opinion":"ADVERSE_OPINION"},DAY))
+        self.assertIsNone(v.personal_cash_scenarios({**packet,"reported_annual_cash_inputs":{}},annual,DAY))
 
     def test_official_issuer_input_packet_is_reusable_but_never_promoted(self):
         from unittest.mock import patch

@@ -37,7 +37,44 @@ class LongHistoryTest(unittest.TestCase):
         self.assertEqual(out["fundamental_validation"]["status"],"AWAITING_AUTHORIZED_FUNDAMENTAL_VINTAGES")
         self.assertFalse(out["fundamental_validation"]["qualified"])
 
+    def test_suspended_predecessor_cannot_be_traded_in_rebalance(self):
+        root=fixture()
+        # The synthetic provider incorrectly retains Mindtree as a tradable
+        # constituent after November 22, 2022. Never execute against that mark.
+        for row in root["sessions"]:
+            old=row["members"][-1]
+            row["members"][-1]="INE018I01017"
+            row["observations"]["INE018I01017"]=row["observations"].pop(old)
+        with self.assertRaisesRegex(ValueError,"KNOWN_SUSPENDED_SECURITY_TRADE"):
+            l.replay(root,date(2027,1,1))
+
     def test_duplicate_json_fields_are_rejected(self):
         import json
         with self.assertRaisesRegex(ValueError,"DUPLICATE_HISTORICAL_FIELD"):
             json.loads('{"known_on":"2020-01-01","known_on":"2021-01-01"}',object_pairs_hook=l._unique)
+
+    def test_broad_index_membership_is_supported_without_certifying_coverage(self):
+        root=fixture()
+        first=root["sessions"][0]
+        first["members"]=["INE"+str(i).zfill(9) for i in range(500)]
+        first["observations"]={k:[100,10] for k in first["members"]}
+        parsed=l.parse(root,date(2027,1,1))
+        self.assertEqual(len(parsed[2][0]),500)
+        root["benchmark"]="NIFTY 50 TRI"
+        with self.assertRaisesRegex(ValueError,"MEMBERSHIP"):
+            l.parse(root,date(2027,1,1))
+
+    def test_known_terminal_date_and_post_suspension_turnover(self):
+        root=fixture();key="INE018I01017"
+        row=next(r for r in root["sessions"] if r["date"]=="2022-11-22")
+        row["observations"][key]=[0,0]
+        row["terminal"]=[key]
+        with self.assertRaisesRegex(ValueError,"TERMINAL_BEFORE_KNOWN_SUSPENSION"):
+            l.parse(root,date(2027,1,1))
+        del row["observations"][key];del row["terminal"]
+        row=next(r for r in root["sessions"] if r["date"]=="2022-11-23")
+        row["observations"][key]=[100,10]
+        with self.assertRaisesRegex(ValueError,"KNOWN_SUSPENDED_SECURITY_TRADE"):
+            l.parse(root,date(2027,1,1))
+        row["observations"][key]=[0,0];row["terminal"]=[key]
+        self.assertIn(key,l.parse(root,date(2027,1,1))[3][root["sessions"].index(row)])

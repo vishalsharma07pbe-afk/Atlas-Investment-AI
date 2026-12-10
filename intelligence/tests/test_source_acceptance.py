@@ -84,3 +84,51 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
             publisher["manifest_status"]="ACTIVE_DECLARATIONS"
             self.assertEqual(run(Session(),directory=Path(d)),(False,True))
             self.assertEqual(json.loads(path.read_text())["manifest_status"],"ACTIVE_DECLARATIONS")
+
+    def test_failed_current_request_replaces_stale_positive_report(self):
+        class Session:
+            token="PRIVATE_TOKEN"
+            def request(self,path,method="GET"):
+                if path.endswith("/overview"):
+                    raise RuntimeError("PRIVATE_ERROR")
+                return {}
+        with TemporaryDirectory() as d:
+            directory=Path(d)
+            path=directory/REPORT_NAME
+            path.write_text(json.dumps({"runtime":"PASS","lanes":{"stale":1}}))
+            self.assertEqual(run(Session(),directory=directory),(False,True))
+            report=json.loads(path.read_text())
+            self.assertEqual(report["runtime"],"BLOCKED")
+            self.assertEqual(report["status"],"SOURCE_DIAGNOSTIC_FAILED")
+            self.assertEqual(report["lanes"],{})
+            self.assertIn("generated_at",report)
+            self.assertNotIn("PRIVATE",path.read_text())
+
+    def test_native_receipts_are_separate_from_alternate_manifest_and_revoked_actions(self):
+        a,b,c=self.fixtures()
+        a["research_jobs"]={"official_company_acquisition":{"lanes":{"annual":{"enabled":True,"fresh_receipts":24}}},
+                            "official_fund_acquisition":{"tri":{"available_chunk_count":0,"expected_chunk_count":15}}}
+        b["investment_analyst"]["official_corporate_action_recovery"]={"status":"DISABLED_OR_NOT_AUTHORIZED",
+            "windows":[{"status":"AVAILABLE","observations":17}]}
+        result=assess_sources(a,b,c)
+        self.assertEqual(result["native_acquisition_observations"]["filings"]["annual"]["fresh_receipts"],24)
+        self.assertEqual(result["lanes"]["ANNUAL_AUDITED"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
+        self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["positive_observations"],0)
+        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
+
+    def test_manual_tri_and_online_tri_remain_distinct(self):
+        a,b,c=self.fixtures()
+        a["research_jobs"]={"official_fund_acquisition":{"tri":{"available_chunk_count":0,"expected_chunk_count":15},
+            "local_tri":{"status":"LOCAL_CSV_AVAILABLE","valid_index_count":3,"invalid_count":0,
+                "core_categories":{"LARGE_CAP":{"observations":744,"validated":True},
+                                   "MID_CAP":{"observations":744,"validated":True},
+                                   "SMALL_CAP":{"observations":744,"validated":True}},
+                "qualified":False,"source_url":"PRIVATE_UNTRUSTED"}}}
+        result=assess_sources(a,b,c)
+        native=result["native_acquisition_observations"]
+        self.assertEqual(native["tri_available_chunks"],0)
+        self.assertEqual(native["local_tri"]["valid_index_count"],3)
+        self.assertEqual(native["local_tri"]["core_categories"]["MID_CAP"]["observations"],744)
+        self.assertFalse(native["local_tri"]["qualified"])
+        self.assertNotIn("PRIVATE_UNTRUSTED",json.dumps(result))
+        self.assertEqual(result["decision_outputs"]["matched_mandate_tri"]["LARGE_CAP"],0)

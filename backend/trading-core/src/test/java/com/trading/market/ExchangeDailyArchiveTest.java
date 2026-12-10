@@ -55,6 +55,14 @@ class ExchangeDailyArchiveTest {
   scheduler.nseUntil="2027-01-01T00:00:00Z";
   assertTrue(scheduler.authorized("NSE",now));assertFalse(scheduler.authorized("BSE",now));
  }
+ @Test void duplicateRegistryIdentityDoesNotBlockUnrelatedMarketArchiveRows(){
+  java.util.Map<String,Object> first=java.util.Map.of("isin","INE002A01018","id",1L);
+  java.util.Map<String,Object> duplicate=java.util.Map.of("isin","INE002A01018","id",2L);
+  java.util.Map<String,Object> unique=java.util.Map.of("isin","INE009A01021","id",3L);
+  var result=ExchangeArchiveHistoryScheduler.unambiguousRegistry(java.util.List.of(first,duplicate,unique,first));
+  assertEquals(java.util.Map.of("INE009A01021",unique),result);
+  assertTrue(ExchangeArchiveHistoryScheduler.unambiguousRegistry(java.util.List.of(first,duplicate)).isEmpty());
+ }
  @Test void csvQuotedValuesDoNotChangeColumnAlignment(){
   assertEquals(java.util.List.of("a","b,c","d\"e",""),ExchangeDailyArchive.fields("a,\"b,c\",\"d\"\"e\","));
   assertThrows(IllegalArgumentException.class,()->ExchangeDailyArchive.fields("a,\"broken"));

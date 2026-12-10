@@ -288,7 +288,7 @@ def targets_for(snapshot,instant,annual_receipts=()):
         if len(venues)!=1 or venues[0].get("as_of")!=as_of or as_of is None:return
         symbol=venues[0].get("symbol")
         if isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol):targets[isin]=symbol
-    for item,isin in identify_priority(snapshot):
+    for item,isin in identify_priority(snapshot,instant):
         if not any(r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange") and r.get("as_of")==item.get("as_of") for r in observations.get(isin,[])):continue
         add(isin,item.get("as_of"))
         if isin in targets:priority.add(isin)
@@ -448,7 +448,7 @@ def attach(snapshot,connect,instant):
     matched=set()
     retained={}
     today=instant.astimezone(IST).date()
-    for item,isin in identify_priority(snapshot):
+    for item,isin in identify_priority(snapshot,instant):
         item.pop("independent_pledge_evidence",None)
         if isin not in saved:continue
         try:

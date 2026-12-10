@@ -29,6 +29,17 @@ class IssuerFilingLifecycleTests(unittest.TestCase):
         later=self.t+timedelta(days=1)
         self.assertTrue(life.retain(self.db,changed,"QUARTER",later))
         self.assertEqual(life.current(self.db,changed,"QUARTER",later)["changes"],[])
+    def test_same_document_reparsed_under_new_revision_is_not_a_restatement(self):
+        self.assertTrue(life.retain(self.db,self.first,"QUARTER",self.t))
+        later=self.t+timedelta(days=1)
+        changed={**self.first,"parser_revision":"updated-parser","quarter":{**self.first["quarter"],"revenue":42}}
+        self.assertTrue(life.retain(self.db,changed,"QUARTER",later))
+        event=life.current(self.db,changed,"QUARTER",later)
+        self.assertEqual(event["status"],"REPARSED_FILING_OBSERVATION")
+        self.assertEqual(event["changes"],[])
+        self.assertIsNone(life.current(self.db,self.first,"QUARTER",later))
+        self.assertFalse(life.retain(self.db,changed,"QUARTER",later+timedelta(hours=1)))
+
     def test_old_valuation_cannot_clear_changed_receipt(self):
         life.retain(self.db,self.first,"QUARTER",self.t)
         second={**self.first,"source_sha256":"b"*64}

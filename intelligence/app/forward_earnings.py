@@ -221,10 +221,7 @@ def refresh(snapshot,connect,instant):
     today=instant.astimezone(IST).date()
     if snapshot.get("research_date")!=today.isoformat():return 0
     # Only public selected daily/Elite candidates; no private portfolio source.
-    venues=collect(snapshot,instant)
-    ids=sorted({isin for item,isin in company.identify_priority(snapshot)
-        if any(r.get("as_of")==item.get("as_of") and r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange")
-               and item.get("as_of") is not None for r in venues.get(isin,[]))})[:100]
+    ids=current_identities(snapshot,instant)
     with closing(connect()) as db,db:
         _table(db)
         db.execute("UPDATE earnings_persistence SET status='EVIDENCE_GAP' WHERE status='PENDING' AND target_quarter<?",((today-timedelta(days=150)).isoformat(),))

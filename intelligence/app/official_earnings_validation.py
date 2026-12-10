@@ -64,7 +64,8 @@ def series(db,receipt,instant):
         stamp=_stamp(receipt["retrieved_at"])
         revision=receipt["parser_revision"]
         if (not exact_isin(isin) or not _digest(receipt["source_sha256"])
-            or not isinstance(revision,str) or not revision
+            or not (type(revision) is int and 1<=revision<=filings.PARSER_REVISION
+                    or isinstance(revision,str) and bool(revision))
             or receipt["scope"]!="CONSOLIDATED" or receipt["units"]!="INR_CRORE"
             or not filings.valid_url(receipt["source_url"])
             or not timedelta(0)<=instant-stamp<=timedelta(days=7)
@@ -90,6 +91,11 @@ def series(db,receipt,instant):
                 or raw.get("parser_revision")!=revision or raw.get("audit_opinion") in BAD_OPINIONS
                 or not filings.valid_url(raw.get("source_url"))
                 or not d<=date.fromisoformat(raw["board_approval_date"])<=observed_at.astimezone(f.IST).date()):continue
+            if raw.get("status")=="HISTORICAL_ANCHOR_OBSERVED":
+                leads=receipt.get("historical_document_leads") or {}
+                if (not filings.index_permitted() or not _digest(raw.get("historical_index_sha256"))
+                        or not isinstance(leads,dict)
+                        or period in leads and leads[period]!=raw["source_url"]):continue
             facts=_facts(raw)
             if facts is not None:selected[d]={"facts":facts,"sha256":h,"observed_at":observed}
         current=selected.get(latest)
@@ -174,10 +180,7 @@ def refresh(snapshot,connect,instant):
     today=instant.astimezone(f.IST).date()
     if (snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
         or snapshot.get("research_date")!=today.isoformat() or not permitted()):return 0
-    venues=collect(snapshot,instant)
-    ids=sorted({isin for item,isin in company.identify_priority(snapshot)
-        if any(r.get("id")==item.get("id") and r.get("exchange")==item.get("exchange")
-            and r.get("as_of")==item.get("as_of") and r.get("as_of") is not None for r in venues.get(isin,[]))})[:100]
+    ids=f.current_identities(snapshot,instant)
     with closing(connect()) as db,db:
         _table(db)
         db.execute("UPDATE official_earnings_experiment SET status='EVIDENCE_GAP' WHERE status='PENDING' AND target_quarter<?",

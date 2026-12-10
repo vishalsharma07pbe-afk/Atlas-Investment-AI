@@ -8,7 +8,7 @@ OBJECTIVES=("ANNUAL_AUDITED","QUARTERLY_FILING","VALUATION_CAPITAL","SHARE_CAPIT
             "MARKET_CONTEXT","MACRO_NUMERIC")
 CORE=("LARGE_CAP","MID_CAP","SMALL_CAP")
 MANIFEST_STATES={"DISABLED_OR_RIGHTS_NOT_CONFIRMED","ACTIVE_DECLARATIONS","DECLARATIONS_EXPIRED",
-                 "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID"}
+                 "NO_DECLARATIONS","MANIFEST_MISSING","MANIFEST_INVALID","PUBLISHED_TERMS_SOURCES"}
 def obj(v):return v if isinstance(v,dict) else {}
 def rows(v):return [r for r in v if isinstance(r,dict)] if isinstance(v,list) else []
 def count(v):return int(v) if type(v) is int and 0<=v<=10**12 else 0
@@ -51,11 +51,32 @@ def assess_sources(readiness,overview,archive):
                else "STALE_EVIDENCE" if metrics["stale"] else "AWAITING_ACQUISITION")
         if publisher.get("status")=="UNAVAILABLE":state="DIAGNOSTIC_UNAVAILABLE"
         lanes[objective]={"state":state,**metrics}
-    positive=sum(count(r.get("observations")) for r in rows(actions.get("windows")) if r.get("status")=="AVAILABLE")
+    # Revoked or disabled sources cannot contribute stale observations.
+    positive=sum(count(r.get("observations")) for r in rows(actions.get("windows")) if r.get("status")=="AVAILABLE") if actions.get("status")=="OBSERVATIONS_AVAILABLE" else 0
     lanes["NSE_CORPORATE_ACTIONS"]={"state":"POSITIVE_SAMPLE_OBSERVED" if positive else
         "AUTHORIZATION_OR_CONFIGURATION_REQUIRED" if actions.get("status")=="DISABLED_OR_NOT_AUTHORIZED" else
         "ACQUISITION_FAILURE" if any(r.get("status") in ("FAILED","UNAVAILABLE") for r in rows(actions.get("windows"))) else "AWAITING_POSITIVE_EVIDENCE",
         "positive_observations":positive}
+    # Native acquisition is independent of the alternate-publisher manifest.
+    # Report actual native receipt counts separately; neither a receipt nor a
+    # provider snapshot certifies reconciled financial facts or fee identity.
+    jobs=obj(readiness.get("research_jobs"))
+    native_company=obj(obj(jobs.get("official_company_acquisition")).get("lanes"))
+    native_fund=obj(jobs.get("official_fund_acquisition"))
+    local_tri=obj(native_fund.get("local_tri"))
+    local_status=next((s for s in ("DISABLED_OR_NOT_AUTHORIZED","AWAITING_LOCAL_CSV","LOCAL_CSV_AVAILABLE") if local_tri.get("status")==s),"UNKNOWN")
+    native={"local_tri":{"status":local_status,"valid_index_count":count(local_tri.get("valid_index_count")),
+                         "invalid_count":count(local_tri.get("invalid_count")),
+                         "core_categories":{k:{"observations":count(obj(obj(local_tri.get("core_categories")).get(k)).get("observations")),
+                                                "validated":obj(obj(local_tri.get("core_categories")).get(k)).get("validated") is True}
+                                            for k in CORE},"qualified":False},
+            "filings":{k:{"enabled":obj(native_company.get(k)).get("enabled") is True,
+                          "fresh_receipts":count(obj(native_company.get(k)).get("fresh_receipts"))}
+                       for k in ("annual","quarterly","shareholding")},
+            "mapped_ter_schemes":count(obj(native_fund.get("ter")).get("mapped_scheme_count")),
+            "current_ter_schemes":count(obj(native_fund.get("ter")).get("current_scheme_count")),
+            "tri_available_chunks":count(obj(native_fund.get("tri")).get("available_chunk_count")),
+            "tri_expected_chunks":count(obj(native_fund.get("tri")).get("expected_chunk_count"))}
     macro_count=sum(r.get("status")=="REPORTED_OFFICIAL_OBSERVATION" and r.get("qualified") is False for r in rows(macro.get("items")))
     # Use exact existing analyst evidence gates instead of accepting a receipt.
     from local_research_acceptance import advanced_engine_acceptance
@@ -73,7 +94,7 @@ def assess_sources(readiness,overview,archive):
     return {"methodology":"SOURCE-ACCEPTANCE-1","runtime":"PASS" if valid else "BLOCKED",
             "status":"SOURCE_SAMPLE_OBSERVED" if sample else "SOURCE_EVIDENCE_INCOMPLETE",
             "manifest_status":manifest,"expired_declarations":count(publisher.get("expired_declarations")),
-            "lanes":lanes,"decision_outputs":decisions,
+            "lanes":lanes,"native_acquisition_observations":native,"decision_outputs":decisions,
             "adjusted_history_verified":False,"investment_qualification_verified":False,
             "notice":"Aggregate sample observations only. Permissions, complete coverage, adjustment basis, signed reviews and qualification remain separate."}
 

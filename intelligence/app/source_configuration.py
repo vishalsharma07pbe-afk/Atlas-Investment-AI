@@ -23,7 +23,7 @@ FLAGS=("MARKET_DATA_USAGE_RIGHTS_CONFIRMED","MARKET_DATA_ENTITLEMENT_CONFIRMED",
        "ATLAS_LONG_HISTORY_VALIDATION_ENABLED")
 PINS=("ATLAS_VALUATION_REVIEW_TRUST_KEY_SHA256","ATLAS_POLICY_REVIEW_TRUST_KEY_SHA256")
 EXPIRES=("ATLAS_NSE_ARCHIVE_AUTHORIZED_UNTIL","ATLAS_BSE_ARCHIVE_AUTHORIZED_UNTIL")
-WANTED=set(FLAGS+PINS+EXPIRES+("ATLAS_SOURCE_GRANT_ACCOUNT",))
+WANTED=set(FLAGS+PINS+EXPIRES+("ATLAS_SOURCE_GRANT_ACCOUNT","ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED"))
 
 def candidate_id(row):
     return sha256(json.dumps(scope.validate_scope(row),separators=(",",":")).encode()).hexdigest()
@@ -104,7 +104,16 @@ def audit(root,env,ambiguous,instant,existing,*,key_dir=LOCAL):
         try:
             t=datetime.fromisoformat(env.get(k,""));expiries[k]="DECLARED_CURRENT" if t.tzinfo is not None and t>instant else "EXPIRED_OR_INVALID"
         except (ValueError,TypeError):expiries[k]="MISSING_OR_INVALID"
+    # The built-in public macro lane requires no private grant file; report
+    # it independently from the operator's explicitly scoped declarations.
+    from . import trusted_publisher_recovery as recovery
+    open_flag=env.get("ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED","true").lower()
+    open_config=(open_flag=="true" and flags["MARKET_DATA_USAGE_RIGHTS_CONFIRMED"]=="ENABLED"
+                 and "ATLAS_OPEN_MACRO_PUBLICATIONS_ENABLED" not in ambiguous)
+    open_count=len(recovery.published_terms_sources(instant,env)) if open_config else 0
     return {"methodology":"SOURCE-CONFIGURATION-PREFLIGHT-1","source_candidates":len(entries),
+            "published_terms_document_count":open_count,
+            "published_terms_access":"CONFIGURED_OPEN_PUBLICATIONS" if open_count else "NOT_CONFIGURED_OR_NO_CURRENT_SEED",
             "publisher_manifest":state,"expired_declarations":expired,"flags":flags,"review_pins":pins,
             "archive_expiries":expiries,"scoped_grant_account":"CONFIGURED" if env.get("ATLAS_SOURCE_GRANT_ACCOUNT") else "NOT_CONFIGURED",
             "authorization_verified":False,"activation_performed":False}
