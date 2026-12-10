@@ -257,5 +257,12 @@ def diagnostics(connect,instant):
                 status=json.loads(payload).get("status")
                 term_counts[status]=term_counts.get(status,0)+1
     positive=sum(r["observations"] for r in rows if r["status"]=="AVAILABLE" and type(r["observations"]) is int and r["observations"]>0)
+    # A positive sample is not historical completeness. Distinguish exact
+    # successfully requested windows from empty, failed or missing windows.
+    today=instant.astimezone(IST).date()
+    expected=windows(today)
+    successful={(r["start"],r["end"]) for r in rows if r["status"]=="AVAILABLE"}
+    complete=sum((a.isoformat(),b.isoformat()) in successful for a,b in expected)
     return {"status":"OBSERVATIONS_AVAILABLE" if positive else "AWAITING_EVIDENCE",
+            "expected_windows":len(expected),"successful_exact_windows":complete,
             "positive_observations":positive,"windows":rows,"reported_terms_counts":term_counts,"qualified":False,"notice":"Positive reported action observations only; absence is not clearance."}

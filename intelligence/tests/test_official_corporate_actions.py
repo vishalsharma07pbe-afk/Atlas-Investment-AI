@@ -79,3 +79,12 @@ class OfficialCorporateActionTests(unittest.TestCase):
             self.assertEqual(a.events(connect,[ISIN],NOW)[ISIN],
                              [{"date":"2026-12-09","action_type":"BONUS"}])
             self.assertEqual(a.windows(NOW.date())[-1][1],NOW.date())
+
+    def test_positive_action_sample_does_not_imply_full_requested_history(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(a,"permitted",return_value=True):
+            connect=lambda:sqlite3.connect(Path(tmp)/"coverage.db")
+            self.assertTrue(a.refresh(connect,NOW,loader=lambda *_:json.dumps([ROW]).encode()))
+            report=a.diagnostics(connect,NOW)
+            self.assertEqual(report["successful_exact_windows"],1)
+            self.assertGreater(report["expected_windows"],1)
+            self.assertFalse(report["qualified"])

@@ -103,3 +103,15 @@ class IndependentSourceAcceptanceTests(unittest.TestCase):
             self.assertEqual(report["lanes"],{})
             self.assertIn("generated_at",report)
             self.assertNotIn("PRIVATE",path.read_text())
+
+    def test_native_receipts_are_separate_from_alternate_manifest_and_revoked_actions(self):
+        a,b,c=self.fixtures()
+        a["research_jobs"]={"official_company_acquisition":{"lanes":{"annual":{"enabled":True,"fresh_receipts":24}}},
+                            "official_fund_acquisition":{"tri":{"available_chunk_count":0,"expected_chunk_count":15}}}
+        b["investment_analyst"]["official_corporate_action_recovery"]={"status":"DISABLED_OR_NOT_AUTHORIZED",
+            "windows":[{"status":"AVAILABLE","observations":17}]}
+        result=assess_sources(a,b,c)
+        self.assertEqual(result["native_acquisition_observations"]["filings"]["annual"]["fresh_receipts"],24)
+        self.assertEqual(result["lanes"]["ANNUAL_AUDITED"]["state"],"AUTHORIZATION_OR_CONFIGURATION_REQUIRED")
+        self.assertEqual(result["lanes"]["NSE_CORPORATE_ACTIONS"]["positive_observations"],0)
+        self.assertEqual(result["status"],"SOURCE_EVIDENCE_INCOMPLETE")
