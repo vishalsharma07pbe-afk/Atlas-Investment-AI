@@ -185,7 +185,10 @@ public class DiscoveryHistoryScheduler {
         AND i.instrument_type IN ('EQ','EQUITY','STOCK')
         AND coalesce(quality.security_state,'UNKNOWN')<>'SUSPENDED_REPORTED'
         AND NOT coalesce(h.has_adjusted,false)
-        AND (h.candle_count<? OR h.latest_date IS NULL OR h.latest_date<? OR g.first_missing_date IS NOT NULL)
+        AND ((h.candle_count<? AND (i.listed_on IS NULL OR h.candle_count<(
+              SELECT count(*) FROM expected s WHERE s.exchange_id=i.exchange_id
+                AND s.session_date>=i.listed_on AND (i.delisted_on IS NULL OR s.session_date<i.delisted_on))))
+            OR h.latest_date IS NULL OR h.latest_date<? OR g.first_missing_date IS NOT NULL)
         AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
           OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<?)
             AND (h.latest_date IS NULL OR h.latest_date<?))
@@ -244,7 +247,9 @@ public class DiscoveryHistoryScheduler {
         boolean complete=written>0 && targetPresent(id,end);
         // Positive row count alone does not establish completion of the target session.
         if(complete){
-          finishAttempt(id,claim,true,written,720);
+          // Incremental recovery is not a full depth repair; retain a paced expansion opportunity.
+          int retry=catchUp && (count<REQUIRED_DAILY_CANDLES || missing!=null)?30:720;
+          finishAttempt(id,claim,true,written,retry);
           OperatorFeedCooldown.recovered(jdbc);
         }else finishAdjustedAttempt(id,claim,false,written,360,
             written>0?"RAW_MISSING_TARGET_SESSION":"RAW_NO_VALID_ROWS");
@@ -388,7 +393,9 @@ public class DiscoveryHistoryScheduler {
           AND NOT coalesce(h.protected,false)
           AND (h.raw_dates>0 OR NOT coalesce(h.managed_current,false)
             OR g.first_missing_date IS NOT NULL
-            OR (h.managed_dates<253 AND i.listed_on IS NOT NULL AND i.listed_on<=?::date))
+            OR (h.managed_dates<253 AND (i.listed_on<=?::date
+                OR (i.listed_on IS NOT NULL AND h.managed_dates<(SELECT count(*) FROM expected s WHERE s.exchange_id=i.exchange_id
+                    AND s.session_date>=i.listed_on AND (i.delisted_on IS NULL OR s.session_date<i.delisted_on))))))
           AND (a.target_session IS NULL OR a.target_session<=?)
           AND (a.next_attempt_at IS NULL OR a.next_attempt_at<=now()
             OR (a.status='SUCCESS' AND (a.target_session IS NULL OR a.target_session<? OR h.raw_dates>0))

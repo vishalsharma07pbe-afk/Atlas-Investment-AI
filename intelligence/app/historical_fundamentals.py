@@ -124,13 +124,14 @@ def selections(vintages,parsed):
                 "status":"EVIDENCE_INCOMPLETE" if not ready else "MATCHES" if chosen else "NO_MATCHES"}
     return schedule
 
-def _comparison(parsed,schedule,lane,cost):
+def _comparison(parsed,schedule,lane,cost,nontradable=None):
     from . import long_history_validation as history, historical_security_events
     days,marks,members,terminal,benchmark,start=parsed
     cash=[1.,1.];held=[{},{}];paths=[[1.],[1.]];events=[0,0]
     coverage=[];ready=0;matches=0;counts=[]
     for i in range(start,len(days)):
         current=marks[i]
+        unavailable=set((nontradable or {}).get(days[i].isoformat(),[]))
         for j in range(2):
             for k in list(held[j]):
                 if k not in current:raise ValueError("MISSING_FUNDAMENTAL_HELD_MARK")
@@ -145,13 +146,14 @@ def _comparison(parsed,schedule,lane,cost):
             for j,names in enumerate((plan["selected"],plan["control"])):
                 for k,units in held[j].items():
                     historical_security_events.assert_tradable(k,days[i])
+                    if k in unavailable:raise ValueError("SUSPENDED_FUNDAMENTAL_EXIT_NOT_EXECUTABLE")
                     cash[j]+=units*current[k][0]*(1-cost);events[j]+=1
                 held[j]={}
                 if not names:continue
                 amount=cash[j]/len(names)/(1+cost)
                 for k in names:
                     historical_security_events.assert_tradable(k,days[i])
-                    if k not in current or current[k][0]<=0 or k in terminal[i]:
+                    if k not in current or current[k][0]<=0 or k in terminal[i] or k in unavailable:
                         raise ValueError("MISSING_FUNDAMENTAL_ENTRY_MARK")
                     held[j][k]=amount/current[k][0];cash[j]-=amount*(1+cost);events[j]+=1
                 if cash[j]<-1e-10:raise ValueError("FUNDAMENTAL_CASH_CONSERVATION")
@@ -184,11 +186,11 @@ def replay(root,parsed,today):
     schedule=selections(vintages,parsed)
     results={}
     for lane in LANES:
-        base=_comparison(parsed,schedule,lane,.003)
+        base=_comparison(parsed,schedule,lane,.003,root.get("_nontradable_by_date"))
         if base["status"]=="DESCRIPTIVE_MATCHED_VINTAGE_COMPARISON":
             base["cost_sensitivity"]=[]
             for bps in (15,30,60):
-                r=base if bps==30 else _comparison(parsed,schedule,lane,bps/10000)
+                r=base if bps==30 else _comparison(parsed,schedule,lane,bps/10000,root.get("_nontradable_by_date"))
                 base["cost_sensitivity"].append({"cost_bps_per_side":bps,"strategy_cagr_percent":r["strategy"]["cagr_percent"],
                     "matched_control_cagr_percent":r["matched_control"]["cagr_percent"],"benchmark_cagr_percent":r["benchmark_tri"]["cagr_percent"]})
         results[lane]=base

@@ -177,6 +177,21 @@ class DiscoveryHistorySchedulerTest {
     }finally{Thread.interrupted();}
   }
 
+  @Test void successfulShortCatchupSchedulesDepthRepairBeforeNextSession()throws Exception{
+    JdbcTemplate db=mock(JdbcTemplate.class);
+    UpstoxFeedService stocks=mock(UpstoxFeedService.class);
+    var scheduler=new DiscoveryHistoryScheduler(db,stocks,mock(MarketCalendarService.class));
+    scheduler.accessToken="test-only";
+    LocalDate end=LocalDate.of(2026,11,20);
+    when(db.queryForList(contains("LIMIT 10"),eq("NSE"),eq(end.minusMonths(15)),eq(end),eq(end),eq(end.minusMonths(15)),eq(end),eq(end),eq("NSE"),eq(253),eq(end),eq(end),eq(end))).thenReturn(List.of(
+      Map.of("id",7L,"instrument_key","NSE_EQ|TEST","candle_count",50L,"latest_date",end.minusDays(2))));
+    when(db.update(contains("INSERT INTO discovery_history_attempts"),eq(7L),eq(end),any(UUID.class))).thenReturn(1);
+    when(stocks.discoveryClaimedRawWindow(eq("test-only"),eq("NSE_EQ|TEST"),eq("NSE"),eq(7L),any(UUID.class),eq(end.minusDays(1)),eq(end))).thenReturn(1);
+    when(db.queryForObject(contains("FROM market_candles"),eq(Boolean.class),eq(7L),eq(end),eq(end))).thenReturn(true);
+    scheduler.refreshExchange("NSE",end);
+    verify(db).update(contains("UPDATE discovery_history_attempts SET status=?"),eq("SUCCESS"),eq(1),eq(30),eq(7L),any(UUID.class));
+  }
+
   @Test void sharedCooldownSkipsClaimsAndRequests(){
     JdbcTemplate db=mock(JdbcTemplate.class);
     UpstoxFeedService stocks=mock(UpstoxFeedService.class);
@@ -253,7 +268,8 @@ class DiscoveryHistorySchedulerTest {
     when(stocks.adjustedDiscoveryEnabled("NSE")).thenReturn(true);
     scheduler.refreshExchange("NSE",end);
     verify(db).queryForList(argThat(sql->sql.contains("g.first_missing_date IS NOT NULL")
-      &&sql.contains("h.managed_dates<253 AND i.listed_on IS NOT NULL")
+      &&sql.contains("h.managed_dates<253 AND (i.listed_on<=?::date")
+      &&sql.contains("i.listed_on IS NOT NULL AND h.managed_dates<(SELECT count(*) FROM expected s")
       &&sql.contains("s.session_date>=h.first_managed_date")
       &&sql.contains("FROM mapped u") && sql.contains("h.observed_managed_dates")
       &&sql.replaceAll("\\s+"," ").contains("count(DISTINCT (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date) FILTER (WHERE c.is_complete AND c.quality_status='PROVIDER_VALIDATED' AND c.adjustment_status='ADJUSTED' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1') managed_dates")

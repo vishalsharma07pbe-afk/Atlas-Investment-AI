@@ -28,6 +28,19 @@ class IssuerCashReconciliationTests(unittest.TestCase):
         b["source_sha256"]="e"*64
         self.assertIsNone(r.reconcile(a,b,points))
 
+    def test_checkpoint_amounts_must_rebind_to_exact_source_statement(self):
+        a,b,points=inputs()
+        for key,field in (("fiscal_close","cash_cr"),("latest_interim","debt_cr")):
+            changed=deepcopy(points)
+            changed[key][field]+=1
+            self.assertIsNone(r.reconcile(a,b,changed))
+        changed=deepcopy(b)
+        changed["interim_balance_sheet"]["borrowings_plus_leases_cr"]+=1
+        self.assertIsNone(r.reconcile(a,changed,points))
+        changed=deepcopy(points)
+        changed["units"]="INR_LAKH"
+        self.assertIsNone(r.reconcile(a,b,changed))
+
     def test_debt_residual_and_cash_differences_not_imputed(self):
         a,b,points=inputs()
         b["cash_flow_ytd"]["reported_components_cr"]["borrowing_repayments_cr"]=3
