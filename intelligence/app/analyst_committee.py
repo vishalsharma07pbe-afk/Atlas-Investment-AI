@@ -217,7 +217,7 @@ def refresh(report,connect,instant,runner=None,*,parallel=False):
                 if local:
                     response={"decisions":[choices[value] for value in response["choices"]]}
                 valid=validate(response,requested)
-                if valid:return p,valid,"REVIEW_VALIDATED" if set(valid)==set(requested) else "REVIEW_PARTIAL"
+                if valid:return p,valid,"REVIEW_VALIDATED" if set(valid)|set(obj(reviews.get(p)))==set(evidence) else "REVIEW_PARTIAL"
                 return p,None,"NO_VALID_DECISIONS"
             return p,None,_failure(result,p)
         except Exception:
