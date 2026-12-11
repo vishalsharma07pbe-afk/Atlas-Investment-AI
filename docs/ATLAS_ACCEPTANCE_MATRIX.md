@@ -1,5 +1,13 @@
 # ATLAS acceptance matrix
 
+## Fragment 1 Batch 2 integration regression criteria, 11 December 2026 IST
+
+| Gate | Regression exercised |
+| --- | --- |
+| A04–A06 | Fiscal annual and quarterly reporting periods must be distinct when inferring an earnings trend. Matched consolidated quarters require exact native source versions. Dated financial observations and local model challenges can appear independently of thesis support. |
+| A07–A10 | Technical levels and dated disclosure evidence are identified separately. Entry and target ranges still require reviewed value and compatible timing. Projected exposure uses one market mark and separately verified costs, break-even and downside. |
+| A13–A16 | Aggregate-only owner acceptance checks the new contract, observed-date provenance, monitoring boundaries, affordability, exposure arithmetic and authorized prior revisions. |
+
 ## Fragment 1 Batch 2 held-stock decisions, 11 December 2026 IST
 
 | Gate | Verified result |

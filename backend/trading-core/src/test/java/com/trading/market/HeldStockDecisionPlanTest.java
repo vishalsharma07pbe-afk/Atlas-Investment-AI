@@ -159,5 +159,28 @@ class HeldStockDecisionPlanTest {
     assertEquals(new BigDecimal("90"),addition.get("new_average_before_cost_inr"));
     assertEquals(new BigDecimal("78.50"),addition.get("incremental_downside_with_cost_buffer_inr"));
     assertEquals(new BigDecimal("-525"),addition.get("gross_pl_at_adverse_price_inr"));
+    assertEquals(new BigDecimal("-528.50"),addition.get("pl_at_adverse_after_cost_buffer_inr"));
+    assertEquals(new BigDecimal("80"),addition.get("exposure_valuation_mark_inr"));
+    assertEquals(new BigDecimal("1200"),addition.get("projected_holding_value_inr"));
+    assertEquals(new BigDecimal("5400"),addition.get("projected_equity_value_inr"));
+    assertEquals(22.222222,((BigDecimal)addition.get("projected_holding_weight_pct")).doubleValue(),0.00001);
+  }
+
+  @Test void annualAndQuarterInSamePeriodGiveDatedFactsAndMonitoringOnly(){
+    var row=holding(1,"INE000A01018",90,10,true,false);
+    var domains=row.path("research").path("domains");
+    ((ObjectNode)domains.path("quarterly")).put("as_of","2026-09-30");
+    var annual=(ObjectNode)domains.path("annual");
+    annual.put("as_of","2026-09-30").put("source","nse_filing");
+    ((ObjectNode)annual.path("data")).put("board_approval_date","2026-11-03");
+    var plan=plan(evaluate(HeldStockDecisionPlan.Constraints.unknown(),row),1);
+    assertEquals("INSUFFICIENT_EVIDENCE",plan.path("thesis").path("state").asText());
+    assertEquals(2,plan.path("coaching").path("observations").size());
+    assertEquals("2026-11-03",plan.path("checkpoint").path("dated_company_events").get(0).path("event_date").asText());
+    var price=plan.path("price_plan");
+    assertEquals("MONITORING_ONLY",price.path("technical_observations").path("kind").asText());
+    assertTrue(price.path("entry").isNull());
+    assertTrue(price.path("target").isNull());
+    assertTrue(price.path("stop_loss_recommendation").isNull());
   }
 }

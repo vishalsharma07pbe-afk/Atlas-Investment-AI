@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## Fragment 1 Batch 2 stock and fund integration, 11 December 2026 IST
+
+The Stock Coach branch incorporates main at `b31f8f99`, including the held-stock foundation and Mutual Fund Coach. Decision contract `HELD-STOCK-DECISION-2` carries dated financial observations, source-bound event dates, separate technical monitoring levels, and the unchanged-position and reassessment patterns used by Fund Coach. Stock and fund research keep their own evidence and decision rules.
+
+The provider's four quarterly observations do not cover the same quarter a year earlier. The private NSE filing worker now uses its existing lease to recover matched historical quarters when a current receipt supplies an exact document lead. It retains the current native source version alongside the historical anchor. The decision engine requires compatible periods, scope and freshness. A projected position uses one market mark for all shares, with separate acquisition cost and downside.
+
+**Next executable task.** Verify the integrated branch on the owner endpoint and hosted CI. Observe the existing acquisition lanes for comparable financials, signed valuation inputs, matched sector benchmarks, governance, actions and announcements. Batch 3 awaits the integrated acceptance review.
+
 ## Fragment 1 Batch 2 held-stock decisions, 11 December 2026 IST
 
 Batch 1 merged as PR #377 at `d7121204` after all 19 hosted jobs passed. Its accepted source limitations remain in force and its existing acquisition jobs remain active. Batch 2 runs locally on `codex/held-stock-personal-decision-intelligence`. The owner API publishes versioned held-equity decisions, nine candidate actions, separate assessments, source links, conditional price and valuation components, local position arithmetic and a shared capital and risk budget. It reuses the private research profile, portfolio scheduler, cash journal, existing accepted valuation models and the optional local AI challenge.

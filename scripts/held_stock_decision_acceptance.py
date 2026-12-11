@@ -21,7 +21,7 @@ def close(left,right):
     return abs(left-right)<=Decimal("0.0001")
 
 
-def inspect_position(row,position):
+def inspect_position(row,position,equity):
     action=row.get("primary_action")
     candidates=row.get("candidates",[])
     preferred=[c for c in candidates if c.get("preferred") is True]
@@ -43,6 +43,16 @@ def inspect_position(row,position):
     arithmetic=close(amount(info,"quantity"),quantity) and close(amount(info,"recorded_cost_inr"),recorded)
     price=row.get("price_plan",{})
     entry=price.get("entry") or {}
+    levels=price.get("technical_observations") or {}
+    coaching=row.get("coaching",{})
+    observations=coaching.get("observations",[])
+    events=checkpoint.get("dated_company_events",[])
+    evidence &= (price.get("stop_loss_recommendation") is None and
+                 (not levels or levels.get("kind")=="MONITORING_ONLY") and
+                 bool(coaching.get("what_would_change_our_view")) and bool(coaching.get("do_nothing")) and
+                 events==coaching.get("dated_company_events") and
+                 all(f.get("period") and f.get("evidence") in refs for f in observations) and
+                 all(f.get("event_date") and f.get("source") and len(f.get("source_sha256",""))==64 for f in events))
     prognoses=row.get("outlook",{})
     cases=prognoses.get("cases",[])
     calculation=row.get("averaging",{})
@@ -51,8 +61,15 @@ def inspect_position(row,position):
     allocation=amount(row,"capital_allocation_inr")
     risk=amount(row,"modeled_incremental_downside_inr")
     budget=allocation is not None and allocation>=0 and risk is not None and risk>=0
+    mark=amount(info,"verified_mark_inr")
     if baseline:
         arithmetic &= amount(baseline,"whole_shares_added")==0 and close(amount(baseline,"gross_recorded_cost_inr"),recorded)
+        arithmetic &= close(amount(baseline,"exposure_valuation_mark_inr"),mark)
+        if quantity is not None and mark is not None:
+            value=quantity*mark
+            arithmetic &= (close(amount(baseline,"projected_holding_value_inr"),value) and
+                           close(amount(baseline,"projected_equity_value_inr"),equity) and
+                           close(amount(baseline,"projected_holding_weight_pct"),100*value/equity if equity else None))
     if stages:
         last=stages[-1]
         budget &= action in ADDITIONS and close(allocation,amount(last,"cash_required_inr")) and close(
@@ -64,19 +81,28 @@ def inspect_position(row,position):
             n=amount(stage,"whole_shares_added")
             added=amount(stage,"added_notional_inr")
             buffer=amount(stage,"stress_cost_buffer_inr")
-            if None in (n,added,buffer,quantity,recorded,upper,adverse) or n<=0 or n!=n.to_integral_value():
+            if None in (n,added,buffer,quantity,recorded,upper,adverse,equity,mark) or n<=0 or n!=n.to_integral_value():
                 arithmetic=False
                 continue
             gross=recorded+added
-            arithmetic &= (close(added,n*upper) and close(amount(stage,"new_average_before_cost_inr"),gross/(quantity+n))
-                and close(amount(stage,"break_even_with_cost_buffer_inr"),(gross+buffer)/(quantity+n))
-                and close(amount(stage,"gross_pl_at_adverse_price_inr"),(quantity+n)*adverse-gross)
+            shares=quantity+n
+            exposure_mark=max(mark,upper)
+            value=shares*exposure_mark
+            total=equity-quantity*mark+value
+            arithmetic &= (close(added,n*upper) and close(buffer,added*Decimal("0.01"))
+                and close(amount(stage,"new_average_before_cost_inr"),gross/shares)
+                and close(amount(stage,"break_even_with_cost_buffer_inr"),(gross+buffer)/shares)
+                and close(amount(stage,"gross_pl_at_adverse_price_inr"),shares*adverse-gross)
+                and close(amount(stage,"pl_at_adverse_after_cost_buffer_inr"),shares*adverse-gross-buffer)
+                and close(amount(stage,"exposure_valuation_mark_inr"),exposure_mark)
+                and close(amount(stage,"projected_holding_value_inr"),value)
+                and close(amount(stage,"projected_equity_value_inr"),total)
+                and close(amount(stage,"projected_holding_weight_pct"),100*value/total if total else None)
                 and close(amount(stage,"incremental_downside_with_cost_buffer_inr"),n*max(upper-adverse,0)+buffer))
     else:
         budget &= allocation==0 and risk==0 and action not in ADDITIONS
     if cases:
         evidence &= [case.get("case") for case in cases]==["BEAR","BASE","BULL"]
-        mark=amount(info,"verified_mark_inr")
         for case in cases:
             future=amount(case,"value_per_share_inr")
             if future is None or quantity is None:
@@ -93,6 +119,10 @@ def inspect_position(row,position):
                 "matched_market_comparisons":"market_comparison" in refs,"matched_sector_comparisons":"sector_comparison" in refs,
                 "price_risk_levels":price.get("risk_review_inr") is not None,"reviewed_scenarios":bool(cases),
                 "staged_additions":bool(stages),"monitoring_checkpoints":bool(checkpoint),
+                "financial_observations":bool(observations),"dated_company_event_checkpoints":bool(events),
+                "technical_support_observations":levels.get("support_inr") is not None,
+                "technical_resistance_observations":levels.get("resistance_inr") is not None,
+                "stop_loss_recommendations":price.get("stop_loss_recommendation") is not None,
                 "local_ai_challenges":row.get("local_independent_challenge",{}).get("status")=="LOCAL_EVIDENCE_CHALLENGE_AVAILABLE"}
     return consistent,arithmetic,budget,evidence,allocation or 0,risk or 0,components
 
@@ -105,7 +135,7 @@ def accept(request):
     prior=report.get("previous_revisions",[])
     portfolio=report.get("portfolio",{})
     current=report.get("status")=="CURRENT"
-    checks={"contract":report.get("scope")==SCOPE and report.get("methodology")=="HELD-STOCK-DECISION-1" and report.get("research_only") is True,
+    checks={"contract":report.get("scope")==SCOPE and report.get("methodology")=="HELD-STOCK-DECISION-2" and report.get("research_only") is True,
             "current_revision":current,"all_held_equities":len(rows)==len(expected) and {row.get("holding_id") for row in rows}==expected.keys(),
             "action_consistency":True,"arithmetic":True,"shared_capital_and_risk":True,
             "evidence_and_checkpoints":True,"historical_owner_scope":True}
@@ -118,7 +148,8 @@ def accept(request):
             actions[row["primary_action"]]+=1
         if not current or not position:
             continue
-        consistent,arithmetic,budget,evidence,allocation,risk,item=inspect_position(row,position)
+        equity=amount(portfolio,"equity_value_inr") if portfolio.get("complete_mark_coverage") else None
+        consistent,arithmetic,budget,evidence,allocation,risk,item=inspect_position(row,position,equity)
         checks["action_consistency"] &= consistent
         checks["arithmetic"] &= arithmetic
         checks["shared_capital_and_risk"] &= budget

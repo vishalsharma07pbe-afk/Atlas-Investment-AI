@@ -76,7 +76,9 @@ public class HeldStockDecisionService {
     BigDecimal quantity=(BigDecimal)holding.getFirst().get("quantity"),average=(BigDecimal)holding.getFirst().get("average_cost");
     if(average==null||average.signum()<=0)return fields("scope",HeldStockDecisionPlan.SCOPE,"status","RECORDED_COST_REQUIRED");
     JsonNode current=json.valueToTree(current(owner));
-    BigDecimal mark=null,equity=HeldStockDecisionEvidence.positive(current.path("portfolio").path("equity_value_inr"));
+    JsonNode portfolio=current.path("portfolio");
+    BigDecimal mark=null,equity=portfolio.path("complete_mark_coverage").asBoolean()?
+      HeldStockDecisionEvidence.positive(portfolio.path("equity_value_inr")):null;
     for(JsonNode row:current.path("holdings"))if(row.path("holding_id").asLong()==holdingId)
       mark=HeldStockDecisionEvidence.positive(row.path("position").path("verified_mark_inr"));
     BigDecimal cost=quantity.multiply(average);

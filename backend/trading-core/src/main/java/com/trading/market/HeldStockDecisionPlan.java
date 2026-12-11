@@ -10,7 +10,7 @@ import static com.trading.market.HeldStockDecisionEvidence.*;
 
 /** The owner-only decision contract. Financial comparisons remain deterministic. */
 final class HeldStockDecisionPlan {
-  static final String VERSION="HELD-STOCK-DECISION-1";
+  static final String VERSION="HELD-STOCK-DECISION-2";
   static final String SCOPE="OWNER_LOCAL_HELD_EQUITY_RESEARCH";
   private static final List<String> ACTIONS=List.of("HOLD_MONITOR","WAIT_BETTER_ENTRY","CONDITIONAL_ACCUMULATION",
     "AVERAGE_GRADUALLY","PAUSE_ADDITIONAL_INVESTMENT","PARTIAL_PROFIT_BOOKING","REDUCE_EXPOSURE",
@@ -91,7 +91,7 @@ final class HeldStockDecisionPlan {
     var plans=new ArrayList<Map<String,Object>>();
     var actions=new TreeMap<String,Integer>();
     for(Position p:positions){
-      var plan=position(p,constraints,proposals.get(p.row.path("id").asLong()),total,coverage);
+      var plan=position(p,constraints,proposals.get(p.row.path("id").asLong()),total,coverage,today);
       actions.merge((String)plan.get("primary_action"),1,Integer::sum);
       plans.add(plan);
     }
@@ -146,8 +146,10 @@ final class HeldStockDecisionPlan {
     BigDecimal buffer=entry.multiply(STRESS_COST),allIn=entry.add(buffer),loss=allIn.subtract(adverse);
     BigDecimal pricedExposure=p.mark.max(entry);
     BigDecimal cap=limits.maxWeight().min(new BigDecimal("0.10"));
-    // Solve (existing issuer value + added value) / (equity value + added value) <= cap.
-    BigDecimal issuerRoom=total.multiply(cap).subtract(p.exposure);
+    // Apply the same conservative mark to existing and added shares and to
+    // both sides of the concentration ratio. Acquisition costs remain at entry.
+    BigDecimal reprice=p.quantity.multiply(pricedExposure.subtract(p.mark));
+    BigDecimal issuerRoom=total.add(reprice).multiply(cap).subtract(p.exposure.add(reprice));
     if(issuerRoom.signum()<=0||loss.signum()<=0)return null;
     BigDecimal max=cash.divide(allIn,0,RoundingMode.DOWN).min(risk.divide(loss,0,RoundingMode.DOWN))
       .min(issuerRoom.divide(pricedExposure.multiply(BigDecimal.ONE.subtract(cap)),0,RoundingMode.DOWN));
@@ -157,7 +159,8 @@ final class HeldStockDecisionPlan {
     return new Allocation(shares,entry,allIn.multiply(n),loss.multiply(n),adverse);
   }
 
-  private static Map<String,Object> position(Position p,Constraints constraints,Allocation allocated,BigDecimal total,boolean complete){
+  private static Map<String,Object> position(Position p,Constraints constraints,Allocation allocated,BigDecimal total,
+                                             boolean complete,LocalDate today){
     JsonNode delivery=p.row.path("research_delivery");
     boolean delivered="DELIVERED".equals(delivery.path("status").asText());
     boolean conflicting="CONFLICTING_ISSUER_EVIDENCE".equals(p.thesis.reason());
@@ -188,6 +191,7 @@ final class HeldStockDecisionPlan {
     Candidate choice=choose(candidates);
     Candidate alternative=candidates.stream().filter(c->!c.action.equals(choice.action)&&!"WITHHELD".equals(c.status))
       .findFirst().orElse(null);
+    var coaching=HeldStockCoaching.present(p.domains,p.thesis,p.timing,today);
     var activeCandidates=candidates.stream().map(c->fields("action",c.action,"status",c.status,"reason",c.reason,"condition",c.condition,
       "preferred",c.action.equals(choice.action))).toList();
 
@@ -203,8 +207,9 @@ final class HeldStockDecisionPlan {
         "action",actionConfidence(choice,p,delivered)),
       "root_causes",causes(p.thesis,p.timing,p.valuation,p.market,p.sector),"evidence_references",references(p),
       "local_independent_challenge",aiContext(p.row.path("research")),"price_plan",pricePlan(p,constraints,total),
-      "averaging",averaging(p,allocated,total),"outlook",outlook(p,total),
-      "reduction_review",reduction(p,constraints,total,choice),"checkpoint",checkpoint(p,choice,constraints),
+      "averaging",averaging(p,allocated,complete?total:null),"outlook",outlook(p,total),
+      "coaching",coaching,"reduction_review",reduction(p,constraints,total,choice),
+      "checkpoint",checkpoint(p,choice,constraints,coaching.get("dated_company_events")),
       "position",fields("quantity",p.quantity,"recorded_average_inr",p.average,"verified_mark_inr",p.mark,"recorded_cost_inr",p.cost),
       "equity_weight_pct",weight,"weight_basis_complete",complete,"capital_allocation_inr",allocated==null?ZERO:allocated.cash,
       "modeled_incremental_downside_inr",allocated==null?ZERO:allocated.risk,"research_delivery",delivery);
@@ -277,6 +282,10 @@ final class HeldStockDecisionPlan {
       "SHORT_HORIZON_CONDITIONAL_STOP_REVIEW":"PRICE_RISK_REVIEW";
     return fields("status",l.entryLow()!=null?"CONDITIONAL_ENTRY_RANGE":"NO_SUPPORTED_ENTRY_RANGE",
       "entry",band(l.entryLow(),l.entryHigh(),"REVIEWED_VALUE_CAPPED_60_SESSION_PIVOT_AND_ATR"),
+      "technical_observations",p.timing==null?null:fields("kind","MONITORING_ONLY",
+        "support_inr",p.timing.support(),"resistance_inr",p.timing.resistance(),"atr14_inr",p.timing.atr(),
+        "threshold_inr",l.riskReview(),"condition","Review the next validated close and volume around an observed level."),
+      "stop_loss_recommendation",null,
       "reversal_watch",p.timing==null||p.timing.support()==null?null:
         fields("observed_pivot_inr",p.timing.support(),"kind","OBSERVED_LEVEL_FOR_MONITORING",
           "condition","Recheck validated close, volume and trend before treating the pivot as a reversal."),
@@ -297,11 +306,17 @@ final class HeldStockDecisionPlan {
 
   static Map<String,Object> arithmetic(BigDecimal quantity,BigDecimal recordedCost,BigDecimal reference,BigDecimal quantityAdd,
                                        BigDecimal entry,BigDecimal adverse,BigDecimal openingEquity){
+    return arithmetic(quantity,recordedCost,reference,quantityAdd,entry,adverse,openingEquity,reference);
+  }
+
+  private static Map<String,Object> arithmetic(BigDecimal quantity,BigDecimal recordedCost,BigDecimal reference,BigDecimal quantityAdd,
+                                       BigDecimal entry,BigDecimal adverse,BigDecimal openingEquity,BigDecimal exposureMark){
     BigDecimal added=quantityAdd.multiply(entry),grossCost=recordedCost.add(added);
     BigDecimal shares=quantity.add(quantityAdd),buffer=added.multiply(STRESS_COST),baseCharges=added.multiply(PER_TRADE_COST);
     BigDecimal breakEven=grossCost.add(buffer).divide(shares,MC);
-    BigDecimal nominal=reference==null?null:quantity.multiply(reference);
-    BigDecimal newValue=nominal==null?null:nominal.add(quantityAdd.multiply(entry));
+    BigDecimal newValue=exposureMark==null?null:shares.multiply(exposureMark);
+    BigDecimal newEquity=openingEquity==null||reference==null||newValue==null?null:
+      openingEquity.subtract(quantity.multiply(reference)).add(newValue);
     BigDecimal recovery=percent(reference==null?null:breakEven.subtract(reference),reference);
     return fields("whole_shares_added",quantityAdd,"added_notional_inr",added,
       "estimated_base_cost_inr",baseCharges,"stress_cost_buffer_inr",buffer,"cash_required_inr",added.add(buffer),
@@ -309,8 +324,10 @@ final class HeldStockDecisionPlan {
       "break_even_with_cost_buffer_inr",breakEven,"break_even_gap_from_mark_pct",recovery,
       "recovery_required_from_current_mark_pct",recovery==null?null:recovery.max(ZERO),
       "gross_pl_at_adverse_price_inr",adverse==null?null:shares.multiply(adverse).subtract(grossCost),
+      "pl_at_adverse_after_cost_buffer_inr",adverse==null?null:shares.multiply(adverse).subtract(grossCost).subtract(buffer),
       "incremental_downside_with_cost_buffer_inr",adverse==null?null:quantityAdd.multiply(entry.subtract(adverse).max(ZERO)).add(buffer),
-      "projected_holding_weight_pct",percent(newValue,openingEquity==null?null:openingEquity.add(added)));
+      "exposure_valuation_mark_inr",exposureMark,"projected_holding_value_inr",newValue,
+      "projected_equity_value_inr",newEquity,"projected_holding_weight_pct",percent(newValue,newEquity));
   }
 
   private static Map<String,Object> averaging(Position p,Allocation allocation,BigDecimal equity){
@@ -320,9 +337,10 @@ final class HeldStockDecisionPlan {
     var stages=new ArrayList<Map<String,Object>>();
     if(allocation!=null){
       long first=Math.max(1,allocation.shares/2);
-      stages.add(arithmetic(p.quantity,p.cost,p.mark,BigDecimal.valueOf(first),allocation.entry,adverse,equity));
+      BigDecimal exposureMark=p.mark.max(allocation.entry);
+      stages.add(arithmetic(p.quantity,p.cost,p.mark,BigDecimal.valueOf(first),allocation.entry,adverse,equity,exposureMark));
       if(first<allocation.shares)
-        stages.add(arithmetic(p.quantity,p.cost,p.mark,BigDecimal.valueOf(allocation.shares),allocation.entry,adverse,equity));
+        stages.add(arithmetic(p.quantity,p.cost,p.mark,BigDecimal.valueOf(allocation.shares),allocation.entry,adverse,equity,exposureMark));
     }
     return fields("status",allocation==null?"NO_SUPPORTED_ADDITION":"CONDITIONAL_SHARED_ALLOCATION",
       "no_addition_baseline",baseline,"stages_cumulative",stages,"adverse_price_inr",adverse,
@@ -370,7 +388,7 @@ final class HeldStockDecisionPlan {
       "invalidation",List.of("FILING_RESTATEMENT","SHARE_OR_BALANCE_BASIS_CHANGES","SIGNED_ASSUMPTIONS_REVOKED"));
   }
 
-  private static Map<String,Object> checkpoint(Position p,Candidate action,Constraints constraints){
+  private static Map<String,Object> checkpoint(Position p,Candidate action,Constraints constraints,Object datedEvents){
     var criteria=new ArrayList<Map<String,Object>>();
     if(Set.of("WEAKENING","INSUFFICIENT_EVIDENCE").contains(p.thesis.state())){
       criteria.add(fields("metric","REPORTED_CONSOLIDATED_QUARTERLY_PROFIT_INR_CR","test","GREATER_THAN","threshold",ZERO,
@@ -387,7 +405,8 @@ final class HeldStockDecisionPlan {
     return fields("next_event","EXIT_REVIEW".equals(action.action)?"NEXT_AUTHORIZED_ISSUER_DOCUMENT_OR_THESIS_REVIEW":
       Set.of("WAIT_BETTER_ENTRY","CONDITIONAL_ACCUMULATION","AVERAGE_GRADUALLY").contains(action.action)?
       "NEXT_VALIDATED_SESSION_AND_ENTRY_RECHECK":"NEXT_COMPARABLE_RESULTS_OR_MATERIAL_DISCLOSURE",
-      "recovery_criteria",criteria,"owner_research_horizon_months",constraints.known()?constraints.mandate.horizonMonths():null,
+      "recovery_criteria",criteria,"dated_company_events",datedEvents,
+      "owner_research_horizon_months",constraints.known()?constraints.mandate.horizonMonths():null,
       "reassess_on",List.of("FRESH_FILING_OR_GOVERNANCE_EVENT","PRICE_ZONE_OR_EXPOSURE_CHANGE","MANDATE_OR_CASH_REVISION","EVIDENCE_EXPIRY"),
       "date_basis","EVENT_TRIGGERED");
   }

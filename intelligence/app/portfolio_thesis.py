@@ -16,7 +16,7 @@ from . import automatic_company_evidence as company, automatic_news as news, ai_
 from .market_client import backend_json
 
 NOTICE="Local model assertions checked against supplied public observations only; not independent source verification or an investment verdict."
-REVIEW_VERSION="PRIVATE-SCALAR-2"
+REVIEW_VERSION="PRIVATE-SCALAR-3"
 RATIOS={"p/e":"PE","pe":"PE","price to earnings":"PE","p/b":"PB","price to book":"PB",
         "roe":"ROE","return on equity":"ROE","roce":"ROCE","return on capital employed":"ROCE",
         "debt to equity":"DEBT_EQUITY","debt/equity":"DEBT_EQUITY"}
@@ -66,15 +66,14 @@ def _local_enabled():
             and ai_failover._enabled("OLLAMA") and "OLLAMA" in ai_failover._order())
 
 
-def _pack(item):
+def _pack(item,instant=None):
     """Typed, bounded evidence only; no identity or arbitrary provider prose."""
     report=item.get("company_evidence")
     if not isinstance(report,dict) or report.get("isin")!=item.get("isin"):
         return None
     block=(report.get("sections") or {}).get("ratios") or {}
     rows=block.get("data")
-    if block.get("status")!="AVAILABLE" or not isinstance(rows,list):
-        return None
+    rows=rows if block.get("status")=="AVAILABLE" and isinstance(rows,list) else []
     grouped={}
     for row in rows[:50]:
         if not isinstance(row,dict) or not isinstance(row.get("name"),str):
@@ -96,7 +95,26 @@ def _pack(item):
         if unit=="RATIO" and min(a,b)<=0:
             continue
         ratios[key]={"company":a,"sector":b,"unit":unit}
-    if not ratios:
+    financial={}
+    if instant is not None:
+        from . import financial_trends, quarterly_financials, qsa_functional
+        from .research_calendar import IST
+        today=instant.astimezone(IST).date()
+        exact=qsa_functional.provider_report(report,item["isin"],instant)
+        annual=financial_trends.summarize(exact,today.year,as_of=today)
+        quarter=quarterly_financials.summarize(exact,today)
+        for label,summary in (("ANNUAL",annual),("QUARTER",quarter)):
+            metrics={}
+            for entry in summary["items"]:
+                name=entry["metric"].upper()
+                if name not in ("REVENUE","NET_PROFIT"):continue
+                period_=entry.get("latest_period") if label=="ANNUAL" else quarter["latest_period"]
+                if not isinstance(period_,str) or len(period_) not in (7,10):continue
+                metrics[name]={"period":period_,"reported_amount":entry["latest_value"],
+                    "has_seasonal_comparison":(entry.get("change_percent") if label=="ANNUAL" else
+                                               entry.get("year_over_year_growth_percent")) is not None}
+            if metrics:financial[label]=metrics
+    if not ratios and not financial:
         return None
     topics={}
     articles=(item.get("news_evidence") or {}).get("articles",[])
@@ -106,7 +124,7 @@ def _pack(item):
         for topic in news.TOPICS:
             if topic in article["topics"]:
                 topics[topic]=topics.get(topic,0)+1
-    return {"RATIOS":ratios,"NEWS":topics,
+    return {"RATIOS":ratios,"NEWS":topics,**({"FINANCIAL":financial} if financial else {}),
         "LIMITS":["Provider report periods may be unspecified","News topics are not confirmed events or sentiment",
                   "No independent filing, intrinsic value, execution, or strategy validation"]}
 
@@ -120,7 +138,7 @@ def _review(items,db_connect,runner,instant):
     if not _local_enabled():
         return
     for item in items:
-        pack=_pack(item)
+        pack=_pack(item,instant)
         if pack is None:
             continue
         key=_identity(pack)
@@ -133,7 +151,8 @@ def _review(items,db_connect,runner,instant):
                 continue
         clean=[]
         try:
-            prompt=("Review ONLY supplied public numeric ratios, news-topic counts and evidence limitations. "
+            prompt=("Challenge an earnings or valuation explanation using only the supplied anonymous public observations. "
+                    "Prioritize earnings-period gaps or contradictory figures over ratios. Without dated financial support, prefer a limitation. "
                     "Return 1 to 8 findings with statement containing a JSON object encoded as a string "
                     'with exactly path and value, e.g. {"path":"/RATIOS/PE/company","value":20}. '
                     "Use an exact scalar at an existing path; evidence_ids must contain exactly the top-level domain. "
@@ -316,7 +335,7 @@ def read(rows,db_connect=connect,instant=None):
             report=item.get("company_evidence") or {}
             if item["exchange"]=="NSE" and report.get("isin")==item["isin"] and sector_benchmarks.permitted():
                 result["sector_benchmark_key"]=sector_benchmarks.mapping(peer_research.fresh_classification(report,instant))
-            pack=_pack(item)
+            pack=_pack(item,instant)
             if local and pack is not None:
                 cached=db.execute("SELECT * FROM portfolio_local_ai WHERE evidence_hash=? AND status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
                     (_identity(pack),(instant-timedelta(hours=24)).isoformat(),instant.isoformat())).fetchone()
@@ -346,8 +365,11 @@ def refresh_official(shared_connect,instant,*,db_connect=connect,loader=backend_
         with closing(db_connect()) as db,db:
             adapter._table(db)
             cutoff=(instant-timedelta(hours=1)).isoformat()
-            for table in tables:
-                if db.execute(f"SELECT 1 FROM {table} WHERE attempted_at>? LIMIT 1",(cutoff,)).fetchone():return False,False
+            last_current=max((db.execute(f"SELECT max(attempted_at) FROM {table}").fetchone()[0] or "" for table in tables),default="")
+            last_history=""
+            if not ownership and db.execute("SELECT 1 FROM sqlite_master WHERE name='nse_historical_quarter_attempts'").fetchone():
+                last_history=db.execute("SELECT max(attempted_at) FROM nse_historical_quarter_attempts").fetchone()[0] or ""
+            if max(last_current,last_history)>cutoff:return False,False
         listings=loader("/api/v1/portfolio-research-identities")
         if not isinstance(listings,list):return False,False
         attempted=False
@@ -355,8 +377,17 @@ def refresh_official(shared_connect,instant,*,db_connect=connect,loader=backend_
             nonlocal attempted
             attempted=reserve_window(shared_connect,instant)
             return attempted
-        available=adapter.refresh({"enabled":True,"scope":"HELD_STOCK_RESEARCH_ONLY","held_listings":listings},
-                                  db_connect,instant,reserve_held=reserve)
+        selection={"enabled":True,"scope":"HELD_STOCK_RESEARCH_ONLY","held_listings":listings}
+        def refresh_current():
+            return adapter.refresh(selection,db_connect,instant,reserve_held=reserve)
+        def refresh_history():
+            return filings.refresh_historical(selection,db_connect,instant,reserve_held=reserve)[1]
+        if ownership:
+            available=refresh_current()
+        else:
+            first,second=(refresh_history,refresh_current) if last_current>=last_history and last_current else (refresh_current,refresh_history)
+            available=first()
+            if not attempted:available=second()
         if attempted:
             with closing(db_connect()) as db:
                 block=db.execute(f"SELECT blocked_until FROM {cooldown} WHERE singleton=1").fetchone()

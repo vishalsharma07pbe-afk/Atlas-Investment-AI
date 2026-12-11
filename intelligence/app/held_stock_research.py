@@ -220,7 +220,8 @@ def _mark(identity,market,closes,live,instant):
 def _filing_domain(value,fields,comparison=None):
     return _domain("FRESH",source=value.get("source_url"),as_of=value.get("period"),retrieved_at=value.get("retrieved_at"),
         basis="ISSUER_REPORTED_CONSOLIDATED_INR_CRORE",data={k:value.get(k) for k in fields}|{
-            "source_sha256":value.get("source_sha256"),"audit_opinion":value.get("audit_opinion"),"reconciliation":comparison})
+            "source_sha256":value.get("source_sha256"),"audit_opinion":value.get("audit_opinion"),
+            "board_approval_date":value.get("board_approval_date"),"reconciliation":comparison})
 
 
 def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,alternate,mark,action_events,instant,*,venue_actions=None):
@@ -257,14 +258,19 @@ def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,al
         report("quarterly","quarterly_income",reported_quarter,reported_quarter.get("latest_period"))
     if annual_value:
         domains["annual"]=_filing_domain(annual_value,("year_to_date","reported_share_inputs","annual_balance_sheet","cash_flow_ytd"),reconciliation)
-        if income_periods:
+        matches={v["metric"]:v.get("matching_concepts",[]) for v in reconciliation.get("comparisons",[])}
+        if "REVENUE" in matches.get("REVENUE",[]) and "NET_PROFIT" in matches.get("NET_PROFIT",[]):
             domains["annual"]["data"]["provider_comparisons"]=trends
     elif reconciliation.get("status")=="ISSUER_SOURCE_CONFLICT":
         domains["annual"]=_domain("WITHHELD","CONFLICTING_ANNUAL_FILINGS",data=reconciliation)
     if quarter_value:
         domains["quarterly"]=_filing_domain(quarter_value,("quarter","year_to_date","reported_share_inputs","interim_balance_sheet","cash_flow_ytd"))
         if reported_quarter.get("latest_period")==quarter_value["period"]:
-            domains["quarterly"]["data"]["provider_comparisons"]=reported_quarter
+            comparison=nse_financial_filings.compare(quarter_value,{"isin":isin,"quarterly_financials":reported_quarter})
+            domains["quarterly"]["data"]["provider_reconciliation"]=comparison
+            matches=(comparison.get("profit_comparison") or {}).get("matching_bases",[])
+            if comparison.get("status")=="WITHIN_ILLUSTRATIVE_TOLERANCE" and "NET_PROFIT" in matches:
+                domains["quarterly"]["data"]["provider_comparisons"]=reported_quarter
     elif quarter_conflict:
         domains["quarterly"]=_domain("WITHHELD","CONFLICTING_QUARTERLY_FILINGS")
 
@@ -365,7 +371,7 @@ def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,al
 
 
 def read(rows,prior_read,connect,public_connect,instant):
-    from . import automatic_news, live_events, official_corporate_actions
+    from . import automatic_news, live_events, official_corporate_actions, official_earnings_validation
     identities=listing_rows(rows)
     prior=prior_read(rows,db_connect=connect,instant=instant).get("items",{})
     with closing(connect()) as db:
@@ -435,6 +441,16 @@ def read(rows,prior_read,connect,public_connect,instant):
             domains.update(issuer_domains(isin,private,annual_reports,quarter_reports,
                                           pledge_reports,alternate,domains["price"],actions.get(isin),instant,
                                           venue_actions=domains["corporate_actions"].get("data")))
+            field=domains["quarterly"]
+            if field["status"]=="FRESH":
+                eligible=(official_earnings_validation.quarter_comparisons(reader,source,instant)
+                    for reader,source in ((public_connect,quarters.get(isin)),(connect,private_quarters.get(isin)))
+                    if source and source.get("source_sha256")==field["data"].get("source_sha256"))
+                comparisons=[item for item in eligible if item]
+                if comparisons and all(item["items"]==comparisons[0]["items"] for item in comparisons):
+                    field["data"]["issuer_comparisons"]=comparisons[0]
+                elif comparisons:
+                    field["data"]["issuer_comparison_status"]="CONFLICTING_HISTORICAL_ANCHORS"
         except (TypeError,ValueError,KeyError,AttributeError,ArithmeticError,OSError):
             domains.update({k:_domain("MISSING","ISSUER_CACHE_VALIDATION_FAILED") for k in DOMAINS[4:]})
         for domain,lane in (("annual","nse_annual_financial_filings"),("quarterly","nse_financial_filings"),

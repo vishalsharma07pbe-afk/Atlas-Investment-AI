@@ -44,12 +44,12 @@ final class HeldStockDecisionEvidence {
       return LocalDate.parse(value.length()>10?value.substring(0,10):value);
     }catch(DateTimeException ex){return null;}
   }
-  private static boolean within(JsonNode asOf,LocalDate today,int days){
+  static boolean within(JsonNode asOf,LocalDate today,int days){
     LocalDate period=date(asOf);
     return period!=null&&!period.isAfter(today)&&!period.isBefore(today.minusDays(days));
   }
-  private static boolean digest(JsonNode value){return value.isTextual()&&value.asText().matches("[a-f0-9]{64}");}
-  private static JsonNode metric(JsonNode rows,String name){
+  static boolean digest(JsonNode value){return value.isTextual()&&value.asText().matches("[a-f0-9]{64}");}
+  static JsonNode metric(JsonNode rows,String name){
     for(JsonNode row:rows)if(name.equals(row.path("metric").asText()))return row;
     return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
   }
@@ -79,7 +79,11 @@ final class HeldStockDecisionEvidence {
 
     JsonNode annualData=annual.path("data"),quarterData=quarter.path("data");
     var annualTrends=officialAnnual?annualData.path("provider_comparisons"):annualData;
-    var quarterTrends=officialQuarter?quarterData.path("provider_comparisons"):quarterData;
+    if("CONFLICTING_HISTORICAL_ANCHORS".equals(quarterData.path("issuer_comparison_status").asText()))
+      return new Thesis("INSUFFICIENT_EVIDENCE","LIMITED","CONFLICTING_ISSUER_EVIDENCE",false,true);
+    boolean archivedComparisons=officialQuarter&&quarterData.path("issuer_comparisons").isObject();
+    var quarterTrends=officialQuarter?(archivedComparisons?
+      quarterData.path("issuer_comparisons"):quarterData.path("provider_comparisons")):quarterData;
     var earnings=metric(annualTrends.path("items"),"NET_PROFIT");
     var revenue=metric(annualTrends.path("items"),"REVENUE");
     var quarterEarnings=metric(quarterTrends.path("items"),"net_profit");
@@ -93,27 +97,32 @@ final class HeldStockDecisionEvidence {
     BigDecimal recentRevenue=number(quarterRevenue.path("year_over_year_growth_percent"));
     boolean annualCurrent=current(annual)&&within(annual.path("as_of"),today,550);
     boolean quarterCurrent=current(quarter)&&within(quarter.path("as_of"),today,150);
+    boolean subsequentQuarter=annualCurrent&&quarterCurrent&&date(quarter.path("as_of")).isAfter(date(annual.path("as_of")));
     boolean annualProviderMatched=date(earnings.path("latest_period"))!=null&&
       date(earnings.path("latest_period")).equals(date(annual.path("as_of")))&&
       Objects.equals(date(revenue.path("latest_period")),date(annual.path("as_of")));
-    boolean corroborated=officialAnnual&&officialQuarter&&date(quarter.path("as_of")).isAfter(date(annual.path("as_of")));
-    String confidence=corroborated?"HIGH":annualCurrent&&quarterCurrent?"MODERATE":"LIMITED";
+    boolean corroborated=officialAnnual&&officialQuarter&&subsequentQuarter;
+    String confidence=corroborated?"HIGH":subsequentQuarter?"MODERATE":"LIMITED";
     JsonNode governance=domains.path("governance");
     for(JsonNode signal:governance.path("data").path("findings"))
       if(current(governance)&&Set.of("ISSUER_REPORTED_AUDIT_QUALIFICATION_REVIEW",
         "ISSUER_REPORTED_PROMOTER_ENCUMBRANCE_REVIEW","POSITIVE_PROFIT_NEGATIVE_OPERATING_CASH_FLOW_REVIEW").contains(signal.asText()))
         return new Thesis("WEAKENING","MODERATE","ISSUER_GOVERNANCE_OR_CASH_FLOW_REVIEW",false,true);
 
-    if(annualCurrent&&quarterCurrent&&negative(annualProfit)&&negative(quarterProfit))
+    if(subsequentQuarter&&negative(annualProfit)&&negative(quarterProfit))
       return new Thesis("WEAKENING",confidence,"LOSSES_IN_ANNUAL_AND_MORE_RECENT_QUARTER",corroborated,false);
     BigDecimal operatingCash=number(annualData.path("cash_flow_ytd").path("operating_cash_flow_cr"));
     if(corroborated&&negative(operatingCash)&&negative(quarterProfit)&&negative(recentRevenue))
       return new Thesis("WEAKENING","HIGH","FILED_OPERATING_CASH_DEFICIT_AND_QUARTERLY_LOSS",true,false);
-    if(annualCurrent&&quarterCurrent&&annualProviderMatched&&declining(earnings)&&declining(revenue)&&
+    if(subsequentQuarter&&annualProviderMatched&&declining(earnings)&&declining(revenue)&&
        negative(recentGrowth)&&negative(priorGrowth)&&negative(recentRevenue))
       return new Thesis("WEAKENING",confidence,"PERSISTENT_EARNINGS_AND_REVENUE_DETERIORATION",corroborated,false);
-    if(!annualCurrent||!quarterCurrent||!positiveValue(annualProfit)||!positiveValue(quarterProfit))
+    if(annualCurrent&&quarterCurrent&&!subsequentQuarter)
+      return new Thesis("INSUFFICIENT_EVIDENCE","LIMITED","QUARTER_MUST_FOLLOW_ANNUAL_PERIOD",false,false);
+    if(!subsequentQuarter||!positiveValue(annualProfit)||!positiveValue(quarterProfit))
       return new Thesis("INSUFFICIENT_EVIDENCE","LIMITED","CURRENT_COMPARABLE_ANNUAL_AND_QUARTERLY_EARNINGS_REQUIRED",false,false);
+    if(corroborated&&archivedComparisons&&positiveValue(recentGrowth)&&positiveValue(recentRevenue))
+      return new Thesis("IMPROVING","HIGH","ISSUER_MATCHED_QUARTER_IMPROVED_AND_FISCAL_PROFIT_POSITIVE",true,false);
     if(annualProviderMatched&&positiveValue(recentGrowth)&&positiveValue(recentRevenue)&&
        positiveValue(number(earnings.path("change_percent")))&&positiveValue(number(revenue.path("change_percent"))))
       return new Thesis("IMPROVING",confidence,"MATCHED_ANNUAL_AND_QUARTERLY_REVENUE_AND_PROFIT_IMPROVED",corroborated,false);

@@ -37,6 +37,31 @@ class PortfolioThesisTests(unittest.TestCase):
             with thesis.connect() as db:
                 self.assertEqual(db.execute("SELECT status FROM portfolio_local_ai").fetchone()[0],"AVAILABLE")
 
+    def test_financial_period_gaps_are_grounded_and_owner_inputs_stay_local(self):
+        instant=datetime(2026,12,11,10,tzinfo=timezone.utc)
+        item={**self.rows[0],"available_cash":"portfolio-cash"}
+        endpoint=f"/v2/fundamentals/{item['isin']}/income-statement"
+        item["company_evidence"]={"isin":item["isin"],"retrieved_at":instant.isoformat(),"sections":{
+            "quarterly_income":{"status":"AVAILABLE","source":{"provider":"UPSTOX","endpoint":endpoint,
+                "retrieved_at":instant.isoformat()},"data":{"statement_type":"consolidated","time_period":"quarterly",
+                "units":"crore","series":{"net_profit":[{"period":"2026-09-30","value":28}]}}}}}
+        def runner(prompt,ids,providers):
+            self.assertEqual(providers,["OLLAMA"])
+            self.assertIn("FINANCIAL",ids)
+            for private in (item["isin"],"private-owner","portfolio-cash","quantity"):
+                self.assertNotIn(private,prompt)
+            path="/FINANCIAL/QUARTER/NET_PROFIT/has_seasonal_comparison"
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"findings":[
+                {"statement":f'{{"path":"{path}","value":false}}',"evidence_ids":["FINANCIAL"]},
+                {"statement":'{"path":"/FINANCIAL/QUARTER/NET_PROFIT/reported_amount","value":999}',"evidence_ids":["FINANCIAL"]}]}}
+        with patch.object(thesis,"_local_enabled",return_value=True),patch.object(company,"permitted",return_value=True):
+            thesis._review([item],thesis.connect,runner,instant)
+        with thesis.connect() as db:
+            status,payload=db.execute("SELECT status,payload FROM portfolio_local_ai").fetchone()
+        self.assertEqual(status,"AVAILABLE")
+        self.assertIn("false",payload)
+        self.assertNotIn("999",payload)
+
     def test_internal_read_requires_token_and_rejects_private_fields(self):
         client=TestClient(app)
         payload={"identities":[{"isin":"INE002A01018","exchange":"NSE"}]}
