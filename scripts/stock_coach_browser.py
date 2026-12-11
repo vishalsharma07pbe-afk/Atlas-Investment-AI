@@ -314,18 +314,70 @@ def verify_owner(browser, base):
             context.close()
 
 
-def notification_panel(page):
-    """The existing bell shows the held-stock preferences at both widths, and nothing overflows the viewport."""
-    seen = {}
-    for name, size in (("desktop", VIEWPORTS[0]), ("mobile", VIEWPORTS[1])):
-        page.set_viewport_size(dict(zip(("width", "height"), size)))
+def exercise_panel(page, size, touch):
+    """Open and close the existing notification panel by mouse, touch and keyboard. No forced clicks: the close button must be
+    the element actually under its own centre, so a sticky bar or backdrop covering it fails here."""
+    page.set_viewport_size(dict(zip(("width", "height"), size)))
+    panel = page.get_by_role("dialog", name="Notification center")
+    def open_panel():
         page.locator(".atlas-bell").click()
-        panel = page.get_by_role("dialog", name="Notification center")
         panel.get_by_role("group", name="Held-stock notifications").wait_for()
         box = panel.bounding_box()
         check(box and box["x"] >= -1 and box["x"] + box["width"] <= size[0] + 1, "NOTIFICATION_PANEL_WIDTH")
-        seen[name] = {"preferences_visible": True, "within_viewport": True}
-        panel.locator(".atlas-notification-heading button").click()
+        close = panel.get_by_role("button", name="Close notifications")
+        close.wait_for()
+        reachable = close.evaluate("""el => {const r = el.getBoundingClientRect();
+            const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight && !!top && (top === el || el.contains(top));}""")
+        check(reachable, "NOTIFICATION_CLOSE_COVERED")
+        return close
+    open_panel().click()
+    panel.wait_for(state="hidden")
+    close = open_panel()
+    page.touchscreen.tap(*[close.bounding_box()[k] + close.bounding_box()[d] / 2 for k, d in (("x", "width"), ("y", "height"))]) if touch else close.click()
+    panel.wait_for(state="hidden")
+    open_panel()
+    page.keyboard.press("Escape")
+    panel.wait_for(state="hidden")
+    check(page.locator(".atlas-bell").evaluate("el => el === document.activeElement"), "NOTIFICATION_FOCUS_RETURNED")
+    close = open_panel()
+    check(close.evaluate("el => el === document.activeElement"), "NOTIFICATION_CLOSE_FOCUSED")
+    page.keyboard.press("Enter")
+    panel.wait_for(state="hidden")
+    return {"mouse": True, "touch": touch, "keyboard": True}
+
+
+def notification_panel(page):
+    return {name: exercise_panel(page, size, False) for name, size in (("desktop", VIEWPORTS[0]), ("mobile", VIEWPORTS[1]))}
+
+
+def notification_fixture():
+    fixture = fixture_payloads()
+    rows = [{"id": "n%d" % i, "title": "Daily portfolio briefing %d" % i, "event_type": "PORTFOLIO_RISK",
+             "message": "One development on a held stock. " * 4 + "Research only, not a trade instruction.",
+             "occurred_at": "2026-12-12T12:30:00Z", "read_at": None, "source_code": "ATLAS_HELD_STOCK_AUTOMATION",
+             "details": {"event_ids": [i + 1], "symbols": ["PAPER"]}} for i in range(8)]
+    fixture["/api/v1/research-workspace/notifications"] = rows
+    fixture["/api/v1/research-workspace/notifications/summary"] = {"unread_count": len(rows)}
+    fixture["/api/v1/portfolio/held-stock-automation"] = {"preferences": {
+        "immediate_enabled": True, "daily_briefing_enabled": True, "weekly_summary_enabled": False}}
+    return fixture
+
+
+def notification_regression(browser, base):
+    fixture = notification_fixture()
+    seen = {}
+    for name, size in (("desktop", VIEWPORTS[0]), ("mobile", VIEWPORTS[1])):
+        context = browser.new_context(viewport=dict(zip(("width", "height"), size)), has_touch=True, reduced_motion="reduce")
+        context.add_init_script("localStorage.setItem('atlas:selected-tab','9');")
+        page = context.new_page()
+        try:
+            page.route("**/*", lambda route: fixture_route(route, base, fixture))
+            page.goto(base, wait_until="domcontentloaded")
+            open_holdings(page)
+            seen[name] = exercise_panel(page, size, True)
+        finally:
+            context.close()
     return seen
 
 
@@ -383,6 +435,7 @@ def main():
     mode.add_argument("--owner",action="store_true")
     mode.add_argument("--synthetic-screenshots",type=Path)
     mode.add_argument("--disposable-ci-stack",action="store_true")
+    mode.add_argument("--notification-panel",action="store_true")
     args=parser.parse_args()
     parsed=urlsplit(args.base)
     check(parsed.scheme=="http" and parsed.hostname in {"127.0.0.1","localhost"} and not parsed.username and not parsed.password,
@@ -392,6 +445,8 @@ def main():
         try:
             if args.owner:
                 print(json.dumps({"runtime":"PASS",**verify_owner(browser,args.base)},sort_keys=True))
+            elif args.notification_panel:
+                print(json.dumps({"runtime":"PASS","synthetic_only":True,"notification_panel":notification_regression(browser,args.base)}))
             elif args.synthetic_screenshots:
                 screenshots(browser,args.base,args.synthetic_screenshots)
                 print(json.dumps({"runtime":"PASS","synthetic_only":True,"viewports":len(VIEWPORTS),"screenshots":4}))

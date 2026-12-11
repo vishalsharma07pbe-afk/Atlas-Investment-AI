@@ -883,6 +883,8 @@ footer { padding: 12px 0 25px; color: var(--ink-muted); font-size: 10px; letter-
 /* Centered adaptive overlays: content-sized until their viewport cap is reached. */
 /* Appearance is a non-modal live preview; only the notification modal locks the document. */
 html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow:hidden;overscroll-behavior:none}
+/* On narrow screens the sticky workspace bar (z-index 90) would sit over the open panel's heading and backdrop, leaving the close button unreachable by pointer. */
+.atlas-notifications:has(.atlas-notification-panel){z-index:120}
 .appearance-scrim,.atlas-notification-backdrop{
   background:rgba(3,7,20,.46);
   -webkit-backdrop-filter:blur(12px) saturate(.78);

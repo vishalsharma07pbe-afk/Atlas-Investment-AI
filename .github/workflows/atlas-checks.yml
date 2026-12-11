@@ -389,6 +389,7 @@ jobs:
         run: |
           python3 scripts/browser_release_smoke.py --disposable-ci-stack
           python3 scripts/stock_coach_browser.py --disposable-ci-stack
+          python3 scripts/stock_coach_browser.py --notification-panel
           python3 scripts/stock_coach_browser.py --synthetic-screenshots browser-preview/stock-coach
       - name: Save disposable browser design previews
         if: always()
