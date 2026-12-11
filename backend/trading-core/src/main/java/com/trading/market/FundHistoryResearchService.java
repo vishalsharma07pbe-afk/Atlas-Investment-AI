@@ -293,15 +293,106 @@ public class FundHistoryResearchService {
     if(schemes.isEmpty())return null;
     var rows=jdbc.queryForList("""
       SELECT nav_date,nav,source_code FROM mutual_fund_nav
-      WHERE scheme_code=? AND nav_date BETWEEN ?::date-1120 AND ?::date
+      WHERE scheme_code=? AND nav_date BETWEEN ?::date-1900 AND ?::date
         AND source_code IN ('AMFI','MFAPI') ORDER BY nav_date
       """,schemeCode,today,today);
+    // 1900 days covers the 5y coach window plus the 14-day start tolerance; 1y/2y/3y use the same rows.
     var result=metrics(rows,today);
     if(result==null)return null;
     result.putAll(schemes.getFirst());
     result.put("notice","Historical NAV observations for the exact saved scheme. Official benchmark, TER, Riskometer and holdings evidence remain unverified.");
     return result;
   }
+
+  /** Same-category, same-plan, same-option 1/2/3/5-year comparison for one saved scheme.
+   * One bounded read of public NAV rows; no external request and no user data.
+   * Separate from the matched-weekly shortlist, which is intentionally unchanged. */
+  public Map<String,Object> similarFunds(long schemeCode){
+    LocalDate today=LocalDate.now(MarketCalendarService.IST);
+    var self=jdbc.queryForList("SELECT category,amfi_plan,amfi_option FROM mutual_fund_schemes WHERE scheme_code=?",schemeCode);
+    if(self.isEmpty()||!(self.getFirst().get("category") instanceof String category)||category.isBlank()
+        ||!(self.getFirst().get("amfi_plan") instanceof String plan)||!(self.getFirst().get("amfi_option") instanceof String option))
+      return Map.of("status","IDENTITY_UNAVAILABLE","windows",List.of(),"qualified",false);
+    var sql=new StringBuilder("""
+      SELECT s.scheme_code,e.nav_date end_date,e.nav end_nav
+      """);
+    for(int y:FundSimilarComparison.YEARS)sql.append(",b%d.nav_date d%d,b%d.nav b%d%n".formatted(y,y,y,y));
+    sql.append("""
+      FROM mutual_fund_schemes s
+      JOIN LATERAL (SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=s.scheme_code
+        AND source_code='AMFI' AND nav>0 AND nav_date BETWEEN ?::date-7 AND ?::date
+        ORDER BY nav_date DESC LIMIT 1) e ON true
+      """);
+    for(int y:FundSimilarComparison.YEARS)sql.append("""
+      LEFT JOIN LATERAL (SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=s.scheme_code
+        AND nav>0 AND source_code IN ('AMFI','MFAPI')
+        AND nav_date BETWEEN (e.nav_date-interval '%d years'-interval '14 days')::date AND (e.nav_date-interval '%d years')::date
+        ORDER BY nav_date DESC LIMIT 1) b%d ON true
+      """.formatted(y,y,y));
+    sql.append("WHERE s.category=? AND s.amfi_plan=? AND s.amfi_option=? ORDER BY s.scheme_code LIMIT 801");
+    // The cohort read is the same for every fund in a category, so it runs once per
+    // category, plan and option for a short time, not once per held fund per review.
+    String key=category+"|"+plan+"|"+option;
+    var cached=cohortCache.get(key);
+    List<Map<String,Object>> rows;
+    if(cached!=null&&cached.day().equals(today)&&cached.at().plusSeconds(COHORT_TTL_SECONDS).isAfter(Instant.now()))rows=cached.rows();
+    else{
+      rows=jdbc.queryForList(sql.toString(),today,today,category,plan,option);
+      if(rows.size()>800)return Map.of("status","COHORT_LIMIT_REQUIRES_PAGINATION","windows",List.of(),"qualified",false);
+      if(cohortCache.size()>=MAX_COHORTS_CACHED)cohortCache.clear();
+      cohortCache.put(key,new CohortCache(Instant.now(),today,rows));
+    }
+    var built=FundSimilarComparison.build(rows,schemeCode);
+    if(!"AVAILABLE".equals(built.get("status")))return built;
+    var withIdentity=new LinkedHashMap<>(built);withIdentity.put("cohort_identity",Map.of("category",category,"plan",plan,"option",option));
+    return withIdentity;
+  }
+  /** CO-01: growth line for one held scheme. Public NAV rows only; see FundGrowthLine. */
+  public Map<String,Object> growthLine(long schemeCode){
+    LocalDate today=LocalDate.now(MarketCalendarService.IST);
+    var rows=jdbc.queryForList("""
+      SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=? AND nav>0 AND source_code IN ('AMFI','MFAPI')
+      AND nav_date>=?::date-interval '5 years'-interval '15 days' AND nav_date<=? ORDER BY nav_date
+      """,schemeCode,today,today);
+    List<FundGrowthLine.Obs> fund=observations(rows);
+    var window=FundGrowthLine.window(fund,today);
+    if(window==null)return FundGrowthLine.unavailable();
+    Map<Long,List<FundGrowthLine.Obs>> peers=new LinkedHashMap<>();
+    var self=jdbc.queryForList("SELECT category,amfi_plan,amfi_option FROM mutual_fund_schemes WHERE scheme_code=?",schemeCode);
+    if(!self.isEmpty()&&self.getFirst().get("category") instanceof String category&&self.getFirst().get("amfi_plan") instanceof String plan
+        &&self.getFirst().get("amfi_option") instanceof String option&&!category.isBlank()){
+      // One sampled read of at most PEER_LIMIT similar funds, one lookup per week; never the held fund itself.
+      var peerRows=jdbc.queryForList("""
+        WITH peers AS (SELECT scheme_code FROM mutual_fund_schemes WHERE category=? AND amfi_plan=? AND amfi_option=? AND scheme_code<>? ORDER BY scheme_code LIMIT ?),
+        grid AS (SELECT d::date AS g FROM generate_series(?::date,?::date,interval '7 days') d UNION SELECT ?::date)
+        SELECT p.scheme_code,n.nav_date,n.nav FROM peers p CROSS JOIN grid
+        JOIN LATERAL (SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=p.scheme_code AND nav>0
+          AND source_code IN ('AMFI','MFAPI') AND nav_date<=grid.g AND nav_date>=grid.g-14 ORDER BY nav_date DESC LIMIT 1) n ON true
+        ORDER BY p.scheme_code,n.nav_date
+        """,category,plan,option,schemeCode,PEER_LIMIT,window[0],window[1],window[1]);
+      Map<Long,List<Map<String,Object>>> by=new LinkedHashMap<>();
+      for(var r:peerRows)if(r.get("scheme_code") instanceof Number c)by.computeIfAbsent(c.longValue(),k->new ArrayList<>()).add(r);
+      for(var e:by.entrySet()){
+        var sorted=new ArrayList<FundGrowthLine.Obs>();LocalDate prior=null;
+        for(var o:observations(e.getValue()))if(prior==null||o.date().isAfter(prior)){sorted.add(o);prior=o.date();}
+        peers.put(e.getKey(),sorted);
+      }
+    }
+    return FundGrowthLine.build(fund,peers,today);
+  }
+  static final int PEER_LIMIT=60;
+  private static List<FundGrowthLine.Obs> observations(List<Map<String,Object>> rows){
+    List<FundGrowthLine.Obs> out=new ArrayList<>();
+    for(var r:rows){
+      LocalDate d=date(r.get("nav_date"));
+      if(d!=null&&r.get("nav") instanceof Number n)out.add(new FundGrowthLine.Obs(d,n.doubleValue()));
+    }
+    return out;
+  }
+  private static final long COHORT_TTL_SECONDS=1800;
+  private static final int MAX_COHORTS_CACHED=64;
+  private record CohortCache(Instant at,LocalDate day,List<Map<String,Object>> rows){}
+  private final java.util.concurrent.ConcurrentHashMap<String,CohortCache> cohortCache=new java.util.concurrent.ConcurrentHashMap<>();
 
   /** Latest current official AMFI observation is the endpoint, not a newer
    * secondary NAV. Validate chronological identity before truncating; retain
@@ -351,6 +442,9 @@ public class FundHistoryResearchService {
     result.put("cagr_3y_percent",round(100*(Math.pow(current/base3,365.2425/ChronoUnit.DAYS.between(start3,end))-1)));
     result.put("cagr_1y_percent",round(100*(Math.pow(current/base1,365.2425/ChronoUnit.DAYS.between(start1,end))-1)));
     result.put("drawdown_3y_percent",round(drawdown*100));result.put("observations",count);
+    // Coach windows (additive): 2y and 5y annualised, null when the observed history is too short or has gaps.
+    result.put("cagr_2y_percent",windowCagr(rows,end,2));
+    result.put("cagr_5y_percent",windowCagr(rows,end,5));
     result.putAll(weeklyRisk(rows,end));
     double annual=((Number)result.get("cagr_3y_percent")).doubleValue();
     // No infinite ratio, and no ratio for effectively flat/no-drawdown histories.
@@ -375,6 +469,27 @@ public class FundHistoryResearchService {
     result.put("current_observed_underwater_days",drawdownStart==null?0L:ChronoUnit.DAYS.between(drawdownStart,end));
     result.put("sources",rows.stream().map(r->String.valueOf(r.get("source_code"))).distinct().sorted().toList());
     return result;
+  }
+  /** Annualised return over an exact N-year window ending at the official anchor.
+   * Needs an observation within 14 days before the window start and no gap over 14 days
+   * inside it. Returns null, never an estimate, when that history is not observed. */
+  static Double windowCagr(List<Map<String,Object>> rows,LocalDate end,int years){
+    if(years<1||rows.isEmpty())return null;
+    LocalDate target=end.minusYears(years),start=null,prior=null;
+    double base=0,current=0;
+    for(var row:rows){
+      LocalDate d=date(row.get("nav_date"));
+      if(d==null||!(row.get("nav") instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()<=0)return null;
+      if(d.isAfter(end))break;
+      if(!d.isAfter(target)){base=n.doubleValue();start=d;}
+      else if(start!=null){
+        if(prior!=null&&ChronoUnit.DAYS.between(prior,d)>14)return null;
+      }
+      prior=d;current=n.doubleValue();
+    }
+    if(start==null||start.isBefore(target.minusDays(14))||base<=0)return null;
+    double value=100*(Math.pow(current/base,365.2425/ChronoUnit.DAYS.between(start,end))-1);
+    return Double.isFinite(value)?round(value):null;
   }
   private record Anchor(LocalDate date,double nav){}
   private record Window(LocalDate start,LocalDate end){}

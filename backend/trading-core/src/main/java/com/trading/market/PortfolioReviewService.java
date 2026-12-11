@@ -213,6 +213,7 @@ public class PortfolioReviewService {
     }catch(com.fasterxml.jackson.core.JsonProcessingException ignored){/* Invalid cache has no baseline. */}
     report=PortfolioThesisChanges.attach(thesis.enrich(report),previous,json,now);
     report=PortfolioFundThesisChanges.attach(report,previous,json,now);
+    report=FundEvents.attach(report,previous,json,now,thesis::ownerFundEvents);
     report=PortfolioOwnershipChanges.attach(report,previous,json,now);
     report=PortfolioReassessment.finalizeReview(report,json,today);
     report.put("portfolio_level_risk",PortfolioLevelRisk.assess(report,json,today));
@@ -221,6 +222,7 @@ public class PortfolioReviewService {
     report.put("fund_exit_load_research",PortfolioFundExitLoad.assess(report,json,now));
     report.put("rebalancing_funding",PortfolioRebalancingFunding.assess(report));
     report.put("sip_comparison",PortfolioSipComparison.collect(jdbc,owner,today,report,json));
+    report=FundMoves.attach(report,previous,json,now);
     report.put("manual_choices",PortfolioManualChoices.assess(report));
     report.put("sip_revision",sipRevision);
     report.put("allocation_review_version","PORTFOLIO-INTEGRATED-1");
