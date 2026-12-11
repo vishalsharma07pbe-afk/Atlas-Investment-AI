@@ -178,6 +178,21 @@ Status values: **Gap**, **Partial**, **Exists** (from my read of the repository,
 | CO-24 | Status never relies on colour alone. Each state has an icon and a word, and passes a colour-blind palette check. | Accessibility test | Gap |
 | CO-25 | Beginner comprehension: with five people who do not invest, each can say within one minute what is happening, why, and what to do next, using only Layers 1 and 2. A failure means the layout is revised. | Moderated test with a short script and recorded results | Gap |
 
+## 10a. Implementation status (Phase 1 slice, branch feature/atlas-claude-engine)
+
+Evidence level: "Run here" means executed in the build sandbox. "Not run" means written and syntax checked only; it needs the owner's machine or hosted CI.
+
+| Criterion | What exists | Evidence |
+|---|---|---|
+| CO-02 | 2y and 5y observed returns (`FundHistoryResearchService.windowCagr`), and a same-category, same-plan, same-option comparison for 1/2/3/5 years (`FundSimilarComparison`, attached as `fund_similar_comparison`). Missing history reads "not enough history". | Comparison logic and its 6 tests: run here with stand-in JUnit. SQL query and `windowCagr` JUnit test: not run. |
+| CO-05 | Health tag from stored comparison inputs, withheld below 2 comparable periods (`FundCoach`, COACH-1). No "Fading" tag until a documented cause exists. | 8 tests run here with stand-in JUnit. |
+| CO-08 | Rungs 1 (keep going) and "keep and review" only. Rungs 2 to 7 are not decided by the engine; they need a recorded budget, goal or eligible target fund. | Same 8 tests. |
+| CO-09 | Raise or lower SIP side-by-side under three stated return assumptions (`mutual_fund_sip_whatif.py`, SIP-WHATIF-1). Shows the money effect only; the budget effect needs a recorded budget (open). | 5 new tests plus 4 existing planning tests: run here with the real runner, all pass. Route itself: not run. |
+| CO-01 (partly) | `FundCoachCard` and `SipWhatIf` components, mounted in the Portfolio Doctor and the fund plan view. | Syntax checked only. vitest and type check not run. |
+| CO-03, CO-04, CO-06, CO-07 | Not started. Merged-fund history, event detection and source-bound root cause are Phase 2. The card says plainly that no root cause has been checked. | n/a |
+
+Known limits of the similar-funds comparison: the cohort uses the funds in the local NAV store, so closed and merged funds are included only if their history was stored (CO-03 is open). Peer start dates use the nearest NAV up to 14 days before the window start, without the gap check applied to the held fund's own series.
+
 ## 11. Dependencies and blockers
 
 - **Holding identity and folio (MFH-01, MFH-06):** the coach needs exact plan and option per holding. See `ATLAS_MF_PORTFOLIO_REVIEW_AND_ACCEPTANCE.md`.

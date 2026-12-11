@@ -1420,3 +1420,9 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .coach-move{border-top:1px solid var(--row-line);padding-top:8px}
 .coach-move p{margin:2px 0}
 .coach-confidence{margin:0;font-size:.85rem}
+
+.sip-whatif-bars{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.sip-whatif-bars li{display:grid;grid-template-columns:8rem 1fr;gap:4px 10px;align-items:center}
+.sip-whatif-bars li>span:last-child{grid-column:1/-1;font-size:.9rem}
+.sip-whatif-track{display:block;height:10px;border-radius:5px;background:var(--row-line);overflow:hidden}
+.sip-whatif-track i{display:block;height:100%;background:var(--accent)}
