@@ -8,10 +8,14 @@ import CoachTerms from "./CoachTerms";
 import GrowthLine from "./GrowthLine";
 import {TAG_ORDER} from "./homeAttention";
 import {ANSWERS,card,diversification,summary,TAGS as FIXTURE_TAGS} from "./coachFixtures";
-import css from "./style.css?raw";
 import {contrast,deltaE,MIN_CONTRAST,MIN_DELTA_E,paletteProblems,simulate,VISIONS} from "./colourCheck";
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+// The stylesheet is read as plain text. A "?raw" import did not give the rules back under vitest in CI, and the build's tsc
+// has no Node types, so Node's fs is loaded by a variable name and the path comes from import.meta.url.
+const nodeFs:string="node:fs";const stylesheet:string="./style.css";
+const {readFileSync}=await import(/* @vite-ignore */ nodeFs);
+const css:string=readFileSync(new URL(stylesheet,import.meta.url),"utf8");
 const STATES=["strong","steady","watch","fading","early"] as const;
 
 // ---------- the palette, read from the stylesheet so the test cannot drift from what ships ----------
