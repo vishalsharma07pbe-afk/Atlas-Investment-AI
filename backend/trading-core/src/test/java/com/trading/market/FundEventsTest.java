@@ -55,7 +55,8 @@ class FundEventsTest {
   assertEquals("2026-11-25",risk.get("detected_on"));
   assertTrue(((String)((Map<?,?>)found.get("MANAGER_CHANGE").get("source")).get("name")).startsWith("AMFI scheme information document"));
   assertEquals("Manager B",found.get("MANAGER_CHANGE").get("after"));
-  assertEquals(Set.of("type","text","before","after","source","detected_on"),risk.keySet());   // nothing about the owner or amounts
+  assertEquals(Set.of("type","text","before","after","source","detected_on","origin"),risk.keySet());
+  assertEquals("AUTOMATIC",risk.get("origin"));   // nothing about the owner or amounts
   assertEquals(4,second.get("fund_event_count"));
  }
  @Test void aChangeRaisesAWatchAndAReviewButNeverAVerdictFadingOrMoveAway(){

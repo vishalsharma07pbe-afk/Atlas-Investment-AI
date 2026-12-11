@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.time.*;
 import java.util.*;
+import java.util.function.Supplier;
 
 /** Fund-house events found automatically in documents the repository already collects (Task 4, part 1).
  *
@@ -14,7 +15,10 @@ import java.util.*;
  * An event raises a Watch and a review. It never gives a verdict, a Fading tag or a move away.
  * Wording is a fixed template per type and restates only what the source says. Nothing is written by AI and
  * no portfolio data (amounts, quantities, owner) is in an event.
- * Not built here: unusually high cash (needs an owner-approved threshold) and owner-attested events. */
+ * Owner-attested events (STRATEGY_CHANGE, LARGE_OUTFLOWS, REGULATOR_ORDER, FEE_CHANGE) come from the validated
+ * fund-events file via the intelligence service and follow the same rules; their wording is a fixed template over
+ * the entry's own fields, and their title appears only as quoted data.
+ * Not built here: unusually high cash (needs an owner-approved threshold). */
 final class FundEvents {
   private FundEvents(){}
   static final int KEEP_DAYS=90;
@@ -27,7 +31,7 @@ final class FundEvents {
       "MANAGER_CHANGE","AMFI scheme information document","EXIT_LOAD_CHANGE","AMFI scheme information document",
       "BENCHMARK_CHANGE","AMFI daily scheme disclosure","RISKOMETER_CHANGE","AMFI daily scheme disclosure");
   static final String CHECKED_NONE="We checked the fund's latest scheme documents for changes in managers, exit load, benchmark and risk level since our last review and found none. We have not checked fund-house news, strategy changes or portfolio changes, so we do not name a cause.";
-  static final String EVENT_CAVEAT=" These are changes we can see in documents. We cannot say they explain the fund's results. We have not checked fund-house news or strategy changes.";
+  static final String EVENT_CAVEAT=" These are changes reported in the sources listed. We cannot say they explain the fund's results. We have not checked for other changes.";
   static final String EVENT_MOVE="No change now. A change at the fund is a reason to look again, not a reason to leave. We will check again in 3 months.";
 
   private static String risk(String v){
@@ -67,10 +71,52 @@ final class FundEvents {
     source.put("url",sourceUrl);source.put("document_date",doc.toString());source.put("previous_document_date",prev.toString());
     var out=new LinkedHashMap<String,Object>();
     out.put("type",type);out.put("text",text(type,before,after));out.put("before",before);out.put("after",after);
-    out.put("source",source);out.put("detected_on",seen.toString());
+    out.put("source",source);out.put("detected_on",seen.toString());out.put("origin","AUTOMATIC");
+    return out;
+  }
+
+  private static final Map<String,String> OWNER_PHRASES=Map.of("STRATEGY_CHANGE","strategy change","LARGE_OUTFLOWS","report of large outflows",
+      "REGULATOR_ORDER","regulator order","FEE_CHANGE","fee change");
+  private static final java.util.regex.Pattern HOUSE=java.util.regex.Pattern.compile("[A-Za-z0-9&.,'()\\- ]{2,120}");
+  static final int OWNER_EVENT_DAYS=365;
+  static String houseKey(String v){return v==null?"":v.strip().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
+  /** Fixed template over the entry's own fields only. The title is never part of the wording. */
+  static String ownerText(String type,String effective,String house){
+    String phrase=OWNER_PHRASES.get(type);
+    if(phrase==null)return null;
+    return house==null?"A "+phrase+" for this fund was reported (date: "+effective+")."
+        :"A "+phrase+" at the fund house, "+house+", was reported (date: "+effective+").";
+  }
+  /** One validated owner-attested event, or null. */
+  static Map<String,Object> ownerEvent(JsonNode e,String house,String attestedOn,LocalDate today){
+    String type=clean(e.path("event_type"),40);
+    LocalDate effective=day(clean(e.path("effective_date"),10)),published=day(clean(e.path("source_date"),10)),attested=day(attestedOn);
+    String url=clean(e.path("source_url"),300),title=clean(e.path("source_title"),300);
+    if(type==null||!OWNER_PHRASES.containsKey(type)||effective==null||published==null||attested==null||url==null||title==null||!httpsUrl(url))return null;
+    if(effective.isAfter(today)||published.isAfter(today)||attested.isAfter(today)||effective.isBefore(today.minusDays(OWNER_EVENT_DAYS)))return null;
+    if(house!=null&&!HOUSE.matcher(house).matches())return null;
+    var source=new LinkedHashMap<String,Object>();
+    source.put("name",title);source.put("url",url);source.put("document_date",published.toString());source.put("effective_date",effective.toString());
+    var out=new LinkedHashMap<String,Object>();
+    out.put("type",type);out.put("text",ownerText(type,effective.toString(),house));out.put("source",source);
+    out.put("detected_on",attested.toString());out.put("origin","OWNER_ATTESTED");
+    return out;
+  }
+  private static List<Map<String,Object>> ownerEvents(JsonNode file,String code,String amc,LocalDate today){
+    List<Map<String,Object>> out=new ArrayList<>();
+    if(file==null||!"VALID".equals(file.path("status").asText())||!file.path("entries").isArray())return out;
+    String attestedOn=file.path("attested_on").asText();
+    for(var e:file.path("entries")){
+      boolean byCode=e.path("scheme_code").isIntegralNumber()&&code.equals(e.path("scheme_code").asText());
+      boolean byHouse=e.path("fund_house").isTextual()&&!amc.isBlank()&&houseKey(e.path("fund_house").asText()).equals(amc);
+      if(!byCode&&!byHouse)continue;
+      var v=ownerEvent(e,byHouse&&!byCode?e.path("fund_house").asText():null,attestedOn,today);
+      if(v!=null)out.add(v);
+    }
     return out;
   }
   private static String key(Map<String,Object> e){
+    if("OWNER_ATTESTED".equals(e.get("origin")))return "OWNER|"+e.get("type")+"|"+((Map<?,?>)e.get("source")).get("effective_date")+"|"+((Map<?,?>)e.get("source")).get("document_date")+"|"+e.get("text");
     return e.get("type")+"|"+((Map<?,?>)e.get("source")).get("document_date")+"|"+String.valueOf(e.get("after")).toLowerCase(Locale.ROOT);
   }
   private static String holdingKey(JsonNode h){
@@ -87,7 +133,13 @@ final class FundEvents {
 
   @SuppressWarnings("unchecked")
   static Map<String,Object> attach(Map<String,Object> report,JsonNode previous,ObjectMapper json,Instant now){
+    return attach(report,previous,json,now,null);
+  }
+  /** `owner` supplies the validated owner-attested file; it is asked for once, and only if a fund is held. */
+  @SuppressWarnings("unchecked")
+  static Map<String,Object> attach(Map<String,Object> report,JsonNode previous,ObjectMapper json,Instant now,Supplier<JsonNode> owner){
     if(!(report.get("holdings") instanceof List<?> raw))return report;
+    JsonNode ownerFile=null;boolean ownerAsked=false;
     LocalDate today=now.atZone(MarketCalendarService.IST).toLocalDate();
     Map<String,JsonNode> old=new HashMap<>();
     for(var h:previous.path("holdings")){String k=holdingKey(h);if(k!=null)old.put(k,h);}
@@ -112,6 +164,11 @@ final class FundEvents {
         var v=event(type,clean(c.path("previousValue"),2000),clean(c.path("currentValue"),2000),url,
             clean(c.path("previousDate"),10),clean(c.path("currentDate"),10),seen,today);
         if(v!=null)events.putIfAbsent(key(v),v);
+      }
+      if(owner!=null){
+        if(!ownerAsked){ownerAsked=true;try{ownerFile=owner.get();}catch(RuntimeException ignored){/* No file means no owner events. */}}
+        String amc=houseKey(cur.path("fund_history_evidence").path("amc_name").asText(""));
+        for(var v:ownerEvents(ownerFile,cur.path("exact_scheme_code").asText(),amc,today))events.putIfAbsent(key(v),v);
       }
       List<Map<String,Object>> list=new ArrayList<>(events.values());
       list.sort(Comparator.comparing((Map<String,Object> e)->(String)e.get("detected_on")).reversed().thenComparing(e->(String)e.get("type")));

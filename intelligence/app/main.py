@@ -988,6 +988,15 @@ from .mutual_fund_sip_whatif import SipWhatIfRequest,sip_what_if
 
 from .fund_closures import status_view as _fund_closures_status;app.add_api_route("/api/v1/intelligence/mutual-funds/closure-manifest-status",_fund_closures_status,methods=["GET"])
 
+from .fund_events import status_view as _fund_events_status;app.add_api_route("/api/v1/intelligence/mutual-funds/event-manifest-status",_fund_events_status,methods=["GET"])
+
+@app.get("/api/v1/internal/fund-events")
+def internal_fund_events(request: FastAPIRequest):
+    """Validated owner-attested events only; the backend reads it, no owner data involved."""
+    _require_internal_service(request)
+    from .fund_events import internal_events
+    return internal_events()
+
 @app.get("/api/v1/internal/fund-closures/survivorship")
 def internal_fund_closures_survivorship(request: FastAPIRequest):
     """Validated survivorship counts only; backend reads it, no owner data involved."""

@@ -21,6 +21,7 @@ public class PortfolioThesisService {
  @Value("${INTERNAL_SERVICE_TOKEN:}") String serviceToken="";
  @Value("${atlas.ai.intelligence-url:http://intelligence:8000}") String intelligenceUrl;
  public PortfolioThesisService(ObjectMapper json,FundHistoryResearchService funds){this.json=json;this.funds=funds;}
+ JsonNode ownerFundEvents(){return FundClosuresFeed.fetch(client,intelligenceUrl,"/api/v1/internal/fund-events",serviceToken,json);}
 
  @SuppressWarnings("unchecked")
  public Map<String,Object> enrich(Map<String,Object> review){

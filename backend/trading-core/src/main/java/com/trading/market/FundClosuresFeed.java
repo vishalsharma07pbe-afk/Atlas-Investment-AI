@@ -11,9 +11,12 @@ import java.time.Duration;
 final class FundClosuresFeed {
   private FundClosuresFeed(){}
   static JsonNode fetch(HttpClient client,String baseUrl,String token,ObjectMapper json){
+    return fetch(client,baseUrl,"/api/v1/internal/fund-closures/survivorship",token,json);
+  }
+  static JsonNode fetch(HttpClient client,String baseUrl,String path,String token,ObjectMapper json){
     if(token==null||token.length()<32)return null;
     try{
-      var request=HttpRequest.newBuilder(URI.create(baseUrl+"/api/v1/internal/fund-closures/survivorship"))
+      var request=HttpRequest.newBuilder(URI.create(baseUrl+path))
         .timeout(Duration.ofSeconds(3)).header("X-Atlas-Service-Token",token).GET().build();
       var response=client.send(request,HttpResponse.BodyHandlers.ofInputStream());
       try(InputStream body=response.body()){

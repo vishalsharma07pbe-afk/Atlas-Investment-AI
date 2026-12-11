@@ -1,7 +1,7 @@
 import {finite,signed} from "./ResearchVisuals";
 
 export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number;no_longer_listed_count?:number;confirmed_closed_or_merged_count?:number;unplaced_no_longer_listed_count?:number;existed_at_start_count?:number};
-export type CoachEvent={type:string;text:string;before:string;after:string;detected_on:string;source:{name:string;url:string;document_date:string;previous_document_date:string}};
+export type CoachEvent={type:string;text:string;origin?:"AUTOMATIC"|"OWNER_ATTESTED";before?:string;after?:string;detected_on:string;source:{name:string;url:string;document_date:string;previous_document_date?:string;effective_date?:string}};
 export type CoachCard={
  methodology:string;
  health:{tag:"STRONG"|"STEADY"|"WATCH"|"TOO_EARLY";headline:string;why:string};
@@ -56,7 +56,7 @@ export default function FundCoachCard({card}:{card:CoachCard}){
    <p className="muted tiny">What would change our view: {card.next_move.what_would_change_our_view}</p>
    {card.events&&card.events.length>0?<>
     <ul className="muted tiny" aria-label="Changes found at the fund">
-     {card.events.map(e=><li key={e.type+e.source.document_date}>{e.text} Source: {e.source.name}, document dated {e.source.document_date} (the one before was dated {e.source.previous_document_date}). We noticed it on {e.detected_on}. Before: {e.before}. Now: {e.after}.</li>)}
+     {card.events.map(e=><li key={e.type+e.source.document_date+(e.source.effective_date??"")}>{e.text} Source: {e.source.name}, {e.origin==="OWNER_ATTESTED"?`dated ${e.source.document_date}. It took effect on ${e.source.effective_date}. You recorded it on ${e.detected_on}.`:`document dated ${e.source.document_date} (the one before was dated ${e.source.previous_document_date}). We noticed it on ${e.detected_on}. Before: ${e.before}. Now: ${e.after}.`}</li>)}
     </ul>
     {card.root_cause.caveat&&<p className="muted tiny">{card.root_cause.caveat}</p>}
    </>:<p className="muted tiny">{card.root_cause.text}</p>}
