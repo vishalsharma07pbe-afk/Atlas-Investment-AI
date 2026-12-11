@@ -52,6 +52,42 @@ Pictures first. Each element has a plain-language caption.
 | How sure | Two gauges (section 7) |
 | Details | Opens the numbers: returns, drawdown, cost, manager, size, holdings, sources |
 
+## 4a. Simplicity rules (information budget)
+
+The user must never be shown more than they need to act. These rules override any wish to display more data.
+
+1. **Three layers.** Layer 1 "glance" (readable in five seconds): health tag, one picture, one sentence, one next move. Layer 2 "why" (thirty seconds): the picture explained and the reason with its source. Layer 3 "numbers" (for the curious, opened by choice): the full figures. A user can stop at Layer 1 and still act correctly.
+2. **First-screen budget per fund:** one health tag, one headline picture, one plain sentence of reason, one next move, two confidence gauges. Nothing else. At most three numbers (money put in, worth today, gain or loss).
+3. **Every number comes with a picture or a plain sentence.** A bare number never appears alone.
+4. **A data point earns its place only if it can change the move.** If it cannot, it lives in Layer 3.
+5. **Portfolio first.** The home screen opens with the whole portfolio in one line and one picture. Funds that need attention come next, at most three at once, ordered by importance. All other funds collapse into "everything else looks fine".
+6. **Plain words.** Short sentences (about fifteen words or fewer), no jargon or abbreviations on Layers 1 and 2. A needed term is explained once, in a tap-to-read note.
+7. **Colour is never the only signal.** Each status colour is paired with an icon and a word. Use at most three status colours with fixed meaning across the product.
+8. **Calm by default.** No flashing, countdowns or alarm wording. Bad news is stated plainly with the next step beside it.
+9. **No wall of text.** A text block on Layers 1 and 2 stays under about forty words.
+
+Illustrative first view (example figures only, not a real fund):
+
+```
+Example Flexi Cap Fund                         [ Steady ]
+You put in ₹1,20,000  ->  worth ₹1,48,000   up ₹28,000
+
+How it did against similar funds
+  Now   1 year   2 years   3 years   5 years
+   ●      ●        ●         ●         ●
+ green = ahead   amber = in line   red = behind
+
+₹10,000 grew to ₹19,400   (similar funds: ₹18,100)
+   ▁▂▃▃▄▅▆▇
+
+Why: steady results, same manager for six years.
+Next move: keep your SIP going.     Look again: June 2027
+
+How sure are we about the facts:  ■■■■□
+What could happen in 5 years:     a range, not a promise
+                                              [ Show me more ]
+```
+
 ## 5. Performance and health
 
 ### 5.1 Windows and comparison
@@ -135,6 +171,12 @@ Status values: **Gap**, **Partial**, **Exists** (from my read of the repository,
 | CO-17 | Private holdings and statements never go to an external AI provider or logs. | Payload and log audit | Partial |
 | CO-18 | Plain-language and colour use pass accessibility checks, including colour-blind safe palettes and text equivalents for every graphic. | Accessibility test | Gap |
 | CO-19 | Coach output is identical across API, dashboard and alerts for the same inputs. | Parity test | Partial |
+| CO-20 | Layer 1 for a fund shows only the items in rule 2 of section 4a (one tag, one picture, one sentence, one move, two gauges, at most three numbers). Extra items fail the test. | UI test that counts elements on Layer 1 | Gap |
+| CO-21 | No number appears without a paired picture or plain sentence on Layers 1 and 2. | UI test and content review | Gap |
+| CO-22 | Layers 1 and 2 use short sentences and no unexplained jargon. Each needed term has a tap-to-read note. | Automated length and term-list check plus human review | Gap |
+| CO-23 | The home screen shows the portfolio in one line and one picture, at most three attention items, and collapses the rest. | UI test with ten funds | Gap |
+| CO-24 | Status never relies on colour alone. Each state has an icon and a word, and passes a colour-blind palette check. | Accessibility test | Gap |
+| CO-25 | Beginner comprehension: with five people who do not invest, each can say within one minute what is happening, why, and what to do next, using only Layers 1 and 2. A failure means the layout is revised. | Moderated test with a short script and recorded results | Gap |
 
 ## 11. Dependencies and blockers
 
@@ -161,3 +203,5 @@ Status values: **Gap**, **Partial**, **Exists** (from my read of the repository,
 4. Review cadence: default six months?
 5. Who reviews and approves the health-tag thresholds before they are used.
 6. Whether any other person will ever use ATLAS, which triggers the regulatory check in section 2.
+7. Language: English only at first, or English and Hindi from the start. Plain-language rules in section 4a need to be written and tested for each language.
+8. Who the five beginner testers will be for the comprehension test (CO-25).
