@@ -1402,3 +1402,21 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .autonomous-result li>b{flex-shrink:0}
 .doctor-item,.doctor-compact{overflow-wrap:anywhere}
 @media(max-width:680px){.research-shortcuts{grid-template-columns:1fr}.research-shortcut{padding:12px}.doctor-compact-findings li{grid-template-columns:1fr;gap:4px}}
+
+/* Fund coach card: one tag, one picture, one next step. Colour is never the only signal (symbol + words). */
+.coach-card{border:1px solid var(--row-line);border-left-width:4px;border-radius:8px;padding:12px 14px;margin:8px 0;display:grid;gap:8px}
+.coach-card>header{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.coach-tag{font-weight:600;font-size:.85rem;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+.coach-strong{border-left-color:var(--terminal-positive)}.coach-strong .coach-tag{color:var(--terminal-positive)}
+.coach-steady{border-left-color:var(--accent)}.coach-steady .coach-tag{color:var(--accent)}
+.coach-watch{border-left-color:#c18a35}.coach-watch .coach-tag{color:#c18a35}
+.coach-early{border-left-color:var(--row-line)}
+.coach-why{margin:0}
+.coach-periods{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.coach-periods li{display:grid;grid-template-columns:5rem 4.5rem 1fr;gap:8px;align-items:center}
+.coach-scale{display:inline-grid;grid-template-columns:repeat(3,1fr);gap:2px}
+.coach-scale i{height:8px;border-radius:2px;background:var(--row-line)}
+.coach-scale i.on{background:currentColor}
+.coach-move{border-top:1px solid var(--row-line);padding-top:8px}
+.coach-move p{margin:2px 0}
+.coach-confidence{margin:0;font-size:.85rem}

@@ -1,0 +1,56 @@
+import {finite,signed} from "./ResearchVisuals";
+
+export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number};
+export type CoachCard={
+ methodology:string;
+ health:{tag:"STRONG"|"STEADY"|"WATCH"|"TOO_EARLY";headline:string;why:string};
+ periods:CoachPeriod[];
+ root_cause:{status:string;text:string};
+ next_move:{move:string;text:string;review_on:string;what_would_change_our_view:string};
+ confidence:{facts:{level:"HIGH"|"MEDIUM"|"LOW";periods_compared:number;smallest_group:number};outcome:string};
+ notice:string;
+};
+
+const TAGS:Record<CoachCard["health"]["tag"],{label:string;mark:string;className:string}>={
+ STRONG:{label:"Strong",mark:"▲",className:"coach-strong"},
+ STEADY:{label:"Steady",mark:"●",className:"coach-steady"},
+ WATCH:{label:"Watch",mark:"◆",className:"coach-watch"},
+ TOO_EARLY:{label:"Too early",mark:"…",className:"coach-early"}
+};
+const BANDS={
+ BEHIND_SIMILAR:{slot:0,text:"Behind most similar funds"},
+ IN_LINE_WITH_SIMILAR:{slot:1,text:"In line with similar funds"},
+ AHEAD_OF_SIMILAR:{slot:2,text:"Ahead of most similar funds"}
+} as const;
+const yearsLabel=(y:number)=>y===1?"1 year":y+" years";
+
+/** Layer 1: one tag, one picture, one next step. Numbers sit one tap away. */
+export default function FundCoachCard({card}:{card:CoachCard}){
+ const tag=TAGS[card.health.tag]??TAGS.TOO_EARLY;
+ return <section className={"coach-card "+tag.className} aria-label="Coach summary">
+  <header><span className="coach-tag"><b aria-hidden="true">{tag.mark}</b> {tag.label}</span><strong>{card.health.headline}</strong></header>
+  <p className="coach-why">{card.health.why}</p>
+  <ol className="coach-periods" aria-label="How this fund compares with similar funds">
+   {card.periods.map(p=>{
+    const band=p.status==="COMPARED"&&p.band?BANDS[p.band]:null;
+    return <li key={p.years}>
+     <span className="coach-year">{yearsLabel(p.years)}</span>
+     {band?<>
+      <span className="coach-scale" role="img" aria-label={band.text}>{[0,1,2].map(i=><i key={i} className={i===band.slot?"on":""}/>)}</span>
+      <span className="coach-note">{finite(p.beats_count)&&finite(p.peer_count)?"Ahead of "+p.beats_count+" of "+p.peer_count+" similar funds":band.text}</span>
+     </>:<span className="coach-note muted">{p.status==="SMALL_COHORT"?"Too few similar funds to compare":"Not enough history yet"}</span>}
+    </li>;
+   })}
+  </ol>
+  <div className="coach-move"><strong>Next step</strong><p>{card.next_move.text}</p><small>Next check: {card.next_move.review_on}</small></div>
+  <p className="coach-confidence">Facts behind this: <b>{card.confidence.facts.level.toLowerCase()}</b> confidence.</p>
+  <details><summary>See the numbers</summary>
+   <table><thead><tr><th>Period</th><th>This fund (yearly)</th><th>Similar funds, middle</th></tr></thead>
+    <tbody>{card.periods.filter(p=>p.status==="COMPARED").map(p=><tr key={p.years}><td>{yearsLabel(p.years)}</td><td>{signed(p.fund_percent)}</td><td>{signed(p.peer_median_percent)}</td></tr>)}</tbody></table>
+   <p className="muted tiny">What would change our view: {card.next_move.what_would_change_our_view}</p>
+   <p className="muted tiny">{card.root_cause.text}</p>
+   <p className="muted tiny">{card.confidence.outcome}</p>
+  </details>
+  <p className="muted tiny">{card.notice}</p>
+ </section>;
+}

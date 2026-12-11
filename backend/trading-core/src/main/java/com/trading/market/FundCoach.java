@@ -21,8 +21,14 @@ final class FundCoach {
     List<Map<String,Object>> windows=raw instanceof Map<?,?> m&&m.get("windows") instanceof List<?> l
         ?(List<Map<String,Object>>)l:List.of();
     Map<Integer,String> bands=new TreeMap<>();
+    List<Map<String,Object>> periods=new ArrayList<>();
     int compared=0,ahead=0,behind=0,smallestCohort=Integer.MAX_VALUE;
     for(var w:windows){
+      Map<String,Object> period=new LinkedHashMap<>();
+      period.put("years",w.get("years"));period.put("status",w.get("status"));
+      for(String key:List.of("band","fund_percent","peer_median_percent","beats_count","peer_count","cohort_size"))
+        if(w.get(key)!=null)period.put(key,w.get(key));
+      periods.add(period);
       if(!"COMPARED".equals(w.get("status")))continue;
       int years=((Number)w.get("years")).intValue();
       String band=String.valueOf(w.get("band"));
@@ -61,7 +67,7 @@ final class FundCoach {
     Map<String,Object> card=new LinkedHashMap<>();
     card.put("methodology","COACH-1");
     card.put("health",Map.of("tag",tag,"headline",headline,"why",why));
-    card.put("periods",bands);
+    card.put("periods",periods);
     card.put("root_cause",Map.of("status","NOT_IDENTIFIED",
         "text","We have not checked fund-house news, manager changes or portfolio changes yet, so we do not name a cause."));
     card.put("next_move",Map.of("move",move,"text",moveText,"review_on",today.plusMonths(reviewMonths).toString(),
