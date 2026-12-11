@@ -6,7 +6,9 @@ The Stock Coach branch incorporates main at `b31f8f99`, including the held-stock
 
 The provider's four quarterly observations do not cover the same quarter a year earlier. The private NSE filing worker now uses its existing lease to recover matched historical quarters when a current receipt supplies an exact document lead. It retains the current native source version alongside the historical anchor. The decision engine requires compatible periods, scope and freshness. A projected position uses one market mark for all shares, with separate acquisition cost and downside.
 
-**Next executable task.** Verify the integrated branch on the owner endpoint and hosted CI. Observe the existing acquisition lanes for comparable financials, signed valuation inputs, matched sector benchmarks, governance, actions and announcements. Batch 3 awaits the integrated acceptance review.
+The 20:36 IST authenticated check passed for nine current plans and nine read-only averaging scenarios. Eight holdings had current dated financial observations, two had sourced company event dates, and nine had monitoring checkpoints. One supported thesis remained. The local integration and aggregate results are recorded in the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-2-integration-regression-criteria-11-december-2026-ist). The deployed source revision is `b3251377`.
+
+**Next executable task.** Review [PR #379](https://github.com/vishalsharma07pbe-afk/Atlas-Investment-AI/pull/379) with its hosted checks and observe the existing authorized historical filing attempts. The comparative quarter, signed valuation inputs, exact sector mappings and independently sourced governance, action and announcement records remain evidence dependencies. Batch 3 awaits the integrated acceptance review.
 
 ## Fragment 1 Batch 2 held-stock decisions, 11 December 2026 IST
 
