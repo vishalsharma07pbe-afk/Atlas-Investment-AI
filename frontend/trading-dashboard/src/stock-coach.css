@@ -1,0 +1,211 @@
+.stock-coach {
+ --stock-line: var(--row-line, #d7dce7);
+ --stock-wash: color-mix(in srgb, var(--accent) 8%, transparent);
+ --stock-surface: color-mix(in srgb, var(--overlay-surface, white) 58%, transparent);
+ display: grid;
+ gap: 18px;
+ padding: clamp(14px, 2vw, 26px);
+ min-width: 0;
+ color: var(--ink);
+}
+.stock-coach :is(h2,h3,h4,p,dl,dd,figure) { margin: 0; }
+.stock-coach button, .stock-coach input, .stock-coach select { font: inherit; }
+.stock-coach :is(button,input,select,a):focus-visible {
+ outline: 2px solid var(--accent);
+ outline-offset: 3px;
+}
+.stock-coach h2 { font-size: clamp(23px, 2.2vw, 33px); letter-spacing: -.035em; line-height: 1.13; }
+.stock-coach h3 { font-size: 16px; line-height: 1.25; }
+.stock-coach h4 { font-size: 15px; line-height: 1.25; }
+.stock-coach p { line-height: 1.5; }
+.stock-coach small, .stock-coach dt { color: var(--ink-soft); }
+.stock-coach small { font-size: 11px; line-height: 1.45; }
+.stock-coach-header, .stock-coach-stock-head, .stock-coach-tool > header {
+ display: flex;
+ gap: 12px;
+ align-items: flex-start;
+ justify-content: space-between;
+}
+.stock-coach-header p { color: var(--ink-soft); margin-top: 4px; }
+.stock-coach > .stock-coach-header { margin-bottom: 0; }
+.stock-coach-stock-count {
+ white-space: nowrap;
+ font-size: 12px;
+ color: var(--ink-soft);
+ padding: 5px 10px;
+ border-radius: 20px;
+ border: 1px solid var(--stock-line);
+}
+.stock-coach-top, .stock-coach-overview, .stock-coach-detail, .stock-coach-content, .stock-coach-sidebar { min-width: 0; }
+.stock-coach-metrics, .stock-coach-position, .stock-coach-facts {
+ display: grid;
+ grid-template-columns: repeat(4,minmax(0,1fr));
+ border: 1px solid var(--stock-line);
+ border-radius: 12px;
+ background: var(--stock-surface);
+}
+.stock-coach-metrics > div, .stock-coach-position > div, .stock-coach-facts > div { min-width: 0; padding: 12px 14px; }
+.stock-coach-metrics > div + div, .stock-coach-position > div + div { border-left: 1px solid var(--stock-line); }
+.stock-coach-metrics dt, .stock-coach-position dt, .stock-coach-facts dt { font-size: 12px; }
+.stock-coach-metrics dd { font-size: clamp(15px, 2.05vw, 27px); letter-spacing: -.025em; line-height: 1.3; }
+.stock-coach :is(dd,strong) { overflow-wrap: anywhere; }
+.stock-coach dd, .stock-coach-holding-price { font-variant-numeric: tabular-nums; font-weight: 680; }
+.stock-coach-top > small { display: block; margin-top: 5px; }
+.stock-coach-workspace {
+ display: grid;
+ grid-template-columns: minmax(230px, .72fr) minmax(0, 1.75fr);
+ gap: 20px;
+ align-items: start;
+}
+.stock-coach-sidebar { border-right: 1px solid var(--stock-line); padding-right: 16px; }
+.stock-coach-search { display: grid; grid-template-columns: minmax(0,1fr) minmax(72px,auto); gap: 6px; margin: 10px 0; }
+.stock-coach :is(input:not([type=range]),select) {
+ min-width: 0;
+ width: 100%;
+ min-height: 36px;
+ padding: 5px 8px;
+ border: 1px solid var(--field-border, var(--stock-line));
+ border-radius: 7px;
+ background: var(--field);
+ color: var(--ink);
+}
+.stock-coach :is(.stock-coach-holdings,.stock-coach-priorities,.stock-coach-roadmap,.stock-coach-event-list) { list-style: none; padding: 0; margin: 0; }
+.stock-coach-holdings { display: grid; gap: 4px; }
+.stock-coach-holdings button, .stock-coach-priorities button {
+ display: grid;
+ grid-template-columns: minmax(0,1fr) minmax(0,auto);
+ gap: 3px 10px;
+ width: 100%;
+ text-align: left;
+ border: 1px solid transparent;
+ border-radius: 9px;
+ padding: 7px 8px;
+ color: inherit;
+ background: transparent;
+ cursor: pointer;
+}
+.stock-coach-holdings button:hover, .stock-coach-priorities button:hover { background: var(--stock-wash); }
+.stock-coach-holdings button[aria-current] {
+ background: var(--stock-wash);
+ border-color: color-mix(in srgb, var(--accent) 53%, transparent);
+}
+.stock-coach-holding-title { min-width: 0; }
+.stock-coach-holding-title small, .stock-coach-holding-price small { display: block; }
+.stock-coach-holding-price { text-align: right; font-size: 12px; }
+.stock-coach-holding-status { grid-column: 1 / -1; font-size: 10.5px; color: var(--ink-soft); }
+.stock-coach-holding-status.steady { color: var(--terminal-positive, var(--ink)); }
+.stock-coach-overview { display: grid; gap: 13px; }
+.stock-coach-overview-columns { display: grid; grid-template-columns: 1.12fr 1fr; gap: 12px; }
+.stock-coach-overview-columns > section, .stock-coach-capital, .stock-coach-chart, .stock-coach-tool {
+ min-width: 0;
+ border: 1px solid var(--stock-line);
+ border-radius: 12px;
+ background: var(--stock-surface);
+ padding: 13px;
+}
+.stock-coach-overview h3 { margin: 0 0 9px; }
+.stock-coach-overview [role=img] + ul { font-size: 11px; }
+.stock-coach-coverage { margin-top: 13px; display: grid; gap: 9px; }
+.stock-coach-coverage .research-meter { margin: 0; min-width: 0; font-size: 12px; }
+.stock-coach-coverage .research-meter > small { display: none; }
+.stock-coach-priorities button { grid-template-columns: 1fr auto; padding: 7px 2px; font-size: 12px; }
+.stock-coach-priorities button span { grid-column: 2; grid-row: 1 / 3; align-self: center; font-size: 18px; }
+.stock-coach-concentration { display:flex; flex-wrap:wrap; align-items: baseline; gap: 4px 10px; padding: 3px 1px; }
+.stock-coach-concentration small { margin-left: auto; }
+.stock-coach-capital summary { cursor:pointer; font-weight: 670; }
+.stock-coach-capital summary small { padding-inline-start: 8px; font-weight: 400; }
+.stock-coach-capital[open] > :not(summary) { margin-top: 10px; }
+.stock-coach-detail { display: grid; gap: 12px; }
+.stock-coach-stock-head h3 { font-size: clamp(19px, 2vw, 26px); letter-spacing: -.025em; }
+.stock-coach-stock-head > div:last-child { text-align: right; }
+.stock-coach-stock-head strong { font-size: clamp(18px, 2vw, 26px); white-space: nowrap; }
+.stock-coach-stock-head small { display: block; }
+.stock-coach-action {
+ display: grid;
+ gap: 4px;
+ background: var(--stock-wash);
+ border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--stock-line));
+ border-inline-start: 3px solid var(--accent);
+ border-radius: 10px;
+ padding: 11px 14px;
+}
+.stock-coach-action > small { font-weight: 650; }
+.stock-coach-action h4 { font-size: clamp(19px, 2vw, 27px); letter-spacing: -.025em; }
+.stock-coach-action-foot { display: flex; flex-wrap: wrap; column-gap: 12px; row-gap: 3px; color: var(--ink-soft); font-size: 11px; margin-top: 2px; }
+.stock-coach-action-foot strong { color: var(--ink); }
+.stock-coach-position, .stock-coach-facts { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.stock-coach-position dd span { white-space: nowrap; }
+.stock-coach-position dd small { margin-inline-start: 5px; white-space: nowrap; }
+.stock-coach-chart figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stock-coach-chart figcaption small { display: block; }
+.stock-coach-chart svg { width: 100%; display: block; }
+.stock-coach-chart-readout { display: flex; flex-wrap: wrap; gap: 4px 9px; align-items: baseline; margin: 7px 0 2px; }
+.stock-coach-series { stroke: var(--accent); stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.stock-coach-crosshair { stroke: var(--ink-soft); stroke-dasharray: 3 5; stroke-opacity: .5; }
+.stock-coach-series-dot { fill: var(--accent); }
+.stock-coach-chart-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--ink-soft); padding-inline: 5px; gap: 5px; }
+.stock-coach-chart-slider { display: flex; align-items: center; gap: 8px; font-size: 11px; margin-top: 7px; color: var(--ink-soft); }
+.stock-coach-chart-slider input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.stock-coach-chart-empty { padding: 16px 0 8px; color: var(--ink-soft); }
+.stock-coach-chips, .stock-coach-tool-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.stock-coach-tool-buttons { margin: 7px 0 0; }
+.stock-coach-chips button, .stock-coach .stock-coach-secondary, .stock-coach .stock-coach-primary {
+ color: var(--ink);
+ background: var(--stock-surface);
+ border: 1px solid var(--stock-line);
+ border-radius: 7px;
+ padding: 5px 9px;
+ cursor: pointer;
+ min-height: 30px;
+ font-size: 12px;
+}
+.stock-coach .stock-coach-primary { background: var(--stock-wash); border-color: var(--accent); font-weight: 680; margin-top: 9px; }
+.stock-coach button:disabled { opacity: .6; cursor: default; }
+.stock-coach button[aria-expanded=true], .stock-coach button[aria-pressed=true] { background: var(--stock-wash); border-color: var(--accent); }
+.stock-coach-tool { display: grid; gap: 10px; margin-top: 10px; }
+.stock-coach-tool > header { padding-bottom: 8px; border-bottom: 1px solid var(--stock-line); align-items: center; }
+.stock-coach-tool :is(ul,ol):not([class]) { padding-inline-start: 18px; margin: 5px 0; }
+.stock-coach-facts { gap: 1px; overflow-wrap: anywhere; }
+.stock-coach-facts > div { box-shadow: inset 0 0 0 .35px var(--stock-line); }
+.stock-coach-evidence { display: grid; gap: 5px; border-top: 1px solid var(--stock-line); padding-top: 8px; }
+.stock-coach-evidence > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; justify-content: space-between; }
+.stock-coach-evidence a { width: fit-content; font-size: 12px; }
+.stock-coach-roadmap { display: grid; gap: 4px; }
+.stock-coach-roadmap li { display: grid; grid-template-columns: minmax(80px,1fr) minmax(62px,1fr) minmax(80px,auto); align-items: center; gap: 9px; font-size: 11px; }
+.stock-coach-roadmap-track { position: relative; margin: 0 5px; height: 2px; background: var(--stock-line); }
+.stock-coach-roadmap-track i { position: absolute; top: -2px; height: 6px; min-width: 5px; border-radius: 4px; background: var(--ink-soft); }
+.stock-coach-roadmap-track :is(.conditional,.current) { background: var(--accent); }
+.stock-coach-inputs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.stock-coach-inputs label, .stock-coach-picker { display: grid; gap: 3px; }
+.stock-coach-calculation { display: grid; margin-bottom: 5px; }
+.stock-coach-calculation > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--stock-line); font-size: 12px; }
+.stock-coach-event-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; padding: 4px 0; }
+.stock-coach-event-list li small { white-space: nowrap; }
+.stock-coach-status { font-size: 12px; color: var(--ink-soft); }
+.stock-coach .stock-coach-back { justify-self: start; }
+@media (max-width: 1050px) {
+ .stock-coach-workspace { grid-template-columns: minmax(190px,.78fr) minmax(0,1.6fr); gap: 13px; }
+ .stock-coach-sidebar { padding-right: 9px; }
+ .stock-coach-overview-columns { grid-template-columns: 1fr; }
+}
+@media (max-width: 780px) {
+ .stock-coach { gap: 12px; padding: 12px; }
+ .stock-coach-workspace { display: flex; flex-direction: column; }
+ .stock-coach-sidebar, .stock-coach-content { width: 100%; }
+ .stock-coach-sidebar { border: 0; padding: 0; }
+ .stock-coach[data-selection=portfolio] .stock-coach-content { order: -1; }
+ .stock-coach[data-selection=stock] :is(.stock-coach-sidebar,.stock-coach-top,.stock-coach-header) { display: none; }
+ .stock-coach[data-selection=stock] + .advanced-tools { display: none; }
+ .dashboard:has(.stock-coach[data-selection=stock]) .workspace-sidebar { position: relative; }
+ .stock-coach[data-selection=stock] .stock-coach-detail { padding-bottom: 52px; }
+ .stock-coach-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .stock-coach-metrics > div:nth-child(n+3) { border-top: 1px solid var(--stock-line); }
+ .stock-coach-metrics > div:nth-child(3) { border-left: 0; }
+ .stock-coach :is(.stock-coach-metrics,.stock-coach-position,.stock-coach-facts) > div { padding: 8px; }
+ .stock-coach :is(button,input:not([type=range]),select) { min-height: 38px; }
+ .stock-coach-stock-head strong { white-space: normal; }
+ .stock-coach-position dd small { display: block; margin-inline-start: 0; }
+ .stock-coach-position dd span { white-space: normal; overflow-wrap: break-word; }
+ .stock-coach-event-list li { grid-template-columns: minmax(0,1fr); }
+ .stock-coach-inputs { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
