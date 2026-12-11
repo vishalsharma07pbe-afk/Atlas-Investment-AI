@@ -8,6 +8,7 @@ export type CoachCard={
  root_cause:{status:string;text:string};
  next_move:{move:string;text:string;review_on:string;what_would_change_our_view:string};
  confidence:{facts:{level:"HIGH"|"MEDIUM"|"LOW";periods_compared:number;smallest_group:number};outcome:string};
+ comparison_note?:string;
  notice:string;
 };
 
@@ -50,6 +51,7 @@ export default function FundCoachCard({card}:{card:CoachCard}){
    <p className="muted tiny">What would change our view: {card.next_move.what_would_change_our_view}</p>
    <p className="muted tiny">{card.root_cause.text}</p>
    <p className="muted tiny">{card.confidence.outcome}</p>
+   {card.comparison_note&&<p className="muted tiny">{card.comparison_note}</p>}
   </details>
   <p className="muted tiny">{card.notice}</p>
  </section>;

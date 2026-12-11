@@ -330,10 +330,24 @@ public class FundHistoryResearchService {
         ORDER BY nav_date DESC LIMIT 1) b%d ON true
       """.formatted(y,y,y));
     sql.append("WHERE s.category=? AND s.amfi_plan=? AND s.amfi_option=? ORDER BY s.scheme_code LIMIT 801");
-    var rows=jdbc.queryForList(sql.toString(),today,today,category,plan,option);
-    if(rows.size()>800)return Map.of("status","COHORT_LIMIT_REQUIRES_PAGINATION","windows",List.of(),"qualified",false);
+    // The cohort read is the same for every fund in a category, so it runs once per
+    // category, plan and option for a short time, not once per held fund per review.
+    String key=category+"|"+plan+"|"+option;
+    var cached=cohortCache.get(key);
+    List<Map<String,Object>> rows;
+    if(cached!=null&&cached.day().equals(today)&&cached.at().plusSeconds(COHORT_TTL_SECONDS).isAfter(Instant.now()))rows=cached.rows();
+    else{
+      rows=jdbc.queryForList(sql.toString(),today,today,category,plan,option);
+      if(rows.size()>800)return Map.of("status","COHORT_LIMIT_REQUIRES_PAGINATION","windows",List.of(),"qualified",false);
+      if(cohortCache.size()>=MAX_COHORTS_CACHED)cohortCache.clear();
+      cohortCache.put(key,new CohortCache(Instant.now(),today,rows));
+    }
     return FundSimilarComparison.build(rows,schemeCode);
   }
+  private static final long COHORT_TTL_SECONDS=1800;
+  private static final int MAX_COHORTS_CACHED=64;
+  private record CohortCache(Instant at,LocalDate day,List<Map<String,Object>> rows){}
+  private final java.util.concurrent.ConcurrentHashMap<String,CohortCache> cohortCache=new java.util.concurrent.ConcurrentHashMap<>();
 
   /** Latest current official AMFI observation is the endpoint, not a newer
    * secondary NAV. Validate chronological identity before truncating; retain

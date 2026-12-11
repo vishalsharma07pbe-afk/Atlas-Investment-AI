@@ -51,7 +51,8 @@ final class FundSimilarComparison {
     result.put("end_date",end.toString());
     result.put("windows",windows);
     result.put("qualified",false);
-    result.put("notice","Compared with funds of the same AMFI category, plan and option on the same official NAV date. Past returns only: not a rating, benchmark comparison or forecast.");
+    result.put("notice","Compared with funds of the same AMFI category, plan and option on the same official NAV date. Past returns only: not a rating, benchmark comparison or forecast. Funds that have closed or merged are not included, so results can look slightly better than the full picture.");
+    result.put("closed_funds_included",false);
     return result;
   }
 

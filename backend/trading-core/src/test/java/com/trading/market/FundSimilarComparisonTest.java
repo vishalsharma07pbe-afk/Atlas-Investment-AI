@@ -73,6 +73,14 @@ class FundSimilarComparisonTest {
   assertEquals("SMALL_COHORT",window(FundSimilarComparison.build(rows,1),3).get("status"));
  }
 
+ @Test void saysClosedAndMergedFundsAreNotIncluded(){
+  List<Map<String,Object>> rows=new ArrayList<>();
+  rows.add(fund(1,.12,1,2,3,5));for(int i=0;i<5;i++)rows.add(fund(10+i,.10,1,2,3,5));
+  var result=FundSimilarComparison.build(rows,1);
+  assertEquals(false,result.get("closed_funds_included"));
+  assertTrue(((String)result.get("notice")).contains("closed or merged"));
+ }
+
  @Test void unknownHeldFundIsNotComparable(){
   assertEquals("HELD_FUND_NOT_COMPARABLE",FundSimilarComparison.build(List.of(fund(2,.1,1)),1).get("status"));
  }

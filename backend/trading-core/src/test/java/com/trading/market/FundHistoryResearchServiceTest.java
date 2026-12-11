@@ -85,6 +85,25 @@ class FundHistoryResearchServiceTest {
   assertNull(FundHistoryResearchService.metrics(rows.subList(0,100),end));
  }
 
+ @Test void similarFundsReadsEachCohortOnceForManyHeldFunds(){
+  JdbcTemplate jdbc=mock(JdbcTemplate.class);
+  var service=new FundHistoryResearchService(jdbc,mock(AmfiFeedService.class));
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  var identity=List.<Map<String,Object>>of(Map.of("category","Equity Scheme - Large Cap Fund","amfi_plan","DIRECT","amfi_option","GROWTH"));
+  when(jdbc.queryForList(contains("SELECT category,amfi_plan,amfi_option"),eq(1L))).thenReturn(identity);
+  when(jdbc.queryForList(contains("SELECT category,amfi_plan,amfi_option"),eq(2L))).thenReturn(identity);
+  var cohort=new ArrayList<Map<String,Object>>();
+  for(long code=1;code<=6;code++){
+   Map<String,Object> row=new HashMap<>();
+   row.put("scheme_code",code);row.put("end_date",java.sql.Date.valueOf(today));row.put("end_nav",100.0);
+   for(int y:new int[]{1,2,3,5}){row.put("d"+y,java.sql.Date.valueOf(today.minusYears(y)));row.put("b"+y,100.0/Math.pow(1+.05+code*.01,y));}
+   cohort.add(row);
+  }
+  when(jdbc.queryForList(contains("LEFT JOIN LATERAL"),eq(today),eq(today),eq("Equity Scheme - Large Cap Fund"),eq("DIRECT"),eq("GROWTH"))).thenReturn(cohort);
+  assertEquals("AVAILABLE",service.similarFunds(1L).get("status"));
+  assertEquals("AVAILABLE",service.similarFunds(2L).get("status"));
+  verify(jdbc,times(1)).queryForList(contains("LEFT JOIN LATERAL"),eq(today),eq(today),eq("Equity Scheme - Large Cap Fund"),eq("DIRECT"),eq("GROWTH"));
+ }
  @Test void twoAndFiveYearReturnsAreObservedOrNull(){
   LocalDate end=LocalDate.of(2026,11,24);
   List<Map<String,Object>> longRows=new ArrayList<>();

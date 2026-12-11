@@ -74,6 +74,7 @@ final class FundCoach {
         "what_would_change_our_view","Weakness that lasts across two reviews, or a documented problem at the fund."));
     card.put("confidence",Map.of("facts",factConfidence,
         "outcome","Future results are uncertain. Confidence in our own suggestions is not measured yet."));
+    if(raw instanceof Map<?,?> comparison&&comparison.get("notice") instanceof String note)card.put("comparison_note",note);
     card.put("qualified",false);
     card.put("notice",NOTICE);
     return card;
