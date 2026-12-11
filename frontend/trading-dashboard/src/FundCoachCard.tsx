@@ -74,9 +74,9 @@ export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:stri
    })}
   </ol>
   <div className="coach-move"><strong>Next step</strong><p>{capped??card.next_move.text}</p><small>Next check: {card.next_move.review_on}</small></div>
-  {card.ladder&&<CoachLadder rungs={card.ladder.rungs} current={card.ladder.current}/>}
   <p className="coach-confidence">Facts behind this: <b>{card.confidence.facts.level.toLowerCase()}</b> confidence.</p>
   <details><summary>See the numbers</summary>
+   {card.ladder&&<CoachLadder rungs={card.ladder.rungs} current={card.ladder.current}/>}
    <table><thead><tr><th>Period</th><th>This fund (yearly)</th><th>Similar funds, middle</th></tr></thead>
     <tbody>{card.periods.filter(p=>p.status==="COMPARED").map(p=><tr key={p.years}><td>{yearsLabel(p.years)}</td><td>{signed(p.fund_percent)}</td><td>{signed(p.peer_median_percent)}</td></tr>)}</tbody></table>
    {card.periods.some(p=>finite(p.existed_at_start_count))&&<ul className="muted tiny" aria-label="Funds that are no longer listed">

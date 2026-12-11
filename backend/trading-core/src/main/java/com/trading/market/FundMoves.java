@@ -149,7 +149,8 @@ final class FundMoves {
   private static void adjustFading(Map<String,Object> card,F f,LocalDate today){
     var event=f.raising.stream().filter(e->FundMoveRules.FADING_EVENT_TYPES.contains(String.valueOf(e.get("type"))))
       .min(Comparator.comparing((Map<String,Object> e)->String.valueOf(e.get("type")))).orElseThrow();
-    String why=FundMoveRules.EVENT_PHRASE.get(String.valueOf(event.get("type")))+" on "+eventDate(event)+FundMoveRules.FADING_WHY_TAIL;
+    // no date here: the first view holds one date, the next check. The event date sits in the numbers and the sources.
+    String why=FundMoveRules.EVENT_PHRASE.get(String.valueOf(event.get("type")))+FundMoveRules.FADING_WHY_TAIL;
     card.put("health",Map.of("tag","FADING","headline",FundMoveRules.FADING_HEADLINE,"why",why));
     var move=new LinkedHashMap<String,Object>((Map<String,Object>)card.getOrDefault("next_move",Map.of()));
     move.put("review_on",today.plusMonths(FundMoveRules.REVIEW_MONTHS_CONCERN).toString());

@@ -36,6 +36,7 @@ function mockFetch(a:SessionAnswer|"fail"){
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 const type=(label:RegExp,v:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value:v}});
+const numbersFold=(c:HTMLElement)=>[...c.querySelectorAll("details")].find(d=>d.querySelector("summary")!.textContent==="See the numbers")!;
 const post=()=>calls.find(c=>c.init?.method==="POST");
 
 describe("What if panel",()=>{
@@ -63,8 +64,9 @@ describe("What if panel",()=>{
   expect(set).not.toHaveBeenCalled();expect(localStorage.length).toBe(0);expect(sessionStorage.length).toBe(0);expect(document.cookie).toBe(cookie);
   for(const spy of [log,warn,err,info,dbg])expect(spy).not.toHaveBeenCalled();
   // first view: one sentence; the details sit behind the fold
-  const fold=container.querySelector("details")!;
-  const first=container.textContent!.replace(fold.textContent!,"");
+  const fold=numbersFold(container);
+  const clone=container.cloneNode(true) as HTMLElement;clone.querySelectorAll("details").forEach(d=>d.remove());
+  const first=clone.textContent!;
   expect(first).toContain(raise.headline);expect(first).not.toContain("Stamp duty");expect(first).not.toContain("228282");
   expect(raise.headline).toMatch(/^[^.!?]+\.$/);
   for(const t of ["Stamp duty on each new payment","If you do nothing","What would change our view","dated 2026-12-11","Goal shortfall"])expect(fold.textContent).toContain(t);
@@ -88,10 +90,11 @@ describe("What if panel",()=>{
  it("shows before and after mix pictures for a mix step, inside the fold",async()=>{
   mockFetch(answer([mixMove]));const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));await screen.findByText(mixMove.headline);
-  const fold=container.querySelector("details")!;
+  const fold=numbersFold(container);
   expect(fold.querySelectorAll("[role='img']").length).toBe(2);
   expect(fold.textContent).toContain("Nothing is redeemed and no growth is assumed");
-  expect(container.textContent!.replace(fold.textContent!,"")).not.toContain("Nothing is redeemed");
+  const clone=container.cloneNode(true) as HTMLElement;clone.querySelectorAll("details").forEach(d=>d.remove());
+  expect(clone.textContent).not.toContain("Nothing is redeemed");
  });
  it("sends nothing when a box holds something that is not a plain number",async()=>{
   mockFetch(answer());render(<CoachWhatIf summary={summary} diversification={diversification}/>);

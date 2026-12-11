@@ -124,7 +124,7 @@ describe("fund coach card",()=>{
   what_would_change_our_view:["The fund catching up with similar funds at the next review."],review_on:"2027-03-11",
   sources:[{name:"Comparison with similar funds, calculated by ATLAS from AMFI NAV history",date:"2026-12-11"},{name:"Fund event: The fund's manager change was reported",url:"https://www.amfiindia.com/x",date:"2026-11-11"}]};
  it("shows a fading fund with the ladder highlighted and the same words under it",()=>{
-  const c=card({health:{tag:"FADING",headline:"Worth a closer look",why:"The fund's manager change was reported on 2026-11-11, and the fund has also been behind similar funds across two reviews."},
+  const c=card({health:{tag:"FADING",headline:"Worth a closer look",why:"The fund's manager change was reported, and the fund has also been behind similar funds across two reviews."},
    next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"The fund catching up."},ladder:{current:5,head:"Gentlest step first.",rungs:rungs(5)},move});
   const {container}=render(<FundCoachCard card={c}/>);
   expect(container.querySelector(".coach-tag")!.textContent).toContain("Closer look");

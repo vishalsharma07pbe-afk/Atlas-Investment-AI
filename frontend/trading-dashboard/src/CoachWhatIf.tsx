@@ -7,6 +7,7 @@ import {buildRequest,EMPTY,ENDPOINT,MANDATE_ENDPOINT,type Form,type FundMovesSum
 /** Every word this panel adds on its own sits here. The step sentences and the reasons come from the server. */
 const TEXT={
  title:"What if: try your own numbers",
+ privacyShort:"Your numbers stay in this tab and are not saved.",open:"Type your numbers",
  privacy:"The numbers you type stay in this browser tab for this visit. They are sent once to work out an answer and are not saved anywhere. Close the tab and they are gone.",
  intro:"Fill in only what you want to try. A step that needs a number you have not typed stays switched off.",
  button:"Show me what this suggests",working:"Working it out…",
@@ -14,7 +15,7 @@ const TEXT={
  ladderHead:"The steps, gentlest first",
  none:"Nothing to change with these numbers.",
  fold:"See the numbers",costs:"Costs",doNothing:"If you do nothing",wouldChange:"What would change our view",sources:"Sources",
- nextCheck:"Next check:",mixBefore:"If the SIP keeps going to",mixAfter:"If part of it goes to",
+ nextCheck:"Next check:",otherStep:"Another step to look at",mixBefore:"If the SIP keeps going to",mixAfter:"If part of it goes to",
  mixNote:"This shows the next 12 months of that amount only. Nothing is redeemed and no growth is assumed.",
  cells:"Each step in plain words",
  fields:{investable:"Money you can put into investments each month (₹)",expenses:"Your monthly living costs (₹)",emergency:"Emergency savings, kept separate (₹)",
@@ -63,7 +64,9 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
  };
  return <section className="doctor-item coach-whatif" aria-label={TEXT.title}>
   <h3>{TEXT.title}</h3>
-  <p className="muted tiny">{TEXT.privacy}</p><p className="muted tiny">{TEXT.intro}</p>
+  <p className="muted tiny">{TEXT.privacyShort}</p>
+  <details><summary>{TEXT.open}</summary>
+   <p className="muted tiny">{TEXT.privacy}</p><p className="muted tiny">{TEXT.intro}</p>
   <div className="compact-data-form">
    {field("investable")}{field("expenses")}{field("emergency")}{field("goalAmount")}{field("goalDate","date")}{field("setAside")}{field("returnPct")}
    {field("needAmount")}{field("needDate","date")}{field("lump")}{field("lumpDate","date")}
@@ -73,22 +76,26 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
      onChange={e=>setForm(f=>({...f,mix:{...f.mix,[c.label]:e.target.value}}))}/></label>)}
   </fieldset>}
   <button type="button" className="secondary" disabled={busy} onClick={submit}>{busy?TEXT.working:TEXT.button}</button>
+  </details>
   {error&&<p role="alert">{error}</p>}
   {answer&&<div role="status" aria-live="polite">
    <p className="muted tiny">{TEXT.ladderHead}</p>
    <CoachLadder rungs={answer.ladder} current={answer.ladder.find(r=>r.state==="CURRENT")?.rung??1}/>
    {answer.moves.length===0&&<p>{TEXT.none}</p>}
-   {answer.moves.map(m=><article key={m.rung+m.scheme_code+m.cell} className="coach-move">
-    <p><strong>{m.headline}</strong></p><small>{TEXT.nextCheck} {m.review_on}</small>
-    <details><summary>{TEXT.fold}</summary>
-     <p><b>{TEXT.costs}:</b></p><ul>{m.costs.map(c=><li key={c}>{c}</li>)}</ul>
-     <p><b>{TEXT.doNothing}:</b> {m.do_nothing}</p>
-     <p><b>{TEXT.wouldChange}:</b></p><ul>{m.what_would_change_our_view.map(c=><li key={c}>{c}</li>)}</ul>
-     <ul>{m.numbers.map(c=><li key={c}>{c}</li>)}</ul>
-     {picture(m)}
-     <p><b>{TEXT.sources}:</b></p><ul>{m.sources.map(s=><li key={s.name}>{s.name}, dated {s.date}</li>)}</ul>
-    </details>
-   </article>)}
+   {answer.moves.map((m,i)=>{
+    const body=<article key={m.rung+m.scheme_code+m.cell} className="coach-move">
+     <p><strong>{m.headline}</strong></p><small>{TEXT.nextCheck} {m.review_on}</small>
+     <details><summary>{TEXT.fold}</summary>
+      <p><b>{TEXT.costs}:</b></p><ul>{m.costs.map(c=><li key={c}>{c}</li>)}</ul>
+      <p><b>{TEXT.doNothing}:</b> {m.do_nothing}</p>
+      <p><b>{TEXT.wouldChange}:</b></p><ul>{m.what_would_change_our_view.map(c=><li key={c}>{c}</li>)}</ul>
+      <ul>{m.numbers.map(c=><li key={c}>{c}</li>)}</ul>
+      {picture(m)}
+      <p><b>{TEXT.sources}:</b></p><ul>{m.sources.map(s=><li key={s.name}>{s.name}, dated {s.date}</li>)}</ul>
+     </details>
+    </article>;
+    return i===0?body:<details key={m.rung+m.scheme_code+m.cell}><summary>{TEXT.otherStep}</summary>{body}</details>;
+   })}
    {answer.also_noticed.length>0&&<p className="muted tiny">{answer.cap_note}</p>}
    <details><summary>{TEXT.cells}</summary>
     <ul className="muted tiny">{answer.cells.map(c=><li key={c.cell}>Step {c.rung} ({c.cell}): {c.text}</li>)}</ul>

@@ -215,7 +215,8 @@ class FundMovesTest {
   var r=twice(sip(100001,"5000"),fund(100001,LARGE,"WATCH").ev("MANAGER_CHANGE",30),fund(100002,LARGE,"STEADY"));
   var c=card(r,100001);
   assertEquals("FADING",tag(c));
-  assertEquals("The fund's manager change was reported on "+D1.minusDays(30)+", and the fund has also been behind similar funds across two reviews.",why(c));
+  assertEquals("The fund's manager change was reported, and the fund has also been behind similar funds across two reviews.",why(c));
+  assertFalse(why(c).matches(".*\\d{4}-\\d{2}-\\d{2}.*"));        // the first view holds one date only (CO-20)
   assertEquals(FundMoveRules.FADING_HEADLINE,((Map<?,?>)c.get("health")).get("headline"));
   assertEquals("5-A",c.get("cell"));
   var sources=(List<Map<String,Object>>)((Map<String,Object>)c.get("move")).get("sources");

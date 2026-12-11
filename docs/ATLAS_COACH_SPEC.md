@@ -303,6 +303,15 @@ Moving `FundCoach` and `FundEvents` text into `FundMoveRules`-style constants, a
 
 **Acceptance matrix.** `docs/ATLAS_ACCEPTANCE_MATRIX.md` has no coach rows, and none of this work was checked against its rows, so it was not edited.
 
+**CO-20 first-view test (11 Dec 2026).** `coachFirstView.test.tsx` renders `FundCoachCard` for Strong, Steady, Watch, Fading and Too early, each with and without a move and with and without events, plus a crowded-out move, and `CoachWhatIf` before an answer, with no moves, one move, two moves with a crowded-out one, a mix move and an error. "First view" is everything outside `<details>`. The limits are one constant, `FIRST_VIEW_LIMITS` in `coachFirstView.ts`: 1 tag, 1 headline sentence, 1 picture (period bars or ladder), 1 next-step sentence, 1 date, no table, no `%` or `₹`, at most 8 text lines (text blocks outside the picture). A pin test fixes those values.
+
+Cards fixed because they broke the limit (the test was not loosened):
+- The step ladder is now inside "See the numbers" on a fund card, so the first view has one picture (the period bars). In the What if panel the ladder is the one picture.
+- A Fading headline no longer carries the event date (the sentence now reads "The fund's manager change was reported, and the fund has also been behind similar funds across two reviews."). The date stays in the numbers and the sources. The first view holds one date, the next check.
+- The What if panel shows its form behind a closed "Type your numbers" fold with one privacy sentence in front; only the top step shows in the first view and a second step sits behind "Another step to look at".
+
+Mutation checks, all killed: pictures 1 to 2, dates 1 to 2, text lines 8 to 9, tables 0 to 1, signs 0 to 1, tags 1 to 2 (the pin test fails), and removing the `<details>` around the card's numbers, the panel's form and the panel's numbers (the first-view limits fail). Evidence: Run (jsdom, vitest 613 tests, `tsc` clean, `Fund*Test` Maven classes pass). Not run: a real browser or a human reading of the layout. This covers Layer 1 only; CO-21 to CO-23 are separate.
+
 **Final status of the coach criteria.** "Run" means executed tests on the owner's machine; nothing was seen in a running stack or browser, so no row is "live".
 
 | ID | Status | Evidence |
@@ -326,7 +335,7 @@ Moving `FundCoach` and `FundEvents` text into `FundMoveRules`-style constants, a
 | CO-17 | partly | Run: session numbers are not stored or logged; no external AI call in the coach; no full payload and log audit |
 | CO-18 | not started | |
 | CO-19 | partly | Run: dashboard and API share one snapshot; alerts do not use it |
-| CO-20 | not started | No element-count test |
+| CO-20 | built | Run: `coachFirstView.test.tsx` counts first-view items per state; mutation-checked. Fund card and What if panel only; the home screen is CO-23 |
 | CO-21 | not started | |
 | CO-22 | not started | |
 | CO-23 | not started | |
