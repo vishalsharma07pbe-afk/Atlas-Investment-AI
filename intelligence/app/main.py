@@ -984,6 +984,13 @@ def mutual_fund_plan(request:FundPlanningRequest):
     """Illustrative SIP and read-only recorded portfolio analytics."""
     return plan_funds(request)
 
+from .mutual_fund_sip_whatif import SipWhatIfRequest,sip_what_if
+
+@app.post("/api/v1/intelligence/mutual-funds/sip-what-if")
+def mutual_fund_sip_what_if(request:SipWhatIfRequest):
+    """Illustrative raise or lower SIP side-by-side; read-only, nothing stored."""
+    return sip_what_if(request)
+
 from .mutual_fund_goals import FundGoalRequest,goal_plan
 
 @app.post("/api/v1/intelligence/mutual-funds/goal-plan")
