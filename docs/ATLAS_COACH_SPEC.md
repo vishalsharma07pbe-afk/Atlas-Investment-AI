@@ -266,7 +266,9 @@ Mutation checks (constant changed by one unit, or `>=` flipped; the named tests 
 | Event age 180 to 181 and to 179; `<=` to `<`; `>=0` to `>0` (a first mutation of `>=0` survived until an age-0 row was added) | killed |
 | Counter cap 9 to 8; review months 3 to 4; `amount<=0` to `<0` | killed |
 
-Known gaps, not fixed: the move list is not yet compared with the previous review (`last_moves` is stored but not yet used); a fund name taken from AMFI or a SIP record is cleaned to plain letters and digits but its words are not otherwise checked; a refresh that sees a fund as not Watch (for example when data is briefly missing) resets its counter, as the owner decided; the counter needs two reviews at least 75 days apart, so FADING cannot appear in the first months after this ships.
+Counter clarification (11 Dec 2026, owner decision): a review with no usable comparison (Too early, missing or unknown tag, a card without a compared period) leaves the counter, its dates and `last_seen_on` untouched; only Strong or Steady resets it to 0. Evidence: Run, `FundMovesTest` (seven spoiled-card cases, reset only on Strong or Steady, a Too-early review between two Watch reviews keeps the chain, no prior writes nothing, stale still restarts). Mutation check: treating Too early as a resetting review, ignoring the compared-period test, writing a counter when none existed, and advancing `last_seen_on` were each killed.
+
+Known gaps, not fixed: the move list is not yet compared with the previous review (`last_moves` is stored but not yet used); a fund name taken from AMFI or a SIP record is cleaned to plain letters and digits but its words are not otherwise checked; a Strong or Steady review resets the counter, as the owner decided (a review with no usable comparison no longer does); the counter needs two reviews at least 75 days apart, so FADING cannot appear in the first months after this ships.
 
 ## 11. Dependencies and blockers
 

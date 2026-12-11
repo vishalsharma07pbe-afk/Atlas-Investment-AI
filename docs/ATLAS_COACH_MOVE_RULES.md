@@ -252,3 +252,6 @@ The owner approved the recommended answers to section 12 as follows. Each thresh
 | FADING wording | No causal phrases; the card reports the event and the weak results side by side. |
 | T4 to T13, T15 to T17, T19 | Approved as proposed. |
 
+### Clarification, 11 December 2026 IST: reviews without a usable comparison
+
+A review with no usable comparison leaves the concern counter exactly as it was: it is not reset, not advanced, and `last_seen_on` is not updated. "No usable comparison" means tag TOO_EARLY, a missing or unknown tag, or a coach card built without a comparison (no compared period). The counter resets to 0 only on STRONG or STEADY. A fund in that state builds no move (TOO_EARLY reads "keep going"; an unknown or missing tag reads "not enough information"), and when there is no valid earlier counter nothing is written. This replaces the earlier wording in section 3 that any review where `HEALTH` is not WATCH or FADING resets the counter.

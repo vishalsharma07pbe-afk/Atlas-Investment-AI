@@ -82,7 +82,9 @@ class FundMovesTest {
    var c=card(r,100001);
    assertEquals("1-A",c.get("cell"),band);assertNull(c.get("move"),band);assertNull(c.get("why_no_change"),band);
    assertEquals(1,((Map<?,?>)c.get("ladder")).get("current"));
-   assertEquals(0,((Map<?,?>)holdingOf(r,100001).get("move_baseline")).get("concern_reviews"));
+   var b=(Map<?,?>)holdingOf(r,100001).get("move_baseline");
+   if("TOO_EARLY".equals(band))assertNull(b,band);        // no usable comparison and no prior: nothing is written
+   else assertEquals(0,b.get("concern_reviews"));
   }
  }
  @Test void cell1B_firstWatchReviewWaitsForASecond(){
@@ -332,5 +334,59 @@ class FundMovesTest {
   for(String s:List.of((String)((Map<?,?>)c.get("move")).get("headline"),(String)((Map<?,?>)c.get("next_move")).get("text"),why(c))){
    assertTrue(s.matches("[^.!?]+\\.$"),s);assertTrue(s.length()<=200,s);
   }
+ }
+
+ // ---------- counter clarification, 11 Dec 2026: no usable comparison leaves the counter alone ----------
+ private JsonNode priorWith(int code,int count,LocalDate counted,LocalDate seen){
+  var b=new LinkedHashMap<String,Object>();b.put("scheme_code",Integer.toString(code));b.put("concern_reviews",count);
+  b.put("last_counted_on",counted==null?null:counted.toString());b.put("last_seen_on",seen.toString());b.put("last_health",count>0?"CONCERN":"OK");
+  var h=new LinkedHashMap<String,Object>();h.put("id",code%1000);h.put("exact_scheme_code",code);h.put("symbol",Integer.toString(code));h.put("move_baseline",b);
+  return json.valueToTree(Map.of("holdings",List.of(h)));
+ }
+ @SuppressWarnings("unchecked") @Test void noUsableComparisonLeavesTheCounterExactlyAsItWas(){
+  var counted=D1.minusDays(100);var seen=D1.minusDays(30);
+  // each row: how the card is spoiled
+  Map<String,java.util.function.Consumer<Map<String,Object>>> cases=new LinkedHashMap<>();
+  cases.put("TOO_EARLY",c->{});                                                       // built from a single window below
+  cases.put("missing tag",c->((Map<String,Object>)c.get("coach_card")).remove("health"));
+  cases.put("unknown tag",c->((Map<String,Object>)c.get("coach_card")).put("health",Map.of("tag","MYSTERY","headline","x","why","y")));
+  cases.put("blank tag",c->((Map<String,Object>)c.get("coach_card")).put("health",Map.of("tag","","headline","x","why","y")));
+  cases.put("no periods",c->((Map<String,Object>)c.get("coach_card")).put("periods",List.of()));
+  cases.put("periods missing",c->((Map<String,Object>)c.get("coach_card")).remove("periods"));
+  cases.put("nothing compared",c->((Map<String,Object>)c.get("coach_card")).put("periods",List.of(Map.of("years",1,"status","NOT_ENOUGH_HISTORY"))));
+  for(var row:cases.entrySet()){
+   var spec=fund(100001,LARGE,row.getKey().equals("TOO_EARLY")?"TOO_EARLY":"WATCH");
+   var rep=report(D1,sip(100001,"5000"),spec,fund(100002,LARGE,"STEADY"));
+   row.getValue().accept(holdingOf(rep,100001));
+   var r=once(rep,priorWith(100001,2,counted,seen),D1);
+   var b=(Map<String,Object>)holdingOf(r,100001).get("move_baseline");
+   assertEquals(2,b.get("concern_reviews"),row.getKey());
+   assertEquals(counted.toString(),b.get("last_counted_on"),row.getKey());
+   assertEquals(seen.toString(),b.get("last_seen_on"),row.getKey());           // not advanced
+   assertNull(card(r,100001).get("move"),row.getKey());                         // and no move is built on it
+  }
+ }
+ @SuppressWarnings("unchecked") @Test void onlyStrongOrSteadyResetsTheCounter(){
+  for(String band:List.of("STRONG","STEADY")){
+   var r=once(report(D1,sip(100001,"5000"),fund(100001,LARGE,band),fund(100002,LARGE,"STEADY")),priorWith(100001,2,D1.minusDays(100),D1.minusDays(30)),D1);
+   var b=(Map<String,Object>)holdingOf(r,100001).get("move_baseline");
+   assertEquals(0,b.get("concern_reviews"),band);assertNull(b.get("last_counted_on"));assertEquals(D1.toString(),b.get("last_seen_on"));
+  }
+ }
+ @Test void aTooEarlyReviewBetweenTwoWatchReviewsDoesNotBreakTheChain(){
+  var s=sip(100001,"5000");
+  var a=once(report(D1.minusDays(100),s,fund(100001,LARGE,"WATCH"),fund(100002,LARGE,"STEADY")),json.createObjectNode(),D1.minusDays(100));
+  var b=once(report(D1.minusDays(50),s,fund(100001,LARGE,"TOO_EARLY"),fund(100002,LARGE,"STEADY")),json.valueToTree(a),D1.minusDays(50));
+  var bb=(Map<?,?>)holdingOf(b,100001).get("move_baseline");
+  assertEquals(1,bb.get("concern_reviews"));assertEquals(D1.minusDays(100).toString(),bb.get("last_seen_on"));
+  var c=once(report(D1,s,fund(100001,LARGE,"WATCH"),fund(100002,LARGE,"STEADY")),json.valueToTree(b),D1);
+  assertEquals(2,((Map<?,?>)holdingOf(c,100001).get("move_baseline")).get("concern_reviews"));
+ }
+ @Test void noComparisonAndNoPriorWritesNothingAndStaleStillRestarts(){
+  var rep=report(D1,sip(100001,"5000"),fund(100001,LARGE,"TOO_EARLY"),fund(100002,LARGE,"STEADY"));
+  assertNull(holdingOf(once(rep,json.createObjectNode(),D1),100001).get("move_baseline"));
+  // a counter last seen 221 days ago is stale even though TOO_EARLY reviews did not refresh it
+  var r=once(report(D1,sip(100001,"5000"),fund(100001,LARGE,"WATCH"),fund(100002,LARGE,"STEADY")),priorWith(100001,1,D1.minusDays(221),D1.minusDays(221)),D1);
+  assertEquals(1,((Map<?,?>)holdingOf(r,100001).get("move_baseline")).get("concern_reviews"));
  }
 }

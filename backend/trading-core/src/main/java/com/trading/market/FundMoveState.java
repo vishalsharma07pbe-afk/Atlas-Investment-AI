@@ -27,8 +27,27 @@ final class FundMoveState {
     try{return LocalDate.parse(n.asText());}catch(RuntimeException ex){return null;}
   }
 
-  /** `concern` is true when the fund is on Watch or Fading at this review. */
+  /** What this review says about the fund. Only a usable comparison may move the counter. */
+  enum Review{CONCERN,OK,NO_COMPARISON}
+
   static Map<String,Object> next(JsonNode priorNode,String code,boolean concern,LocalDate today){
+    return next(priorNode,code,concern?Review.CONCERN:Review.OK,today);
+  }
+
+  /** CONCERN: Watch or Fading with a usable comparison. OK: Strong or Steady (resets to 0).
+   * NO_COMPARISON (Too early, missing or unknown tag, card built without a comparison): the counter is left exactly as it was,
+   * including last_seen_on, and nothing is written when there is no valid prior (owner clarification, 11 Dec 2026). */
+  static Map<String,Object> next(JsonNode priorNode,String code,Review review,LocalDate today){
+    if(review==Review.NO_COMPARISON){
+      Prior p=read(priorNode,code,today);
+      if(p==null)return null;
+      var same=new LinkedHashMap<String,Object>();
+      same.put("scheme_code",code);same.put("concern_reviews",p.count());
+      same.put("last_counted_on",p.count()>0?p.lastCounted().toString():null);same.put("last_seen_on",p.lastSeen().toString());
+      same.put("last_health",p.count()>0?"CONCERN":"OK");
+      return same;
+    }
+    boolean concern=review==Review.CONCERN;
     var out=new LinkedHashMap<String,Object>();
     out.put("scheme_code",code);out.put("last_seen_on",today.toString());
     if(!concern){

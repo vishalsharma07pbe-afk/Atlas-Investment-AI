@@ -16,7 +16,7 @@ final class FundMoves {
   private static final class F {
     Map<String,Object> h;String code,category,tag,name,cell;boolean exact,fading;int count;
     List<Map<String,Object>> raising=List.of();BigDecimal sip=BigDecimal.ZERO;boolean sipConfirmed;
-    Map<String,Object> move;String reason;int rung=1;
+    Map<String,Object> move;String reason;int rung=1;boolean noComparison;
   }
 
   @SuppressWarnings("unchecked")
@@ -49,10 +49,14 @@ final class FundMoves {
       funds.add(f);f.name="";
       if(!f.exact)continue;
       boolean concern="WATCH".equals(f.tag);
+      boolean comparable=cardRaw.get("periods") instanceof List<?> ps&&ps.stream().anyMatch(x->x instanceof Map<?,?> pm&&"COMPARED".equals(pm.get("status")));
+      var review=!comparable||!Set.of("STRONG","STEADY","WATCH").contains(f.tag)?FundMoveState.Review.NO_COMPARISON
+          :concern?FundMoveState.Review.CONCERN:FundMoveState.Review.OK;
       JsonNode prior=old.get(key(json.valueToTree(h.get("id")),json.valueToTree(code),json.valueToTree(h.get("symbol"))));
-      var baseline=FundMoveState.next(prior==null?null:prior.path("move_baseline"),code,concern,today);
-      h.put("move_baseline",baseline);
-      f.count=(Integer)baseline.get("concern_reviews");
+      var baseline=FundMoveState.next(prior==null?null:prior.path("move_baseline"),code,review,today);
+      if(baseline!=null)h.put("move_baseline",baseline);
+      f.noComparison=review==FundMoveState.Review.NO_COMPARISON;
+      f.count=baseline==null||f.noComparison?0:(Integer)baseline.get("concern_reviews");
       List<Map<String,Object>> events=h.get("fund_events") instanceof List<?> l?(List<Map<String,Object>>)l:List.of();
       f.raising=events.stream().filter(e->Boolean.TRUE.equals(e.get("raises_watch"))).toList();
       boolean sourced=f.raising.stream().anyMatch(e->FundMoveRules.FADING_EVENT_TYPES.contains(String.valueOf(e.get("type")))&&eventAge(e,today)>=0
@@ -66,7 +70,7 @@ final class FundMoves {
     // Rung 5 fund path (cell 5-A) or rung 1 with the reason a change is not suggested yet.
     for(F f:funds){
       f.cell="1-A";
-      if(!f.exact||f.tag.equals("null")||!Set.of("STRONG","STEADY","WATCH","FADING","TOO_EARLY").contains(f.tag)){f.cell="1-C";f.reason=FundMoveRules.NOT_ENOUGH;continue;}
+      if(!f.exact||(f.noComparison&&!"TOO_EARLY".equals(f.tag))||f.tag.equals("null")||!Set.of("STRONG","STEADY","WATCH","FADING","TOO_EARLY").contains(f.tag)){f.cell="1-C";f.reason=FundMoveRules.NOT_ENOUGH;continue;}
       if(!("WATCH".equals(f.tag)||"FADING".equals(f.tag)))continue;
       f.cell="1-B";
       if(f.count<FundMoveRules.REDIRECT_REVIEWS){f.reason=FundMoveRules.WAIT_SECOND;continue;}
