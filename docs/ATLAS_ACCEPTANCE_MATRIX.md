@@ -1,5 +1,16 @@
 # ATLAS acceptance matrix
 
+## Fragment 1 Batch 5 final consolidated acceptance, 12 December 2026 IST
+
+| Gate | Verified result |
+| --- | --- |
+| Outcome evaluation | IMPLEMENTED_TESTED. Pause is separate from reduce, partial maturity does not block, the start is after the decision day, and the basis is PRICE_ONLY. Mutations on the start date and the pause class were killed. |
+| Notification experience | IMPLEMENTED_TESTED. The existing inbox offers Open stock, Acknowledge and preferences. Component tests cover success, failure rollback and other sources. |
+| Live false positive | LIVE_VERIFIED. Four hashless corporate-action date rollovers were reproduced from live data, fixed with a regression test and expired by V56. |
+| Evidence acquisition | IMPLEMENTED_TESTED. Unavailable documents back off to 14 days and never block other holdings. Publisher documents themselves remain EXTERNAL_BLOCKED. |
+| Nine-holding signed-in workflow | EXTERNAL_BLOCKED. The browser and API acceptance needs the owner password. Previous batches' runs are recorded above. |
+| Engineering, runtime, financial evidence, predictive effectiveness | PASS locally, PASS for services, INCOMPLETE (external), NOT_ESTABLISHED (0 of 30 matured outcomes). |
+
 ## Fragment 1 Batch 4 Intelligent Automation, 12 December 2026 IST
 
 | Gate | Verified result |

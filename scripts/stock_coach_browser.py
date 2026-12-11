@@ -11,6 +11,7 @@ import uuid
 
 from playwright.sync_api import sync_playwright
 from held_stock_decision_acceptance import accept as accept_held_stock_decisions
+from held_stock_automation_acceptance import accept as accept_held_stock_automation
 from local_research_acceptance import collect
 
 RESEARCH = "/api/v1/portfolio/held-stock-research"
@@ -289,6 +290,11 @@ def verify_owner(browser, base):
         check(accepted["runtime"] == "PASS", "HELD_STOCK_DECISION_ACCEPTANCE")
         stats["held_stock_contract_checks"] = accepted["checks"]
         stats["decision_coverage"] = accepted["supported_component_counts"]
+        automation = accept_held_stock_automation(request)
+        check(automation["runtime"] == "PASS", "HELD_STOCK_AUTOMATION_ACCEPTANCE")
+        stats["automation"] = {k: automation[k] for k in ("automation_health","events_by_state","events_by_severity",
+                               "briefings","matured_outcomes","outcome_verdict")}
+        stats["notification_panel"] = notification_panel(page)
         try:
             broad = collect(request, include_qualification_audit=True, include_advanced_audit=True,
                 include_recovery_audit=True, include_result_acceptance=True, include_analyst_audit=True,
@@ -306,6 +312,21 @@ def verify_owner(browser, base):
             context.request.post(base+"/api/v1/auth/logout")
         finally:
             context.close()
+
+
+def notification_panel(page):
+    """The existing bell shows the held-stock preferences at both widths, and nothing overflows the viewport."""
+    seen = {}
+    for name, size in (("desktop", VIEWPORTS[0]), ("mobile", VIEWPORTS[1])):
+        page.set_viewport_size(dict(zip(("width", "height"), size)))
+        page.locator(".atlas-bell").click()
+        panel = page.get_by_role("dialog", name="Notification center")
+        panel.get_by_role("group", name="Held-stock notifications").wait_for()
+        box = panel.bounding_box()
+        check(box and box["x"] >= -1 and box["x"] + box["width"] <= size[0] + 1, "NOTIFICATION_PANEL_WIDTH")
+        seen[name] = {"preferences_visible": True, "within_viewport": True}
+        panel.locator(".atlas-notification-heading button").click()
+    return seen
 
 
 def isolation(browser, base):

@@ -118,6 +118,9 @@ class HeldStockAutomationIntegrationTest {
     var note=db.queryForMap("SELECT title,message,details::text AS details FROM user_notification_history WHERE user_id=?",owner);
     assertEquals("Daily portfolio briefing",note.get("title"));
     assertTrue(((String)note.get("message")).contains("STK5")&&((String)note.get("message")).contains("Research only"));
+    var details=decode((String)note.get("details"));      // the existing inbox links to the stock and acknowledges these events
+    assertEquals(1,details.path("event_ids").size());assertEquals("STK5",details.at("/symbols/0").asText());
+    assertEquals(db.queryForObject("SELECT id FROM held_stock_change_events WHERE user_id=?",Long.class,owner),details.at("/event_ids/0").asLong());
     // another day, nothing new: no second briefing, restart or not
     for(int i=0;i<30;i++){t=t.plus(Duration.ofHours(1));revision(owner,routine(plan(rows)),t);restart().runDue(t);}
     assertEquals(1,notifications(owner));
@@ -468,7 +471,11 @@ class HeldStockAutomationIntegrationTest {
     var row=db.queryForMap("SELECT * FROM held_stock_decision_outcomes WHERE revision_id=?",rev);
     assertEquals("MATURED",row.get("status"));assertEquals("ADD",row.get("direction"));assertEquals("CONSISTENT",row.get("consistency"));
     assertEquals(20,((Number)row.get("horizon_sessions")).intValue());
-    assertEquals(0,new java.math.BigDecimal("20.0000").compareTo((java.math.BigDecimal)row.get("unchanged_return_pct")));   // 100 -> 120
+    var startClose=(java.math.BigDecimal)row.get("start_close");
+    assertTrue(((java.sql.Date)row.get("start_date")).toLocalDate().isAfter(start),"the start is a session after the decision day, never one that could already have been known");
+    assertEquals(0,startClose.add(new java.math.BigDecimal("20")).compareTo((java.math.BigDecimal)row.get("end_close")));   // +1 per session
+    assertEquals("PRICE_ONLY",row.get("return_basis"));
+    assertEquals("PRICE_ONLY",service.summary(owner).get("return_basis"));assertEquals(false,service.summary(owner).get("cost_adjusted"));
     assertTrue(((String)row.get("limitation")).contains("not evidence the method works"));
     assertEquals(0,service.computeDue(Instant.now()),"idempotent: no second row");
     assertThrows(org.springframework.dao.DataAccessException.class,()->db.update("UPDATE held_stock_decision_outcomes SET consistency='INCONSISTENT' WHERE revision_id=?",rev));
@@ -490,6 +497,44 @@ class HeldStockAutomationIntegrationTest {
     revision(owner,plan(h(2).action("EXIT_REVIEW")),LocalDate.now(IST).minusDays(60).atTime(16,0).atZone(IST).toInstant());
     assertEquals(0,new HeldStockOutcomeService(db,json).computeDue(Instant.now()));
     assertEquals(0,db.queryForObject("SELECT count(*) FROM held_stock_decision_outcomes WHERE user_id=?",Integer.class,owner));
+  }
+
+  void sessions(long instrument,String symbol,LocalDate from,int count,double first){
+    db.update("INSERT INTO instruments(id,exchange_id,symbol,series,source) VALUES (?,(SELECT id FROM exchanges WHERE code='NSE'),?,'EQ','MANUAL_CSV') ON CONFLICT DO NOTHING",instrument,symbol);
+    LocalDate d=from;double price=first;int n=0;
+    while(n<count){if(d.getDayOfWeek().getValue()<=5){db.update("""
+      INSERT INTO market_candles(instrument_id,timeframe,candle_time,open,high,low,close,volume,is_complete,quality_status,adjustment_status)
+      VALUES(?,'1d',?,?,?,?,?,1000,true,'PROVIDER_VALIDATED','ADJUSTED') ON CONFLICT DO NOTHING""",
+      instrument,Timestamp.from(d.atTime(15,30).atZone(IST).toInstant()),price,price,price,price);price-=1;n++;}d=d.plusDays(1);}
+  }
+
+  @Test void pausingAdditionsIsNotReducingAndIsNotJudgedAgainstTheBaseline() throws Exception {
+    UUID owner=owner();
+    LocalDate start=LocalDate.now(IST).minusDays(60);
+    sessions(1011,"PAUSEX",start,30,200);                                  // falling price
+    sessions(1012,"REDUCEX",start,30,200);
+    revision(owner,plan(List.of(h(11).action("PAUSE_ADDITIONAL_INVESTMENT"),h(12).action("REDUCE_EXPOSURE"))),start.atTime(16,0).atZone(IST).toInstant());
+    var service=new HeldStockOutcomeService(db,json);
+    assertEquals(2,service.computeDue(Instant.now()));
+    var rows=db.queryForList("SELECT primary_action,direction,consistency FROM held_stock_decision_outcomes WHERE user_id=?",owner);
+    for(var r:rows){
+      if("PAUSE_ADDITIONAL_INVESTMENT".equals(r.get("primary_action"))){assertEquals("PAUSE_ADD",r.get("direction"));assertEquals("NOT_APPLICABLE",r.get("consistency"));}
+      else{assertEquals("REDUCE",r.get("direction"));assertEquals("CONSISTENT",r.get("consistency"));}
+    }
+  }
+
+  @Test void aPartiallyMaturedRevisionStillEvaluatesTheRemainingHoldingsLater() throws Exception {
+    UUID owner=owner();
+    LocalDate start=LocalDate.now(IST).minusDays(60);
+    sessions(1021,"EARLYX",start,30,100);
+    revision(owner,plan(List.of(h(21).action("EXIT_REVIEW"),h(22).action("EXIT_REVIEW"))),start.atTime(16,0).atZone(IST).toInstant());
+    var service=new HeldStockOutcomeService(db,json);
+    assertEquals(1,service.computeDue(Instant.now()),"only the holding with enough sessions");
+    assertEquals(0,service.computeDue(Instant.now()));
+    sessions(1022,"LATEX",start,30,100);                                      // the missing history arrives afterwards
+    assertEquals(1,service.computeDue(Instant.now()),"the remaining holding is not blocked by the earlier one");
+    assertEquals(2,db.queryForObject("SELECT count(*) FROM held_stock_decision_outcomes WHERE user_id=?",Integer.class,owner));
+    assertEquals(0,service.computeDue(Instant.now()));
   }
 
   com.fasterxml.jackson.databind.JsonNode decode(String s){

@@ -53,6 +53,7 @@ import MarketIndexStrip from "./MarketIndexStrip";
 import PortfolioIntelligence from "./PortfolioIntelligence";
 import PortfolioDoctor from "./PortfolioDoctor";
 import StockCoach from "./StockCoach";
+import {OPEN_STOCK_EVENT} from "./stockLink";
 import EquityResearchDashboard from "./EquityResearchDashboard";
 import P2ResearchWorkspace from "./P2ResearchWorkspace";
 import OnboardingGuide from "./OnboardingGuide";
@@ -213,6 +214,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   useEffect(()=>{if(!feedState?.transport_connected)return;void refreshLiveValuations();const timer=window.setInterval(()=>void refreshLiveValuations(),5000);return()=>window.clearInterval(timer);},[feedState?.transport_connected]);
   useEffect(()=>{const poll=()=>{if(document.visibilityState==="visible")void refreshFeedState();};poll();const timer=window.setInterval(poll,10000);document.addEventListener("visibilitychange",poll);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};},[]);
   useEffect(() => { if(tab === 6)return recoveringPolling(loadHealth,60_000); }, [tab]);
+  useEffect(()=>{const open=()=>{setEliteTarget(undefined);setReportTarget(undefined);setTab(validPage(9));window.scrollTo({top:0,behavior:"auto"});};window.addEventListener(OPEN_STOCK_EVENT,open);return()=>window.removeEventListener(OPEN_STOCK_EVENT,open);},[]);
   useEffect(() => { try { localStorage.setItem(TAB_STORAGE_KEY, String(tab)); } catch { /* Storage may be blocked. */ } }, [tab]);
   useEffect(() => { try { localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance)); } catch { /* Storage may be blocked. */ } }, [appearance]);
 

@@ -22,7 +22,11 @@ public class HeldStockOutcomeService {
   static final String LIMITATION="Price change only, one fixed horizon, no costs, tax or slippage, one observation per decision. "+
     "A consistent result is not evidence the method works, and an inconsistent one is not proof that it fails.";
   private static final Set<String> ADD=Set.of("AVERAGE_GRADUALLY","CONDITIONAL_ACCUMULATION");
-  private static final Set<String> REDUCE=Set.of("EXIT_REVIEW","REDUCE_EXPOSURE","PARTIAL_PROFIT_BOOKING","PAUSE_ADDITIONAL_INVESTMENT");
+  private static final Set<String> REDUCE=Set.of("EXIT_REVIEW","REDUCE_EXPOSURE","PARTIAL_PROFIT_BOOKING");
+  /** Not adding is not selling: the unchanged-position baseline cannot say whether a pause was right. */
+  private static final Set<String> PAUSE=Set.of("PAUSE_ADDITIONAL_INVESTMENT");
+  /** Revisions this old with holdings still unmatured are no longer retried. */
+  static final int RETRY_DAYS=HORIZON_SESSIONS+60;
 
   private final JdbcTemplate db;
   private final ObjectMapper json;
@@ -40,10 +44,13 @@ public class HeldStockOutcomeService {
         (r.generated_at AT TIME ZONE 'Asia/Kolkata')::date AS decided_on,r.plan::text AS plan
       FROM held_stock_decision_revisions r
       WHERE (r.generated_at AT TIME ZONE 'Asia/Kolkata')::date<=?
-        AND NOT EXISTS(SELECT 1 FROM held_stock_decision_outcomes o WHERE o.revision_id=r.id)
+        AND (r.generated_at AT TIME ZONE 'Asia/Kolkata')::date>=?
+        AND (SELECT count(*) FROM held_stock_decision_outcomes o WHERE o.revision_id=r.id)<
+            (SELECT count(*) FROM jsonb_array_elements(r.plan->'holdings') h
+              WHERE coalesce(h->>'primary_action','') NOT IN ('','INSUFFICIENT_EVIDENCE'))
       ORDER BY r.user_id,(r.generated_at AT TIME ZONE 'Asia/Kolkata')::date,r.id DESC
-      LIMIT 25
-      """,java.sql.Date.valueOf(today.minusDays(HORIZON_SESSIONS+8)));
+      LIMIT 100
+      """,java.sql.Date.valueOf(today.minusDays(HORIZON_SESSIONS+8)),java.sql.Date.valueOf(today.minusDays(RETRY_DAYS)));
     int written=0;
     for(var row:due){
       UUID owner=(UUID)row.get("user_id");
@@ -64,8 +71,9 @@ public class HeldStockOutcomeService {
 
   private int outcome(UUID owner,long revision,JsonNode h,String action,LocalDate decided,List<Close> benchmark){
     long holding=h.path("holding_id").asLong();
-    String direction=ADD.contains(action)?"ADD":REDUCE.contains(action)?"REDUCE":"NEUTRAL";
-    var closes=closes(h.path("instrument_id").asLong(),decided);
+    String direction=direction(action);
+    // First eligible session strictly after the decision day: a close that could have been known when the plan was made is never the start.
+    var closes=closes(h.path("instrument_id").asLong(),decided.plusDays(1));
     if(closes.size()<=HORIZON_SESSIONS)return 0;       // not enough sessions yet: try again later, record nothing
     Close start=closes.get(0),end=closes.get(HORIZON_SESSIONS);
     BigDecimal unchanged=pct(start.close(),end.close());
@@ -76,7 +84,7 @@ public class HeldStockOutcomeService {
     String consistency=switch(direction){
       case "ADD"->unchanged.signum()>0?"CONSISTENT":"INCONSISTENT";      // adding beats not adding only if the price rose
       case "REDUCE"->unchanged.signum()<0?"CONSISTENT":"INCONSISTENT";   // reducing beats holding only if the price fell
-      default->"NOT_APPLICABLE";
+      default->"NOT_APPLICABLE";             // PAUSE_ADD and NEUTRAL: the baseline cannot judge them
     };
     int n=db.update("""
       INSERT INTO held_stock_decision_outcomes(user_id,revision_id,holding_id,horizon_sessions,primary_action,status,start_date,end_date,
@@ -85,6 +93,10 @@ public class HeldStockOutcomeService {
       """,owner,revision,holding,HORIZON_SESSIONS,action,java.sql.Date.valueOf(start.date()),java.sql.Date.valueOf(end.date()),
       start.close(),end.close(),unchanged,bench,excess,direction,consistency,LIMITATION+(bench==null?" No matching benchmark sessions were available.":""));
     return n;
+  }
+
+  static String direction(String action){
+    return ADD.contains(action)?"ADD":REDUCE.contains(action)?"REDUCE":PAUSE.contains(action)?"PAUSE_ADD":"NEUTRAL";
   }
 
   private List<Close> closes(long instrument,LocalDate from){
@@ -108,14 +120,16 @@ public class HeldStockOutcomeService {
   /** Honest summary: counts only, and no verdict until the sample is large enough to mean anything. */
   public Map<String,Object> summary(UUID owner){
     var rows=db.queryForList("""
-      SELECT direction,consistency,count(*) AS n FROM held_stock_decision_outcomes WHERE user_id=? AND status='MATURED'
-      GROUP BY direction,consistency ORDER BY direction,consistency
+      SELECT CASE WHEN primary_action='PAUSE_ADDITIONAL_INVESTMENT' THEN 'PAUSE_ADD' ELSE direction END AS direction,
+        CASE WHEN primary_action='PAUSE_ADDITIONAL_INVESTMENT' THEN 'NOT_APPLICABLE' ELSE consistency END AS consistency,count(*) AS n
+      FROM held_stock_decision_outcomes WHERE user_id=? AND status='MATURED'
+      GROUP BY 1,2 ORDER BY 1,2
       """,owner);
     int total=rows.stream().mapToInt(r->((Number)r.get("n")).intValue()).sum();
     var out=new LinkedHashMap<String,Object>();
     out.put("matured_outcomes",total);out.put("horizon_sessions",HORIZON_SESSIONS);out.put("counts",rows);
     out.put("verdict",total<MIN_SAMPLE_FOR_SUMMARY?"INSUFFICIENT_SAMPLE":"DESCRIPTIVE_ONLY");
-    out.put("minimum_sample",MIN_SAMPLE_FOR_SUMMARY);out.put("limitation",LIMITATION);
+    out.put("minimum_sample",MIN_SAMPLE_FOR_SUMMARY);out.put("return_basis","PRICE_ONLY");out.put("cost_adjusted",false);out.put("limitation",LIMITATION);
     out.put("promotion","NONE_AUTOMATIC");
     out.put("recent",db.queryForList("""
       SELECT revision_id,holding_id,primary_action,start_date,end_date,unchanged_return_pct,benchmark_return_pct,excess_pct,direction,consistency

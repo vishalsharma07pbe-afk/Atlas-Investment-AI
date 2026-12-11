@@ -216,7 +216,10 @@ final class HeldStockChangeDetector {
   }
   private static boolean same(Map<String,Map<String,Object>> a,Map<String,Map<String,Object>> b){
     for(var e:a.entrySet()){var other=b.get(e.getKey());if(other==null)return false;
-      if(!Objects.equals(e.getValue().get("as_of"),other.get("as_of"))||!Objects.equals(e.getValue().get("source_sha256"),other.get("source_sha256")))return false;}
+      Object hash=e.getValue().get("source_sha256");
+      if(!Objects.equals(hash,other.get("source_sha256")))return false;
+      // A record with no source document identity only carries the day it was looked at; that date rolling forward is a refresh, not news.
+      if(hash!=null&&!Objects.equals(e.getValue().get("as_of"),other.get("as_of")))return false;}
     return true;
   }
   private static Map<String,Object> ref(String domain,Map<String,Object> now,Map<String,Object> before){

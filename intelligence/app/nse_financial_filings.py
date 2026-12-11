@@ -834,6 +834,16 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
     return result is not None
 
+MAX_UNAVAILABLE_WAIT=timedelta(days=14)
+
+
+def unavailable_wait(prior_seconds,publisher_refusal):
+    """A document that stays unavailable is retried less often (1, 2, 4, 8, 14 days) so it neither hammers the publisher nor
+    occupies the shared slot forever. A publisher refusal says nothing about the document and keeps the one day wait."""
+    if publisher_refusal or prior_seconds<=0:return timedelta(days=1)
+    return min(MAX_UNAVAILABLE_WAIT,max(timedelta(days=1),timedelta(seconds=prior_seconds)*2))
+
+
 def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None,reserve_held=None):
     """Recover historical seasonal inputs from an already validated current index.
 
@@ -889,11 +899,15 @@ def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None,reserve_
                             and prior.get("facts",{}).get("net_profit") is not None):continue
                 attempt=db.execute("SELECT * FROM nse_historical_quarter_attempts WHERE isin=? AND period=?",(isin,key)).fetchone()
                 if attempt and attempt["url"]==url and attempt["next_due"]>stamp:continue
+                prior=0.0   # seconds of the last wait for this same unavailable document; it doubles up to MAX_UNAVAILABLE_WAIT
+                if attempt and attempt["url"]==url and attempt["status"]=="UNAVAILABLE":
+                    try:prior=(datetime.fromisoformat(attempt["next_due"])-datetime.fromisoformat(attempt["attempted_at"])).total_seconds()
+                    except ValueError:prior=0.0
                 due.append((0 if offset==-12 or not held and offset==-9 else 1,attempt["attempted_at"] if attempt else "",
-                            isin,period,url,e["index_sha256"],row["attempted_at"],e))
+                            isin,period,url,e["index_sha256"],row["attempted_at"],e,prior))
         if not due:return False,False
         if held and not reserve_held():return False,False
-        _,_,isin,period,url,index_hash,observed_at,current=min(due)
+        _,_,isin,period,url,index_hash,observed_at,current,prior=min(due)
         if held:
             # Legacy held caches kept only the current receipt. Preserve its
             # actual observation when joining it to a newly acquired anchor.
@@ -928,7 +942,8 @@ def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None,reserve_
         if claim:
             db.execute("""UPDATE nse_historical_quarter_attempts SET status=?,next_due=?
                 WHERE isin=? AND period=? AND attempted_at=? AND status='RUNNING'""",
-                ("AVAILABLE" if available else "UNAVAILABLE",(instant+timedelta(days=7 if available else 1)).isoformat(),
+                ("AVAILABLE" if available else "UNAVAILABLE",
+                 (instant+(timedelta(days=7) if available else unavailable_wait(prior,publisher_block is not None))).isoformat(),
                  isin,period.isoformat(),stamp))
         if publisher_block:
             db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)

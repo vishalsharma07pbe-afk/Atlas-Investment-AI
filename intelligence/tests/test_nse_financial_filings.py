@@ -370,7 +370,17 @@ class FinancialFilingTests(unittest.TestCase):
     def test_held_history_requires_private_reservation_and_prefers_same_quarter(self):
         self._check_historical_anchor(held=True)
 
-    def _check_historical_anchor(self,held=False):
+    def test_unavailable_historical_document_backs_off_to_a_cap_without_blocking(self):
+        self._check_historical_anchor(held=True,unavailable=True)
+
+    def test_unavailable_wait_doubles_to_a_cap_and_ignores_publisher_refusals(self):
+        from app.nse_financial_filings import unavailable_wait
+        days=[unavailable_wait(0,False).days]
+        for _ in range(6):days.append(unavailable_wait(days[-1]*86400,False).days)
+        self.assertEqual(days,[1,2,4,8,14,14,14])
+        self.assertEqual(unavailable_wait(8*86400,True).days,1)
+
+    def _check_historical_anchor(self,held=False,unavailable=False):
         from pathlib import Path
         from unittest.mock import patch
         from app import issuer_filing_lifecycle as life,official_earnings_validation as official
@@ -410,6 +420,26 @@ class FinancialFilingTests(unittest.TestCase):
                 self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:current,
                                           reserve_held=lambda:True))
                 first=instant+timedelta(minutes=15)
+                if unavailable:
+                    def missing(*args):raise ValueError("document not published")
+                    waits=[];at=first
+                    for _ in range(6):
+                        with connect() as db:      # the current receipt is re-observed daily in production; keep it inside its 7 day window
+                            db.execute("UPDATE nse_financial_filings SET attempted_at=?",((at-timedelta(hours=3)).isoformat(),))
+                        self.assertEqual(f.refresh_historical(snapshot,connect,at,path=manifest,loader=missing,
+                                                             reserve_held=lambda:True),(True,False))
+                        with connect() as db:
+                            row=db.execute("SELECT attempted_at,next_due,status FROM nse_historical_quarter_attempts").fetchone()
+                        self.assertEqual(row["status"],"UNAVAILABLE")
+                        wait=datetime.fromisoformat(row["next_due"])-datetime.fromisoformat(row["attempted_at"])
+                        waits.append(wait.days)
+                        with connect() as db:
+                            db.execute("UPDATE nse_financial_filings SET attempted_at=?",((at+wait-timedelta(hours=3)).isoformat(),))
+                        self.assertEqual(f.refresh_historical(snapshot,connect,at+wait-timedelta(hours=2),path=manifest,loader=missing,
+                                                             reserve_held=lambda:True),(False,False),"not retried before it is due")
+                        at=at+wait+timedelta(hours=1)
+                    self.assertEqual(waits,[1,2,4,8,14,14])
+                    return
                 if held:
                     self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader),(False,False))
                     self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader,
