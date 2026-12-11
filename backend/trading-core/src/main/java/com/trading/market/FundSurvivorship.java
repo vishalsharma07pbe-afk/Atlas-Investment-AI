@@ -10,7 +10,7 @@ import java.util.*;
  * valid file the comparison is returned unchanged. */
 final class FundSurvivorship {
   private FundSurvivorship(){}
-  static final String NOTE="Funds that have closed or merged since the window began are counted here but not ranked. The count is a floor: funds that AMFI listed without a plan or option cannot be placed in a group.";
+  static final String NOTE="Funds that were listed when the window began and are no longer listed are counted here but not ranked. A fund is called closed or merged only where the owner has confirmed it with a source. The count is a floor: funds that AMFI listed without a plan or option cannot be placed in a group.";
 
   static String normalize(String category){
     return category.trim().replaceAll("\\s+"," ").replaceAll("\\s*\\(\\s*","(").replaceAll("\\s*\\)",")");
@@ -21,7 +21,8 @@ final class FundSurvivorship {
     if(comparison==null||!"AVAILABLE".equals(comparison.get("status"))||closures==null||!"VALID".equals(closures.path("status").asText())
         ||!(comparison.get("cohort_identity") instanceof Map<?,?> id)||!(comparison.get("windows") instanceof List<?> raw))return comparison;
     if(!(id.get("category") instanceof String category)||!(id.get("plan") instanceof String plan)||!(id.get("option") instanceof String option))return comparison;
-    JsonNode counts=closures.path("counts").path(normalize(category)+"|"+plan+"|"+option);
+    String key=normalize(category)+"|"+plan+"|"+option;
+    JsonNode counts=closures.path("counts").path(key);
     Set<Integer> covered=new HashSet<>();
     for(JsonNode y:closures.path("windows"))if(y.isInt())covered.add(y.asInt());
     List<Map<String,Object>> windows=new ArrayList<>();
@@ -30,7 +31,8 @@ final class FundSurvivorship {
       var w=new LinkedHashMap<>((Map<String,Object>)o);
       if(w.get("years") instanceof Number years&&covered.contains(years.intValue())&&w.get("cohort_size") instanceof Number cohort){
         int closed=counts.path(String.valueOf(years.intValue())).asInt(0);
-        w.put("closed_since_start_count",closed);
+        w.put("no_longer_listed_count",closed);
+        w.put("confirmed_closed_or_merged_count",Math.min(closed,closures.path("confirmed").path(key).path(String.valueOf(years.intValue())).asInt(0)));
         w.put("existed_at_start_count",cohort.intValue()+closed);
         any=true;
       }

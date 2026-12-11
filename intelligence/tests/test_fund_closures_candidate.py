@@ -36,6 +36,28 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(cand.snapshot_target(date(2026,12,12),5),date(2021,12,10))   # Sunday 12th -> Fri 10th
         self.assertEqual(cand.snapshot_target(date(2024,2,29),1),date(2023,2,28))
 
+BLANK="""Scheme Code;Scheme Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date
+
+Open Ended Schemes ( Debt Scheme - Liquid Fund )
+
+Example Mutual Fund
+200001;Example Liquid Fund;;;INF000000201;;9.5;10-Dec-2021
+200002;Example Liquid Fund - Regular Plan - Growth;;;INF000000202;;9.5;10-Dec-2021
+200003;Example Liquid Fund;Direct Plan;IDCW (Income Distribution CUM Capital Withdrawal);INF000000203;;9.5;10-Dec-2021
+200004;Example Liquid Fund;Regular Plan;Growth Option;INF000000204;;9.5;10-Dec-2021
+"""
+
+class NoGuessingTests(unittest.TestCase):
+    def test_blank_plan_and_option_stay_unplaced_even_when_the_name_hints_at_them(self):
+        schemes,stats=cand.parse_listing(BLANK)
+        self.assertEqual(set(schemes),{200004})
+        self.assertEqual(stats["unclassified_codes"],{200001,200002,200003})
+    def test_unplaced_schemes_that_left_the_listing_are_counted_not_guessed(self):
+        now,ns=cand.parse_listing(NAVALL);then,hs=cand.parse_listing(BLANK)
+        c,stats=cand.build_candidate(now,date(2026,12,10),{5:(date(2021,12,10),then,hs["unclassified_codes"])},ns["unclassified_codes"])
+        self.assertEqual([e["scheme_code"] for e in c["entries"]],[200004])
+        self.assertEqual(stats["windows"][5]["no_longer_listed_but_not_placeable"],3)
+
 class CandidateTests(unittest.TestCase):
     def build(self):
         now,ns=cand.parse_listing(NAVALL);then,hs=cand.parse_listing(HIST)

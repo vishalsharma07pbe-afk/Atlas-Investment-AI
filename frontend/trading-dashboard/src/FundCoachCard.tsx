@@ -1,6 +1,6 @@
 import {finite,signed} from "./ResearchVisuals";
 
-export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number;closed_since_start_count?:number;existed_at_start_count?:number};
+export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number;no_longer_listed_count?:number;confirmed_closed_or_merged_count?:number;existed_at_start_count?:number};
 export type CoachCard={
  methodology:string;
  health:{tag:"STRONG"|"STEADY"|"WATCH"|"TOO_EARLY";headline:string;why:string};
@@ -48,8 +48,8 @@ export default function FundCoachCard({card}:{card:CoachCard}){
   <details><summary>See the numbers</summary>
    <table><thead><tr><th>Period</th><th>This fund (yearly)</th><th>Similar funds, middle</th></tr></thead>
     <tbody>{card.periods.filter(p=>p.status==="COMPARED").map(p=><tr key={p.years}><td>{yearsLabel(p.years)}</td><td>{signed(p.fund_percent)}</td><td>{signed(p.peer_median_percent)}</td></tr>)}</tbody></table>
-   {card.periods.some(p=>finite(p.existed_at_start_count))&&<ul className="muted tiny" aria-label="Funds that have since closed or merged">
-    {card.periods.filter(p=>finite(p.existed_at_start_count)&&finite(p.closed_since_start_count)).map(p=><li key={p.years}>{yearsLabel(p.years)} ago: {p.existed_at_start_count} similar funds existed. At least {p.closed_since_start_count} {p.closed_since_start_count===1?"has":"have"} since closed or merged. They are not ranked.</li>)}
+   {card.periods.some(p=>finite(p.existed_at_start_count))&&<ul className="muted tiny" aria-label="Funds that are no longer listed">
+    {card.periods.filter(p=>finite(p.existed_at_start_count)&&finite(p.no_longer_listed_count)).map(p=><li key={p.years}>{yearsLabel(p.years)} ago: {p.existed_at_start_count} similar funds existed. At least {p.no_longer_listed_count} {p.no_longer_listed_count===1?"is":"are"} no longer listed.{finite(p.confirmed_closed_or_merged_count)&&p.confirmed_closed_or_merged_count>0?` ${p.confirmed_closed_or_merged_count} of ${p.confirmed_closed_or_merged_count===1?"them is":"them are"} confirmed closed or merged.`:""} They are not ranked.</li>)}
    </ul>}
    <p className="muted tiny">What would change our view: {card.next_move.what_would_change_our_view}</p>
    <p className="muted tiny">{card.root_cause.text}</p>

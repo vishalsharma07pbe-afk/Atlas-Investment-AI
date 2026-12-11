@@ -39,14 +39,21 @@ describe("fund coach card",()=>{
  });
  it("states survivorship only inside the numbers fold and only when counts exist",()=>{
   const base=card();
-  const withCounts=card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,closed_since_start_count:3}:p)});
+  const withCounts=card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,no_longer_listed_count:3}:p)});
   const {container}=render(<FundCoachCard card={withCounts}/>);
   const details=container.querySelector("details")!;
-  expect(details.textContent).toContain("3 years ago: 13 similar funds existed. At least 3 have since closed or merged. They are not ranked.");
+  expect(details.textContent).not.toMatch(/closed or merged/);
+  expect(details.textContent).toContain("3 years ago: 13 similar funds existed. At least 3 are no longer listed. They are not ranked.");
   expect(container.querySelector("section > ul[aria-label]")).toBeNull();   // not on the first screen
+ });
+ it("calls a fund closed or merged only when the owner confirmed it",()=>{
+  const base=card();
+  const c=card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,no_longer_listed_count:3,confirmed_closed_or_merged_count:1}:p)});
+  const {container}=render(<FundCoachCard card={c}/>);
+  expect(container.querySelector("details")!.textContent).toContain("At least 3 are no longer listed. 1 of them is confirmed closed or merged. They are not ranked.");
  });
  it("shows no survivorship line and invents nothing without counts",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
-  expect(container.textContent).not.toMatch(/since closed or merged/);
+  expect(container.textContent).not.toMatch(/no longer listed|closed or merged/);
  });
 });

@@ -26,7 +26,7 @@ final class FundCoach {
     for(var w:windows){
       Map<String,Object> period=new LinkedHashMap<>();
       period.put("years",w.get("years"));period.put("status",w.get("status"));
-      for(String key:List.of("band","fund_percent","peer_median_percent","beats_count","peer_count","cohort_size","closed_since_start_count","existed_at_start_count"))
+      for(String key:List.of("band","fund_percent","peer_median_percent","beats_count","peer_count","cohort_size","no_longer_listed_count","confirmed_closed_or_merged_count","existed_at_start_count"))
         if(w.get(key)!=null)period.put(key,w.get(key));
       periods.add(period);
       if(!"COMPARED".equals(w.get("status")))continue;

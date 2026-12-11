@@ -1,4 +1,4 @@
-"""Owner-attested record of similar funds that have since closed or merged (CO-03).
+"""Owner-attested record of similar funds that are no longer listed (CO-03).
 
 Purpose: survivorship disclosure. For each comparison window (1, 2, 3, 5 years) the coach says
 how many similar funds existed at the window start and how many of them are no longer listed.
@@ -25,7 +25,7 @@ SNAPSHOT_LAG_DAYS=14        # the snapshot is the latest report date up to 14 da
 EVENTS=("CLOSED","MERGED","NO_LONGER_LISTED")
 PLANS=("DIRECT","REGULAR")
 OPTIONS=("GROWTH","IDCW")
-NOTICE="Owner-attested list of similar funds that were listed at each window start and are no longer listed. Closed funds are counted, never ranked."
+NOTICE="Owner-attested list of similar funds that were listed at each window start and are no longer listed. They are counted, never ranked. An entry is called closed or merged only when the owner has confirmed it with a source."
 
 def normalize_category(value:str)->str:
     """AMFI headers differ in spacing between reports: 'Open Ended Schemes ( Money Market )' vs 'Open Ended Schemes(Money Market)'."""
@@ -109,18 +109,20 @@ def load(today:date,path:Path=PATH)->dict:
     return out
 
 def survivorship(result:dict)->dict:
-    """Counts only, for the backend. Each scheme counts once per window it was listed at the start,
+    """Counts only, for the backend. `confirmed` counts only entries the owner refined to CLOSED or MERGED. Each scheme counts once per window it was listed at the start,
     whatever it merged into; a scheme not listed at a window start never counts for that window.
     Empty unless the file is VALID."""
     out={"status":result["status"],"attested_on":result["attested_on"],"current_listing_date":result["current_listing_date"],
-        "windows":sorted(result["snapshots"]),"counts":{}}
+        "windows":sorted(result["snapshots"]),"counts":{},"confirmed":{}}
     if result["status"]!="VALID":
         out["windows"]=[]
         return out
     for e in result["entries"]:
-        bucket=out["counts"].setdefault(f'{e["category"]}|{e["plan"]}|{e["option"]}',{})
+        key=f'{e["category"]}|{e["plan"]}|{e["option"]}'
+        bucket=out["counts"].setdefault(key,{});sure=out["confirmed"].setdefault(key,{})
         for y in e["listed_in_years"]:
             bucket[str(y)]=bucket.get(str(y),0)+1
+            if e["event"]!="NO_LONGER_LISTED":sure[str(y)]=sure.get(str(y),0)+1   # only owner-refined entries
     return out
 
 def status_view()->dict:

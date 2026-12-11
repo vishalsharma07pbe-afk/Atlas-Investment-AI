@@ -17,14 +17,17 @@ class FundSurvivorshipTest {
   return out;
  }
  static com.fasterxml.jackson.databind.JsonNode closures(String status,String windows,String counts)throws Exception{
-  return JSON.readTree("{\"status\":\""+status+"\",\"attested_on\":\"2026-12-01\",\"current_listing_date\":\"2026-12-01\",\"windows\":"+windows+",\"counts\":"+counts+"}");
+  return closures(status,windows,counts,"{}");
+ }
+ static com.fasterxml.jackson.databind.JsonNode closures(String status,String windows,String counts,String confirmed)throws Exception{
+  return JSON.readTree("{\"status\":\""+status+"\",\"attested_on\":\"2026-12-01\",\"current_listing_date\":\"2026-12-01\",\"windows\":"+windows+",\"counts\":"+counts+",\"confirmed\":"+confirmed+"}");
  }
  static final String COUNTS="{\""+CATEGORY+"|DIRECT|GROWTH\":{\"3\":2,\"5\":3}}";
 
  @Test void closedFundsAreCountedAtEachWindowStartTheyWereListedAndNeverRanked()throws Exception{
   var result=FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[1,2,3,5]",COUNTS));
   var w5=FundSimilarComparisonTest.window(result,5);
-  assertEquals(3,w5.get("closed_since_start_count"));
+  assertEquals(3,w5.get("no_longer_listed_count"));
   assertEquals(10+3,w5.get("existed_at_start_count"));
   assertEquals(10,w5.get("cohort_size"));                       // the ranking itself is unchanged
   assertEquals(9,w5.get("peer_count"));
@@ -34,21 +37,30 @@ class FundSurvivorshipTest {
  @Test void aFundThatClosedBeforeTheWindowStartIsNotCountedForIt()throws Exception{
   var result=FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[1,2,3,5]",COUNTS));
   for(int years:new int[]{1,2}){
-   assertEquals(0,FundSimilarComparisonTest.window(result,years).get("closed_since_start_count"));
+   assertEquals(0,FundSimilarComparisonTest.window(result,years).get("no_longer_listed_count"));
    assertEquals(10,FundSimilarComparisonTest.window(result,years).get("existed_at_start_count"));
   }
-  assertEquals(2,FundSimilarComparisonTest.window(result,3).get("closed_since_start_count"));
+  assertEquals(2,FundSimilarComparisonTest.window(result,3).get("no_longer_listed_count"));
+ }
+ @Test void onlyOwnerConfirmedEntriesAreCalledClosedOrMerged()throws Exception{
+  var none=FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[5]",COUNTS));
+  assertEquals(0,FundSimilarComparisonTest.window(none,5).get("confirmed_closed_or_merged_count"));
+  var some=FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[5]",COUNTS,"{\""+CATEGORY+"|DIRECT|GROWTH\":{\"5\":1}}"));
+  assertEquals(3,FundSimilarComparisonTest.window(some,5).get("no_longer_listed_count"));
+  assertEquals(1,FundSimilarComparisonTest.window(some,5).get("confirmed_closed_or_merged_count"));
+  assertFalse(FundSurvivorship.NOTE.contains("closed or merged since"));
+  assertTrue(FundSurvivorship.NOTE.contains("no longer listed"));
  }
  @Test void aMergedFundIsCountedOnceAsTheFileCountsIt()throws Exception{
   // The service counts one merged scheme once per window it was listed; its merge target is never added.
   var result=FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[5]","{\""+CATEGORY+"|DIRECT|GROWTH\":{\"5\":1}}"));
-  assertEquals(1,FundSimilarComparisonTest.window(result,5).get("closed_since_start_count"));
+  assertEquals(1,FundSimilarComparisonTest.window(result,5).get("no_longer_listed_count"));
   assertEquals(11,FundSimilarComparisonTest.window(result,5).get("existed_at_start_count"));
-  assertFalse(FundSimilarComparisonTest.window(result,1).containsKey("closed_since_start_count"));   // no snapshot for 1 year
+  assertFalse(FundSimilarComparisonTest.window(result,1).containsKey("no_longer_listed_count"));   // no snapshot for 1 year
  }
  @Test void categorySpacingDoesNotChangeTheMatch()throws Exception{
   var result=FundSurvivorship.apply(comparison("Open Ended Schemes ( Equity Scheme - Large Cap Fund )"),closures("VALID","[5]",COUNTS));
-  assertEquals(3,FundSimilarComparisonTest.window(result,5).get("closed_since_start_count"));
+  assertEquals(3,FundSimilarComparisonTest.window(result,5).get("no_longer_listed_count"));
  }
  @Test void staleInvalidMissingOrUnreachableFilesChangeNothing()throws Exception{
   var base=comparison(CATEGORY);
@@ -62,7 +74,7 @@ class FundSurvivorshipTest {
  @Test void aWindowWithoutAComparisonCohortGetsNoLine()throws Exception{
   var base=comparison(CATEGORY);
   var result=FundSurvivorship.apply(base,closures("VALID","[5]",COUNTS));
-  assertEquals(3,FundSimilarComparisonTest.window(result,5).get("closed_since_start_count"));
+  assertEquals(3,FundSimilarComparisonTest.window(result,5).get("no_longer_listed_count"));
   var short_=new LinkedHashMap<>(FundSimilarComparison.build(List.of(FundSimilarComparisonTest.fund(1,.1,1)),1));
   short_.put("cohort_identity",Map.of("category",CATEGORY,"plan","DIRECT","option","GROWTH"));
   assertSame(short_,FundSurvivorship.apply(short_,closures("VALID","[2,3,5]",COUNTS)));   // those windows have no cohort at all
@@ -72,6 +84,6 @@ class FundSurvivorshipTest {
   holding.put("fund_similar_comparison",FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[1,2,3,5]",COUNTS)));
   @SuppressWarnings("unchecked") var periods=(List<Map<String,Object>>)FundCoach.card(holding,java.time.LocalDate.of(2026,12,11)).get("periods");
   var p5=periods.stream().filter(p->(int)p.get("years")==5).findFirst().orElseThrow();
-  assertEquals(3,p5.get("closed_since_start_count"));assertEquals(13,p5.get("existed_at_start_count"));
+  assertEquals(3,p5.get("no_longer_listed_count"));assertEquals(13,p5.get("existed_at_start_count"));
  }
 }

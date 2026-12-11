@@ -95,6 +95,11 @@ class SurvivorshipCountTests(unittest.TestCase):
     def test_merged_fund_counts_once_and_its_target_is_not_added(self):
         s=self.counts([entry(scheme_code=1,merged_into_code=2,listed_in_years=[2,3]),entry(scheme_code=3,merged_into_code=2,listed_in_years=[2])])
         self.assertEqual(s["counts"][KEY],{"2":2,"3":1})        # two merged funds, each once; scheme 2 is never counted here
+    def test_only_owner_refined_entries_count_as_confirmed_closed_or_merged(self):
+        s=self.counts([entry(scheme_code=1,event="NO_LONGER_LISTED",merged_into_code=None,listed_in_years=[5]),
+                       entry(scheme_code=2,event="CLOSED",merged_into_code=None,listed_in_years=[5]),
+                       entry(scheme_code=3,event="MERGED",merged_into_code=9,listed_in_years=[3,5])])
+        self.assertEqual(s["counts"][KEY],{"3":1,"5":3});self.assertEqual(s["confirmed"][KEY],{"3":1,"5":2})
     def test_buckets_are_per_category_plan_and_option(self):
         s=self.counts([entry(scheme_code=1),entry(scheme_code=2,plan="REGULAR",merged_into_code=9),entry(scheme_code=3,option="IDCW",merged_into_code=9)])
         self.assertEqual(len(s["counts"]),3)
@@ -113,4 +118,4 @@ class InternalRouteTests(unittest.TestCase):
             self.assertEqual(client.get("/api/v1/internal/fund-closures/survivorship").status_code,401)
             r=client.get("/api/v1/internal/fund-closures/survivorship",headers={"X-Atlas-Service-Token":token})
         self.assertEqual(r.status_code,200)
-        self.assertEqual(set(r.json()),{"status","attested_on","current_listing_date","windows","counts"})
+        self.assertEqual(set(r.json()),{"status","attested_on","current_listing_date","windows","counts","confirmed"})
