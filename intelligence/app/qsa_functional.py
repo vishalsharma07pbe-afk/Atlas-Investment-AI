@@ -27,6 +27,7 @@ DETAIL_FIELDS={
 SUFFIX={"profile":"profile","ratios":"key-ratios","income_statement":"income-statement","quarterly_income":"income-statement","balance_sheet":"balance-sheet","cash_flow":"cash-flow","shareholding":"share-holdings"}
 WEIGHTS={"SOLVENCY":25,"VALUATION":20,"BUSINESS_QUALITY":20,"TECHNICAL":20,"OWNERSHIP":15}
 IST=ZoneInfo("Asia/Kolkata")
+STATEMENT_RESEARCH_LIMIT = 100
 
 def fresh(value,instant,hours=24):
     try:
@@ -106,6 +107,61 @@ def cash_sensitivity(annuals,reconciliation,isin,instant):
         result=iv.personal_cash_scenarios(packet,annual,today)
         if result:return result
     return None
+
+
+def statement_research(snapshot, connect, instant):
+    """Display current authorized filings independently of session and company rank."""
+    from . import nse_financial_filings as filings, publisher_integration as pub
+    if snapshot.get("enabled") is not True or snapshot.get("scope") != "PUBLIC_MARKET_RESEARCH_ONLY":
+        return []
+    native_annuals, native_quarters = filings.cached_statement_research(connect, instant)
+    today = instant.astimezone(IST).date()
+    annuals = defaultdict(list, {isin:[row] for isin,row in native_annuals.items()})
+    quarters = defaultdict(list, {isin:[row] for isin,row in native_quarters.items()})
+    alternate = q.obj(snapshot.get("_trusted_publisher_evidence"))
+    objectives = (("ANNUAL_AUDITED", annuals, pub.valid_annual), ("QUARTERLY_FILING", quarters, pub.valid_quarter))
+    for objective, target, valid in objectives:
+        identities = {r.get("identity") for r in q.rows(alternate.get("receipts")) if isinstance(r,dict)
+                      and r.get("objective") == objective and q.exact_isin(r.get("identity"))}
+        for isin in sorted(identities)[:STATEMENT_RESEARCH_LIMIT]:
+            for receipt in pub.select(alternate, isin, objective, instant):
+                typed = pub.statement(receipt, today)
+                if typed is not None and valid(typed, today):
+                    target[isin].append(typed)
+    ids = sorted({*annuals, *quarters}, key=lambda isin: (
+        max(r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])), isin), reverse=True)
+    rows = []
+    for isin in ids[:STATEMENT_RESEARCH_LIMIT]:
+        if not q.exact_isin(isin):
+            continue
+        row = {"isin": isin, "annual": None, "quarter": None, "cash_sensitivity": None,
+               "conflicts": [], "qualified": False}
+        if filings_for_issuer := annuals[isin]:
+            reconciled = recon.reconcile({}, filings_for_issuer, isin, today)
+            if reconciled.get("status") == "ISSUER_SOURCE_CONFLICT":
+                row["conflicts"].append("ANNUAL")
+            if reconciled.get("status") == "ISSUER_REPORTED_ONLY":
+                annual = next(value for value in filings_for_issuer
+                              if value["source_sha256"] == reconciled["issuer_source_sha256"])
+                row["annual"] = {"period": reconciled["period"], "retrieved_at": annual["retrieved_at"],
+                    "facts_cr": reconciled["issuer_facts"], "source_sha256": annual["source_sha256"],
+                    "audit_opinion": reconciled.get("audit_opinion")}
+                row["cash_sensitivity"] = cash_sensitivity(filings_for_issuer, reconciled, isin, instant)
+        if filings_for_issuer := quarters[isin]:
+            quarter = max(filings_for_issuer, key=lambda value:(value["period"], len(q.obj(value.get("quarter"))), value["retrieved_at"]))
+            if any(pub.conflicts(value, quarter) for value in filings_for_issuer):
+                row["conflicts"].append("QUARTERLY")
+            else:
+                current = q.obj(quarter.get("quarter"))
+                facts = {key: current[key] for key in ("revenue", "net_profit", "owners_profit", "profit_before_tax", "total_tax")
+                         if q.num(current.get(key))}
+                if facts:
+                    row["quarter"] = {"period": quarter["period"], "retrieved_at": quarter["retrieved_at"],
+                        "facts_cr": facts, "source_sha256": quarter["source_sha256"], "audit_opinion": quarter.get("audit_opinion")}
+        if row["annual"] or row["quarter"] or row["conflicts"]:
+            rows.append(row)
+    return rows
+
 
 def daily_metrics(payload,row,today,basis):
     """Only after daily_history_sample has accepted the same cached replay."""

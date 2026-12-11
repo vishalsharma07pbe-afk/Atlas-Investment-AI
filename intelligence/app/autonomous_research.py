@@ -853,6 +853,11 @@ def read_overview():
         report["qsa_functional"]=qsa_functional.summarize(snapshot,instant)
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError):
         report["qsa_functional"]={"methodology":qsa_functional.VERSION,"status":"UNAVAILABLE","qualified":False,"items":[],"notice":qsa_functional.NOTICE}
+    try:
+        report["qsa_functional"]["issuer_statements"] = qsa_functional.statement_research(snapshot, _connect, instant)
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError,sqlite3.Error):
+        report["qsa_functional"]["issuer_statements"] = []
+    snapshot["stock_session_research"] = research_display_archive.stock_continuity(_connect, snapshot, instant)
     snapshot.pop("_trusted_publisher_evidence",None)
     snapshot.pop("_provider_earnings_baselines",None)
     snapshot.pop("_official_earnings_baselines",None)

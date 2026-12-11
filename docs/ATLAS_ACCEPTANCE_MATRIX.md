@@ -1,5 +1,23 @@
 # ATLAS acceptance matrix
 
+## QSA rollover continuity and recovered statement research, 11 December 2026 IST
+
+P01–P05, P07 and P3-18/P3-19. The overview reports per-venue matching and eligible histories separately from scan completion. A bounded, display-only archive keys past momentum observations by exact venue and verified session, preserving original dates during partial ingestion. Neither the archive nor the standalone issuer statements feed current ranking, valuation qualification, or decisions. Native and already authorized alternate statements use the existing freshness, identity, scope, and audit checks. Contradictory same-period reports withhold the affected result. Existing fiscal cash sensitivities now run from authorized annual statements even when the issuer has no current price watch.
+
+- Live after deploying the working tree on `63d0cba4`: 38 issuers, 36 audited annual and 13 quarterly observations, 19 historical FCFE sensitivities, zero fiscal FCFF, zero qualified issuer results. Native FCFF input audit found no accepted working-capital movement in the sampled annual cache. NSE and BSE coverage was partial for 10 December (514/2,444 and 52/2,403 locally sampled histories). Comparable ranking passed the positive matched-cohort and missing-criterion fixtures. No comparable live rank was observed during this check.
+- Verification: 1,445 offline intelligence and 544 React tests, production frontend build, disposable full-stack HTTP smoke, and 185 compatible API mappings. A scratch rollover rehearsal with both saved public scans preserved their dated observations with qualification disabled. Stale evidence and revocation fixtures passed. Local backup `20261210T191745Z` passed its integrity verifier. Owner `--full-acceptance` returned `AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED`. Exact hosted CI for the working-tree changes and a subsequent naturally occurring rollover remain open.
+- Source and decision gaps remain for complete BSE adjusted histories, unresolved historical calendar/action records, unmasked current ownership and pledge details, dated P/E and independent sector review, price-date dilution and cash/debt review, signed valuation assumptions, authorized point-in-time replay, and mature calibrated outcomes. The issuer basis, assumptions and long-history review files were absent in the running evidence mount. No change to permissions or strict stock qualification.
+
+| Project 3 work items | Current evidence and remaining closure |
+| --- | --- |
+| P3-01–03 | Authorized standalone annual and quarterly facts observed. Complete publisher coverage and sustained restart/freshness observation remain open. |
+| P3-04, P3-11–13 | Comparable cohort and missing-criterion behavior pass fixtures. Actual matched peers, dated P/E and EPS and independent sector evidence remain open. |
+| P3-05, P3-14–16 | Actual fiscal FCFE sensitivities observed. Fiscal FCFF needs explicit working-capital evidence. Per-share scenarios need reconciled diluted shares, date-matched cash/debt and signed issuer and assumptions reviews. |
+| P3-06–08 | Exact session and action protections remain in force. Resolve the remaining official calendar/action discrepancies and supply authorized BSE adjusted methodology and data. |
+| P3-09–10 | Native shareholding cache held 147 unavailable entries. Accepted exact ownership, pledge and encumbrance evidence is still required. |
+| P3-17 | Existing descriptive holdout path remains in use. Authorized point-in-time historical data and independent risk/model calibration remain open. |
+| P3-18–19 | Deployed dashboard projections and public HTTP integration verified. Exact hosted CI, naturally occurring rollover, and authenticated owner acceptance remain open. |
+
 ## Final integrated engineering and acceptance checkpoint — 9 December 2026 IST
 
 The six existing intelligence modules remain integrated; this commit strengthens the shared end-to-end acceptance boundary rather than declaring each module complete. The exact-current owner review, expiry-aware provisional cash, no-match autonomous workflow, required resolved-runtime security scan and redacted six-module acceptance are now checked together. The existing source, financial qualification, provider budget and owner-only gates remain. The complete live corpus, source coverage, independently reviewed financial evidence, statutory tax and mature investment outcomes are still unresolved. See [final acceptance](ATLAS_FINAL_ACCEPTANCE.md). No full-engine certification or local runtime pass is asserted by this checkpoint; hosted exact-head CI is pending.

@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## QSA issuer evidence continuity after rollover, 11 December 2026 IST
+
+On merged `63d0cba4` (PR #375), the local stack matched checkout and all 51 migration files were applied. The 10 December target session initially matched only 318 of 2,444 sampled NSE histories and 23 of 2,402 BSE histories. The native database still contained 35 available annual receipts. The strict shortlist had zero annual matches because the company projection was bound to a changing same-session watch set.
+
+The QSA dashboard now separates scan completion, current matching history, previous-session display, and independent issuer statements. After a verified backup, intelligence and frontend were rebuilt and restarted locally. The public post-deploy read returned 36 annual and 13 quarterly issuer statements across 38 issuers, plus 19 historical FCFE sensitivities. Local coverage was explicitly partial at 514 of 2,444 NSE and 52 of 2,403 BSE histories. See [QSA acceptance](ATLAS_ACCEPTANCE_MATRIX.md#qsa-rollover-continuity-and-recovered-statement-research-11-december-2026-ist).
+
+**Next executable task.** Confirm the previous-session display after a normal rollover and trace an eligible native annual/interim issuer into the exact price-date capital and balance review packet already supported by ATLAS. Fiscal FCFF is still missing explicitly reported working-capital movements. Current unmasked shareholding evidence, independently signed valuation assumptions and issuer basis, BSE adjusted-history rights and semantics, remaining calendar/action evidence, authorized replay data, and independent calibration are still open. Retain the current stock qualification boundary. Owner-local full acceptance requires a local authenticated session.
+
 ## Stock issuer evidence and audited capital, 9 December 2026 IST
 
 Stock-first continuation from `main` at `33f2d180`. A read-only inspection of the stopped stack found 192 eligible NSE and 50 eligible BSE histories for the 8 December session, 21 annual and 24 quarterly filing receipts marked available, and zero audited capital receipts marked available. Six audited capital attempts had generic extraction failures, one had a publisher rejection, and one timed out. The revised parser resolves the parent option table from consecutive pages of the same consolidated note, stops at the next issuer heading, and returns fixed diagnostic codes for known parser failures. The original Arvind FY2026 PDF matched its recorded hash and reproduced the audited share counts. The [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#stock-audited-capital-extraction-and-analyst-handoff-9-december-2026-ist) records the verification and its scope.

@@ -246,6 +246,18 @@ it("displays historical bars separately from current opportunity rankings",async
  expect(screen.queryByRole("region",{name:"Momentum leaders"})).toBeNull();
 });
 
+it("shows a completed scan with partial coverage and keeps past observations separate",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[],stock_session_research:[{
+  section:"NSE",scan_status:"READY",state:"PARTIAL_SESSION_COVERAGE",expected_session:"2026-12-10",matched:5,sampled:100,eligible:4,qualified:false,
+  previous:{session:"2026-12-09",generated_at:"2026-12-10T04:00:00Z",matched:100,sampled:100,qualification_eligible:false,
+   observations:[{label:"PAST",observed_date:"2026-12-09",value_percent:5}]}}]})})));
+ render(<AutonomousOverview onPortfolio={()=>{}} onFunds={()=>{}} onSettings={()=>{}}>{null}</AutonomousOverview>);
+ expect(await screen.findByText("Scan complete")).toBeTruthy();
+ expect(screen.getByText(/5 of 100 locally sampled histories matched/)).toBeTruthy();
+ expect(screen.getByText("Previous session · 2026-12-09")).toBeTruthy();
+ expect(screen.queryByRole("region",{name:"Momentum leaders"})).toBeNull();
+});
+
 it("consolidates only exact company identities and prefers the current primary listing on a date tie",()=>{
  const a={id:1,symbol:"TCS",isin:"INE467B01029",exchange:"NSE",as_of:"2026-11-27",change_1d_percent:1,momentum_20d_percent:5};
  const b={...a,id:2,exchange:"BSE",momentum_20d_percent:6};

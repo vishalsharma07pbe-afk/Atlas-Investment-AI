@@ -186,3 +186,16 @@ it("shows functional QSA missing weight and matched daily research separately fr
  expect(screen.getByText(/Calendar-matched daily adjusted research/)).toBeTruthy();
  expect(screen.getByText("OFFICIAL SPECIAL")).toBeTruthy();
 });
+
+it("shows dated issuer filings when the current shortlist has no stocks",()=>{
+ const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-11",
+  stocks:[],funds:[],next_steps:[],notice:"Research only",qsa_functional:{methodology:"ATLAS-QSA-FUNCTIONAL-1",
+   status:"NO_CURRENT_RESEARCH",qualified:false,notice:"Research only",items:[],issuer_statements:[{
+    isin:"INE002A01018",annual:{period:"2026-03-31",retrieved_at:"2026-12-10T12:00:00Z",facts_cr:{REVENUE:120},source_sha256:"a".repeat(64)},
+    quarter:null,cash_sensitivity:null,conflicts:["QUARTERLY"],qualified:false}]}};
+ render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ expect(screen.getByText("Issuer filings · 1 annual · 0 quarterly")).toBeTruthy();
+ expect(screen.getByText("Audited annual · 2026-03-31")).toBeTruthy();
+ expect(screen.getByText("Conflicting quarterly filings require review.")).toBeTruthy();
+ expect(screen.queryByText("Quant Stock Analyzer · functional research")).toBeNull();
+});

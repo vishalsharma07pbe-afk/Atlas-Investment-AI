@@ -1029,6 +1029,28 @@ def cached_current_annuals(connect,instant,identities,path=PATH):
         return approved_annual_rows(db,instant,today,links,annual_links,index_permitted(),identities=identities)
 
 
+def cached_statement_research(connect, instant, path=PATH):
+    """Read current native statements without depending on any price shortlist."""
+    if not permitted():
+        return {}, {}
+    today = instant.astimezone(IST).date()
+    links = read_manifest(today, path)
+    annual_links = annual_manifest(today, path)
+    allow_index = index_permitted()
+    with closing(connect()) as db:
+        _table(db)
+        annuals = approved_annual_rows(db, instant, today, links, annual_links, allow_index)
+        quarters = {}
+        for row in db.execute("""SELECT * FROM nse_financial_filings WHERE status='AVAILABLE'
+            AND attempted_at BETWEEN ? AND ? ORDER BY attempted_at DESC,isin""",
+            ((instant-timedelta(days=7)).isoformat(), instant.isoformat())):
+            evidence = current_quarter(row, links, instant, today, allow_index)
+            if evidence is not None:
+                quarters[row["isin"]] = {**evidence, "retrieved_at": row["attempted_at"],
+                    "status": "REPORTED_CONSOLIDATED_FILING", "qualified": False}
+    return annuals, quarters
+
+
 def attach(snapshot,connect,instant,path=PATH):
     summary={"status":"DISABLED_OR_NOT_AUTHORIZED","matched_companies":0,"notice":NOTICE}
     snapshot["independent_financial_filings"]=summary

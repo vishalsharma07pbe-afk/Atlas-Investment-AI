@@ -1,5 +1,11 @@
 import unittest
-from datetime import datetime,timezone
+import json
+import sqlite3
+from contextlib import closing
+from copy import deepcopy
+from datetime import date,datetime,timedelta,timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from app import qsa_functional as f, automatic_company_evidence as a
 
@@ -30,6 +36,26 @@ class FunctionalQsaTests(unittest.TestCase):
         self.assertEqual(len(item["annual_metrics"]),2)
         self.assertEqual(item["detail_rows"][0]["metric"],"profit before tax")
         self.assertEqual(next(d for d in item["domains"] if d["domain"]=="TECHNICAL")["observed_weight"],0)
+
+    def test_ranking_requires_identical_observed_criteria_and_venue(self):
+        other_isin = "INE009A01021"
+        other = deepcopy(self.company)
+        other["isin"] = other_isin
+        other["company_evidence"]["isin"] = other_isin
+        other["observations"][0].update(id=2,symbol="OTHER")
+        for block in other["company_evidence"]["sections"].values():
+            block["source"]["endpoint"] = block["source"]["endpoint"].replace(self.isin,other_isin)
+        self.snapshot["company_reports"]["items"][other_isin] = other
+        for issuer in (self.company,other):
+            observed = issuer["observations"][0]
+            observed["adjustment_status"] = "ADJUSTED"
+            issuer["quantitative_factor_review"]["venue_technical_criteria"] = [{**observed,"criteria":[
+                {"criterion":"POSITIVE_HORIZON_MOMENTUM","observed":4 if issuer is self.company else -1,"basis":"DATED_ADJUSTED_TECHNICAL"},
+                {"criterion":"ATR_AT_MOST_FIVE_PERCENT","observed":3,"basis":"DATED_ADJUSTED_TECHNICAL"}]}]
+        with patch.object(a,"permitted",return_value=True):
+            self.assertEqual([row["comparison_rank"] for row in f.summarize(self.snapshot,self.instant)["items"]],[1,2])
+            other["quantitative_factor_review"]["venue_technical_criteria"][0]["criteria"].pop()
+            self.assertTrue(all(row["comparison_rank"] is None for row in f.summarize(self.snapshot,self.instant)["items"]))
 
     def test_revocation_stale_or_conflict_withholds_financial_points(self):
         with patch.object(a,"permitted",return_value=False):
@@ -67,6 +93,41 @@ class FunctionalQsaTests(unittest.TestCase):
             self.assertEqual(result["models"]["FCFE"]["cash_base_cr"],85)
             self.assertNotIn("conditional_value_per_share",result["models"]["FCFE"]["scenarios"][0])
             self.assertFalse(result["qualified"])
+
+    def test_statement_research_survives_rollover_revalidates_sources_and_withdraws_expired_quarter(self):
+        from app import nse_financial_filings as filings
+        from test_integrated_valuation import inputs
+        _, annual, _, _ = inputs()
+        annual.update(acquisition_method=filings.ANNUAL_ARCHIVE_METHOD, year_to_date={"revenue":120})
+        quarter_url = annual["source_url"].replace("_123_", "_456_")
+        quarter = {"isin":self.isin,"source_url":quarter_url,"period":"2026-09-30",
+                   "source_sha256":"b"*64,"scope":"CONSOLIDATED","units":"INR_CRORE","quarter":{"revenue":42}}
+        instant = self.instant
+        with TemporaryDirectory() as folder:
+            def connect():
+                db = sqlite3.connect(Path(folder)/"research.sqlite3")
+                db.row_factory = sqlite3.Row
+                return db
+
+            with closing(connect()) as db, db:
+                filings._table(db)
+                for table, row in (("nse_annual_financial_filings",annual),("nse_financial_filings",quarter)):
+                    db.execute(f"INSERT INTO {table} VALUES(?,?,?,?,?,'AVAILABLE',?)", (self.isin,row["period"],
+                        row["source_url"],instant.isoformat(),instant.isoformat(),json.dumps(row)))
+            # The issuer does not appear in any current price section or watch.
+            snapshot = {**self.snapshot,"sections":[],"company_reports":{}}
+            with (patch.object(filings,"permitted",return_value=True) as permission,
+                  patch.object(filings,"index_permitted",return_value=False),
+                  patch.object(filings,"read_manifest",return_value={self.isin:(date(2026,9,30),quarter_url)}),
+                  patch.object(filings,"annual_manifest",return_value={self.isin:(date(2026,3,31),annual["source_url"])})):
+                self.assertEqual(f.summarize(snapshot,instant)["items"],[])
+                result, = f.statement_research(snapshot,connect,instant)
+                self.assertEqual(result["annual"]["facts_cr"]["REVENUE"],120)
+                self.assertEqual(result["quarter"]["facts_cr"]["revenue"],42)
+                self.assertFalse(result["qualified"])
+                self.assertIsNone(f.statement_research(snapshot,connect,instant+timedelta(days=8))[0]["quarter"])
+                permission.return_value = False
+                self.assertEqual(f.statement_research(snapshot,connect,instant),[])
 
     def test_detailed_normalization_retains_documented_fields_without_imputation(self):
         raw={"isin":self.isin,"sections":{"cash_flow":{"status":"AVAILABLE","source":{"endpoint":"/v2/fundamentals/"+self.isin+"/cash-flow"},"data":{"type":"consolidated","time_period":"yearly","units_in":"crore","cash_flow":[{"category":"operating","history":[{"period":"Mar 2026","value":100}]}],"full_statement":[{"particular":"Change in WC","history":[{"period":"Mar 2026","value":-5}]},{"particular":"Unknown arbitrary field","history":[{"period":"Mar 2026","value":1}]}]}}}}

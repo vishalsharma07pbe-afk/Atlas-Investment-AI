@@ -22,6 +22,8 @@ def count(v):return int(v) if type(v) is int and 0<=v<=10**12 else 0
 def project3_diagnostics(overview,readiness):
     """Redacted scan funnel; current data depth is not adjusted-history acceptance."""
     venues={}
+    continuity={row.get("section"):row for row in rows(overview.get("stock_session_research"))
+                if row.get("section") in ("NSE","BSE") and row.get("qualified") is False}
     for venue in ("NSE","BSE"):
         sections=[r for r in rows(overview.get("sections")) if r.get("section")==venue]
         section=sections[0] if len(sections)==1 else {}
@@ -43,6 +45,13 @@ def project3_diagnostics(overview,readiness):
             "strict_calendar_matched_adjusted_features":sum(f.get("adjustment_status")=="ADJUSTED" and f.get("calendar_matched") is True for f in features),
             "action_exclusions":{k:count(skipped.get(k)) for k in
                 ("RAW_CORPORATE_ACTION","ADJUSTED_ACTION_RECONCILIATION","POST_MARK_CORPORATE_ACTION")}}
+        session = continuity.get(venue, {})
+        coverage_states = ("AWAITING_CURRENT_SWEEP", "AWAITING_SESSION_HISTORY",
+                           "PARTIAL_SESSION_COVERAGE", "SAMPLED_SESSION_COVERAGE_OBSERVED")
+        state = next((label for label in coverage_states if session.get("state") == label), "UNAVAILABLE")
+        venues[venue]["session_coverage"] = {"state": state, "matched": count(session.get("matched")),
+            "locally_recent_sample": count(session.get("sampled")), "eligible": count(session.get("eligible")),
+            "previous_session_retained": obj(session.get("previous")).get("qualification_eligible") is False}
     job_rows=rows(obj(readiness.get("research_jobs")).get("jobs"))
     jobs={}
     for key in ("SECTION:NSE","SECTION:BSE","STRATEGY_REPLAY","NSE_PLEDGE_FILINGS","NSE_FINANCIAL_FILINGS"):
@@ -117,9 +126,13 @@ def project3_functional(overview,valid):
         "fiscal_cash_sensitivity":sum(obj(r.get("cash_sensitivity")).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" for r in items)}
     daily=[r for r in rows(f.get("daily_adjusted_samples"))[:100] if r.get("qualified") is False and r.get("exchange") in ("NSE","BSE") and r.get("observations")==253] if current else []
     counts.update({"nse_matched_daily_research":sum(r["exchange"]=="NSE" for r in daily),"bse_matched_daily_research":sum(r["exchange"]=="BSE" for r in daily)})
+    statements = [r for r in rows(f.get("issuer_statements"))[:100] if r.get("qualified") is False] if current else []
+    independent = {"audited_annual": sum(bool(obj(r.get("annual")).get("facts_cr")) for r in statements),
+        "quarterly": sum(bool(obj(r.get("quarter")).get("facts_cr")) for r in statements),
+        "fiscal_cash_sensitivity": sum(obj(r.get("cash_sensitivity")).get("status") == "HISTORICAL_CASH_INPUT_SENSITIVITY" for r in statements)}
     return {"methodology":"ATLAS-QSA-FUNCTIONAL-ACCEPTANCE-1","runtime":"PASS" if current else "BLOCKED",
             "observations":counts,"pending_samples":[k for k,v in counts.items() if not v],"qualified":False,
-            "independent_certification":"NOT_CERTIFIED"}
+            "issuer_statement_observations":independent,"independent_certification":"NOT_CERTIFIED"}
 
 
 def project3_acceptance(capabilities,valid):
