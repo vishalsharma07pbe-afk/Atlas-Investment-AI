@@ -48,6 +48,8 @@ public class PortfolioThesisService {
    }else if("MUTUAL_FUND".equals(h.get("asset_type"))&&h.get("symbol") instanceof String code&&code.matches("[0-9]{1,18}")&&fundReads++<20){
     try{var historical=funds.holdingEvidence(Long.parseLong(code));if(historical!=null)h.put("fund_history_evidence",historical);}
     catch(RuntimeException ignored){/* Never fabricate missing fund evidence. */}
+    try{var similar=funds.similarFunds(Long.parseLong(code));if(similar!=null)h.put("fund_similar_comparison",similar);}
+    catch(RuntimeException ignored){/* Comparison is optional context. */}
     JsonNode fund=evidence.path("fund_items").path(code);
     if(allowedFunds.contains(code)&&fund.isObject()&&"SECONDARY_REPORTED_EVIDENCE".equals(fund.path("status").asText())&&code.equals(fund.path("disclosure").path("scheme_code").asText()))h.put("fund_thesis_evidence",fund);
    }

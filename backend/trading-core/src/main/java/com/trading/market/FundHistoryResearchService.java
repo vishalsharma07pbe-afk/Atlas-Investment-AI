@@ -304,6 +304,37 @@ public class FundHistoryResearchService {
     return result;
   }
 
+  /** Same-category, same-plan, same-option 1/2/3/5-year comparison for one saved scheme.
+   * One bounded read of public NAV rows; no external request and no user data.
+   * Separate from the matched-weekly shortlist, which is intentionally unchanged. */
+  public Map<String,Object> similarFunds(long schemeCode){
+    LocalDate today=LocalDate.now(MarketCalendarService.IST);
+    var self=jdbc.queryForList("SELECT category,amfi_plan,amfi_option FROM mutual_fund_schemes WHERE scheme_code=?",schemeCode);
+    if(self.isEmpty()||!(self.getFirst().get("category") instanceof String category)||category.isBlank()
+        ||!(self.getFirst().get("amfi_plan") instanceof String plan)||!(self.getFirst().get("amfi_option") instanceof String option))
+      return Map.of("status","IDENTITY_UNAVAILABLE","windows",List.of(),"qualified",false);
+    var sql=new StringBuilder("""
+      SELECT s.scheme_code,e.nav_date end_date,e.nav end_nav
+      """);
+    for(int y:FundSimilarComparison.YEARS)sql.append(",b%d.nav_date d%d,b%d.nav b%d%n".formatted(y,y,y,y));
+    sql.append("""
+      FROM mutual_fund_schemes s
+      JOIN LATERAL (SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=s.scheme_code
+        AND source_code='AMFI' AND nav>0 AND nav_date BETWEEN ?::date-7 AND ?::date
+        ORDER BY nav_date DESC LIMIT 1) e ON true
+      """);
+    for(int y:FundSimilarComparison.YEARS)sql.append("""
+      LEFT JOIN LATERAL (SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=s.scheme_code
+        AND nav>0 AND source_code IN ('AMFI','MFAPI')
+        AND nav_date BETWEEN (e.nav_date-interval '%d years'-interval '14 days')::date AND (e.nav_date-interval '%d years')::date
+        ORDER BY nav_date DESC LIMIT 1) b%d ON true
+      """.formatted(y,y,y));
+    sql.append("WHERE s.category=? AND s.amfi_plan=? AND s.amfi_option=? ORDER BY s.scheme_code LIMIT 801");
+    var rows=jdbc.queryForList(sql.toString(),today,today,category,plan,option);
+    if(rows.size()>800)return Map.of("status","COHORT_LIMIT_REQUIRES_PAGINATION","windows",List.of(),"qualified",false);
+    return FundSimilarComparison.build(rows,schemeCode);
+  }
+
   /** Latest current official AMFI observation is the endpoint, not a newer
    * secondary NAV. Validate chronological identity before truncating; retain
    * all earlier observations and never synthesize or promote an MFAPI date.
