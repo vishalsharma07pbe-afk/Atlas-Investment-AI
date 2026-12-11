@@ -85,6 +85,31 @@ def cached_reports(connect,identities,instant):
     return {k:v for k,v in result.items() if k not in conflicts}
 
 
+def operating_cash_inputs(annual):
+    """Reconcile gross capex and operating cash independently of net borrowing.
+
+    This is a historical FCFF-only input, never a signed valuation or FCFE
+    packet. Missing individual financing flows do not affect this identity.
+    """
+    from . import integrated_valuation as iv
+    cash=iv.obj(annual.get("cash_flow_ytd"))
+    leaves=iv.obj(cash.get("reported_components_cr"))
+    if cash.get("period_basis")!="FULL_FISCAL_YEAR" or cash.get("component_sign_basis")!="AS_REPORTED":
+        return None
+    if not all(iv.amount(leaves.get(k)) for k in (*iv.CAPEX,*iv.TOTALS,"depreciation_amortisation_cr")):
+        return None
+    cfo=cash.get("operating_cash_flow_cr")
+    if not iv.amount(cfo) or min(leaves["cash_open_cr"],leaves["cash_close_cr"],leaves["depreciation_amortisation_cr"])<0:
+        return None
+    if not iv.near(cfo+leaves["investing_cash_cr"]+leaves["financing_cash_cr"]+leaves["fx_cash_effect_cr"],leaves["cash_movement_cr"]) or not iv.near(leaves["cash_close_cr"]-leaves["cash_open_cr"],leaves["cash_movement_cr"]):
+        return None
+    components=[leaves[k] for k in iv.CAPEX]
+    if not (all(v>=0 for v in components) or all(v<=0 for v in components)):
+        return None
+    return {"operating_cash_cr":cfo,"capex_cr":sum(abs(v) for v in components),
+            "depreciation_cr":leaves["depreciation_amortisation_cr"]}
+
+
 def sensitivity(annual,report,isin,instant):
     from . import integrated_valuation as iv, qsa_financial_reconciliation as recon, publisher_integration as pub, nse_financial_filings as filings
     from .qsa_functional import fresh
@@ -109,7 +134,9 @@ def sensitivity(annual,report,isin,instant):
         # never insert provider WC into the annual record or signed packet.
         packet=iv.source_bound_input_packet(annual,{},None,today,alternate=alternate)
         if not packet:return None
-        cash=q.obj(packet.get("reported_annual_cash_inputs"));operating=q.obj(packet.get("reported_operating_candidates"));income=q.obj(packet.get("reported_annual_income"))
+        cash=q.obj(packet.get("reported_annual_cash_inputs")) or operating_cash_inputs(annual)
+        if not cash:return None
+        operating=q.obj(packet.get("reported_operating_candidates"));income=q.obj(packet.get("reported_annual_income"))
         pbt=income.get("profit_before_tax");tax=income.get("total_tax")
         ebit=operating.get("operating_ebit_arithmetic_candidate_cr")
         if (not all(q.num(x) for x in (pbt,tax,ebit,cash.get("operating_cash_cr"),cash.get("depreciation_cr"),cash.get("capex_cr")))
