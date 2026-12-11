@@ -237,6 +237,37 @@ CO-03 now needs the owner to run the generator with `--fetch`, review the candid
 
 `docs/ATLAS_COACH_MOVE_RULES.md` proposes decision tables for rungs 1 to 7, the FADING condition, persistence counters and a test plan. Evidence level: written, not built, not run. Rungs 2, 3, 4, 6 stay disabled until the owner answers Q1 and Q2 in that document.
 
+### Task 5 Phase B1: FADING, rung 1 and rung 5 fund path (11 Dec 2026)
+
+Built: `FundMoveRules` (every threshold and every word, in one place, "owner-approved default"), `FundMoveState` (counters in the review snapshot, `move_baseline` per fund, next to `fund_cash_baseline`; no migration), `FundMoves` (FADING, selection, cells 1-A, 1-B, 1-C and 5-A, rung 7 disabled), one hook line in `PortfolioReviewService` after `sip_comparison`, and the card ladder picture and fold text in `FundCoachCard.tsx` (one hook-free CSS block in `style.css`).
+
+Not built, by the owner's scope: rungs 2, 3, 4, 6 and the rung 5 mix path (they need numbers typed in per session; that is B2). Rung 7 exists only as a disabled step with the visible reason "tax cannot be estimated for funds yet".
+
+| Item | Evidence |
+|---|---|
+| Decision cells 1-A, 1-B (five reasons), 1-C, 5-A; FADING; selection; rung 7 off | Run: `FundMovesTest` (cell id in each test name) |
+| Counter rules and fail-closed cases | Run: `FundMoveStateTest` |
+| Boundaries T3 74/75/76, T4 219/220/221, T13 50 percent, T14 1/2, T19 2 vs 3, event age 0/179/180/181 | Run, inside those two classes |
+| Wording (no sell, buy, switch now; no causal phrases; injected titles and odd names; one sentence) | Run |
+| Snapshot holds only counters, dates, scheme codes and rung numbers | Run (asserted on `move_baseline` and `last_moves`) |
+| Card ladder, fold text, FADING tag | Run: vitest `FundCoachCard.test.tsx` |
+| Live stack, browser view, real owner data | Not run |
+
+Mutation checks (constant changed by one unit, or `>=` flipped; the named tests must fail). All were killed:
+
+| Mutation | Result |
+|---|---|
+| T3 75 to 76 and to 74; `>=` to `>` on the gap | killed |
+| T4 220 to 221 and to 219; `>` to `>=` on the age | killed |
+| T14 2 to 1 and to 3; `<` to `<=` | killed |
+| FADING reviews 2 to 1 and to 3; `>=` to `>` | killed |
+| T13 50 to 51 and to 49 | killed |
+| T19 2 to 3 and to 1; cap off by one | killed |
+| Event age 180 to 181 and to 179; `<=` to `<`; `>=0` to `>0` (a first mutation of `>=0` survived until an age-0 row was added) | killed |
+| Counter cap 9 to 8; review months 3 to 4; `amount<=0` to `<0` | killed |
+
+Known gaps, not fixed: the move list is not yet compared with the previous review (`last_moves` is stored but not yet used); a fund name taken from AMFI or a SIP record is cleaned to plain letters and digits but its words are not otherwise checked; a refresh that sees a fund as not Watch (for example when data is briefly missing) resets its counter, as the owner decided; the counter needs two reviews at least 75 days apart, so FADING cannot appear in the first months after this ships.
+
 ## 11. Dependencies and blockers
 
 - **Holding identity and folio (MFH-01, MFH-06):** the coach needs exact plan and option per holding. See `ATLAS_MF_PORTFOLIO_REVIEW_AND_ACCEPTANCE.md`.

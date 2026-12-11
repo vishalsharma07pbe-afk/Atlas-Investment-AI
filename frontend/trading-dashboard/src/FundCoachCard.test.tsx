@@ -114,4 +114,45 @@ describe("fund coach card",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
   expect(container.textContent).not.toMatch(/no longer listed|closed or merged/);
  });
+
+ const rungs=(cur:number)=>[1,2,3,4,5,6,7].map(n=>({rung:n,label:["Keep going","Raise SIP","Lower SIP","Pause SIP","Redirect future SIP","Stage a lump sum","Worth reviewing a move"][n-1],
+  state:(n===cur?"CURRENT":n===7?"OFF":[2,3,4,6].includes(n)?"NEEDS_YOUR_NUMBERS":"NOT_NOW") as "CURRENT"|"NOT_NOW"|"NEEDS_YOUR_NUMBERS"|"OFF",
+  ...(n===7?{reason:"tax cannot be estimated for funds yet"}:{})}));
+ const move={rung:5,headline:"Worth thinking about sending part of your monthly SIP from Fund A to Fund B, a fund you already hold.",monthly_amount_up_to:"2500",
+  costs:["Stamp duty on the new purchase is 0.005 percent, about Rs 0.13 on each payment of Rs 2500.","No units are redeemed, so there is no exit load and no tax."],
+  do_nothing:"If you change nothing, your SIP keeps going into Fund A as it does now, and we look again on 2027-03-11.",
+  what_would_change_our_view:["The fund catching up with similar funds at the next review."],review_on:"2027-03-11",
+  sources:[{name:"Comparison with similar funds, calculated by ATLAS from AMFI NAV history",date:"2026-12-11"},{name:"Fund event: The fund's manager change was reported",url:"https://www.amfiindia.com/x",date:"2026-11-11"}]};
+ it("shows a fading fund with the ladder highlighted and the same words under it",()=>{
+  const c=card({health:{tag:"FADING",headline:"Worth a closer look",why:"The fund's manager change was reported on 2026-11-11, and the fund has also been behind similar funds across two reviews."},
+   next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"The fund catching up."},ladder:{current:5,head:"Gentlest step first.",rungs:rungs(5)},move});
+  const {container}=render(<FundCoachCard card={c}/>);
+  expect(container.querySelector(".coach-tag")!.textContent).toContain("Closer look");
+  const on=container.querySelectorAll("ol.coach-ladder li.on");
+  expect(on.length).toBe(1);expect(on[0].textContent).toBe("5");expect(on[0].getAttribute("aria-current")).toBe("step");
+  expect(container.querySelectorAll("ol.coach-ladder li").length).toBe(7);
+  expect(container.textContent).toContain("This fund is at step 5 of 7: Redirect future SIP.");
+ });
+ it("keeps costs, do-nothing, what would change and dated sources inside the numbers fold",()=>{
+  const c=card({next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"The fund catching up."},ladder:{current:5,head:"x",rungs:rungs(5)},move});
+  const {container}=render(<FundCoachCard card={c}/>);
+  const fold=container.querySelector("details")!;
+  for(const t of ["0.005 percent","no exit load and no tax","If you change nothing","The fund catching up with similar funds","dated 2026-11-11","dated 2026-12-11","Up to Rs 2500 a month","Step 7, Worth reviewing a move: off. tax cannot be estimated for funds yet"])
+   expect(fold.textContent).toContain(t);
+  const outside=container.textContent!.replace(fold.textContent!,"");
+  expect(outside).not.toContain("0.005 percent");expect(outside).not.toContain("dated 2026-11-11");
+  expect(outside).toContain("Worth thinking about sending part of your monthly SIP");
+  expect(container.textContent).not.toMatch(/\b(sell|buy|switch now)\b/i);
+ });
+ it("says why there is no change yet inside the fold and shows no move",()=>{
+  const c=card({ladder:{current:1,head:"x",rungs:rungs(1)},why_no_change:"We would need a second review, at least 75 days after the first, before suggesting a change."});
+  const {container}=render(<FundCoachCard card={c}/>);
+  expect(container.querySelector("details")!.textContent).toContain("Why no change yet: We would need a second review");
+  expect(container.querySelector("details")!.textContent).not.toContain("Stamp duty");
+  expect(container.querySelector("ol.coach-ladder li.on")!.textContent).toBe("1");
+ });
+ it("shows no ladder and no move for an older card without them",()=>{
+  const {container}=render(<FundCoachCard card={card()}/>);
+  expect(container.querySelector("ol.coach-ladder")).toBeNull();expect(container.textContent).not.toContain("Costs");
+ });
 });

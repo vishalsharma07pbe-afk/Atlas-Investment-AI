@@ -1411,6 +1411,8 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .coach-steady{border-left-color:var(--accent)}.coach-steady .coach-tag{color:var(--accent)}
 .coach-watch{border-left-color:#c18a35}.coach-watch .coach-tag{color:#c18a35}
 .coach-early{border-left-color:var(--row-line)}
+.coach-fading{border-left-color:#b5523b}.coach-fading .coach-tag{color:#b5523b}
+.coach-ladder{display:flex;gap:4px;list-style:none;margin:6px 0 2px;padding:0}.coach-ladder li{width:22px;height:22px;border-radius:50%;border:1px solid var(--row-line);display:flex;align-items:center;justify-content:center;font-size:11px;opacity:.55}.coach-ladder li.on{opacity:1;background:#c18a35;color:#fff;border-color:#c18a35}.coach-ladder li.s-off{border-style:dashed}
 .coach-why{margin:0}
 .coach-periods{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .coach-periods li{display:grid;grid-template-columns:5rem 4.5rem 1fr;gap:8px;align-items:center}
