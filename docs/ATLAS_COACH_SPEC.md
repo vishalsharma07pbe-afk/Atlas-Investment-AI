@@ -180,18 +180,32 @@ Status values: **Gap**, **Partial**, **Exists** (from my read of the repository,
 
 ## 10a. Implementation status (Phase 1 slice, branch feature/atlas-claude-engine)
 
-Evidence level: "Run here" means executed in the build sandbox. "Not run" means written and syntax checked only; it needs the owner's machine or hosted CI.
+Evidence level: "Run" means executed on the owner's machine (11 Dec 2026: JDK 21 and Maven, Python 3.12, Node, Testcontainers Postgres). "Not run" means not executed. "Live" would mean run against the running stack with real data; nothing here has been checked live.
 
 | Criterion | What exists | Evidence |
 |---|---|---|
-| CO-02 | 2y and 5y observed returns (`FundHistoryResearchService.windowCagr`), and a same-category, same-plan, same-option comparison for 1/2/3/5 years (`FundSimilarComparison`, attached as `fund_similar_comparison`). Missing history reads "not enough history". | Comparison logic and its 6 tests: run here with stand-in JUnit. SQL query and `windowCagr` JUnit test: not run. |
-| CO-05 | Health tag from stored comparison inputs, withheld below 2 comparable periods (`FundCoach`, COACH-1). No "Fading" tag until a documented cause exists. | 8 tests run here with stand-in JUnit. |
-| CO-08 | Rungs 1 (keep going) and "keep and review" only. Rungs 2 to 7 are not decided by the engine; they need a recorded budget, goal or eligible target fund. | Same 8 tests. |
-| CO-09 | Raise or lower SIP side-by-side under three stated return assumptions (`mutual_fund_sip_whatif.py`, SIP-WHATIF-1). Shows the money effect only; the budget effect needs a recorded budget (open). | 5 new tests plus 4 existing planning tests: run here with the real runner, all pass. Route itself: not run. |
-| CO-01 (partly) | `FundCoachCard` and `SipWhatIf` components, mounted in the Portfolio Doctor and the fund plan view. | Syntax checked only. vitest and type check not run. |
-| CO-03, CO-04, CO-06, CO-07 | Not started. Merged-fund history, event detection and source-bound root cause are Phase 2. The card says plainly that no root cause has been checked. | n/a |
+| CO-02 | 2y and 5y observed returns (`FundHistoryResearchService.windowCagr`), and a same-category, same-plan, same-option comparison for 1/2/3/5 years (`FundSimilarComparison`, attached as `fund_similar_comparison`). Missing history reads "not enough history". | Run: targeted Maven tests for FundHistoryResearchService (incl. the 2y/5y and cohort-cache tests) and FundSimilarComparison pass against a Testcontainers Postgres. `EXPLAIN ANALYZE` on the largest category: not run (no Postgres with NAV data available). Live: no. |
+| CO-05 | Health tag from stored comparison inputs, withheld below 2 comparable periods (`FundCoach`, COACH-1). No "Fading" tag until a documented cause exists. | Run: FundCoachTest (8 tests) passes in Maven. Live: no. |
+| CO-08 | Rungs 1 (keep going) and "keep and review" only. Rungs 2 to 7 are not decided by the engine; they need a recorded budget, goal or eligible target fund. | Run: same FundCoachTest. |
+| CO-09 | Raise or lower SIP side-by-side under three stated return assumptions (`mutual_fund_sip_whatif.py`, SIP-WHATIF-1). Shows the money effect only; the budget effect needs a recorded budget (open). | Run: Python suite (1,482 tests on Python 3.12) passes, including the SIP what-if tests; the app loads with the route. Live: no. |
+| CO-01 (partly) | `FundCoachCard` and `SipWhatIf` components, mounted in the Portfolio Doctor and the fund plan view. | Run: `tsc --noEmit` clean and vitest passes (176 files, 558 tests) with these components rendering in jsdom. Live: no. |
+| CO-11 (partly) | `PortfolioMixMap` (new, mounted by one line in the diversification section of the Portfolio Doctor) shows the current mix by fund category as one picture with a text equivalent and one sentence. The industry picture and the numbers sit behind a fold, with the disclosure date and the share of the portfolio that could be placed in an industry; unknown stays "Not classified". No target mix exists, so no overweight or underweight is shown. "Send future SIP money somewhere else" shows before and after as plain arithmetic on recorded values (no growth, nothing sold). Reuses `PortfolioDiversification` and `PortfolioLookThrough` output; no backend change. | Run: known-answer tests for the redirect arithmetic, unknown-category handling, missing industry data, and rendering. Live: no. Overweight and underweight: blocked on a recorded target mix (needs stored owner data, not added). |
+| CO-03 | **BLOCKED.** Loader only: `fund_closures.py` reads an owner-attested `fund-closures.json` (schema FUND-CLOSURES-1) and a read-only status route `GET /api/v1/intelligence/mutual-funds/closure-manifest-status`. Not wired into the comparison. The label and `closed_funds_included:false` are unchanged. No real data file exists. | Run: 9 loader tests (missing, valid, stale after 90 days, future date, invalid files, 500-entry limit, duplicate keys, NaN, symlink). Missing input: see "CO-03 investigation" below. |
+| CO-04, CO-06, CO-07 | Not started. Merged-fund history, event detection and source-bound root cause are Phase 2. The card says plainly that no root cause has been checked. | n/a |
 
 Known limits of the similar-funds comparison: the cohort uses the funds in the local NAV store, so closed and merged funds are included only if their history was stored (CO-03 is open). Peer start dates use the nearest NAV up to 14 days before the window start, without the gap check applied to the held fund's own series.
+
+### CO-03 investigation (11 Dec 2026)
+
+Question: do the free sources already used list discontinued schemes and their old NAV history?
+
+- **AMFI `NAVAll.txt`** (fetched read-only on 11 Dec 2026, 14,527 scheme rows): a one-day file with one NAV per scheme and no closed, merged or merged-into field. About 3,979 non-Direct rows carry a NAV date before 2022 (for example fixed-maturity plans last priced in 2017), so dormant schemes can appear, but only with their final NAV and never with history. Schemes merged away are not reliably listed, and nothing says where they went.
+- **`AmfiFeedService.importNav`** only inserts and updates schemes present in the file. It never marks a scheme closed and never removes one, so a scheme stored earlier keeps an old last NAV date.
+- **History provider (`api.mfapi.in`, `AmfiFeedService.history(code)`)**: fetched one scheme code at a time. The repository holds no list of closed codes to ask for. One test request from this environment failed to connect, so whether it holds old history for a dormant scheme is **not verified**.
+- **Effect on the comparison today:** the peer query requires a NAV on the shared official end date, so a scheme that stopped earlier drops out of later windows. That matches the label "closed and merged funds are not included".
+- **AMFI scheme master:** not checked; nothing in the repository reads it.
+
+Conclusion: no source already in use supplies closure dates, merger targets, or the old NAV history of closed schemes. CO-03 is **BLOCKED** on this exact input: an owner-attested `fund-closures.json` (scheme code, category, plan, option, CLOSED or MERGED, merged-into code, effective date, source URL and title, attested-on date) **and** a permitted source for those schemes' NAV history (for example `api.mfapi.in` reachable from the deployment and confirmed to return the old series for those codes). Rule to apply and test once both exist: a closed scheme counts in a window only if it has a NAV on the shared end date and a start NAV within the usual 14 days before the window start. Its history ends at the effective date, so it can count only for windows ending on or before that date. The same end-date rule as for live funds is kept.
 
 ## 11. Dependencies and blockers
 
