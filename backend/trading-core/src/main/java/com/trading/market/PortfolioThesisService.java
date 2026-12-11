@@ -44,6 +44,7 @@ public class PortfolioThesisService {
   Set<String> allowedFunds=new HashSet<>();
   for(var identity:fundIdentities)allowedFunds.add(String.valueOf(identity.get("scheme_code")));
   int fundReads=0;
+  JsonNode closures=holdings.stream().anyMatch(x->"MUTUAL_FUND".equals(x.get("asset_type")))?FundClosuresFeed.fetch(client,intelligenceUrl,serviceToken,json):null;
   for(var h:holdings){
    if("EQUITY".equals(h.get("asset_type"))){
     String key=h.get("exchange")+":"+h.get("isin");
@@ -51,7 +52,7 @@ public class PortfolioThesisService {
    }else if("MUTUAL_FUND".equals(h.get("asset_type"))&&h.get("symbol") instanceof String code&&code.matches("[0-9]{1,18}")&&fundReads++<20){
     try{var historical=funds.holdingEvidence(Long.parseLong(code));if(historical!=null)h.put("fund_history_evidence",historical);}
     catch(RuntimeException ignored){/* Never fabricate missing fund evidence. */}
-    try{var similar=funds.similarFunds(Long.parseLong(code));if(similar!=null)h.put("fund_similar_comparison",similar);}
+    try{var similar=funds.similarFunds(Long.parseLong(code));if(similar!=null)h.put("fund_similar_comparison",FundSurvivorship.apply(similar,closures));}
     catch(RuntimeException ignored){/* Comparison is optional context. */}
     try{h.put("coach_card",FundCoach.card(h,java.time.LocalDate.now(MarketCalendarService.IST)));}
     catch(RuntimeException ignored){/* The card is optional; never block the review. */}

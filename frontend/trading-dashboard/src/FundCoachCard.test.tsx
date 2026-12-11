@@ -37,4 +37,16 @@ describe("fund coach card",()=>{
   render(<FundCoachCard card={card({health:{tag:"UNKNOWN" as never,headline:"Too early to judge",why:"Not enough history."}})}/>);
   expect(screen.getByText("Too early to judge")).toBeTruthy();
  });
+ it("states survivorship only inside the numbers fold and only when counts exist",()=>{
+  const base=card();
+  const withCounts=card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,closed_since_start_count:3}:p)});
+  const {container}=render(<FundCoachCard card={withCounts}/>);
+  const details=container.querySelector("details")!;
+  expect(details.textContent).toContain("3 years ago: 13 similar funds existed. At least 3 have since closed or merged. They are not ranked.");
+  expect(container.querySelector("section > ul[aria-label]")).toBeNull();   // not on the first screen
+ });
+ it("shows no survivorship line and invents nothing without counts",()=>{
+  const {container}=render(<FundCoachCard card={card()}/>);
+  expect(container.textContent).not.toMatch(/since closed or merged/);
+ });
 });

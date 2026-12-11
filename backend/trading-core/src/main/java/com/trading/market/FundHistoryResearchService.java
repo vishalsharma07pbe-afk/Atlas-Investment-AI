@@ -342,7 +342,10 @@ public class FundHistoryResearchService {
       if(cohortCache.size()>=MAX_COHORTS_CACHED)cohortCache.clear();
       cohortCache.put(key,new CohortCache(Instant.now(),today,rows));
     }
-    return FundSimilarComparison.build(rows,schemeCode);
+    var built=FundSimilarComparison.build(rows,schemeCode);
+    if(!"AVAILABLE".equals(built.get("status")))return built;
+    var withIdentity=new LinkedHashMap<>(built);withIdentity.put("cohort_identity",Map.of("category",category,"plan",plan,"option",option));
+    return withIdentity;
   }
   private static final long COHORT_TTL_SECONDS=1800;
   private static final int MAX_COHORTS_CACHED=64;
