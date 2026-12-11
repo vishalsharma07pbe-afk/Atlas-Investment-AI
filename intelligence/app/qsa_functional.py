@@ -40,14 +40,19 @@ def fresh(value,instant,hours=24):
 def provider_report(company,isin,instant):
     """Recompute only authorized current exact-source blocks; never trust a stale derived summary."""
     from .automatic_company_evidence import permitted
-    if not permitted() or company.get("isin")!=isin or not fresh(company.get("retrieved_at"),instant):return {"isin":isin,"sections":{}}
+    if not permitted() or company.get("isin")!=isin:return {"isin":isin,"sections":{}}
+    # The composite timestamp is the oldest retained section, not the
+    # timestamp of every new observation in a partial refresh.
+    latest=company.get("last_refresh_at") or company.get("retrieved_at")
+    if not fresh(latest,instant):return {"isin":isin,"sections":{}}
     sections={}
     for name,suffix in SUFFIX.items():
         block=q.obj(q.obj(company.get("sections")).get(name));source=q.obj(block.get("source"))
         if (block.get("status")=="AVAILABLE" and source.get("provider")=="UPSTOX"
-                and source.get("endpoint")==f"/v2/fundamentals/{isin}/{suffix}" and fresh(source.get("retrieved_at"),instant)):
+                and source.get("endpoint")==f"/v2/fundamentals/{isin}/{suffix}" and fresh(source.get("retrieved_at"),instant)
+                and datetime.fromisoformat(source["retrieved_at"])<=datetime.fromisoformat(latest)):
             sections[name]=block
-    return {"isin":isin,"sections":sections,"retrieved_at":company["retrieved_at"]}
+    return {"isin":isin,"sections":sections,"retrieved_at":company["retrieved_at"],"last_refresh_at":latest}
 
 def details(report,today):
     result=[]
@@ -244,6 +249,29 @@ def comparable_observations(snapshot, instant):
     return rows
 
 
+def cached_native_pledges(db,instant):
+    """Read exact, currently authorized native aggregate receipts for broad peers."""
+    from . import nse_pledge_filings as pledge, publisher_integration as pub
+    if not pledge.permitted() or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nse_pledge_filings'").fetchone():
+        return {}
+    today=instant.astimezone(IST).date()
+    result={}
+    for row in db.execute("SELECT isin,attempted_at,payload FROM nse_pledge_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+                          ((instant-timedelta(days=7)).isoformat(),instant.isoformat())):
+        try:
+            v=json.loads(row["payload"]);isin=row["isin"]
+            period=date.fromisoformat(v["period"])
+            if (not q.exact_isin(isin) or v.get("isin")!=isin or not pledge.archive_url(v.get("source_url"))
+                or not v["source_url"].endswith(".html") or not fresh(row["attempted_at"],instant,7*24)
+                or pledge.quarter(period.strftime("%d-%b-%Y"),today)!=period
+                or not pub.digest(v.get("source_sha256")) or pub.pledge_fields(v) is None):
+                continue
+            result[isin]={**v,"retrieved_at":row["attempted_at"],"status":"REPORTED_QUARTERLY_AGGREGATE",
+                          "qualified":False,"notice":pledge.NOTICE}
+        except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):continue
+    return result
+
+
 def comparable_reports(snapshot, connect, instant):
     """Reuse fresh cached issuer reports beyond the top-five watch slots."""
     from . import automatic_company_evidence as cache, nse_financial_filings as filings, publisher_integration as pub
@@ -259,6 +287,7 @@ def comparable_reports(snapshot, connect, instant):
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automatic_company_evidence'").fetchone():
             return {}
+        native_pledges=cached_native_pledges(db,instant)
         entries = db.execute("""SELECT isin,payload FROM automatic_company_evidence WHERE status IN ('AVAILABLE','PARTIAL')
             AND attempted_at BETWEEN ? AND ? ORDER BY attempted_at DESC,isin""",
             ((instant-timedelta(hours=24)).isoformat(),instant.isoformat()))
@@ -283,7 +312,7 @@ def comparable_reports(snapshot, connect, instant):
                 quarter_sources = observed["QUARTERLY_FILING"]
                 findings = ["CONFLICTING_FINANCIAL_FILING_EVIDENCE"] if any(
                     pub.conflicts(a,b) for i,a in enumerate(quarter_sources) for b in quarter_sources[i+1:]) else []
-                pledge,pledge_conflict=pub.latest_pledge(pub.select(alternate,isin,"SHARE_CAPITAL",instant),isin,today)
+                pledge,pledge_conflict=pub.latest_pledge(pub.select(alternate,isin,"SHARE_CAPITAL",instant),isin,today,native=native_pledges.get(isin))
                 if pledge_conflict:findings.append("CONFLICTING_PLEDGE_FILING_EVIDENCE")
                 factor = {**q.summarize(source,pledge,rows[isin],today),"financial_reconciliation":annual_review}
                 supplemental[isin] = {"isin":isin,"qualified":False,"company_evidence":source,
