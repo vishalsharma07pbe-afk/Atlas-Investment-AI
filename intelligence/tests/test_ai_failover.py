@@ -129,6 +129,18 @@ class AIFailoverTests(unittest.TestCase):
             self.assertEqual(generate.call_args.args[2]["properties"]["choices"]["maxItems"],15)
             self.assertEqual(reserve.call_count,2)
 
+    def test_local_challenge_restricts_citations_to_known_paths(self):
+        path="/FINANCIAL/QUARTER/NET_PROFIT/has_seasonal_comparison"
+        with patch.object(ai,"_order",return_value=["OLLAMA","GROQ"]), +             patch.object(ai,"_enabled",return_value=True), +             patch.object(ai.ai_budgets,"reserve",return_value=True), +             patch.object(ai,"_record_success"), +             patch.object(ai,"_defer_failure"), +             patch.object(ai,"_generate",return_value=json.dumps({"review":[path]})) as generate:
+            result=ai.local_evidence_challenge("Review supplied evidence",[path])
+            self.assertEqual(result["status"],"MODEL_GROUNDED")
+            provider,_,schema,_=generate.call_args.args
+            self.assertEqual(provider,"OLLAMA")
+            self.assertEqual(schema["properties"]["review"]["items"]["enum"],[path])
+            generate.return_value=json.dumps({"review":["/FINANCIAL/UNKNOWN"]})
+            result=ai.local_evidence_challenge("Review supplied evidence",[path])
+            self.assertEqual(result["attempts"],[{"provider":"OLLAMA","status":"FAILED","reason":"UNSUPPORTED_CITATION"}])
+
     def test_groq_grounded_research_receives_exact_schema(self):
         import json
         answer={"answer":"Review","findings":[{"statement":"Evidence","evidence_ids":["S1"]}],

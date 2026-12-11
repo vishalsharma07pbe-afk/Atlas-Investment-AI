@@ -27,11 +27,11 @@ class PortfolioThesisTests(unittest.TestCase):
     def test_local_model_only_and_evidence_hash(self):
         item=thesis._items(thesis.selection(self.rows))[0]
         item["company_evidence"]={"isin":item["isin"],"sections":{"ratios":{"status":"AVAILABLE","data":[{"name":"P/E","company_value":20,"sector_value":15,"unit":"RATIO","sector_unit":"RATIO"},{"name":"Unknown ratio","company_value":999}]}}}
-        def runner(prompt,ids,providers):
-            self.assertEqual(providers,["OLLAMA"])
+        def runner(prompt,paths):
             self.assertNotIn("private-owner",prompt)
             self.assertNotIn("999",prompt)
-            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"findings":[{"statement":'{"path":"/RATIOS/PE/company","value":20}',"evidence_ids":["RATIOS"]}]}}
+            self.assertIn("/RATIOS/PE/company",paths)
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"review":["/RATIOS/PE/company"]}}
         with patch.object(thesis,"_local_enabled",return_value=True):
             thesis._review([item],thesis.connect,runner,datetime.now(timezone.utc))
             with thesis.connect() as db:
@@ -45,15 +45,12 @@ class PortfolioThesisTests(unittest.TestCase):
             "quarterly_income":{"status":"AVAILABLE","source":{"provider":"UPSTOX","endpoint":endpoint,
                 "retrieved_at":instant.isoformat()},"data":{"statement_type":"consolidated","time_period":"quarterly",
                 "units":"crore","series":{"net_profit":[{"period":"2026-09-30","value":28}]}}}}}
-        def runner(prompt,ids,providers):
-            self.assertEqual(providers,["OLLAMA"])
-            self.assertIn("FINANCIAL",ids)
+        def runner(prompt,paths):
             for private in (item["isin"],"private-owner","portfolio-cash","quantity"):
                 self.assertNotIn(private,prompt)
             path="/FINANCIAL/QUARTER/NET_PROFIT/has_seasonal_comparison"
-            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"findings":[
-                {"statement":f'{{"path":"{path}","value":false}}',"evidence_ids":["FINANCIAL"]},
-                {"statement":'{"path":"/FINANCIAL/QUARTER/NET_PROFIT/reported_amount","value":999}',"evidence_ids":["FINANCIAL"]}]}}
+            self.assertIn(path,paths)
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"review":[path]}}
         with patch.object(thesis,"_local_enabled",return_value=True),patch.object(company,"permitted",return_value=True):
             thesis._review([item],thesis.connect,runner,instant)
         with thesis.connect() as db:
@@ -108,18 +105,16 @@ class PortfolioThesisTests(unittest.TestCase):
         with patch.object(fund_disclosures,"permitted",return_value=False):
             self.assertEqual(thesis.fund_evidence([row],instant),{})
 
-    def test_local_claims_reject_wrong_value_prose_and_unsafe_units(self):
+    def test_local_claims_reject_unknown_paths_and_unsafe_units(self):
         item=thesis._items(thesis.selection(self.rows))[0]
         row={"name":"P/E","company_value":20,"sector_value":15,"unit":"RATIO","sector_unit":"RATIO"}
         item["company_evidence"]={"isin":item["isin"],"sections":{"ratios":{"status":"AVAILABLE","data":[row]}}}
         pack=thesis._pack(item)
         self.assertEqual(pack["RATIOS"]["PE"]["company"],20)
-        def runner(prompt,ids,providers):
-            self.assertEqual(providers,["OLLAMA"])
+        def runner(prompt,paths):
             self.assertNotIn(item["isin"],prompt)
-            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"findings":[
-                {"statement":'{"path":"/RATIOS/PE/company","value":999}',"evidence_ids":["RATIOS"]},
-                {"statement":"Unsupported prose","evidence_ids":["RATIOS"]}]}}
+            self.assertNotIn("/RATIOS/UNRELATED/company",paths)
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"review":["/RATIOS/UNRELATED/company"]}}
         with patch.object(thesis,"_local_enabled",return_value=True):
             thesis._review([item],thesis.connect,runner,datetime.now(timezone.utc))
         with thesis.connect() as db:

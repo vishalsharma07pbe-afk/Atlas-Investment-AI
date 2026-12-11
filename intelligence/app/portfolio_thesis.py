@@ -15,8 +15,8 @@ import sqlite3
 from . import automatic_company_evidence as company, automatic_news as news, ai_failover, ai_claims
 from .market_client import backend_json
 
-NOTICE="Local model assertions checked against supplied public observations only; not independent source verification or an investment verdict."
-REVIEW_VERSION="PRIVATE-SCALAR-3"
+NOTICE="Local model priorities grounded in supplied public observations. Source verification and investment decisions are assessed separately."
+REVIEW_VERSION="PRIVATE-SCALAR-4"
 RATIOS={"p/e":"PE","pe":"PE","price to earnings":"PE","p/b":"PB","price to book":"PB",
         "roe":"ROE","return on equity":"ROE","roce":"ROCE","return on capital employed":"ROCE",
         "debt to equity":"DEBT_EQUITY","debt/equity":"DEBT_EQUITY"}
@@ -151,20 +151,19 @@ def _review(items,db_connect,runner,instant):
                 continue
         clean=[]
         try:
+            facts=ai_claims.catalog({k:v for k,v in pack.items() if k!="LIMITS"})
             prompt=("Challenge an earnings or valuation explanation using only the supplied anonymous public observations. "
                     "Prioritize earnings-period gaps or contradictory figures over ratios. Without dated financial support, prefer a limitation. "
-                    "Return 1 to 8 findings with statement containing a JSON object encoded as a string "
-                    'with exactly path and value, e.g. {"path":"/RATIOS/PE/company","value":20}. '
-                    "Use an exact scalar at an existing path; evidence_ids must contain exactly the top-level domain. "
-                    "No prose, private inference, predictions, new calculations or trade actions. "
-                    "News topics are not confirmed events; ratio periods may be unspecified.\n"
-                    +json.dumps(pack,allow_nan=False,ensure_ascii=True))
-            result=runner(prompt,list(pack),providers=["OLLAMA"])
+                    'Return one JSON object with a "review" array of 1 to 8 distinct observation paths. '
+                    "Select from the supplied paths. News topics are leads, and ratio periods may be unspecified.\n"
+                    +json.dumps({"observations":facts,"limitations":pack["LIMITS"]},allow_nan=False,ensure_ascii=True))
+            result=runner(prompt,tuple(facts))
             if result.get("status")=="MODEL_GROUNDED" and result.get("provider")=="OLLAMA":
-                findings=result["response"]["findings"]
-                if isinstance(findings,list) and 1<=len(findings)<=8:
-                    audit=ai_claims.audit(pack,findings)
-                    clean=audit["findings"]
+                selected=result["response"]["review"]
+                if (isinstance(selected,list) and 1<=len(selected)<=8 and
+                    all(isinstance(path,str) and path in facts for path in selected) and len(set(selected))==len(selected)):
+                    clean=[{"statement":path+" = "+json.dumps(facts[path],ensure_ascii=True),
+                            "evidence_ids":[path.split("/")[1]],"claim_path":path} for path in selected]
         except Exception:
             clean=[]
         with closing(db_connect()) as db,db:
@@ -233,7 +232,7 @@ def _reuse_public_company_reports(db_connect,active_isins,instant):
         return 0
 
 
-def refresh(db_connect=connect,loader=backend_json,runner=ai_failover.grounded_research,instant=None):
+def refresh(db_connect=connect,loader=backend_json,runner=ai_failover.local_evidence_challenge,instant=None):
     if not enabled():
         return
     instant=instant or datetime.now(timezone.utc)
