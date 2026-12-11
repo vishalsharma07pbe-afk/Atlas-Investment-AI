@@ -1329,6 +1329,7 @@ def main():
     parser.add_argument("--final-engine-audit",action="store_true",help="Audit the six integrated modules and redacted manual-owner workflow; report evidence gaps separately")
     parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
     parser.add_argument("--held-stock-research",action="store_true",help="Verify the signed-in held equity foundation and print only aggregate coverage")
+    parser.add_argument("--held-stock-automation",action="store_true",help="Verify held-stock automation state and print only aggregate counts")
     parser.add_argument("--held-stock-decisions",action="store_true",help="Verify the signed-in decision plans and print only aggregate coverage")
     args=parser.parse_args()
     if args.held_stock_research and (args.full_acceptance or args.held_stock_decisions):
@@ -1376,6 +1377,9 @@ def main():
                         "advanced_evidence":_obj(broad.get("advanced_engine_acceptance")).get("status")}
                 except (RuntimeError,ValueError,TypeError,KeyError,AttributeError):
                     result["full_acceptance"]={"runtime":"BLOCKED","reason":"LOCAL_ACCEPTANCE_REQUEST_OR_CONTRACT_FAILED"}
+        elif args.held_stock_automation:
+            from held_stock_automation_acceptance import accept
+            result=accept(session.request)
         elif args.held_stock_research:
             result=held_stock_acceptance(session.request)
         else:
@@ -1393,6 +1397,7 @@ def main():
                 if result is not None:result["runtime"]="BLOCKED";result["checks"]["session_logout"]="BLOCKED"
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
+    if args.held_stock_automation:return 0 if result["runtime"]=="PASS" else 1
     if args.held_stock_research:return 0 if result["runtime"]=="PASS" and result["research_readiness"]["foundation_ready"] else 1
     if args.held_stock_decisions:
         if result["runtime"]!="PASS":return 1

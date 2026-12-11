@@ -1,5 +1,15 @@
 # ATLAS acceptance matrix
 
+## Fragment 1 Batch 4 Intelligent Automation, 12 December 2026 IST
+
+| Gate | Verified result |
+| --- | --- |
+| Unattended research, change detection, deduplication | IMPLEMENTED_TESTED. 240 cycles with 34 restarts over 30 unchanged holdings gave zero events and zero notifications. Genuine events are explained with exact evidence references and delivered once. |
+| Zones, grouping, urgency, stale evidence | IMPLEMENTED_TESTED. Hysteresis, cooldown, revalidation, sector and market grouping, flap window and stale-evidence withholding are covered. |
+| Failure, recovery, isolation, immutability | IMPLEMENTED_TESTED. Backoff, a single outage notice, silent recovery, owner scoping and database immutability are covered. |
+| Outcomes | IMPLEMENTED_TESTED. Price-only 20 session comparison, insufficient-sample verdict and no automatic promotion. |
+| Live nine-holding run | PARTIAL_EVIDENCE. The scheduler ran unattended on the rebuilt backend with health OK and zero events. The authenticated aggregate acceptance needs the owner login (EXTERNAL_BLOCKED). |
+
 ## Fragment 1 Batch 3 Stock Coach browser acceptance, 12 December 2026 IST
 
 | Gate | Verified result |
