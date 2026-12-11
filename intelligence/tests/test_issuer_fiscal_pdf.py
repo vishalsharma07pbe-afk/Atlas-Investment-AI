@@ -165,3 +165,27 @@ class IssuerFiscalPdfTests(unittest.TestCase):
         stale=NOW-timedelta(days=cache.ANNUAL_HISTORY_CACHE_DAYS+1)
         with patch.object(cache,"permitted",return_value=True):
             self.assertIsNone(cache.annual_capture(report(stale,192113),isin,NOW))
+
+    def test_fcff_cash_inputs_do_not_require_fcfe_financing_components(self):
+        from app import provider_fiscal_cash as cross, integrated_valuation as iv
+        from copy import deepcopy
+        leaves={k:0 for k in iv.CAPEX}
+        leaves.update(ppe_purchases_cr=-50,investing_cash_cr=-70,financing_cash_cr=-10,
+            fx_cash_effect_cr=0,cash_open_cr=100,cash_close_cr=120,cash_movement_cr=20,
+            depreciation_amortisation_cr=25)
+        annual={"cash_flow_ytd":{"period_basis":"FULL_FISCAL_YEAR",
+            "component_sign_basis":"AS_REPORTED","operating_cash_flow_cr":100,
+            "reported_components_cr":leaves}}
+        self.assertIsNone(iv.reported_cash_inputs(annual))
+        self.assertEqual(cross.operating_cash_inputs(annual),
+            {"operating_cash_cr":100,"capex_cr":50,"depreciation_cr":25})
+        for key in ("cash_close_cr","financing_cash_cr","ppe_purchases_cr"):
+            bad=deepcopy(annual)
+            bad["cash_flow_ytd"]["reported_components_cr"].pop(key)
+            self.assertIsNone(cross.operating_cash_inputs(bad))
+        bad=deepcopy(annual)
+        bad["cash_flow_ytd"]["reported_components_cr"]["cash_close_cr"]=121
+        self.assertIsNone(cross.operating_cash_inputs(bad))
+        bad=deepcopy(annual)
+        bad["cash_flow_ytd"]["reported_components_cr"]["intangible_purchases_cr"]=1
+        self.assertIsNone(cross.operating_cash_inputs(bad))
