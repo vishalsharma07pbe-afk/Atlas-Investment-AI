@@ -112,3 +112,56 @@ class IssuerFiscalPdfTests(unittest.TestCase):
             self.assertIsNone(cross.sensitivity(annual,bad,f.ISIN,NOW))
             allowed.return_value=False
             self.assertIsNone(cross.sensitivity(annual,report,f.ISIN,NOW))
+
+    def test_cash_recovery_uses_exact_section_and_retained_annual_vintage(self):
+        from app import provider_fiscal_cash as cross, automatic_company_evidence as cache
+        from datetime import timedelta
+        import json
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        isin=f.ISIN
+        def report(stamp, value):
+            return {"isin":isin,"retrieved_at":stamp.isoformat(),
+                "sections":{"cash_flow":{"status":"AVAILABLE",
+                    "source":{"provider":"UPSTOX","endpoint":"/v2/fundamentals/"+isin+"/cash-flow","retrieved_at":stamp.isoformat()},
+                    "data":{"units":"crore","statement_type":"consolidated","time_period":"yearly",
+                        "rows":[{"name":"operating","history":[{"period":"Mar 2026","value":value}]}]}}}}
+        older=NOW-timedelta(days=3)
+        current=report(NOW,192113)
+        current["retrieved_at"]=(NOW-timedelta(hours=25)).isoformat()
+        current["last_refresh_at"]=NOW.isoformat()
+        with patch.object(cache,"permitted",return_value=True) as allowed:
+            self.assertEqual(cross.cash_report(current,isin,NOW)["retrieved_at"],NOW.isoformat())
+            self.assertIsNone(cross.cash_report(report(older,192113),isin,NOW))
+            archive=cache.annual_capture(report(older,192113),isin,NOW)
+            self.assertIsNotNone(archive)
+            self.assertTrue(cross.cash_report(archive,isin,NOW)["historical_cache_only"])
+            with tempfile.TemporaryDirectory() as folder:
+                def connect():
+                    db=sqlite3.connect(Path(folder)/"cache.sqlite")
+                    db.row_factory=sqlite3.Row
+                    return db
+                from contextlib import closing
+                with closing(connect()) as db, db:
+                    cache._table(db)
+                    db.execute("INSERT INTO automatic_company_annual_archive VALUES(?,?,?)",
+                        (isin,archive["retrieved_at"],json.dumps(archive)))
+                self.assertEqual(cross.cached_reports(connect,[isin],NOW)[isin]["retrieved_at"],older.isoformat())
+                with closing(connect()) as db, db:
+                    db.execute("INSERT INTO automatic_company_evidence VALUES(?,?,?,?,?)",
+                        (isin,NOW.isoformat(),NOW.isoformat(),"PARTIAL",json.dumps(current)))
+                selected=cross.cached_reports(connect,[isin],NOW)[isin]
+                self.assertEqual(selected["retrieved_at"],NOW.isoformat())
+                self.assertFalse(selected["historical_cache_only"])
+                # Equal timestamp with contradictory content must not be selected.
+                conflicting=cache.annual_capture(report(NOW,1),isin,NOW)
+                with closing(connect()) as db, db:
+                    db.execute("UPDATE automatic_company_annual_archive SET retrieved_at=?,payload=? WHERE isin=?",
+                        (NOW.isoformat(),json.dumps(conflicting),isin))
+                self.assertNotIn(isin,cross.cached_reports(connect,[isin],NOW))
+                allowed.return_value=False
+                self.assertEqual(cross.cached_reports(connect,[isin],NOW),{})
+        stale=NOW-timedelta(days=cache.ANNUAL_HISTORY_CACHE_DAYS+1)
+        with patch.object(cache,"permitted",return_value=True):
+            self.assertIsNone(cache.annual_capture(report(stale,192113),isin,NOW))
