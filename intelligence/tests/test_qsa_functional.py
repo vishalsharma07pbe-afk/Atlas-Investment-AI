@@ -190,3 +190,51 @@ class FunctionalQsaTests(unittest.TestCase):
         self.assertFalse(result["qualified"])
         payload["_history_manifest"]["observations"].pop(dates[0])
         self.assertIsNone(f.daily_metrics(payload,row,self.instant.date(),"OFFICIAL_SPECIAL"))
+
+    def test_partial_refresh_retains_only_fresh_exact_sections(self):
+        self.provider["retrieved_at"]=(self.instant-timedelta(hours=25)).isoformat()
+        self.provider["last_refresh_at"]=self.instant.isoformat()
+        self.provider["sections"]["ratios"]["source"]["retrieved_at"]=self.provider["retrieved_at"]
+        with patch.object(a,"permitted",return_value=True):
+            report=f.provider_report(self.provider,self.isin,self.instant)
+            self.assertEqual(set(report["sections"]),{"profile","income_statement"})
+            self.assertEqual(f.provider_report(report,self.isin,self.instant),report)
+            self.provider["last_refresh_at"]=(self.instant+timedelta(seconds=1)).isoformat()
+            self.assertEqual(f.provider_report(self.provider,self.isin,self.instant)["sections"],{})
+
+    def test_broad_peers_reuse_native_pledge_receipts_without_imputation(self):
+        from app import nse_pledge_filings as pledge
+        from app import publisher_integration as pub
+        stamp=self.instant.isoformat()
+        receipt={"isin":self.isin,"period":"2026-09-30",
+            "source_url":"https://nsearchives.nseindia.com/corporate/ixbrl/SHP_RELIANCE_123_iXBRL_WEB.html",
+            "source_sha256":"a"*64,"promoter_shares":1000}
+        for k in pub.PLEDGE_COUNTS:
+            receipt[k+"_shares"]=0
+            receipt[k+"_percent_of_promoter_shares"]=0
+        self.snapshot["sections"][0]["result"]["company_research_universe"]=[{
+            "id":1,"isin":self.isin,"exchange":"NSE","symbol":"RELIANCE","as_of":"2026-12-09",
+            "qsa_horizon_sample":{"price_basis":"ADJUSTED","close":100,"history_fingerprint":"b"*64,
+                "matches":{"SWING":{"momentum_percent":3,"atr_percent":3}}}}]
+        with TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"research.sqlite3")
+                db.row_factory=sqlite3.Row
+                return db
+            with closing(connect()) as db, db:
+                a._table(db)
+                pledge._table(db)
+                db.execute("INSERT INTO automatic_company_evidence VALUES(?,?,?,'PARTIAL',?)",
+                    (self.isin,stamp,stamp,json.dumps(self.provider)))
+                db.execute("INSERT INTO nse_pledge_filings VALUES(?,?,?,'AVAILABLE',?)",
+                    (self.isin,stamp,stamp,json.dumps(receipt)))
+            with patch.object(a,"permitted",return_value=True),patch.object(pledge,"permitted",return_value=True) as allowed:
+                peers=f.comparable_reports(self.snapshot,connect,self.instant)
+                self.assertEqual(peers[self.isin]["independent_pledge_evidence"]["total_encumbered_shares"],0)
+                allowed.return_value=False
+                self.assertIsNone(f.comparable_reports(self.snapshot,connect,self.instant)[self.isin]["independent_pledge_evidence"])
+                allowed.return_value=True
+                receipt.pop("pledged_shares")
+                with closing(connect()) as db, db:
+                    db.execute("UPDATE nse_pledge_filings SET payload=?",(json.dumps(receipt),))
+                self.assertIsNone(f.comparable_reports(self.snapshot,connect,self.instant)[self.isin]["independent_pledge_evidence"])
