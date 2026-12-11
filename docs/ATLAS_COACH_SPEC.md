@@ -282,4 +282,13 @@ CO-03 now needs the owner to run the generator with `--fetch`, review the candid
 | Exit-load-only change | Shown as a fact in "See the numbers" with its source and date. It does not change the tag or the next step. Manager, benchmark and Riskometer changes still raise Watch. | `EXIT_LOAD_CHANGE` is the only type that never raises Watch. |
 | Unusually high cash (`CASH_HOLDING_HIGH`) | From the monthly portfolio disclosure (Cash share with its date). Pure equity categories only, by an explicit list; anything unlisted fails closed. Triggers only when both hold: cash is 10% or more, and it rose 5 percentage points or more on the fund's previous monthly disclosure. Needs two consecutive dated disclosures. A fact with source and date; Watch and review only. Thresholds are "owner-approved default" constants in one place. | The two numbers and the category list live in `FundCashRule.java` only. |
 
-Still open: items 1, 2, 4, 5, 6 and 8 above.
+#### Task 5 decisions (11 Dec 2026)
+
+The full list is in `docs/ATLAS_COACH_MOVE_RULES.md` section 13. In short: budget, goal and similar inputs are session-only (no migration); rung 7 is off at launch because fund tax cannot be estimated yet; no fallback category cap; a redirect goes only to a held fund in the same category; two counted reviews are at least 75 days apart before any redirect or FADING; a goal within 36 months stops new equity money and is the only goal path to reducing equity.
+
+| Item | Decision | Effect |
+|---|---|---|
+| 4. Review cadence | 6 months; 3 months while a fund is on Watch. | Matches the existing card dates. |
+| 5. Who approves health-tag and move thresholds | The owner. | Each threshold is a named constant labelled "owner-approved default". |
+
+Still open: items 1 and 2 (approve the principles; confirm windows and similar-fund comparison), 6 (any other person using ATLAS triggers the regulatory check before they do) and 8 (five beginner testers).

@@ -1,6 +1,6 @@
 # ATLAS Coach: move rules (Task 5, Phase A proposal)
 
-Status: **proposal for owner review, 11 December 2026 IST. Nothing here is built.** No code, migration or data file accompanies this document. Phase B starts only after the owner answers section 12.
+Status: **owner decisions recorded 11 December 2026 IST (section 13). Nothing here is built yet.** No code, migration or data file accompanies this document. Phase B1 may start; B2 follows after B1 is reviewed. Where this document and section 13 differ, section 13 wins.
 
 Labels used below:
 - **SPEC** = already in `ATLAS_COACH_SPEC.md` or an owner decision recorded there.
@@ -25,6 +25,7 @@ Research only. The coach never places orders or moves money. Wording stays at "w
 | `SIP_NOW` | Active recorded SIP amount for a fund | EXISTING `mutual_fund_sip_plans`, `PortfolioSipComparison` |
 | `HELD_OK` | A fund the owner holds now (units above zero in the latest snapshot), `HEALTH` STRONG or STEADY, exact scheme identity, no unresolved event | EXISTING data, new filter |
 | `SESSION` | Typed by the owner in the current session, held in the browser, sent with the request, never written to the database, logs or snapshot | NEW, no storage |
+| `CUSHION_MONTHS` | Months of expenses set aside for emergencies = SESSION emergency savings / SESSION monthly expenses. The mandate `reserve` is NOT used for this | SESSION |
 | `WEIGHT_GAP` | Category weight minus the owner's session target weight, in percentage points, from the current mix | EXISTING mix (`PortfolioMixMap`), target is SESSION |
 
 ## 2. FADING: exact condition (SPEC rung 5 and 7 refer to it; the tag does not exist yet)
@@ -34,7 +35,7 @@ A fund is **FADING** when all three hold at the same review:
 2. At least one `EVENT_SOURCED` event exists for the fund (or its fund house) with age 180 days or less. Event types: manager, benchmark, Riskometer, strategy, large outflows, regulator order, fee change. **Cash high does not count** (a fund may hold cash on purpose) and **exit-load-only does not count** (fact only, owner decision 11 Dec 2026).
 3. `CONCERN_REVIEWS` is 2 or more, counting this review.
 
-FADING is "a documented change at the fund house *and* weak results that lasted two reviews". It is a tag, not a verdict. Loss alone, a short bad patch, or an event alone never produces it. If the event ages past 180 days the fund falls back to WATCH (history kept in "See the numbers").
+FADING is "a documented change at the fund house *and* weak results that lasted two reviews". It is a tag, not a verdict. The card reports the two facts side by side and never claims one caused the other: no "because of", "caused by", "due to" or similar wording. Loss alone, a short bad patch, or an event alone never produces it. If the event ages past 180 days the fund falls back to WATCH (history kept in "See the numbers").
 
 ## 3. Persistence (no new table)
 
@@ -46,7 +47,7 @@ move_baseline: { concern_reviews: int 0..9, last_counted_on: "YYYY-MM-DD", last_
 Portfolio level: `last_moves: [{ rung: 1..7, scheme_code, shown_on }]`, at most 2 entries.
 
 Rules:
-- A review counts only if it is at least **28 days** after `last_counted_on` (PROPOSED T3: refreshing the page several times in a week must never create "persistence").
+- A review counts only if it is at least **75 days** after `last_counted_on` (T3, changed from 28 on 11 Dec 2026: the card promises a check in 3 months, so two counted reviews must be about five months apart and page refreshes can never create "persistence").
 - If the previous snapshot is more than **220 days** old, the counter restarts at 1 (PROPOSED T4: the spec's default cadence is six months, plus about five weeks of slack; older evidence is stale).
 - Any review where `HEALTH` is not WATCH or FADING resets the counter to 0.
 - Different scheme code or missing prior snapshot: counter is 1 if concerned, else 0. Fail closed, never infer.
@@ -68,7 +69,8 @@ Rules:
 | Goal date | mandate has horizon months without a start | SESSION; mandate horizon used only as a cross-check |
 | Cash need (amount, month), lump sum (amount) | none | SESSION only |
 | Target mix | none | SESSION only |
-| Reserve and cash | EXISTING mandate (`reserve`, `cash`, whole INR, dated within 7 days) | read; cushion months = reserve / SESSION monthly expenses |
+| Reserve and cash | EXISTING mandate (`reserve`, `cash`, whole INR, dated within 7 days) | read; used only for the rung 4 and rung 6 "cash minus reserve" tests |
+| Emergency savings (for `CUSHION_MONTHS`) | none | SESSION only; the mandate `reserve` is an investing reserve and is not treated as an emergency fund |
 | Risk label | EXISTING mandate `risk` | read |
 
 When a SESSION input is missing, the rung says "add your numbers to see this" (section 9). It is never guessed.
@@ -86,7 +88,7 @@ Rule: choose the **lowest rung that applies**; show at most **2** moves per revi
 | Does not apply | any cell of rungs 2 to 7 applies | that rung is shown instead (lowest first) |
 
 ### Rung 2: Raise SIP (SPEC)
-Values needed (all SESSION): target amount, goal date, assumed return, monthly investable amount.
+Values needed (all SESSION): target amount, goal date, assumed return, monthly investable amount, monthly expenses, emergency savings.
 | Cell | Condition | Result |
 |---|---|---|
 | 2-A applies | `shortfall` is at least **10 percent of target** (T5) AND total SIP is 80 percent or less of the monthly investable amount after the raise (T6) AND emergency cushion is at least **6 months** (T7) | Suggest a raise = the smaller of (required extra SIP, 25 percent of the current SIP (T9), the free room), rounded up to Rs 500 |
@@ -96,7 +98,7 @@ Values needed (all SESSION): target amount, goal date, assumed return, monthly i
 | 2-E disabled | any SESSION value missing, or no active SIP on this fund | "add your numbers" |
 
 ### Rung 3: Lower SIP (SPEC)
-Values needed (SESSION): monthly investable amount, monthly expenses.
+Values needed (SESSION): monthly investable amount, monthly expenses, emergency savings.
 | Cell | Condition | Result |
 |---|---|---|
 | 3-A applies | total SIP above 80 percent of investable amount (T6) OR cushion under 6 months (T7) | Suggest lowering by the smaller of 25 percent of the SIP (T9) or the amount that brings SIP to 80 percent |
@@ -116,9 +118,9 @@ Redirect targets are **only funds the owner already holds** with `HELD_OK`, in t
 Values needed: for the Watch path none beyond stored data; for the mix path, SESSION target mix.
 | Cell | Condition | Result |
 |---|---|---|
-| 5-A applies (fund path) | source `HEALTH` WATCH or FADING for **2 counted reviews** (T14) AND SIP_NOW above zero AND a `HELD_OK` target exists in the same category (else in the most underweight category) | Redirect up to 50 percent of the SIP to that held fund |
+| 5-A applies (fund path) | source `HEALTH` WATCH or FADING for **2 counted reviews** (T14) AND SIP_NOW above zero AND a `HELD_OK` target exists in the **same category** (decision 11 Dec 2026: a redirect never changes the portfolio's risk level without the owner choosing it) | Redirect up to 50 percent of the SIP to that held fund |
 | 5-B applies (mix path) | a category is **5 or more points** over target and another is 5 or more points under (T12) AND a `HELD_OK` fund exists in the underweight category AND SIP_NOW above zero in some fund of the overweight category | Redirect future SIP, show before and after mix |
-| 5-C does not apply | no `HELD_OK` target | say so; fall to rung 1 (SPEC "target not eligible") |
+| 5-C does not apply | no `HELD_OK` target in the same category (fund path) | say so; keep watching, rung 1-B (SPEC "target not eligible") |
 | 5-D does not apply | target fund has its own event, WATCH, FADING or TOO_EARLY | not eligible |
 | 5-E does not apply | gap under 5 points, or WATCH only 1 review | keep watching |
 | 5-F disabled | mix path with no target mix entered | "add your target mix" |
@@ -139,7 +141,7 @@ Wording is always "worth reviewing whether to move part of this", never sell or 
 | Cell | Condition | Result |
 |---|---|---|
 | 7-A applies (cause path) | `HEALTH` FADING (section 2) AND `CONCERN_REVIEWS` at least 2 (T2) AND sourced cause (an `EVENT_SOURCED`, not cash-high, not exit-load-only) AND exit load known for the amount (`CONDITIONAL_CURRENT_TERMS`) AND equity-oriented fund tax estimable AND a `HELD_OK` target in the same category AND cost within **2 percent** of the amount moved (T17) AND no lower rung applies | Show the move with all cost lines |
-| 7-B applies (goal path) | goal within **24 months** (T18) AND equity categories are **50 percent or more** of fund value (T18) AND the other conditions of 7-A except the cause and the persistence | Show reducing equity exposure; the target must be a held lower-risk fund |
+| 7-B applies (goal path) | goal within **36 months** (T18, aligned with T8 and T15 on 11 Dec 2026) AND equity categories are **50 percent or more** of fund value (T18) AND the other conditions of 7-A except the cause and the persistence | Show reducing equity exposure; the target must be a held lower-risk fund |
 | 7-C does not apply | cost above 2 percent, or exit load unknown/withheld, or tax cannot be estimated | stay at rung 1 to 6 and say why |
 | 7-D does not apply | trigger is a loss, drawdown or price fall alone | never shown (SPEC rule 8) |
 | 7-E does not apply | only one review of concern | rungs 1 to 5 only |
@@ -172,9 +174,9 @@ First view in quotes; the rest sits behind "See the numbers".
 - **Rung 2 (raise).** "Your goal is about Rs 1.4 lakh short. Adding Rs 1,000 a month to Sample Large Cap Fund would close part of it." Behind: needed extra Rs 3,800; capped at 25 percent of Rs 4,000 = Rs 1,000; stamp duty Re 0.05 a month; no exit load; no tax; do nothing: the gap stays; would change: if monthly budget falls, we will suggest the opposite. This appears only while you have entered your numbers.
 - **Rung 3 (lower).** "Your SIPs take most of your monthly money. Lowering Sample Mid Cap Fund by Rs 1,000 may feel easier." Behind: SIP Rs 9,000 of Rs 10,000 (90 percent, limit 80); lowering by 25 percent is Rs 1,250, capped at the amount reaching 80 percent, Rs 1,000; no exit load; no tax; do nothing: budget stays tight.
 - **Rung 4 (pause).** "You will need Rs 2 lakh in 5 months. Pausing Sample Small Cap SIP for 3 months may help." Behind: cash minus reserve Rs 80,000 is below the need; restart 12 Mar 2027; no cost; do nothing: you may need to redeem later.
-- **Rung 5 (redirect).** "Sample Mid Cap Fund has been behind for two reviews after its manager changed. You could send half of its SIP to Sample Flexi Cap Fund, which you already hold." Behind: manager change 14 Oct 2026, source SEBI filing; SIP Rs 5,000, half is Rs 2,500; no sale, so no exit load or tax; stamp duty Re 0.125; before and after mix pictures; do nothing: SIP continues as is; would change: manager change reversed or two periods of catching up.
+- **Rung 5 (redirect).** "Sample Mid Cap Fund has been behind for two reviews after its manager changed. You could send half of its SIP to Sample Mid Cap Fund Two, which you already hold in the same category." Behind: manager change 14 Oct 2026, source SEBI filing; SIP Rs 5,000, half is Rs 2,500; no sale, so no exit load or tax; stamp duty Re 0.125; before and after mix pictures; do nothing: SIP continues as is; would change: manager change reversed or two periods of catching up.
 - **Rung 6 (stage).** "You have Rs 60,000 to invest and no need for it for 5 years. Splitting it into 6 monthly parts of Rs 10,000 is a calm way in." Behind: into Sample Flexi Cap Fund, your underweight category; stamp duty Re 0.50 per part; do nothing: the money stays in cash.
-- **Rung 7 (worth reviewing a move).** "Worth reviewing whether to move part of Sample Mid Cap Fund to Sample Flexi Cap Fund." Behind: fading for two reviews; fund-house change documented 14 Oct 2026; amount Rs 50,000; exit load nil (all units over 1 year old, disclosure dated 02 Dec 2026); tax estimate line (shown only once Q2 is approved); total cost 0.9 percent, under 2 percent; do nothing: keep holding, fund stays on watch; would change: if the next review shows catching up. Not a recommendation to sell or buy.
+- **Rung 7 (worth reviewing a move).** "Worth reviewing whether to move part of Sample Mid Cap Fund to Sample Mid Cap Fund Two." Behind: fading for two reviews; fund-house change documented 14 Oct 2026; amount Rs 50,000; exit load nil (all units over 1 year old, disclosure dated 02 Dec 2026); tax estimate line (shown only once Q2 is approved); total cost 0.9 percent, under 2 percent; do nothing: keep holding, fund stays on watch; would change: if the next review shows catching up. Not a recommendation to sell or buy.
 - **No move.** "Nothing to do now." Behind: fund is on Watch for one review only; we need a second review before suggesting a change; next review 3 months, 11 Mar 2027.
 
 ## 9. When the coach says nothing or "not enough information"
@@ -186,7 +188,7 @@ First view in quotes; the rest sits behind "See the numbers".
 - Source of an event missing, stale (over 180 days) or outside approved hosts: it cannot cause WATCH, FADING or a move.
 - Loss, drawdown or "price is lower" alone: nothing, ever.
 - Exit load withheld or complex text, or tax not estimable: no rung 7; the card states why.
-- Fewer than 28 days since the last counted review: counter does not move.
+- Fewer than 75 days since the last counted review: counter does not move.
 - No `HELD_OK` target: no rung 5, 6 or 7; no outside fund is named.
 - Fund closed, not listed, or in a cohort with unplaced entries (CO-03 gaps): survivorship note stays, no move built on it.
 
@@ -194,10 +196,10 @@ First view in quotes; the rest sits behind "See the numbers".
 
 One table-driven JUnit test class per rung (`Rung1RulesTest`...`Rung7RulesTest`) plus `FundMoveStateTest`, `FadingTest`, `MoveSelectionTest`, `MoveCostLinesTest`, and a vitest file for the card text.
 1. **One row per decision cell** in section 5 (1-A..7-F), naming the cell id in the test name.
-2. **Boundaries** for every threshold, below, at and above: T3 27/28/29 days; T4 219/220/221 days; T5 9.99/10/10.01 percent; T6 79.99/80/80.01 percent; T7 5/6 months; T8 35/36/37 months; T9 24/25/26 percent; T10 6/7 months; T11 11/12/13 months; T12 4.99/5/5.01 points; T13 50 percent; T14 1/2 reviews; T15 35/36/37 months; T16 6 tranches; T17 1.99/2/2.01 percent; T18 23/24/25 months and 49.99/50/50.01 percent; T19 two vs three candidate moves; event age 179/180/181 days.
+2. **Boundaries** for every threshold, below, at and above: T3 74/75/76 days; T4 219/220/221 days; T5 9.99/10/10.01 percent; T6 79.99/80/80.01 percent; T7 5/6 months; T8 35/36/37 months; T9 24/25/26 percent; T10 6/7 months; T11 11/12/13 months; T12 4.99/5/5.01 points; T13 50 percent; T14 1/2 reviews; T15 35/36/37 months; T16 6 tranches; T17 1.99/2/2.01 percent; T18 35/36/37 months and 49.99/50/50.01 percent; T19 two vs three candidate moves; event age 179/180/181 days.
 3. **Mutation check per threshold:** change each constant by one unit (and flip each `>=` to `>`), run the named tests, confirm at least one fails; record the table in spec 10a.
 4. **Negative tests:** every "does not apply" cell, loss-only trigger, injected text in titles never reaching wording, missing SESSION input disables the rung (no default value used), no outside fund ever in a target, SESSION values never written to the snapshot (assert snapshot JSON has only counters), rung 7 off while tax unavailable.
-5. **Wording tests:** rung 7 text contains "worth reviewing whether to move" and never "sell", "buy", "switch now"; first view is one sentence.
+5. **Wording tests:** rung 7 text contains "worth reviewing whether to move" and never "sell", "buy", "switch now"; no card text pairing a fund event with weak results uses "because of", "caused by", "due to", "as a result of" or "led to"; first view is one sentence.
 6. Same checks as before: targeted then full Maven with the bridge, Python unittest, `tsc`, vitest. EXPLAIN and live checks stay "not run" until a running stack exists.
 
 ## 11. Out of scope
@@ -230,3 +232,23 @@ New-fund discovery, SIP automation, order placement, goal/budget storage (Q1), f
 | Q3 | Fallback for 5-B without a target mix | none | no guessing | Allow a plain cap (no category above 40 percent) as a fallback? |
 | Q4 | FADING event types | all `WATCH_TYPES` except cash high | cash high may be deliberate | OK? |
 | Q5 | Existing items 4, 5 (review cadence, who approves thresholds) | open in spec section 13 | these numbers depend on them | Please decide with this list. |
+
+## 13. Owner decisions (11 December 2026 IST)
+
+The owner approved the recommended answers to section 12 as follows. Each threshold stays a named constant in one place, labelled "owner-approved default".
+
+| Item | Decision |
+|---|---|
+| Q1 | Budget, expenses, emergency savings, goal date, cash need, lump sum and target mix are SESSION only. No migration, nothing stored. Rungs 2, 3, 4, 6 and the rung 5 mix path appear only while the owner has typed numbers in. |
+| Q2 | Rung 7 is off at launch, with a visible reason. Extending the tax reference to equity-oriented funds is a separate later task, started only after the rules are re-checked against official sources. |
+| Q3 | No fallback cap. The mix path stays disabled until a session target mix is entered. |
+| Q4 | FADING uses all `WATCH_TYPES` except cash-high and exit-load-only. |
+| Q5 | Review cadence 6 months, 3 months while on Watch. The owner approves thresholds. If any other person will ever use ATLAS, the SEBI adviser-rule check comes first. |
+| T3 | 75 days between counted reviews (changed from 28). |
+| T14 | 2 counted reviews before a rung 5 fund-path redirect. |
+| T18 | Goal within 36 months (changed from 24), equity 50 percent or more. |
+| Rung 5 fund path | Same category only; otherwise keep watching. |
+| Emergency cushion | SESSION input (emergency savings / monthly expenses), not the mandate reserve. |
+| FADING wording | No causal phrases; the card reports the event and the weak results side by side. |
+| T4 to T13, T15 to T17, T19 | Approved as proposed. |
+
