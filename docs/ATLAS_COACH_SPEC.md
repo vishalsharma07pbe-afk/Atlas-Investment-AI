@@ -289,6 +289,50 @@ Mutation checks on `coach_session_moves.py`: each of T5, T6, T7, T8, T9, T10, T1
 
 Known gaps, not fixed: the typed goal does not include money you already hold for it, so the shortfall can look larger than it is (the panel says so); the cap of two moves is shared across cards and the panel only while the panel is open; fund names are limited to plain characters but not otherwise screened; nothing was seen in a running stack or browser; no Playwright or screen check.
 
+### Task 5 follow-up fixes and Task 6 notes (11 Dec 2026)
+
+**Goal arithmetic and rung 6 fallback (owner decisions of 11 Dec 2026, see the rules document).** Exact months replace whole years, "already set aside" is an optional session-only input, rung 2 reads "too soon for a SIP to help" under 12 months, and rung 6 without a target mix picks the smallest held Strong or Steady fund. Evidence: Run (`test_coach_session_moves.py`: exact months against a month-by-month simulation and against `goal_plan` for 12, 24, 36, 60 and 120 months with and without money set aside; 11, 12, 480 and 481 months; weight ties and missing weights; the no-persistence test now also carries the set-aside amount; `FundMovesTest` for the public weight). Mutation checks, all killed except one equivalent mutant: minimum months 12 to 11 and 13, maximum 480 to 479 and 481, both flips, rung 3 ignoring near goals, set-aside ignored, whole years again, largest weight, tie to the higher code, unweighted fund allowed, weight range ignored. The mutant "past date allowed" survives because a past date gives fewer than 1 month and is refused by the next test anyway; the two guards overlap. `goal_plan` finds its required SIP through a projection rounded to cents, so its figure can differ from the exact smallest whole rupee by a few rupees; the panel uses the exact one.
+
+**Note, no code change: expense ratio is counted twice.** `mutual_fund_recommendations.py` penalises expense ratio in `_top_score` at line 154 (passive funds, 10 points per percentage point) and line 160 (active funds, a 5 percent weight on a cost score). NAV is already published net of the expense ratio (section 5.1), so the penalty counts the cost a second time. Not changed here; the owner should decide whether to remove it or to keep it as a fee preference shown apart from performance.
+
+**Where the card text lives (to add a translation later).** Not yet one file per layer. English text is in:
+- Backend, moves and ladder: `FundMoveRules.java` (all of it). Health tag and next-step wording: inline in `FundCoach.java`. Event templates (automatic, cash and owner-attested) and caveats: constants and methods in `FundEvents.java`. Survivorship wording is passed to the card by `FundSurvivorship.java` and rendered in `FundCoachCard.tsx`.
+- Python, session moves: `intelligence/app/coach_session_moves.py` (all of it, top of file).
+- Frontend: `FundCoachCard.tsx` (a `TEXT` object plus some inline labels such as "Next step", "Facts behind this" and the band names), `CoachWhatIf.tsx` (a `TEXT` object), `PortfolioMixMap.tsx` (inline).
+Moving `FundCoach` and `FundEvents` text into `FundMoveRules`-style constants, and the inline card labels into `TEXT`, is a small refactor and the step before a second language. It was not done here.
+
+**Acceptance matrix.** `docs/ATLAS_ACCEPTANCE_MATRIX.md` has no coach rows, and none of this work was checked against its rows, so it was not edited.
+
+**Final status of the coach criteria.** "Run" means executed tests on the owner's machine; nothing was seen in a running stack or browser, so no row is "live".
+
+| ID | Status | Evidence |
+|---|---|---|
+| CO-01 | partly | Run: tests. Tag, picture, why, next step and facts gauge exist; no growth line; no plain-language review |
+| CO-02 | built | Run: known-answer tests for 1, 2, 3 and 5 years |
+| CO-03 | blocked | Run: loader and card tests. Needs the owner-attested `fund-closures.json` |
+| CO-04 | blocked | Not run. No licensed index data |
+| CO-05 | partly | Run: tag from stored inputs, counters. No replay test |
+| CO-06 | partly | Run: manager, benchmark, Riskometer, exit load, cash; owner-attested types need a real file |
+| CO-07 | partly | Run: fixed templates and injection tests. No AI root cause by design |
+| CO-08 | partly | Run: rungs 1 to 6 built; rung 7 off |
+| CO-09 | partly | Run: existing SIP what-if and session raise or lower. No outcome range on the session steps |
+| CO-10 | built | Run: only a held Strong or Steady fund is ever a target |
+| CO-11 | partly | Run: category and sector map; overweight and underweight only against a typed target mix |
+| CO-12 | built | Run: moves that sell are withheld (rung 7 off); no fund tax estimate exists |
+| CO-13 | partly | Run: at most two moves. `last_moves` is stored but not yet used to stop repeats |
+| CO-14 | not started | Prospective-validation infrastructure exists; coach moves are not frozen |
+| CO-15 | partly | Run: facts level and "not yet measured" text; no calibration |
+| CO-16 | partly | Run: fail-closed counters, missing input and 1-C cases |
+| CO-17 | partly | Run: session numbers are not stored or logged; no external AI call in the coach; no full payload and log audit |
+| CO-18 | not started | |
+| CO-19 | partly | Run: dashboard and API share one snapshot; alerts do not use it |
+| CO-20 | not started | No element-count test |
+| CO-21 | not started | |
+| CO-22 | not started | |
+| CO-23 | not started | |
+| CO-24 | partly | Run: tags and ladder carry a mark and a word; no accessibility test |
+| CO-25 | not started | Needs five people |
+
 ## 11. Dependencies and blockers
 
 - **Holding identity and folio (MFH-01, MFH-06):** the coach needs exact plan and option per holding. See `ATLAS_MF_PORTFOLIO_REVIEW_AND_ACCEPTANCE.md`.

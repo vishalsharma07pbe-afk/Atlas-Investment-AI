@@ -18,7 +18,7 @@ const TEXT={
  mixNote:"This shows the next 12 months of that amount only. Nothing is redeemed and no growth is assumed.",
  cells:"Each step in plain words",
  fields:{investable:"Money you can put into investments each month (₹)",expenses:"Your monthly living costs (₹)",emergency:"Emergency savings, kept separate (₹)",
-  goalAmount:"Goal amount (₹)",goalDate:"Goal date",returnPct:"Yearly return you want to assume (%)",needAmount:"Cash you will need soon (₹)",needDate:"When you will need it",
+  goalAmount:"Goal amount (₹)",goalDate:"Goal date",setAside:"Money already set aside for this goal (₹, optional)",returnPct:"Yearly return you want to assume (%)",needAmount:"Cash you will need soon (₹)",needDate:"When you will need it",
   lump:"One-time money to invest (₹)",lumpDate:"When you could need it back",mix:"Your target mix, % of fund money"}
 };
 type Props={summary:FundMovesSummary;diversification:MixInput&{fund_category_exposure:{label:string;weight_percent:number}[]};onCapped?:(codes:string[],note:string)=>void};
@@ -65,7 +65,7 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
   <h3>{TEXT.title}</h3>
   <p className="muted tiny">{TEXT.privacy}</p><p className="muted tiny">{TEXT.intro}</p>
   <div className="compact-data-form">
-   {field("investable")}{field("expenses")}{field("emergency")}{field("goalAmount")}{field("goalDate","date")}{field("returnPct")}
+   {field("investable")}{field("expenses")}{field("emergency")}{field("goalAmount")}{field("goalDate","date")}{field("setAside")}{field("returnPct")}
    {field("needAmount")}{field("needDate","date")}{field("lump")}{field("lumpDate","date")}
   </div>
   {categories.length>0&&<fieldset className="compact-data-form"><legend>{TEXT.fields.mix}</legend>

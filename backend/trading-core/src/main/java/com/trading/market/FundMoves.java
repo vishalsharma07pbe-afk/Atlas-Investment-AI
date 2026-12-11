@@ -125,6 +125,7 @@ final class FundMoves {
       if(!f.exact)continue;
       var fact=new LinkedHashMap<String,Object>();
       fact.put("scheme_code",f.code);fact.put("name",f.name);
+      fact.put("weight_percent",f.h.get("weight_percent") instanceof Number w&&Double.isFinite(w.doubleValue())&&w.doubleValue()>=0&&w.doubleValue()<=100?w:null);
       fact.put("category",f.category!=null&&f.category.matches("[A-Za-z0-9 &()'.,/-]{1,200}")?f.category:null);
       fact.put("tag",Set.of("STRONG","STEADY","WATCH","FADING","TOO_EARLY").contains(f.tag)?f.tag:"UNKNOWN");
       fact.put("held_ok",!f.noComparison&&("STRONG".equals(f.tag)||"STEADY".equals(f.tag))&&f.raising.isEmpty());

@@ -7,7 +7,7 @@ import type {FundMovesSummary,SessionAnswer} from "./coachSession";
 const LARGE="Open Ended Schemes(Equity Scheme - Large Cap Fund)",MID="Open Ended Schemes(Equity Scheme - Mid Cap Fund)";
 const summary:FundMovesSummary={version:"FUND-MOVES-1",stamp_duty_percent:"0.005",rung_7:{status:"DISABLED",reason:"tax cannot be estimated for funds yet"},
  last_moves:[{rung:5,scheme_code:"100003",shown_on:"2026-12-11"}],
- funds:[{scheme_code:"100001",name:"Alpha Large Cap",category:LARGE,tag:"STEADY",held_ok:true,sip_monthly:"4000",sip_confirmed:true}]};
+ funds:[{scheme_code:"100001",name:"Alpha Large Cap",category:LARGE,tag:"STEADY",held_ok:true,sip_monthly:"4000",sip_confirmed:true,weight_percent:40}]};
 const diversification={fund_category_exposure:[{label:LARGE,weight_percent:60},{label:MID,weight_percent:40}],asset_exposure:[{label:"MUTUAL_FUND",weight_percent:100}],
  fund_category_coverage_percent:100,priced_value:100000};
 const rungs=(current:number[])=>[1,2,3,4,5,6,7].map(n=>({rung:n,label:["Keep going","Raise SIP","Lower SIP","Pause SIP","Redirect future SIP","Stage a lump sum","Worth reviewing a move"][n-1],
@@ -50,14 +50,14 @@ describe("What if panel",()=>{
   const set=vi.spyOn(Storage.prototype,"setItem");const log=vi.spyOn(console,"log"),warn=vi.spyOn(console,"warn"),err=vi.spyOn(console,"error"),info=vi.spyOn(console,"info"),dbg=vi.spyOn(console,"debug");
   const cookie=document.cookie;
   const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
-  type(/Money you can put into investments/,"20000");type(/living costs/,"20000");type(/Emergency savings/,"150000");type(/Goal amount/,"1000000");type(/Yearly return/,"10");
+  type(/Money you can put into investments/,"20000");type(/living costs/,"20000");type(/Emergency savings/,"150000");type(/Goal amount/,"1000000");type(/already set aside/,"55555");type(/Yearly return/,"10");
   fireEvent.change(screen.getByLabelText(/Goal date/),{target:{value:"2031-12-11"}});
   fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));
   await waitFor(()=>expect(post()).toBeTruthy());
   await screen.findByText(raise.headline);
   const body=JSON.parse(post()!.init!.body as string);
   expect(post()!.url).toBe("/intelligence/api/v1/intelligence/mutual-funds/coach-session");
-  expect(body.inputs.monthly_investable).toBe("20000");expect(body.inputs.goal_target_amount).toBe("1000000");expect(body.inputs.cash_need_amount).toBeNull();
+  expect(body.inputs.monthly_investable).toBe("20000");expect(body.inputs.goal_target_amount).toBe("1000000");expect(body.inputs.goal_set_aside).toBe("55555");expect(body.inputs.cash_need_amount).toBeNull();
   expect(body.mandate.reserve).toBe("100000");expect(body.stamp_duty_percent).toBe("0.005");
   expect(calls.filter(c=>c.init?.method==="POST").length).toBe(1);
   expect(set).not.toHaveBeenCalled();expect(localStorage.length).toBe(0);expect(sessionStorage.length).toBe(0);expect(document.cookie).toBe(cookie);

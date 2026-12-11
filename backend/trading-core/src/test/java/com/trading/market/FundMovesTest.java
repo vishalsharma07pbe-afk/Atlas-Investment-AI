@@ -33,7 +33,7 @@ class FundMovesTest {
    default->List.of(FundCoachTest.w(1,"IN_LINE_WITH_SIMILAR",20));
   };
   var h=new LinkedHashMap<String,Object>();
-  h.put("id",s.id());h.put("asset_type","MUTUAL_FUND");h.put("exact_scheme_code",s.code());h.put("symbol",s.symbol());
+  h.put("id",s.id());h.put("asset_type","MUTUAL_FUND");if(s.code()!=100009)h.put("weight_percent",10.0+s.code()%10);h.put("exact_scheme_code",s.code());h.put("symbol",s.symbol());
   if(s.category()!=null)h.put("scheme_category",s.category());
   h.put("coach_card",FundCoach.card(Map.of("fund_similar_comparison",Map.of("windows",windows)),today));
   List<Map<String,Object>> events=new ArrayList<>();
@@ -290,7 +290,7 @@ class FundMovesTest {
   var summary=(Map<String,Object>)r.get("fund_moves");
   assertEquals(Set.of("version","max_moves","moves_shown","last_moves","rung_7","stamp_duty_percent","funds"),summary.keySet());
   assertEquals("0.005",summary.get("stamp_duty_percent"));
-  for(var f:(List<Map<String,Object>>)summary.get("funds"))assertEquals(Set.of("scheme_code","name","category","tag","held_ok","sip_monthly","sip_confirmed"),f.keySet());
+  for(var f:(List<Map<String,Object>>)summary.get("funds"))assertEquals(Set.of("scheme_code","name","category","tag","held_ok","sip_monthly","sip_confirmed","weight_percent"),f.keySet());
   for(var m:(List<Map<String,Object>>)summary.get("last_moves")){
    assertEquals(Set.of("rung","scheme_code","shown_on"),m.keySet());
    assertEquals(5,m.get("rung"));assertTrue(((String)m.get("scheme_code")).matches("[1-9][0-9]{5,8}"));assertTrue(((String)m.get("shown_on")).matches("\\d{4}-\\d{2}-\\d{2}"));
@@ -300,6 +300,7 @@ class FundMovesTest {
   assertEquals("FADING",first.get("tag"));assertEquals(false,first.get("held_ok"));assertEquals("5000",first.get("sip_monthly"));assertEquals(true,first.get("sip_confirmed"));
   var second=facts.stream().filter(f->"100002".equals(f.get("scheme_code"))).findFirst().orElseThrow();
   assertEquals(true,second.get("held_ok"));assertNull(second.get("sip_monthly"));
+  assertEquals(11.0,first.get("weight_percent"));assertEquals(12.0,second.get("weight_percent"));
   // a rerun from the stored snapshot gives the same counters
   var again=once(report(D1,sip(100001,"5000"),fund(100001,LARGE,"WATCH").ev("MANAGER_CHANGE",30),fund(100002,LARGE,"STEADY")),json.valueToTree(r),D1);
   assertEquals(holdingOf(r,100001).get("move_baseline"),holdingOf(again,100001).get("move_baseline"));
@@ -395,5 +396,13 @@ class FundMovesTest {
   // a counter last seen 221 days ago is stale even though TOO_EARLY reviews did not refresh it
   var r=once(report(D1,sip(100001,"5000"),fund(100001,LARGE,"WATCH"),fund(100002,LARGE,"STEADY")),priorWith(100001,1,D1.minusDays(221),D1.minusDays(221)),D1);
   assertEquals(1,((Map<?,?>)holdingOf(r,100001).get("move_baseline")).get("concern_reviews"));
+ }
+
+ @SuppressWarnings("unchecked") @Test void aMissingOrOutOfRangeWeightIsPassedOnAsNothing(){
+  var rep=report(D1,NONE,fund(100001,LARGE,"STEADY"),fund(100009,LARGE,"STEADY"),fund(100003,LARGE,"STEADY"));
+  holdingOf(rep,100003).put("weight_percent",140.0);
+  var facts=(List<Map<String,Object>>)((Map<String,Object>)first(NONE).get("fund_moves")).get("funds");
+  var r=(List<Map<String,Object>>)((Map<String,Object>)once(rep,json.createObjectNode(),D1).get("fund_moves")).get("funds");
+  assertNull(r.get(1).get("weight_percent"));assertNull(r.get(2).get("weight_percent"));assertEquals(11.0,r.get(0).get("weight_percent"));
  }
 }

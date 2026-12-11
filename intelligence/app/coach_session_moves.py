@@ -9,7 +9,6 @@ from decimal import Decimal,ROUND_CEILING,ROUND_FLOOR,ROUND_HALF_UP
 from typing import Literal
 import calendar,re
 from pydantic import BaseModel,ConfigDict,Field
-from .mutual_fund_goals import FundGoalRequest,goal_plan
 
 VERSION="SESSION-MOVES-1"
 # --- thresholds (owner-approved default, 11 Dec 2026) ---
@@ -29,7 +28,7 @@ ROUND_TO=500                        # raises and cuts are rounded up to this man
 REVIEW_MONTHS_CONCERN=3; REVIEW_MONTHS_OTHER=6
 MIX_SUM_TOLERANCE=Decimal("0.5")    # a typed target mix must add up to 100, give or take this
 CASH_DATE_MAX_AGE_DAYS=7            # same freshness rule as the saved research plan's cash date
-GOAL_MIN_MONTHS=12; GOAL_MAX_YEARS=40   # the goal planner works in whole years, 1 to 40
+GOAL_MIN_MONTHS=12; GOAL_MAX_MONTHS=480   # rung 2 needs a goal at least a year away; the planner limit is 40 years
 
 # --- every word shown to the owner lives here (English only) ---
 ADD_NUMBERS="Add your numbers to see this."
@@ -37,9 +36,11 @@ NO_SIP="You have no confirmed SIP recorded, so there is nothing to change."
 SIP_UNCONFIRMED="Please confirm your SIP dates first; one of your SIPs has an unconfirmed schedule."
 NO_COSTS="The cost figures were not supplied, so this step is not shown."
 MANDATE_NEEDED="Save your cash and reserve in the research plan, with a cash date from the last 7 days, to see this."
-GOAL_RANGE="Your goal date must be between 1 and 40 years away for this step."
+GOAL_RANGE="Your goal date must be no more than 40 years away for this step."
+TOO_SOON="Your goal is too soon for a SIP to help."
+WEIGHT_MISSING="We cannot tell how much of your portfolio each fund is, so we cannot choose a fund for you."
 NO_ELIGIBLE="No fund you hold is Strong or Steady with an active SIP, so we do not name one."
-COUNTS_SIPS_ONLY="The goal figures count only your monthly SIPs, not money you already hold."
+def set_aside_line(amount):return f"Already set aside for this goal: Rs {amount} (you typed this in)." if amount is not None else "Already set aside for this goal: Rs 0, because you did not enter an amount."
 NO_SALE="No units are redeemed, so there is no exit load and no tax."
 PAUSE_COST="No units are redeemed, so there is no exit load and no tax. You simply stop adding for a while."
 SOURCE_NUMBERS="Numbers you typed in this session (not stored)"
@@ -82,6 +83,7 @@ class SessionInputs(_S):
     emergency_savings:Decimal|None=Field(default=None,ge=0,le=100_000_000_000)
     goal_target_amount:Decimal|None=Field(default=None,gt=0,le=100_000_000_000)
     goal_date:date|None=None
+    goal_set_aside:Decimal|None=Field(default=None,ge=0,le=100_000_000_000)
     assumed_return_pct:Decimal|None=Field(default=None,ge=0,le=30)
     cash_need_amount:Decimal|None=Field(default=None,ge=0,le=100_000_000_000)
     cash_need_date:date|None=None
@@ -92,6 +94,7 @@ class FundFact(_S):
     scheme_code:str=Field(pattern=r"^[1-9][0-9]{5,8}$")
     name:str=Field(min_length=1,max_length=80,pattern=r"^[A-Za-z0-9 &()'-]+$")
     category:str|None=Field(default=None,max_length=200,pattern=r"^[A-Za-z0-9 &()'.,/-]+$")
+    weight_percent:Decimal|None=Field(default=None,ge=0,le=100)
     tag:Literal["STRONG","STEADY","WATCH","FADING","TOO_EARLY","UNKNOWN"]
     held_ok:bool
     sip_monthly:Decimal|None=Field(default=None,ge=0,le=1_000_000_000)
@@ -150,16 +153,31 @@ def _sources(today):
     d=today.isoformat()
     return [{"name":SOURCE_NUMBERS,"date":d},{"name":SOURCE_REVIEW,"date":d}]
 
-def _goal(inp:SessionInputs,total_sip:Decimal,today:date):
-    """Shortfall from the existing goal planner, or None when the goal inputs are missing or out of range."""
+def _project(target:Decimal,months:int,annual_pct:Decimal,sip:Decimal,set_aside:Decimal):
+    """Exact-month goal arithmetic with the same convention as the goal planner (payment at the start of each month,
+    effective monthly rate from the yearly rate, no step-up). Returns (shortfall, extra monthly SIP needed). Never stored."""
+    rate=(Decimal(1)+annual_pct/Decimal(100))**(Decimal(1)/Decimal(12))-Decimal(1)
+    growth=(Decimal(1)+rate)**months                                   # what one rupee set aside grows to
+    annuity=sum(((Decimal(1)+rate)**k for k in range(1,months+1)),Decimal(0))   # what Rs 1 a month grows to
+    value=lambda monthly:monthly*annuity+set_aside*growth
+    shortfall=max(Decimal(0),target-value(sip))
+    required=max(Decimal(0),((target-set_aside*growth)/annuity)).to_integral_value(rounding=ROUND_CEILING)
+    for _ in range(3):
+        if value(required)>=target:break
+        required+=1
+    return shortfall,max(Decimal(0),required-sip)
+
+def _goal(inp:SessionInputs,total_sip:Decimal,today:date,allow_short=False):
+    """Shortfall from exact months, or (None, reason). Rung 2 needs a goal at least 12 months away; the trade-off check
+    for lowering a SIP also works on a nearer goal."""
     if inp.goal_target_amount is None or inp.goal_date is None or inp.assumed_return_pct is None:return None,"MISSING"
     months=whole_months(today,inp.goal_date)
-    if inp.goal_date<=today or months<GOAL_MIN_MONTHS or months//12>GOAL_MAX_YEARS:return None,"RANGE"
-    plan=goal_plan(FundGoalRequest(target_amount=inp.goal_target_amount,years=months//12,annual_return_pct=inp.assumed_return_pct,
-                                   current_monthly_sip=total_sip))
-    shortfall=Decimal(plan["current_shortfall"])
-    return {"shortfall":shortfall,"percent":shortfall*100/inp.goal_target_amount,"extra":Decimal(plan["additional_monthly_sip"]),
-            "months":months,"years":months//12},None
+    if inp.goal_date<=today or months<1:return None,"SOON"
+    if months<GOAL_MIN_MONTHS and not allow_short:return None,"SOON"
+    if months>GOAL_MAX_MONTHS:return None,"RANGE"
+    aside=inp.goal_set_aside if inp.goal_set_aside is not None else Decimal(0)
+    shortfall,extra=_project(inp.goal_target_amount,months,inp.assumed_return_pct,total_sip,aside)
+    return {"shortfall":shortfall,"percent":shortfall*100/inp.goal_target_amount,"extra":extra,"months":months,"set_aside":inp.goal_set_aside},None
 
 def rung2(req,today):
     i=req.inputs
@@ -170,7 +188,7 @@ def rung2(req,today):
     if total<=0:return _disabled(2,"2-E",NO_SIP)
     if req.stamp_duty_percent is None:return _disabled(2,"2-E",NO_COSTS)
     goal,why=_goal(i,total,today)
-    if goal is None:return _disabled(2,"2-G",GOAL_RANGE)
+    if goal is None:return _disabled(2,"2-G",TOO_SOON if why=="SOON" else GOAL_RANGE)
     cushion=i.emergency_savings/i.monthly_expenses
     strained=total*100>BUDGET_STRAIN_PERCENT*i.monthly_investable
     if strained:return _no(2,"2-B","Your SIPs already take most of your monthly money, so we do not suggest raising them.")
@@ -194,7 +212,7 @@ def rung2(req,today):
         "numbers":[f"Goal shortfall: Rs {_rs(goal['shortfall'])}, about {goal['percent'].quantize(Decimal('0.1'))} percent of your target.",
                    f"Raise needed to close it: about Rs {_rs(goal['extra'])} a month. We suggest at most {MAX_CHANGE_PERCENT} percent of one SIP and what fits your budget.",
                    f"Total SIPs after the raise: Rs {_rs(new_total)}, {(new_total*100/i.monthly_investable).quantize(Decimal('0.1'))} percent of your monthly amount (limit {BUDGET_STRAIN_PERCENT} percent).",
-                   f"Emergency savings cover {cushion.quantize(Decimal('0.1'))} months of expenses (we look for at least {CUSHION_MONTHS}).",COUNTS_SIPS_ONLY],
+                   f"Emergency savings cover {cushion.quantize(Decimal('0.1'))} months of expenses (we look for at least {CUSHION_MONTHS}).",set_aside_line(None if goal["set_aside"] is None else _rs(goal["set_aside"]))],
         "sources":_sources(today)+[{"name":SOURCE_GOAL,"date":today.isoformat()}]}
     return _cell(2,"2-A","APPLIES",move["headline"],move)
 
@@ -208,7 +226,7 @@ def rung3(req,today):
     strained=total*100>BUDGET_STRAIN_PERCENT*i.monthly_investable
     thin=cushion<CUSHION_MONTHS
     if not strained and not thin:return _no(3,"3-D","Your budget and emergency savings look comfortable, so no cut is suggested.")
-    goal,_=_goal(i,total,today)
+    goal,_=_goal(i,total,today,allow_short=True)
     if goal is not None and goal["months"]<=GOAL_CLOSE_MONTHS and goal["percent"]>=GOAL_GAP_PERCENT:
         return _no(3,"3-B","Your goal is close and still some way off, so lowering your SIP would widen the gap. We suggest no change; this is a trade-off for you to weigh.")
     fund=sorted(live,key=_rank)[0]
@@ -222,7 +240,7 @@ def rung3(req,today):
         "do_nothing":do_nothing_lower(strained),"what_would_change_our_view":WOULD_CHANGE_LOWER,
         "numbers":[f"Total SIPs: Rs {_rs(total)}, {(total*100/i.monthly_investable).quantize(Decimal('0.1'))} percent of your monthly amount (limit {BUDGET_STRAIN_PERCENT} percent).",
                    f"Emergency savings cover {cushion.quantize(Decimal('0.1'))} months of expenses (we look for at least {CUSHION_MONTHS}).",
-                   f"A cut is at most {MAX_CHANGE_PERCENT} percent of one SIP, so Rs {a} of Rs {_rs(fund.sip_monthly)}."]+([] if goal is None else [f"Goal shortfall: Rs {_rs(goal['shortfall'])}. {COUNTS_SIPS_ONLY}"]),
+                   f"A cut is at most {MAX_CHANGE_PERCENT} percent of one SIP, so Rs {a} of Rs {_rs(fund.sip_monthly)}."]+([] if goal is None else [f"Goal shortfall: Rs {_rs(goal['shortfall'])}. "+set_aside_line(None if goal["set_aside"] is None else _rs(goal["set_aside"]))]),
         "sources":_sources(today)}
     return _cell(3,"3-A","APPLIES",move["headline"],move)
 
@@ -304,7 +322,10 @@ def rung6(req,today):
     for cat in _underweight_order(req):
         pool=sorted([f for f in held if f.category==cat],key=_target_rank)
         if pool:pick=pool[0];break
-    if pick is None:pick=sorted(held,key=_target_rank)[0]
+    if pick is None:
+        weighed=[f for f in held if f.weight_percent is not None]       # no mix: the held fund that is the smallest part of the portfolio
+        if not weighed:return _disabled(6,"6-E",WEIGHT_MISSING)
+        pick=sorted(weighed,key=lambda f:(f.weight_percent,f.scheme_code))[0]
     part=_floor(i.lump_sum/TRANCHES)
     if part<1:return _no(6,"6-F","The monthly parts would be under one rupee, so nothing is suggested.")
     p=_rs(part);lump=_rs(i.lump_sum);review=add_months(today,REVIEW_MONTHS_OTHER).isoformat()
@@ -314,7 +335,7 @@ def rung6(req,today):
         "do_nothing":do_nothing_stage(lump),"what_would_change_our_view":WOULD_CHANGE_STAGE,
         "numbers":[f"Cash after investing: Rs {_rs(req.mandate.cash-i.lump_sum)}; your reserve is Rs {_rs(req.mandate.reserve)}.",
                    f"{TRANCHES} equal monthly parts; the last part also takes any rupees left over.",
-                   "With a target mix we start with the fund type furthest below it; without one we start with a Strong fund you already hold."],
+                   "With a target mix we start with the fund type furthest below it; without one we start with the fund you already hold that is the smallest part of your portfolio."],
         "sources":_sources(today)}
     return _cell(6,"6-A","APPLIES",move["headline"],move)
 

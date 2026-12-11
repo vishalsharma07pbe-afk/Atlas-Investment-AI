@@ -12,13 +12,14 @@ TODAY=date(2026,12,11)
 LARGE="Open Ended Schemes(Equity Scheme - Large Cap Fund)";MID="Open Ended Schemes(Equity Scheme - Mid Cap Fund)"
 BANNED=re.compile(r"\b(sell|sells|sold|selling|buy|buys|buying|switch now)\b|because of|caused by|due to|as a result of|led to",re.I)
 
-def fund(code,name,cat,tag="STEADY",sip=None,ok=True,confirmed=True):
-    return {"scheme_code":str(code),"name":name,"category":cat,"tag":tag,"held_ok":ok,"sip_monthly":None if sip is None else str(sip),"sip_confirmed":confirmed}
+def fund(code,name,cat,tag="STEADY",sip=None,ok=True,confirmed=True,weight=None):
+    return {"scheme_code":str(code),"name":name,"category":cat,"tag":tag,"held_ok":ok,"sip_monthly":None if sip is None else str(sip),"sip_confirmed":confirmed,
+            "weight_percent":None if weight is None else str(weight)}
 def base(**over):
     r={"inputs":{"monthly_investable":"20000","monthly_expenses":"20000","emergency_savings":"150000","goal_target_amount":"1000000",
                  "goal_date":add_months(TODAY,60).isoformat(),"assumed_return_pct":"10"},
-       "funds":[fund(100001,"Alpha Large Cap",LARGE,"STEADY",4000),fund(100002,"Beta Large Cap",LARGE,"STEADY"),
-                fund(100003,"Gamma Mid Cap",MID,"WATCH",6000,ok=False),fund(100004,"Delta Mid Cap",MID,"STEADY")],
+       "funds":[fund(100001,"Alpha Large Cap",LARGE,"STEADY",4000,weight=40),fund(100002,"Beta Large Cap",LARGE,"STEADY",weight=20),
+                fund(100003,"Gamma Mid Cap",MID,"WATCH",6000,ok=False,weight=25),fund(100004,"Delta Mid Cap",MID,"STEADY",weight=15)],
        "category_weights":[{"label":LARGE,"weight_percent":"60"},{"label":MID,"weight_percent":"40"}],
        "mandate":{"cash":"250000","reserve":"100000","cash_date":TODAY.isoformat(),"valid_through":add_months(TODAY,6).isoformat(),"consent":True},
        "stamp_duty_percent":"0.005","existing_moves":[]}
@@ -32,9 +33,9 @@ def solo(req):
 def run(req,patch_goal=None):
     model=SessionRequest.model_validate(req)
     if patch_goal is None:return assess(model,TODAY)
-    with mock.patch.object(cs,"goal_plan",return_value=patch_goal):return assess(model,TODAY)
+    with mock.patch.object(cs,"_project",return_value=patch_goal):return assess(model,TODAY)
 def cell(out,rung):return next(c for c in out["cells"] if c["rung"]==rung)
-def plan(short,extra="1000"):return {"current_shortfall":str(short),"additional_monthly_sip":extra}
+def plan(short,extra="1000"):return (D(str(short)),D(str(extra)))
 def goal_inputs(**kw):
     d={"goal_target_amount":"100000","goal_date":add_months(TODAY,60).isoformat(),"assumed_return_pct":"10"};d.update(kw);return d
 
@@ -42,11 +43,49 @@ class Rung2(unittest.TestCase):
     def test_2A_applies_with_real_goal_arithmetic(self):
         out=run(base());c=cell(out,2);self.assertEqual((c["cell"],c["state"]),("2-A","APPLIES"))
         m=out["moves"][0];self.assertEqual((m["rung"],m["amount"],m["scheme_code"]),(2,"1000","100001"))
-        from app.mutual_fund_goals import FundGoalRequest,goal_plan
-        want=goal_plan(FundGoalRequest(target_amount=D(1000000),years=5,annual_return_pct=D(10),current_monthly_sip=D(10000)))
-        self.assertIn(f"about Rs {int(D(want['current_shortfall']))}.",m["do_nothing"])
+        want,_=cs._project(D(1000000),60,D(10),D(10000),D(0))
+        self.assertIn(f"about Rs {int(want)}.",m["do_nothing"])
         self.assertIn("Stamp duty on each new payment is 0.005 percent, about Rs 0.05 on Rs 1000.",m["costs"])
         self.assertIn(cs.NO_SALE,m["costs"]);self.assertTrue(m["what_would_change_our_view"]);self.assertEqual(m["sources"][0]["date"],TODAY.isoformat())
+        self.assertIn("Already set aside for this goal: Rs 0, because you did not enter an amount.",m["numbers"])
+    def test_exact_months_match_the_goal_planner_for_whole_years_with_and_without_money_set_aside(self):
+        from app.mutual_fund_goals import FundGoalRequest,goal_plan
+        for months in (12,24,36,60,120):
+            for aside in (0,50000):
+                shortfall,extra=cs._project(D(1500000),months,D(10),D(10000),D(aside))
+                want=goal_plan(FundGoalRequest(target_amount=D(1500000),years=months//12,annual_return_pct=D(10),current_monthly_sip=D(10000),initial_amount=D(aside)))
+                self.assertEqual(shortfall.quantize(D("0.01")),D(want["current_shortfall"]),(months,aside))
+                # goal_plan finds its answer through a projection rounded to cents, so its required SIP can be a few rupees off; ours is the exact smallest whole rupee
+                self.assertLessEqual(abs(extra-D(want["additional_monthly_sip"])),D(want["additional_monthly_sip"])*D("0.001")+1,(months,aside))
+                rate=(D(1)+D(10)/100)**(D(1)/12)-1
+                ann=sum(((1+rate)**k for k in range(1,months+1)),D(0));grow=(1+rate)**months
+                self.assertGreaterEqual((10000+extra)*ann+aside*grow,1500000);
+                if extra>0:self.assertLess((10000+extra-1)*ann+aside*grow,1500000)
+    def test_odd_months_are_exact_not_rounded_down_to_whole_years(self):
+        rate=(D(1)+D(10)/100)**(D(1)/12)-1
+        for months,aside in ((18,0),(18,40000),(29,0),(47,25000)):
+            balance=D(aside)
+            for _ in range(months):balance=(balance+D(10000))*(1+rate)
+            shortfall,extra=cs._project(D(900000),months,D(10),D(10000),D(aside))
+            self.assertAlmostEqual(float(shortfall),float(max(D(0),D(900000)-balance)),places=4,msg=(months,aside))
+            if extra>0:
+                top=balance
+                for _ in range(months):top=(top+extra)*(1+rate) if False else top
+        floor_years,_=cs._project(D(900000),12,D(10),D(10000),D(0))
+        exact,_=cs._project(D(900000),23,D(10),D(10000),D(0))
+        self.assertLess(exact,floor_years)      # 23 months is not treated as 12
+    def test_the_panel_uses_the_exact_months_to_the_goal(self):
+        for months in (13,18,23):
+            r=base(inputs=goal_inputs(goal_target_amount="1000000",goal_date=add_months(TODAY,months).isoformat(),goal_set_aside="20000"))
+            want,_=cs._project(D(1000000),months,D(10),D(10000),D(20000))
+            self.assertIn(f"about Rs {int(want)}.",run(r)["moves"][0]["do_nothing"],months)
+    def test_money_already_set_aside_counts_toward_the_goal_and_is_shown(self):
+        base_gap,_=cs._project(D(1000000),60,D(10),D(10000),D(0));less,_=cs._project(D(1000000),60,D(10),D(10000),D(100000))
+        self.assertLess(less,base_gap)
+        out=run(base(inputs={"goal_set_aside":"50000"}));m=out["moves"][0]
+        self.assertIn("Already set aside for this goal: Rs 50000 (you typed this in).",m["numbers"])
+        with self.assertRaises(Exception):SessionRequest.model_validate(base(inputs={"goal_set_aside":"-1"}))
+        self.assertEqual(cell(run(base(inputs={"goal_set_aside":"99999999"})),2)["cell"],"2-C")      # already enough set aside
     def test_T5_goal_gap_boundary_10_percent(self):
         for short,cellid in (("9999.99","2-C"),("10000","2-A"),("10000.01","2-A")):
             out=run(base(inputs=goal_inputs()),plan(short));self.assertEqual(cell(out,2)["cell"],cellid,short)
@@ -73,10 +112,13 @@ class Rung2(unittest.TestCase):
         r=base();r["funds"]=[fund(100002,"Beta Large Cap",LARGE)];self.assertEqual(cell(run(r),2)["text"],cs.NO_SIP)
         r=base();r["funds"][0]["sip_confirmed"]=False;self.assertEqual(cell(run(r),2)["text"],cs.SIP_UNCONFIRMED)
         r=base();r["funds"][0]["held_ok"]=False;self.assertEqual(cell(run(r),2)["text"],cs.NO_ELIGIBLE)
-    def test_2G_goal_date_range(self):
-        for months,cellid in ((11,"2-G"),(12,"2-A"),(480,"2-A"),(492,"2-G")):
-            out=run(base(inputs=goal_inputs(goal_date=add_months(TODAY,months).isoformat())),plan("50000"));self.assertEqual(cell(out,2)["cell"],cellid,months)
-        out=run(base(inputs=goal_inputs(goal_date=(TODAY-timedelta(days=1)).isoformat())),plan("50000"));self.assertEqual(cell(out,2)["cell"],"2-G")
+    def test_2G_goal_too_soon_or_too_far(self):
+        for months,cellid,text in ((6,"2-G",cs.TOO_SOON),(11,"2-G",cs.TOO_SOON),(12,"2-A",None),(480,"2-A",None),(481,"2-G",cs.GOAL_RANGE)):
+            out=run(base(inputs=goal_inputs(goal_date=add_months(TODAY,months).isoformat())),plan("50000"));c=cell(out,2)
+            self.assertEqual(c["cell"],cellid,months)
+            if text:self.assertEqual((c["state"],c["text"]),("DISABLED",text),months)
+        c=cell(run(base(inputs=goal_inputs(goal_date=(TODAY-timedelta(days=1)).isoformat())),plan("50000")),2);self.assertEqual((c["cell"],c["text"]),("2-G",cs.TOO_SOON))
+        self.assertEqual(cs.TOO_SOON,"Your goal is too soon for a SIP to help.")
     def test_picks_the_strong_fund_with_a_sip_never_a_watch_fund(self):
         r=base(inputs=goal_inputs(monthly_investable="40000"));r["funds"]=[fund(100001,"Alpha Large Cap",LARGE,"STEADY",4000),fund(100005,"Eps Flexi",LARGE,"STRONG",3000),fund(100003,"Gamma Mid Cap",MID,"WATCH",9000,ok=False)]
         self.assertEqual(run(r,plan("50000"))["moves"][0]["scheme_code"],"100005")
@@ -102,6 +144,8 @@ class Rung3(unittest.TestCase):
         for months,cellid in ((36,"3-B"),(37,"3-A"),(35,"3-B")):
             r=self.strained(**goal_inputs(goal_date=add_months(TODAY,months).isoformat()))
             self.assertEqual(cell(run(r,plan("50000")),3)["cell"],cellid,months)
+        r=self.strained(**goal_inputs(goal_date=add_months(TODAY,6).isoformat()))      # a goal under a year away is still "close"
+        self.assertEqual(cell(run(r,plan("50000")),3)["cell"],"3-B")
         for short,cellid in (("9999.99","3-A"),("10000","3-B")):
             r=self.strained(**goal_inputs(goal_date=add_months(TODAY,24).isoformat()));self.assertEqual(cell(run(r,plan(short)),3)["cell"],cellid,short)
     def test_3C_disabled_for_missing_inputs(self):
@@ -196,12 +240,18 @@ class Rung6(unittest.TestCase):
             r=self.lump();r["inputs"][key]=None;c=cell(run(r),6);self.assertEqual((c["cell"],c["state"],c["text"]),("6-E","DISABLED",cs.ADD_NUMBERS),key)
         r=self.lump();r["mandate"]=None;self.assertEqual(cell(run(r),6)["text"],cs.MANDATE_NEEDED)
         r=self.lump();r["stamp_duty_percent"]=None;self.assertEqual(cell(run(r),6)["text"],cs.NO_COSTS)
-    def test_target_choice_underweight_type_first_else_a_strong_fund(self):
-        r=self.lump();r["funds"]=[fund(100001,"Alpha Large Cap",LARGE,"STRONG",4000),fund(100004,"Delta Mid Cap",MID,"STEADY")]
-        pick=lambda: cs.rung6(SessionRequest.model_validate(r),TODAY)["move"]["scheme_code"]
-        self.assertEqual(pick(),"100001")   # no mix: Strong first
+    def test_target_choice_underweight_type_first_else_the_smallest_held_fund(self):
+        r=self.lump();r["funds"]=[fund(100001,"Alpha Large Cap",LARGE,"STRONG",4000,weight=40),fund(100004,"Delta Mid Cap",MID,"STEADY",weight=15),fund(100002,"Beta Large Cap",LARGE,"STEADY",weight=15)]
+        pick=lambda: cs.rung6(SessionRequest.model_validate(r),TODAY)
+        self.assertEqual(pick()["move"]["scheme_code"],"100002")     # no mix: smallest weight, tie goes to the lower scheme code
+        r["funds"][2]["weight_percent"]="14.99";self.assertEqual(pick()["move"]["scheme_code"],"100002")
+        r["funds"][2]["weight_percent"]="15.01";self.assertEqual(pick()["move"]["scheme_code"],"100004")
+        r["funds"][1]["tag"]="WATCH";r["funds"][1]["held_ok"]=False;self.assertEqual(pick()["move"]["scheme_code"],"100002")   # only held Strong or Steady funds
+        r["funds"][2]["weight_percent"]=None;self.assertEqual(pick()["move"]["scheme_code"],"100001")                         # a fund with no weight is never chosen by guess
+        r["funds"][0]["weight_percent"]=None;c=pick();self.assertEqual((c["cell"],c["state"],c["text"]),("6-E","DISABLED",cs.WEIGHT_MISSING))
+        r["funds"]=[fund(100001,"Alpha Large Cap",LARGE,"STRONG",4000,weight=40),fund(100004,"Delta Mid Cap",MID,"STEADY",weight=15)]
         r["inputs"]["target_mix"]={LARGE:"40",MID:"60"}
-        self.assertEqual(pick(),"100004")   # mix: furthest under target first
+        self.assertEqual(pick()["move"]["scheme_code"],"100004")   # with a mix: furthest under target first
 
 class Selection(unittest.TestCase):
     def three(self,existing):
@@ -283,7 +333,7 @@ class Negative(unittest.TestCase):
 class NothingStoredOrLogged(unittest.TestCase):
     SECRET="7654321.12"
     def request(self):
-        return base(inputs={"monthly_investable":self.SECRET,"emergency_savings":"987654321","cash_need_amount":"123456","cash_need_date":add_months(TODAY,3).isoformat(),
+        return base(inputs={"monthly_investable":self.SECRET,"emergency_savings":"987654321","cash_need_amount":"123456","goal_set_aside":"55555.55","goal_target_amount":"1000000","goal_date":add_months(TODAY,40).isoformat(),"assumed_return_pct":"9","cash_need_date":add_months(TODAY,3).isoformat(),
                             "lump_sum":"777777","lump_needed_date":add_months(TODAY,60).isoformat(),"target_mix":{LARGE:"50",MID:"50"}})
     def test_the_route_writes_no_file_no_database_and_no_log_line(self):
         from fastapi.testclient import TestClient
