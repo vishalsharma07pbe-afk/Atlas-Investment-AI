@@ -18,6 +18,15 @@ class HeldStockChangeDetectorTest {
     var next=before;for(int i=0;i<5;i++)next=routine(next);
     assertEquals(List.of(),detect(before,next));
   }
+  @Test void anUnhashedRecordWhoseLookupDateAdvancesIsARefreshNotNews(){
+    // Observed live: corporate_actions carried no source hash and its date rolled forward daily, producing a "material" event per holding.
+    var a=plan(h(1).ref("corporate_actions","2026-12-10",null));
+    assertEquals(List.of(),detect(a,plan(h(1).ref("corporate_actions","2026-12-11",null))));
+    assertEquals(Set.of("CORPORATE_ACTION"),kinds(detect(a,plan(h(1).ref("corporate_actions","2026-12-11","e".repeat(64))))),"a source document appearing is news");
+    var hashed=plan(h(1).ref("corporate_actions","2026-12-10","e".repeat(64)));
+    assertEquals(Set.of("CORPORATE_ACTION"),kinds(detect(hashed,plan(h(1).ref("corporate_actions","2026-12-11","f".repeat(64))))));
+    assertEquals(Set.of("CORPORATE_ACTION"),kinds(detect(hashed,plan(h(1).ref("corporate_actions","2026-12-11","e".repeat(64))))),"a re-dated hashed record is still a change");
+  }
   @Test void technicalAndPriceDatesAreRoutineEvenWhenTheyAdvance(){
     var a=plan(h(1));
     var b=plan(h(1).ref("price","2026-12-11",null).ref("technical","2026-12-11","b".repeat(64)));

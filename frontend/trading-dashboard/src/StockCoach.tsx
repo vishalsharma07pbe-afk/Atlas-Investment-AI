@@ -1,4 +1,5 @@
 import {useEffect,useId,useRef,useState} from "react";
+import {OPEN_STOCK_EVENT,takePendingStock} from "./stockLink";
 import {CoverageMeter,finite,fmt} from "./ResearchVisuals";
 import {MixBar} from "./PortfolioMixMap";
 import {MANDATE_ENDPOINT} from "./coachSession";
@@ -244,6 +245,17 @@ export default function StockCoach({revision}:{revision:number}){
   focus.current=null;
  },[selectedId,selected]);
  function select(id:number){if(id!==selectedId)focus.current="detail";setSelectedId(id)}
+ useEffect(()=>{
+  const open=()=>{
+   if(!research)return;                                       // keep the request until holdings exist
+   const symbol=takePendingStock();
+   const match=symbol?holdings.find(h=>(h.recorded_symbol||"").toUpperCase()===symbol):undefined;
+   if(match){focus.current="detail";setSelectedId(match.id);}
+  };
+  open();                                                    // a notification may have asked before this panel finished loading
+  window.addEventListener(OPEN_STOCK_EVENT,open);
+  return ()=>window.removeEventListener(OPEN_STOCK_EVENT,open);
+ },[research]);
  function back(){focus.current="list";setSelectedId(null)}
  return <section className="panel glass stock-coach" aria-label="Stock Coach" data-selection={selected?"stock":"portfolio"}>
   <header className="stock-coach-header">

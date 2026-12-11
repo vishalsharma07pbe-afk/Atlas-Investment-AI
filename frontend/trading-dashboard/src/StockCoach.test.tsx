@@ -2,6 +2,7 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import StockCoach from "./StockCoach";
+import {requestStock} from "./stockLink";
 import {DECISION_ROUTE,DECISION_SCOPE,RESEARCH_ROUTE,type Decisions,type Holding,type Plan,type Research} from "./heldStockCoach";
 import {STOCK_FIRST_VIEW_LIMITS,stockFirstView} from "./coachFirstView";
 import {MANDATE_ENDPOINT} from "./coachSession";
@@ -58,6 +59,14 @@ async function selectFirst(){
 }
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe("Stock Coach",()=>{
+ it("opens the stock a notification asked for once holdings have loaded, and ignores unknown symbols",async()=>{
+  stub();requestStock("paper");render(<StockCoach revision={0}/>);
+  const region=await screen.findByRole("region",{name:"Stock Coach"});
+  await screen.findByRole("article",{name:"Selected stock"});
+  expect(region.getAttribute("data-selection")).toBe("stock");
+  cleanup();stub();requestStock("NOSUCH");render(<StockCoach revision={0}/>);
+  expect((await screen.findByRole("region",{name:"Stock Coach"})).getAttribute("data-selection")).toBe("portfolio");
+ });
  it("shows equity health at opening and one compact selected-stock view",async()=>{
   stub();render(<StockCoach revision={0}/>);
   expect(await screen.findByRole("region",{name:"Stock Coach"})).toBeTruthy();

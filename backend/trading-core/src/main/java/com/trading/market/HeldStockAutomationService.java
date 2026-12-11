@@ -276,7 +276,7 @@ public class HeldStockAutomationService {
       String message=s.path("what_changed").asText()+" "+s.path("why_it_matters").asText()+" Next: "+s.path("review_next").asText()+
         " Research only, not a trade instruction.";
       UUID notification=notify(owner,"Held stock needs timely review: "+s.path("symbol").asText(),message,"held-auto:event:"+id,
-        now,Map.of("event_ids",List.of(id),"kind",row.get("kind"),"symbol",s.path("symbol").asText(),"evidence_references",s.path("evidence_references")));
+        now,Map.of("event_ids",List.of(id),"kind",row.get("kind"),"symbol",s.path("symbol").asText(),"symbols",List.of(s.path("symbol").asText()),"evidence_references",s.path("evidence_references")));
       db.update("UPDATE held_stock_change_events SET notified_at=?,notification_id=?,cooldown_until=? WHERE id=?",
         Timestamp.from(now),notification,Timestamp.from(now.plus(URGENT_FLAP_WINDOW)),id);
     }
@@ -326,7 +326,9 @@ public class HeldStockAutomationService {
     var lines=HeldStockBriefing.lines(items,groups);
     String message=HeldStockBriefing.message(lines,null);
     var content=new LinkedHashMap<String,Object>();
-    content.put("date",day.toString());content.put("lines",lines);content.put("holdings_monitored",holdings);
+    content.put("date",day.toString());content.put("lines",lines);
+    content.put("event_ids",items.stream().map(HeldStockBriefing.Item::eventId).toList());
+    content.put("symbols",items.stream().map(HeldStockBriefing.Item::symbol).filter(x->x!=null&&!x.isBlank()).distinct().toList());content.put("holdings_monitored",holdings);
     UUID notification=notify(owner,"Daily portfolio briefing",message,"held-auto:daily:"+day,now,content);
     db.update("INSERT INTO held_stock_briefings(user_id,kind,period_start,content,notification_id) VALUES(?,'DAILY',?,?::jsonb,?) ON CONFLICT DO NOTHING",
       owner,java.sql.Date.valueOf(day),encode(content),notification);
