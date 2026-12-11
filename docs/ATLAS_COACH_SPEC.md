@@ -233,6 +233,10 @@ Verdict: the parsing is not too strict, and the generator's rules are unchanged:
 
 CO-03 now needs the owner to run the generator with `--fetch`, review the candidate, and attest it. Nothing else is missing.
 
+### Task 5 Phase A: move rules proposal (11 Dec 2026)
+
+`docs/ATLAS_COACH_MOVE_RULES.md` proposes decision tables for rungs 1 to 7, the FADING condition, persistence counters and a test plan. Evidence level: written, not built, not run. Rungs 2, 3, 4, 6 stay disabled until the owner answers Q1 and Q2 in that document.
+
 ## 11. Dependencies and blockers
 
 - **Holding identity and folio (MFH-01, MFH-06):** the coach needs exact plan and option per holding. See `ATLAS_MF_PORTFOLIO_REVIEW_AND_ACCEPTANCE.md`.
