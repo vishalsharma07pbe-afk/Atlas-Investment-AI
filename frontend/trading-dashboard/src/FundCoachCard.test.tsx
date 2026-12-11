@@ -88,6 +88,23 @@ describe("fund coach card",()=>{
   expect(fold.textContent).not.toContain("Before:");
   expect(container.textContent!.replace(fold.textContent!,"")).not.toContain("sell everything");
  });
+ it("marks a fact-only or older event as reference and leaves the tag alone",()=>{
+  const event={type:"EXIT_LOAD_CHANGE",origin:"AUTOMATIC" as const,raises_watch:false,text:"The exit load in the fund's scheme document changed.",before:"1% within one year",after:"Nil",detected_on:"2026-12-05",
+   source:{name:"AMFI scheme information document",url:"https://example.org/x",document_date:"2026-12-04",previous_document_date:"2026-11-04"}};
+  const c=card({health:{tag:"STEADY",headline:"Steady",why:"In line with similar funds, with no clear concern."},events:[event],root_cause:{status:"FACTS_ONLY",text:"Changes we found are listed below.",caveat:"Changes we found at the fund are listed below for reference."}});
+  const {container}=render(<FundCoachCard card={c}/>);
+  const fold=container.querySelector("details")!;
+  expect(fold.textContent).toContain("Before: 1% within one year. Now: Nil. Shown for reference. It does not change the tag or the next step.");
+  expect(container.querySelector(".coach-tag")!.textContent).toContain("Steady");
+ });
+ it("shows a cash change with its monthly disclosure dates inside the fold",()=>{
+  const event={type:"CASH_HOLDING_HIGH",origin:"AUTOMATIC" as const,raises_watch:true,text:"The fund held 14% of its portfolio in cash on 2026-11-30, up from 3% on 2026-10-31.",before:"3%",after:"14%",detected_on:"2026-12-05",
+   source:{name:"Monthly portfolio disclosure of the fund (as reported by a secondary AMC-derived dataset, not independently verified)",url:"https://example.org/p.csv",document_date:"2026-11-30",previous_document_date:"2026-10-31"}};
+  const c=card({health:{tag:"WATCH",headline:"Worth watching",why:event.text+" Look again at your next review."},events:[event],root_cause:{status:"SOURCED_EVENTS",text:event.text,caveat:"We cannot say they explain the fund's results."}});
+  const {container}=render(<FundCoachCard card={c}/>);
+  expect(container.querySelector("details")!.textContent).toContain("document dated 2026-11-30 (the one before was dated 2026-10-31)");
+  expect(container.querySelector("details")!.textContent).toContain("Before: 3%. Now: 14%.");
+ });
  it("keeps the we-have-not-checked wording when there is no event source",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
   expect(container.querySelector("details")!.textContent).toContain("We have not checked");

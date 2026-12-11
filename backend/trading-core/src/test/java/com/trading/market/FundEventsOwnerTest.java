@@ -52,7 +52,7 @@ class FundEventsOwnerTest {
    assertEquals("2026-12-01",e.get("detected_on"));
    var source=(Map<?,?>)e.get("source");
    assertEquals("Example circular",source.get("name"));assertEquals("2026-11-18",source.get("document_date"));assertEquals("2026-11-20",source.get("effective_date"));
-   assertEquals(Set.of("type","text","source","detected_on","origin"),e.keySet());   // nothing about the owner, units or amounts
+   assertEquals(Set.of("type","text","source","detected_on","origin","raises_watch"),e.keySet());   // nothing about the owner, units or amounts
    assertEquals("WATCH",((Map<?,?>)card(r,0).get("health")).get("tag"));
    assertEquals("KEEP_AND_REVIEW",((Map<?,?>)card(r,0).get("next_move")).get("move"));
   }
@@ -104,6 +104,26 @@ class FundEventsOwnerTest {
   }
   assertEquals(1,events(run(review(fund(1,118955,HOUSE)),file("VALID",good)),0).size());
   assertNull(FundEvents.ownerEvent(json.valueToTree(entry(null,"x\nHouse","REGULATOR_ORDER")),"x\nHouse","2026-12-01",LocalDate.of(2026,12,12)));
+ }
+ /** Owner decision 11 Dec 2026, owner events: visible 365 days (effective date), Watch only while 180 days old or less. today = 2026-12-12 */
+ @Test void anOwnerEventHoldsAWatchFor180DaysThenIsHistoryAndIsDroppedAfter365(){
+  LocalDate today=LocalDate.of(2026,12,12);
+  for(int age:new int[]{179,180,181,364,365,366}){
+   String effective=today.minusDays(age).toString();
+   var r=run(review(fund(1,118955,HOUSE)),file("VALID",entry(118955,null,"FEE_CHANGE",effective,"Example circular","https://www.sebi.gov.in/x.html")));
+   String tag=(String)((Map<?,?>)card(r,0).get("health")).get("tag");
+   if(age<=180){
+    assertEquals(1,events(r,0).size(),"age "+age);assertEquals(true,events(r,0).getFirst().get("raises_watch"));
+    assertEquals("WATCH",tag,"age "+age);
+   }else if(age<=365){
+    assertEquals(1,events(r,0).size(),"age "+age);assertEquals(false,events(r,0).getFirst().get("raises_watch"));
+    assertEquals("STRONG",tag,"age "+age);
+    assertEquals("KEEP_GOING",((Map<?,?>)card(r,0).get("next_move")).get("move"));
+    assertEquals(1,((List<?>)card(r,0).get("events")).size());
+   }else{
+    assertTrue(events(r,0).isEmpty(),"age "+age);assertEquals("STRONG",tag);
+   }
+  }
  }
  @Test void theFileIsAskedForOnceAndOnlyWhenAFundIsHeld(){
   var calls=new AtomicInteger();

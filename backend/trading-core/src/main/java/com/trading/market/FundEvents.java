@@ -21,7 +21,14 @@ import java.util.function.Supplier;
  * Not built here: unusually high cash (needs an owner-approved threshold). */
 final class FundEvents {
   private FundEvents(){}
-  static final int KEEP_DAYS=90;
+  /** Owner decision, 11 Dec 2026: an event stays visible for 12 months... */
+  static final int KEEP_DAYS=365;
+  /** ...but raises or holds a Watch only while it is this many days old or less, measured from the detected-on date
+   * (automatic events) or the effective date (owner-attested events). Older events are history: shown, no tag change. */
+  static final int WATCH_DAYS=180;
+  /** Types that raise a Watch. EXIT_LOAD_CHANGE is a fact only: shown with its source and date, no change to tag or move. */
+  static final Set<String> WATCH_TYPES=Set.of("MANAGER_CHANGE","BENCHMARK_CHANGE","RISKOMETER_CHANGE","CASH_HOLDING_HIGH",
+      "STRATEGY_CHANGE","LARGE_OUTFLOWS","REGULATOR_ORDER","FEE_CHANGE");
   static final int MAX_EVENTS=8;
   private static final String SOURCE="TIGZIG_AMFI_DERIVED";
   private static final List<String> RISKS=List.of("LOW","LOW_TO_MODERATE","MODERATE","MODERATELY_HIGH","HIGH","VERY_HIGH");
@@ -29,17 +36,20 @@ final class FundEvents {
       "BENCHMARK","BENCHMARK_CHANGE","RISKOMETER","RISKOMETER_CHANGE");
   private static final Map<String,String> DOCUMENTS=Map.of(
       "MANAGER_CHANGE","AMFI scheme information document","EXIT_LOAD_CHANGE","AMFI scheme information document",
-      "BENCHMARK_CHANGE","AMFI daily scheme disclosure","RISKOMETER_CHANGE","AMFI daily scheme disclosure");
+      "BENCHMARK_CHANGE","AMFI daily scheme disclosure","RISKOMETER_CHANGE","AMFI daily scheme disclosure",
+      "CASH_HOLDING_HIGH","Monthly portfolio disclosure of the fund");
   static final String CHECKED_NONE="We checked the fund's latest scheme documents for changes in managers, exit load, benchmark and risk level since our last review and found none. We have not checked fund-house news, strategy changes or portfolio changes, so we do not name a cause.";
   static final String EVENT_CAVEAT=" These are changes reported in the sources listed. We cannot say they explain the fund's results. We have not checked for other changes.";
+  static final String FACTS_ONLY="Changes we found at the fund are listed below for reference. They do not change the tag or the next step. We have not checked for other changes.";
   static final String EVENT_MOVE="No change now. A change at the fund is a reason to look again, not a reason to leave. We will check again in 3 months.";
 
   private static String risk(String v){
     String s=v.toLowerCase(Locale.ROOT).replace('_',' ');return s;
   }
   /** Fixed template per type. Only the Riskometer sentence repeats source values, and only from the fixed list. */
-  static String text(String type,String before,String after){
+  static String text(String type,String before,String after,String documentDate,String previousDate){
     return switch(type){
+      case "CASH_HOLDING_HIGH"->"The fund held "+after+" of its portfolio in cash on "+documentDate+", up from "+before+" on "+previousDate+".";
       case "MANAGER_CHANGE"->"The fund managers named in the fund's scheme document changed.";
       case "EXIT_LOAD_CHANGE"->"The exit load in the fund's scheme document changed.";
       case "BENCHMARK_CHANGE"->"The benchmark named for the fund changed.";
@@ -70,7 +80,7 @@ final class FundEvents {
     source.put("name",DOCUMENTS.get(type)+" (as reported by a secondary AMFI-derived dataset, not independently verified)");
     source.put("url",sourceUrl);source.put("document_date",doc.toString());source.put("previous_document_date",prev.toString());
     var out=new LinkedHashMap<String,Object>();
-    out.put("type",type);out.put("text",text(type,before,after));out.put("before",before);out.put("after",after);
+    out.put("type",type);out.put("text",text(type,before,after,doc.toString(),prev.toString()));out.put("before",before);out.put("after",after);
     out.put("source",source);out.put("detected_on",seen.toString());out.put("origin","AUTOMATIC");
     return out;
   }
@@ -165,6 +175,14 @@ final class FundEvents {
             clean(c.path("previousDate"),10),clean(c.path("currentDate"),10),seen,today);
         if(v!=null)events.putIfAbsent(key(v),v);
       }
+      var cash=FundCashRule.assess(cur,sameFund?FundCashRule.baseline(prior.path("fund_cash_baseline")):List.of(),today);
+      if(FundCashRule.applies(cur.path("scheme_category").asText(null)))h.put("fund_cash_baseline",cash.baseline());
+      if(cash.triggered()){
+        var v=event("CASH_HOLDING_HIGH",FundCashRule.pct(cash.before().percent()),FundCashRule.pct(cash.now().percent()),
+            clean(cur.path("fund_thesis_evidence").path("portfolio").path("source_url"),300),
+            cash.before().date().toString(),cash.now().date().toString(),today.toString(),today);
+        if(v!=null)events.putIfAbsent(key(v),v);   // a carried event keeps its first detected-on date
+      }
       if(owner!=null){
         if(!ownerAsked){ownerAsked=true;try{ownerFile=owner.get();}catch(RuntimeException ignored){/* No file means no owner events. */}}
         String amc=houseKey(cur.path("fund_history_evidence").path("amc_name").asText(""));
@@ -173,9 +191,11 @@ final class FundEvents {
       List<Map<String,Object>> list=new ArrayList<>(events.values());
       list.sort(Comparator.comparing((Map<String,Object> e)->(String)e.get("detected_on")).reversed().thenComparing(e->(String)e.get("type")));
       if(list.size()>MAX_EVENTS)list=new ArrayList<>(list.subList(0,MAX_EVENTS));
+      list=classify(list,today);
       total+=list.size();
       h.put("fund_events",list);
-      h.put("fund_events_status",list.isEmpty()?(compared?"NO_RECENT_DOCUMENT_CHANGE":"NOT_CHECKED"):"EVENTS");
+      h.put("fund_events_status",list.isEmpty()?(compared?"NO_RECENT_DOCUMENT_CHANGE":"NOT_CHECKED")
+          :list.stream().anyMatch(e->Boolean.TRUE.equals(e.get("raises_watch")))?"EVENTS":"FACTS_ONLY");
       if(h.get("coach_card") instanceof Map<?,?> card)h.put("coach_card",adjust((Map<String,Object>)card,list,compared,today));
       holdings.add(h);
     }
@@ -183,25 +203,50 @@ final class FundEvents {
     return result;
   }
 
-  /** Watch and a review at most. Never Fading, never a move away. Fixed wording only. */
+  /** Marks each event with `raises_watch`: its type may raise a Watch and it is at most WATCH_DAYS old.
+   * Age runs from the effective date of an owner-attested event and from the detected-on date of an automatic one.
+   * An older event stays listed as history. Idempotent. */
   @SuppressWarnings("unchecked")
-  static Map<String,Object> adjust(Map<String,Object> card,List<Map<String,Object>> events,boolean compared,LocalDate today){
+  static List<Map<String,Object>> classify(List<Map<String,Object>> events,LocalDate today){
+    List<Map<String,Object>> out=new ArrayList<>();
+    for(var e:events){
+      var c=new LinkedHashMap<>(e);
+      boolean owner="OWNER_ATTESTED".equals(e.get("origin"));
+      LocalDate ref=day(String.valueOf(owner?((Map<String,Object>)e.get("source")).get("effective_date"):e.get("detected_on")));
+      boolean fresh=ref!=null&&!ref.isAfter(today)&&java.time.temporal.ChronoUnit.DAYS.between(ref,today)<=WATCH_DAYS;
+      c.put("raises_watch",fresh&&WATCH_TYPES.contains(String.valueOf(e.get("type"))));
+      out.add(c);
+    }
+    return out;
+  }
+
+  /** Watch and a review at most. Never Fading, never a move away. Fixed wording only.
+   * Only events with `raises_watch` change the tag or the next step; the rest are listed as facts or history. */
+  @SuppressWarnings("unchecked")
+  static Map<String,Object> adjust(Map<String,Object> card,List<Map<String,Object>> all,boolean compared,LocalDate today){
     var out=new LinkedHashMap<>(card);
-    if(events.isEmpty()){
+    if(all.isEmpty()){
       if(compared)out.put("root_cause",Map.of("status","NOT_IDENTIFIED","text",CHECKED_NONE));
+      return out;
+    }
+    List<Map<String,Object>> events=classify(all,today);
+    out.put("events",events);
+    List<Map<String,Object>> raising=new ArrayList<>();
+    for(var e:events)if(Boolean.TRUE.equals(e.get("raises_watch")))raising.add(e);
+    if(raising.isEmpty()){
+      out.put("root_cause",Map.of("status","FACTS_ONLY","text",FACTS_ONLY,"caveat",FACTS_ONLY));
       return out;
     }
     var health=(Map<String,Object>)card.get("health");
     boolean alreadyWatch=health!=null&&"WATCH".equals(health.get("tag"));
-    String why=alreadyWatch&&health.get("why") instanceof String w?w:events.get(0).get("text")+" Look again at your next review.";
+    String why=alreadyWatch&&health.get("why") instanceof String w?w:raising.get(0).get("text")+" Look again at your next review.";
     out.put("health",Map.of("tag","WATCH","headline","Worth watching","why",why));
     var move=new LinkedHashMap<String,Object>((Map<String,Object>)card.getOrDefault("next_move",Map.of()));
     move.put("move","KEEP_AND_REVIEW");move.put("text",EVENT_MOVE);move.put("review_on",today.plusMonths(3).toString());
     out.put("next_move",move);
     StringBuilder sb=new StringBuilder();
-    for(var e:events)sb.append(e.get("text")).append(' ');
+    for(var e:raising)sb.append(e.get("text")).append(' ');
     out.put("root_cause",Map.of("status","SOURCED_EVENTS","text",sb.toString().trim()+EVENT_CAVEAT,"caveat",EVENT_CAVEAT.strip()));
-    out.put("events",events);
     return out;
   }
 }
