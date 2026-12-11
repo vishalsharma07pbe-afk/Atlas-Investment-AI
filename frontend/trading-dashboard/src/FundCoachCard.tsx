@@ -19,11 +19,11 @@ export type CoachCard={
  notice:string;
 };
 
-const TAGS:Record<CoachCard["health"]["tag"],{label:string;mark:string;className:string}>={
+export const TAGS:Record<CoachCard["health"]["tag"],{label:string;mark:string;className:string}>={
  STRONG:{label:"Strong",mark:"▲",className:"coach-strong"},
  STEADY:{label:"Steady",mark:"●",className:"coach-steady"},
  WATCH:{label:"Watch",mark:"◆",className:"coach-watch"},
- FADING:{label:"Closer look",mark:"◆",className:"coach-fading"},
+ FADING:{label:"Closer look",mark:"▼",className:"coach-fading"},
  TOO_EARLY:{label:"Too early",mark:"…",className:"coach-early"}
 };
 const BANDS={

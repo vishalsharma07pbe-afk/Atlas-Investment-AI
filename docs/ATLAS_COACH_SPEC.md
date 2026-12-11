@@ -312,6 +312,8 @@ Cards fixed because they broke the limit (the test was not loosened):
 
 Mutation checks, all killed: pictures 1 to 2, dates 1 to 2, text lines 8 to 9, tables 0 to 1, signs 0 to 1, tags 1 to 2 (the pin test fails), and removing the `<details>` around the card's numbers, the panel's form and the panel's numbers (the first-view limits fail). Evidence: Run (jsdom, vitest 613 tests, `tsc` clean, `Fund*Test` Maven classes pass). Not run: a real browser or a human reading of the layout. This covers Layer 1 only; CO-21 to CO-23 are separate.
 
+**CO-23 home screen (11 Dec 2026).** `CoachHome.tsx` (logic in `homeAttention.ts`) sits at the top of the Portfolio Doctor for mutual funds: one sentence ("Of your N funds: …"), one picture (a stacked bar, each segment a symbol, a word and a count), at most three attention items (FADING, then Watch with a sourced event, then Watch, then any fund with a move; ties by larger holding), each a button that opens that fund's card, and every fund under one "See all N funds" fold. With no attention items it shows only "Everything looks steady across your N funds." Limits are one constant, `HOME_FIRST_VIEW_LIMITS` in `coachFirstView.ts` (1 sentence, 1 picture, 3 items, no table, no `%` or `₹`, 5 text lines), measured with the CO-20 machinery. Tests (`CoachHome.test.tsx`, 9): ten mixed funds, no attention items, a move versus an event-only fund, ordering, fold, opening a card, symbol and word per segment, stocks and cardless funds ignored. Mutation checks, all killed: item limit 3 to 4, sentences 1 to 2, pictures 1 to 2, text lines 5 to 9, removing the `<details>` fold. The FADING symbol changed from ◆ to ▼ so it differs from Watch. Evidence: Run (jsdom). Not run: a real browser.
+
 **Final status of the coach criteria.** "Run" means executed tests on the owner's machine; nothing was seen in a running stack or browser, so no row is "live".
 
 | ID | Status | Evidence |
@@ -338,7 +340,7 @@ Mutation checks, all killed: pictures 1 to 2, dates 1 to 2, text lines 8 to 9, t
 | CO-20 | built | Run: `coachFirstView.test.tsx` counts first-view items per state; mutation-checked. Fund card and What if panel only; the home screen is CO-23 |
 | CO-21 | not started | |
 | CO-22 | not started | |
-| CO-23 | not started | |
+| CO-23 | built | Run: `CoachHome.test.tsx`; mutation-checked. jsdom only, no browser |
 | CO-24 | partly | Run: tags and ladder carry a mark and a word; no accessibility test |
 | CO-25 | not started | Needs five people |
 

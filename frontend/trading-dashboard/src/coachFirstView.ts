@@ -12,7 +12,7 @@ export const FIRST_VIEW_LIMITS={
  textLines:8             // text blocks outside the picture
 } as const;
 
-const PICTURES="ol.coach-periods, .coach-ladder-box, ol.coach-ladder, [role='img']";
+const PICTURES="ol.coach-periods, .coach-ladder-box, ol.coach-ladder, ol.coach-home-bar, [role='img']";
 const BLOCK=new Set(["P","LI","UL","OL","DIV","HEADER","SECTION","ARTICLE","H1","H2","H3","H4","H5","H6","SMALL","BUTTON","LABEL","FIELDSET","LEGEND","FORM","SUMMARY"]);
 
 export function withoutDetails(root:HTMLElement):HTMLElement{
@@ -49,4 +49,16 @@ export function measure(root:HTMLElement):Measure{
 }
 export function overLimit(m:Measure):string[]{
  return (Object.keys(FIRST_VIEW_LIMITS) as (keyof Measure)[]).filter(k=>m[k]>FIRST_VIEW_LIMITS[k]).map(k=>k+": "+m[k]+" > "+FIRST_VIEW_LIMITS[k]);
+}
+
+/** CO-23: the home summary. One sentence, one picture, at most three attention items, no table, no % or ₹, at most five text lines. */
+export const HOME_FIRST_VIEW_LIMITS={sentences:1,pictures:1,attentionItems:3,tables:0,percentOrRupeeSigns:0,textLines:5} as const;
+export type HomeMeasure={sentences:number;pictures:number;attentionItems:number;tables:number;percentOrRupeeSigns:number;textLines:number};
+export function measureHome(root:HTMLElement):HomeMeasure{
+ const base=measure(root),first=withoutDetails(root);
+ return {sentences:first.querySelectorAll("p.coach-home-sentence").length,pictures:base.pictures,attentionItems:first.querySelectorAll("ul.coach-home-items > li").length,
+  tables:base.tables,percentOrRupeeSigns:base.percentOrRupeeSigns,textLines:base.textLines};
+}
+export function homeOverLimit(m:HomeMeasure):string[]{
+ return (Object.keys(HOME_FIRST_VIEW_LIMITS) as (keyof HomeMeasure)[]).filter(k=>m[k]>HOME_FIRST_VIEW_LIMITS[k]).map(k=>k+": "+m[k]+" > "+HOME_FIRST_VIEW_LIMITS[k]);
 }

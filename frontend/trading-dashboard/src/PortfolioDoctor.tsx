@@ -10,6 +10,7 @@ import OwnerAcceptanceCard from "./OwnerAcceptanceCard";
 import FundCoachCard,{type CoachCard} from "./FundCoachCard";
 import PortfolioMixMap from "./PortfolioMixMap";
 import CoachWhatIf from "./CoachWhatIf";
+import CoachHome from "./CoachHome";
 import type {FundMovesSummary} from "./coachSession";
 
 type Thesis={status:string;company_evidence:CompanyEvidence|null;news_evidence:NewsEvidence|null;ai_status:string;ai_review:{provider:string;findings:{statement:string;evidence_ids:string[]}[];notice:string}|null};
@@ -371,6 +372,8 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  const [error,setError]=useState(false);
  const [expanded,setExpanded]=useState(false);
  const [capped,setCapped]=useState<{codes:string[];note:string}>({codes:[],note:""});
+ const [focus,setFocus]=useState<number|null>(null);
+ useEffect(()=>{if(focus!=null){const el=document.getElementById("fund-card-"+focus);el?.scrollIntoView?.({block:"start"});el?.focus?.();}},[focus,expanded]);
  useEffect(()=>visiblePolling(async signal=>{
   try{
    const response=await fetch("/api/v1/portfolio/review",{cache:"no-store",signal});
@@ -386,6 +389,7 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  if(compact)return <section className="panel glass portfolio-doctor doctor-compact" aria-label="Portfolio attention summary">
   <div className="sectionhead"><div><small className="section-kicker">YOUR PORTFOLIO</small><h2>Portfolio attention</h2></div>{onOpenPortfolio&&<button type="button" className="secondary" onClick={onOpenPortfolio}>Open full review</button>}</div>
   {error?<p role="alert">Portfolio review unavailable. <button type="button" className="secondary" onClick={onSettings}>Check connections</button></p>:!review?<p role="status">Loading portfolio review…</p>:!review.holding_count?<p>No holdings recorded yet. Add investments in My Portfolio.</p>:<>
+   <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);}}/>
    <OwnerInvestmentPlan analysis={review.investment_analysis}/>
    <div className="research-visual-grid"><CoverageMeter label="Business / fund evidence" value={evidenceCount} total={review.holding_count}/><div className="research-kpi"><small>Business review priorities</small><strong>{business.length}</strong><small>Financial, ownership or fund changes</small></div>{finite(review.diversification?.top_three_resolved_weight_percent)&&<div className="research-kpi"><small>Top three recorded weights</small><strong>{pct(review.diversification!.top_three_resolved_weight_percent)}</strong></div>}</div>
    {review.diversification?.exposure_stress?.scenarios?.length?<div className="terminal-portfolio-stress"><h3>Portfolio downside scenarios</h3><EvidenceBars title="Illustrative impact on recorded portfolio value" rows={review.diversification.exposure_stress.scenarios.slice(0,4).map(s=>({label:s.title,value:s.changePercent}))}/></div>:null}
@@ -408,14 +412,15 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  return <section className="panel glass portfolio-doctor" aria-label="Automatic portfolio review">
   <div className="sectionhead"><div><small className="section-kicker">AUTOMATIC PORTFOLIO REVIEW</small><h2>What needs your attention?</h2><p className="muted">ATLAS reviews your saved holdings and available historical evidence without a manual scan.</p></div><span className="tag">LOCAL RESEARCH</span></div>
   {error?<div role="alert" className="notice warning-notice">Portfolio review unavailable. <button type="button" className="secondary" onClick={onSettings}>Check data connections</button></div>:!review?<p role="status">Loading portfolio review…</p>:!review.holding_count?<p>No holdings yet. Add or synchronize your investments to begin automatic review.</p>:<>
-    <OwnerInvestmentPlan analysis={review.investment_analysis}/>
+    <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);}}/>
+   <OwnerInvestmentPlan analysis={review.investment_analysis}/>
     <div className="doctor-stats"><div><span>Holdings reviewed</span><strong>{review.holding_count}</strong></div><div><span>Need attention</span><strong>{review.attention_count}</strong></div><div><span>Core data gaps</span><strong>{review.data_gap_count}</strong></div></div>
     {review.ownership_changed_count!=null&&<p className="muted">Held equities with recently observed ownership changes: <strong>{review.ownership_changed_count}</strong> · {review.ownership_attention_count??0} need review. {review.ownership_monitor_notice}</p>}
     {review.fund_thesis_changed_count!=null&&<p className="muted">Held funds with recent disclosure changes: <strong>{review.fund_thesis_changed_count}</strong> · {review.fund_thesis_attention_count??0} need review. {review.fund_monitor_notice}</p>}
     {review.thesis_changed_count!=null&&<p className="muted">Holdings with recent dated financial direction changes: <strong>{review.thesis_changed_count}</strong>. {review.thesis_monitor_notice}</p>}
     {review.thesis_review_count!=null&&<p className="muted">Holdings with research review prompts: <strong>{review.thesis_review_count}</strong> (includes recorded risk flags).</p>}
     {review.portfolio_reassessment&&<section className="thesis-digest" aria-label="Portfolio research synthesis"><h3>Portfolio research synthesis</h3><p>{review.portfolio_reassessment.reassess_count} to reassess · {review.portfolio_reassessment.evidence_needed_count} need evidence · {review.portfolio_reassessment.monitor_count} to monitor</p><p>Complete preliminary scores: {review.portfolio_reassessment.scored_count}/{review.portfolio_reassessment.holding_count}</p><small className="muted">{review.portfolio_reassessment.notice}</small></section>}
-    <div className="doctor-list">{ordered.slice(0,expanded?review.holdings.length:5).map(item=><article key={item.id} className="doctor-item">
+    <div className="doctor-list">{ordered.slice(0,expanded?review.holdings.length:5).map(item=><article key={item.id} id={"fund-card-"+item.id} tabIndex={-1} className="doctor-item">
       <header><div><strong>{item.symbol}</strong><small>{item.asset_type==="MUTUAL_FUND"?"Mutual fund":item.exchange||"Equity"}</small></div><span className={priority(item)>=2?"doctor-warning":"doctor-neutral"}>{reviewLabel(item)}</span></header>
       {item.asset_type==="MUTUAL_FUND"&&item.coach_card&&<FundCoachCard card={item.coach_card} capped={capped.codes.includes(String(item.exact_scheme_code))?capped.note:undefined}/>}
       <HoldingDecision analysis={item.investment_analysis}/>
