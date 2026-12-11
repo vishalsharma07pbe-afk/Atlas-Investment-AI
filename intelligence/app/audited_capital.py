@@ -619,7 +619,12 @@ def diagnostics(connect, instant):
 if __name__=="__main__":
     import resource
     resource.setrlimit(resource.RLIMIT_CPU,(40,40))
-    resource.setrlimit(resource.RLIMIT_AS,(900*1024*1024,900*1024*1024))
+    try:
+        resource.setrlimit(resource.RLIMIT_AS,(900*1024*1024,900*1024*1024))
+    except (ValueError,OSError):
+        # macOS rejects RLIMIT_AS; the cap stays mandatory everywhere else.
+        if sys.platform!="darwin":
+            raise
     try:
         value=extract(sys.stdin.buffer.read(MAX_PDF_BYTES+1),sys.argv[1],date.fromisoformat(sys.argv[2]))
     except ValueError as error:

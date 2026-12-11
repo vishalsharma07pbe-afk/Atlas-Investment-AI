@@ -984,6 +984,31 @@ def mutual_fund_plan(request:FundPlanningRequest):
     """Illustrative SIP and read-only recorded portfolio analytics."""
     return plan_funds(request)
 
+from .mutual_fund_sip_whatif import SipWhatIfRequest,sip_what_if
+
+from .fund_closures import status_view as _fund_closures_status;app.add_api_route("/api/v1/intelligence/mutual-funds/closure-manifest-status",_fund_closures_status,methods=["GET"])
+
+from .fund_events import status_view as _fund_events_status;app.add_api_route("/api/v1/intelligence/mutual-funds/event-manifest-status",_fund_events_status,methods=["GET"])
+
+@app.get("/api/v1/internal/fund-events")
+def internal_fund_events(request: FastAPIRequest):
+    """Validated owner-attested events only; the backend reads it, no owner data involved."""
+    _require_internal_service(request)
+    from .fund_events import internal_events
+    return internal_events()
+
+@app.get("/api/v1/internal/fund-closures/survivorship")
+def internal_fund_closures_survivorship(request: FastAPIRequest):
+    """Validated survivorship counts only; backend reads it, no owner data involved."""
+    _require_internal_service(request)
+    from .fund_closures import internal_survivorship
+    return internal_survivorship()
+
+@app.post("/api/v1/intelligence/mutual-funds/sip-what-if")
+def mutual_fund_sip_what_if(request:SipWhatIfRequest):
+    """Illustrative raise or lower SIP side-by-side; read-only, nothing stored."""
+    return sip_what_if(request)
+
 from .mutual_fund_goals import FundGoalRequest,goal_plan
 
 @app.post("/api/v1/intelligence/mutual-funds/goal-plan")
@@ -994,6 +1019,14 @@ def mutual_fund_goal_plan(request:FundGoalRequest):
         return goal_plan(request)
     except ValueError:
         raise HTTPException(status_code=422,detail="Goal is outside supported SIP planning limits") from None
+
+from .coach_session_moves import SessionRequest,assess as coach_session_assess
+
+@app.post("/api/v1/intelligence/mutual-funds/coach-session")
+def mutual_fund_coach_session(request:SessionRequest):
+    """Session-only coach steps from typed-in numbers. Answered and forgotten: nothing is stored or logged."""
+    from datetime import datetime,timedelta,timezone
+    return coach_session_assess(request,datetime.now(timezone(timedelta(hours=5,minutes=30))).date())
 
 from .mutual_fund_risk import FundRiskRequest,assess_fund_risk
 

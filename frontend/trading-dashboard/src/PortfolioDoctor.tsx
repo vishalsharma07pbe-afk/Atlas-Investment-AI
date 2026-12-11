@@ -7,6 +7,11 @@ import {useEffect,useState} from "react";
 import CompanyEvidenceCard,{type CompanyEvidence} from "./CompanyEvidenceCard";
 import AutomaticCompanyNews,{type NewsEvidence} from "./AutomaticCompanyNews";
 import OwnerAcceptanceCard from "./OwnerAcceptanceCard";
+import FundCoachCard,{type CoachCard} from "./FundCoachCard";
+import PortfolioMixMap from "./PortfolioMixMap";
+import CoachWhatIf from "./CoachWhatIf";
+import CoachHome from "./CoachHome";
+import type {FundMovesSummary} from "./coachSession";
 
 type Thesis={status:string;company_evidence:CompanyEvidence|null;news_evidence:NewsEvidence|null;ai_status:string;ai_review:{provider:string;findings:{statement:string;evidence_ids:string[]}[];notice:string}|null};
 type FundHistory={scheme_name:string;nav:number;nav_date:string;cagr_3y_percent:number;drawdown_3y_percent:number;weekly_volatility_percent?:number;sources:string[];notice:string};
@@ -19,7 +24,7 @@ type OwnershipChange={category:string;previousDate:string;currentDate:string;pre
 type HoldingScore={status:string;score:number|null;review_state:string;methodology:string;components:{factor:string;weight:number;points:number|null}[];missing_factors:string[];notice:string};
 type PortfolioSynthesis={status:string;holding_count:number;scored_count:number;reassess_count:number;evidence_needed_count:number;monitor_count:number;notice:string};
 type SectorStrength={benchmark_key:string;windows:Record<string,{stock_return_percent:number;index_return_percent:number;difference_pp:number;first_date:string;last_date:string}>;notice:string};
-type HoldingReview={investment_analysis?:HoldingInvestmentAnalysis;reassessment?:HoldingScore;holding_sector_strength?:SectorStrength;ownership_changes?:OwnershipChange[];ownership_monitor_status?:string;fund_thesis_changes?:FundThesisChange[];fund_monitor_status?:string;fund_thesis_evidence?:FundThesisEvidence;thesis_changes?:ThesisChange[];thesis_monitor_status?:string;thesis_summary?:ThesisSummary;thesis_evidence?:Thesis;fund_history_evidence?:FundHistory;id:number;symbol:string;asset_type:string;exchange:string|null;status:"REVIEW_REQUIRED"|"MONITOR"|"EVIDENCE_GAP";weight_percent:number|null;recorded_return_percent:number|null;evidence_date:string|null;history_count:number;change_20_observations_percent:number|null;recent_peak_change_percent:number|null;findings:string[];missing_evidence:string[]};
+type HoldingReview={coach_card?:CoachCard;exact_scheme_code?:number|string|null;investment_analysis?:HoldingInvestmentAnalysis;reassessment?:HoldingScore;holding_sector_strength?:SectorStrength;ownership_changes?:OwnershipChange[];ownership_monitor_status?:string;fund_thesis_changes?:FundThesisChange[];fund_monitor_status?:string;fund_thesis_evidence?:FundThesisEvidence;thesis_changes?:ThesisChange[];thesis_monitor_status?:string;thesis_summary?:ThesisSummary;thesis_evidence?:Thesis;fund_history_evidence?:FundHistory;id:number;symbol:string;asset_type:string;exchange:string|null;status:"REVIEW_REQUIRED"|"MONITOR"|"EVIDENCE_GAP";weight_percent:number|null;recorded_return_percent:number|null;evidence_date:string|null;history_count:number;change_20_observations_percent:number|null;recent_peak_change_percent:number|null;findings:string[];missing_evidence:string[]};
 type Exposure={label:string;weight_percent:number};
 type CostSensitivity={status:string;basis_points_per_side:number[];scenarios:{label:string;purchaseNotional:number;saleNotional:number;grossNotional:number;additionalCashBeforeCost:number;estimates:{basisPointsPerSide:number;hypotheticalCost:number;costPercentOfRecordedValue:number;additionalCashIncludingCost:number}[]}[];notice:string};
 type AllocationResearch={cost_sensitivity?:CostSensitivity;status:string;recorded_value?:number;current_largest_percent?:number;current_top_three_percent?:number;single_identity_review_threshold_percent:number;top_three_review_threshold_percent:number;scenarios:{hypotheticalNewIdentities:number;additionalCapital:number;equalNewInvestmentAmount:number;projectedLargestPercent:number;projectedTopThreePercent:number;hypotheticalRedistributedCapital:number;redistributedPercent:number}[];notice:string};
@@ -43,7 +48,7 @@ type SipComparison={status:string;items:{scheme_code:number;scheme_name:string;n
  monthly_installment:number;twelve_installments:number;status:string;redirect_scheme_name?:string;
  historical_replay?:{firstPurchase:string;lastValuation:string;continuingValue:number;
  redirectingValue:number;cashValue:number;modeledPurchaseDuty:number}}[]};
-type Review={investment_analysis?:OwnerInvestmentAnalysis;portfolio_reassessment?:PortfolioSynthesis;rebalancing_funding?:RebalancingFunding;fund_exit_load_research?:FundExitLoad;sale_research?:SaleResearch;journal_lot_reconciliation?:JournalLots;portfolio_level_risk?:LevelRisk;ownership_changed_count?:number;ownership_attention_count?:number;ownership_monitor_notice?:string;fund_thesis_changed_count?:number;fund_thesis_attention_count?:number;fund_monitor_notice?:string;thesis_changed_count?:number;thesis_monitor_notice?:string;benchmark_risk_estimate?:BenchmarkRisk;opportunity_context?:OpportunityContext;diversification?:Diversification;equity_correlation?:Correlation;thesis_review_count?:number;sip_comparison?:SipComparison;generated_at:string;holding_count:number;attention_count:number;data_gap_count:number;holdings:HoldingReview[];notice:string};
+type Review={fund_moves?:FundMovesSummary;investment_analysis?:OwnerInvestmentAnalysis;portfolio_reassessment?:PortfolioSynthesis;rebalancing_funding?:RebalancingFunding;fund_exit_load_research?:FundExitLoad;sale_research?:SaleResearch;journal_lot_reconciliation?:JournalLots;portfolio_level_risk?:LevelRisk;ownership_changed_count?:number;ownership_attention_count?:number;ownership_monitor_notice?:string;fund_thesis_changed_count?:number;fund_thesis_attention_count?:number;fund_monitor_notice?:string;thesis_changed_count?:number;thesis_monitor_notice?:string;benchmark_risk_estimate?:BenchmarkRisk;opportunity_context?:OpportunityContext;diversification?:Diversification;equity_correlation?:Correlation;thesis_review_count?:number;sip_comparison?:SipComparison;generated_at:string;holding_count:number;attention_count:number;data_gap_count:number;holdings:HoldingReview[];notice:string};
 const pct=(value:number|null)=>value==null?"—":(value>0?"+":"")+value.toFixed(2)+"%";
 const statuses={REVIEW_REQUIRED:"Needs review",MONITOR:"Monitor",EVIDENCE_GAP:"Data needed"};
 
@@ -277,6 +282,7 @@ function DiversificationDigest({report,correlation}:{report:Diversification;corr
   {report.monthly_contribution_research&&<MonthlyContributionsDigest report={report.monthly_contribution_research}/>}
   {report.exposure_stress&&<ExposureStressDigest report={report.exposure_stress}/>}
   {report.look_through&&<LookThroughDigest report={report.look_through}/>}
+  {report.fund_category_exposure.length>0&&<PortfolioMixMap diversification={report}/>}
   {report.review_prompts.length>0&&<><h4>Portfolio-level review prompts</h4><ul>{report.review_prompts.map(p=><li key={p}>{p}</li>)}</ul></>}
   <details><summary>Asset, sector and fund category exposures</summary>
    <ExposureList title="Asset allocation · priced portfolio" rows={report.asset_exposure}/>
@@ -365,6 +371,9 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  const [review,setReview]=useState<Review|null>(null);
  const [error,setError]=useState(false);
  const [expanded,setExpanded]=useState(false);
+ const [capped,setCapped]=useState<{codes:string[];note:string}>({codes:[],note:""});
+ const [focus,setFocus]=useState<number|null>(null);
+ useEffect(()=>{if(focus!=null){const el=document.getElementById("fund-card-"+focus);el?.scrollIntoView?.({block:"start"});el?.focus?.();}},[focus,expanded]);
  useEffect(()=>visiblePolling(async signal=>{
   try{
    const response=await fetch("/api/v1/portfolio/review",{cache:"no-store",signal});
@@ -380,6 +389,7 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  if(compact)return <section className="panel glass portfolio-doctor doctor-compact" aria-label="Portfolio attention summary">
   <div className="sectionhead"><div><small className="section-kicker">YOUR PORTFOLIO</small><h2>Portfolio attention</h2></div>{onOpenPortfolio&&<button type="button" className="secondary" onClick={onOpenPortfolio}>Open full review</button>}</div>
   {error?<p role="alert">Portfolio review unavailable. <button type="button" className="secondary" onClick={onSettings}>Check connections</button></p>:!review?<p role="status">Loading portfolio review…</p>:!review.holding_count?<p>No holdings recorded yet. Add investments in My Portfolio.</p>:<>
+   <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);}}/>
    <OwnerInvestmentPlan analysis={review.investment_analysis}/>
    <div className="research-visual-grid"><CoverageMeter label="Business / fund evidence" value={evidenceCount} total={review.holding_count}/><div className="research-kpi"><small>Business review priorities</small><strong>{business.length}</strong><small>Financial, ownership or fund changes</small></div>{finite(review.diversification?.top_three_resolved_weight_percent)&&<div className="research-kpi"><small>Top three recorded weights</small><strong>{pct(review.diversification!.top_three_resolved_weight_percent)}</strong></div>}</div>
    {review.diversification?.exposure_stress?.scenarios?.length?<div className="terminal-portfolio-stress"><h3>Portfolio downside scenarios</h3><EvidenceBars title="Illustrative impact on recorded portfolio value" rows={review.diversification.exposure_stress.scenarios.slice(0,4).map(s=>({label:s.title,value:s.changePercent}))}/></div>:null}
@@ -402,15 +412,17 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  return <section className="panel glass portfolio-doctor" aria-label="Automatic portfolio review">
   <div className="sectionhead"><div><small className="section-kicker">AUTOMATIC PORTFOLIO REVIEW</small><h2>What needs your attention?</h2><p className="muted">ATLAS reviews your saved holdings and available historical evidence without a manual scan.</p></div><span className="tag">LOCAL RESEARCH</span></div>
   {error?<div role="alert" className="notice warning-notice">Portfolio review unavailable. <button type="button" className="secondary" onClick={onSettings}>Check data connections</button></div>:!review?<p role="status">Loading portfolio review…</p>:!review.holding_count?<p>No holdings yet. Add or synchronize your investments to begin automatic review.</p>:<>
-    <OwnerInvestmentPlan analysis={review.investment_analysis}/>
+    <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);}}/>
+   <OwnerInvestmentPlan analysis={review.investment_analysis}/>
     <div className="doctor-stats"><div><span>Holdings reviewed</span><strong>{review.holding_count}</strong></div><div><span>Need attention</span><strong>{review.attention_count}</strong></div><div><span>Core data gaps</span><strong>{review.data_gap_count}</strong></div></div>
     {review.ownership_changed_count!=null&&<p className="muted">Held equities with recently observed ownership changes: <strong>{review.ownership_changed_count}</strong> · {review.ownership_attention_count??0} need review. {review.ownership_monitor_notice}</p>}
     {review.fund_thesis_changed_count!=null&&<p className="muted">Held funds with recent disclosure changes: <strong>{review.fund_thesis_changed_count}</strong> · {review.fund_thesis_attention_count??0} need review. {review.fund_monitor_notice}</p>}
     {review.thesis_changed_count!=null&&<p className="muted">Holdings with recent dated financial direction changes: <strong>{review.thesis_changed_count}</strong>. {review.thesis_monitor_notice}</p>}
     {review.thesis_review_count!=null&&<p className="muted">Holdings with research review prompts: <strong>{review.thesis_review_count}</strong> (includes recorded risk flags).</p>}
     {review.portfolio_reassessment&&<section className="thesis-digest" aria-label="Portfolio research synthesis"><h3>Portfolio research synthesis</h3><p>{review.portfolio_reassessment.reassess_count} to reassess · {review.portfolio_reassessment.evidence_needed_count} need evidence · {review.portfolio_reassessment.monitor_count} to monitor</p><p>Complete preliminary scores: {review.portfolio_reassessment.scored_count}/{review.portfolio_reassessment.holding_count}</p><small className="muted">{review.portfolio_reassessment.notice}</small></section>}
-    <div className="doctor-list">{ordered.slice(0,expanded?review.holdings.length:5).map(item=><article key={item.id} className="doctor-item">
+    <div className="doctor-list">{ordered.slice(0,expanded?review.holdings.length:5).map(item=><article key={item.id} id={"fund-card-"+item.id} tabIndex={-1} className="doctor-item">
       <header><div><strong>{item.symbol}</strong><small>{item.asset_type==="MUTUAL_FUND"?"Mutual fund":item.exchange||"Equity"}</small></div><span className={priority(item)>=2?"doctor-warning":"doctor-neutral"}>{reviewLabel(item)}</span></header>
+      {item.asset_type==="MUTUAL_FUND"&&item.coach_card&&<FundCoachCard card={item.coach_card} capped={capped.codes.includes(String(item.exact_scheme_code))?capped.note:undefined}/>}
       <HoldingDecision analysis={item.investment_analysis}/>
       {!!item.ownership_changes?.length&&<div className="thesis-digest"><h4>Recently observed quarterly ownership changes</h4><ul>{item.ownership_changes.map(change=><li key={change.category}>{change.category.replace(/_/g," ")}: {change.previousPercent.toFixed(2)}% ({change.previousDate}) → {change.currentPercent.toFixed(2)}% ({change.currentDate}) · {change.changePp.toFixed(2)} pp. <small className="muted">{change.attention==="REVIEW"?"Review required. ":"Observation only. "}Reported ownership, not proof of trades.</small></li>)}</ul></div>}
       {item.ownership_monitor_status==="SAME_QUARTER_REVISION_UNVERIFIED"&&<p className="muted tiny">A same-quarter ownership revision needs verification; no new change alert.</p>}
@@ -438,6 +450,7 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
     </section>}
     {review.benchmark_risk_estimate&&<PortfolioBenchmarkRisk report={review.benchmark_risk_estimate} compact/>}
     {review.diversification&&<DiversificationDigest report={review.diversification} correlation={review.equity_correlation}/>}
+    {review.fund_moves&&review.diversification&&review.diversification.fund_category_exposure.length>0&&<CoachWhatIf summary={review.fund_moves} diversification={review.diversification} onCapped={(codes,note)=>setCapped({codes,note})}/>}
     {review.journal_lot_reconciliation&&<JournalLotsDigest report={review.journal_lot_reconciliation}/>}
     {review.sale_research&&<SaleResearchDigest report={review.sale_research}/>}
     {review.fund_exit_load_research&&<FundExitLoadDigest report={review.fund_exit_load_research}/>}

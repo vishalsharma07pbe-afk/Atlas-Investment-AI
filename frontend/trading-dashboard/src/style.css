@@ -1402,3 +1402,42 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .autonomous-result li>b{flex-shrink:0}
 .doctor-item,.doctor-compact{overflow-wrap:anywhere}
 @media(max-width:680px){.research-shortcuts{grid-template-columns:1fr}.research-shortcut{padding:12px}.doctor-compact-findings li{grid-template-columns:1fr;gap:4px}}
+
+/* Fund coach card: one tag, one picture, one next step. Colour is never the only signal (symbol + words). */
+.coach-card{border:1px solid var(--row-line);border-left-width:4px;border-radius:8px;padding:12px 14px;margin:8px 0;display:grid;gap:8px}
+.coach-card>header{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.coach-tag{font-weight:600;font-size:.85rem;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+/* CO-24: one colour per state, checked against colour-blind simulation in coachAccessibility.test.tsx. Symbol and word always come with it. */
+.dashboard{--coach-strong:#5aa9ff;--coach-steady:#f5f7ff;--coach-watch:#ffb000;--coach-fading:#ff6b6b;--coach-early:#8190aa}
+.dashboard[data-theme="light"]{--coach-strong:#2a5caa;--coach-steady:#10152a;--coach-watch:#9a5b00;--coach-fading:#9b2226;--coach-early:#6b6b6b}
+@media (prefers-color-scheme: light){.dashboard[data-theme="system"]{--coach-strong:#2a5caa;--coach-steady:#10152a;--coach-watch:#9a5b00;--coach-fading:#9b2226;--coach-early:#6b6b6b}}
+.coach-strong{border-left-color:var(--coach-strong)}.coach-strong .coach-tag{color:var(--coach-strong)}
+.coach-steady{border-left-color:var(--coach-steady)}.coach-steady .coach-tag{color:var(--coach-steady)}
+.coach-watch{border-left-color:var(--coach-watch)}.coach-watch .coach-tag{color:var(--coach-watch)}
+.coach-early{border-left-color:var(--coach-early)}.coach-early .coach-tag{color:var(--coach-early)}
+.coach-fading{border-left-color:var(--coach-fading)}.coach-fading .coach-tag{color:var(--coach-fading)}
+.coach-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.coach-ladder{display:flex;gap:4px;list-style:none;margin:6px 0 2px;padding:0}.coach-ladder li{width:30px;height:30px;flex-direction:column;line-height:1;border-radius:50%;border:1px solid var(--row-line);display:flex;align-items:center;justify-content:center;font-size:11px;opacity:.55}.coach-ladder li.on{opacity:1;background:var(--ink);color:var(--canvas-base);border-color:var(--ink)}.coach-ladder li.s-off{border-style:dashed}.coach-ladder li i{font-style:normal;font-size:9px}
+.coach-why{margin:0}
+.coach-periods{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.coach-periods li{display:grid;grid-template-columns:5rem 4.5rem 1fr;gap:8px;align-items:center}
+.coach-scale{display:inline-grid;grid-template-columns:repeat(3,1fr);gap:2px}
+.coach-scale i{height:8px;border-radius:2px;background:var(--row-line)}
+.coach-scale i.on{background:currentColor}
+.coach-move{border-top:1px solid var(--row-line);padding-top:8px}
+.coach-move p{margin:2px 0}
+.coach-confidence{margin:0;font-size:.85rem}
+
+.sip-whatif-bars{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.sip-whatif-bars li{display:grid;grid-template-columns:8rem 1fr;gap:4px 10px;align-items:center}
+.sip-whatif-bars li>span:last-child{grid-column:1/-1;font-size:.9rem}
+.sip-whatif-track{display:block;height:10px;border-radius:5px;background:var(--row-line);overflow:hidden}
+.sip-whatif-track i{display:block;height:100%;background:var(--accent)}
+
+.coach-whatif label{display:flex;flex-direction:column;gap:2px;font-size:13px}.coach-whatif fieldset{border:1px solid var(--row-line);border-radius:6px;margin-top:8px}.coach-whatif article{border-top:1px solid var(--row-line);padding-top:8px;margin-top:8px}
+.coach-home-bar{display:flex;gap:2px;list-style:none;margin:6px 0;padding:0}.coach-home-bar li{padding:6px 8px;border-left:4px solid var(--row-line);font-size:13px;min-width:0}.coach-home-items{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:4px}.coach-home-items button{text-align:left}
+.coach-growth-sentence{margin:.25rem 0;font-size:.9rem}
+.coach-growth-key{display:flex;gap:1rem;list-style:none;padding:0;margin:.25rem 0}
+.coach-terms{margin:.35rem 0;font-size:.85rem}
+.coach-terms dt{font-weight:600}
+.coach-terms dd{margin:0 0 .35rem}

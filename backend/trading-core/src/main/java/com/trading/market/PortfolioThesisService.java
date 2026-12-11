@@ -21,6 +21,7 @@ public class PortfolioThesisService {
  @Value("${INTERNAL_SERVICE_TOKEN:}") String serviceToken="";
  @Value("${atlas.ai.intelligence-url:http://intelligence:8000}") String intelligenceUrl;
  public PortfolioThesisService(ObjectMapper json,FundHistoryResearchService funds){this.json=json;this.funds=funds;}
+ JsonNode ownerFundEvents(){return FundClosuresFeed.fetch(client,intelligenceUrl,"/api/v1/internal/fund-events",serviceToken,json);}
 
  @SuppressWarnings("unchecked")
  public Map<String,Object> enrich(Map<String,Object> review){
@@ -44,6 +45,7 @@ public class PortfolioThesisService {
   Set<String> allowedFunds=new HashSet<>();
   for(var identity:fundIdentities)allowedFunds.add(String.valueOf(identity.get("scheme_code")));
   int fundReads=0;
+  JsonNode closures=holdings.stream().anyMatch(x->"MUTUAL_FUND".equals(x.get("asset_type")))?FundClosuresFeed.fetch(client,intelligenceUrl,serviceToken,json):null;
   for(var h:holdings){
    if("EQUITY".equals(h.get("asset_type"))){
     String key=h.get("exchange")+":"+h.get("isin");
@@ -51,6 +53,13 @@ public class PortfolioThesisService {
    }else if("MUTUAL_FUND".equals(h.get("asset_type"))&&h.get("symbol") instanceof String code&&code.matches("[0-9]{1,18}")&&fundReads++<20){
     try{var historical=funds.holdingEvidence(Long.parseLong(code));if(historical!=null)h.put("fund_history_evidence",historical);}
     catch(RuntimeException ignored){/* Never fabricate missing fund evidence. */}
+    try{var similar=funds.similarFunds(Long.parseLong(code));if(similar!=null)h.put("fund_similar_comparison",FundSurvivorship.apply(similar,closures));}
+    catch(RuntimeException ignored){/* Comparison is optional context. */}
+    try{h.put("fund_growth_line",funds.growthLine(Long.parseLong(code)));}
+    catch(RuntimeException ignored){/* The line is optional; never invent one. */}
+    try{h.put("coach_card",FundCoach.card(h,java.time.LocalDate.now(MarketCalendarService.IST)));}
+    catch(RuntimeException ignored){/* The card is optional; never block the review. */}
+    h.remove("fund_growth_line");/* it lives on the card only */
     JsonNode fund=evidence.path("fund_items").path(code);
     if(allowedFunds.contains(code)&&fund.isObject()&&"SECONDARY_REPORTED_EVIDENCE".equals(fund.path("status").asText())&&code.equals(fund.path("disclosure").path("scheme_code").asText()))h.put("fund_thesis_evidence",fund);
    }
