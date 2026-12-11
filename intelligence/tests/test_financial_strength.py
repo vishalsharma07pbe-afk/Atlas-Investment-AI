@@ -38,6 +38,17 @@ class FinancialStrengthTests(unittest.TestCase):
         self.assertEqual(len(result["cash_flows"]),2)
         self.assertIsNone(result["cash_flows"][-1]["reported_total_cash_flow"])
         self.assertIsNone(result["cash_flows"][-1]["balance_movement_difference"])
+
+    def test_reports_only_dated_valid_long_term_borrowings(self):
+        value=fixture()
+        debt=row("Long term borrowings",75,60)
+        value["sections"]["balance_sheet"]["data"]["detail_rows"].append(debt)
+        result=summarize(value,TODAY)
+        self.assertEqual(result["long_term_borrowings"][-1],
+                         {"period":"2026-03","reported_long_term_borrowings":60})
+        self.assertTrue(result["borrowings_source"]["endpoint"].endswith("/balance-sheet"))
+        debt["history"][-1]["value"]=-1
+        self.assertEqual(summarize(value,TODAY)["long_term_borrowings"],[])
     def test_scope_mismatch_duplicate_and_zero_liabilities_fail_closed(self):
         value=fixture()
         value["sections"]["balance_sheet"]["data"]["detail_rows"][1]["history"][-1]["value"]=0

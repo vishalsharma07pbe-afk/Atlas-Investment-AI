@@ -113,8 +113,11 @@ def refresh(snapshot,connect,loader=company_news,instant=None):
         rows={r["instrument_key"]:r for r in db.execute("SELECT * FROM automatic_news_state")}
         if any(r["attempted_at"]>(instant-timedelta(minutes=15)).isoformat() for r in rows.values()):
             return
+        # The private worker sends a single ordinary company research request.
+        # A provider request must never contain an owner's held identity set.
+        batch=1 if snapshot.get("scope")=="HELD_STOCK_RESEARCH_ONLY" else 10
         keys=sorted((k for k in candidates if k not in rows or rows[k]["next_attempt_at"]<=stamp),
-                    key=lambda k:(rows[k]["attempted_at"] if k in rows else "",k))[:10]
+                    key=lambda k:(rows[k]["attempted_at"] if k in rows else "",k))[:batch]
         if not keys:
             return
         for key in keys:

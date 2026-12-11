@@ -39,6 +39,34 @@ class AiBridgeHttpIntegrationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired ObjectMapper json;
 
+  @Test void authenticatedExactHoldingReadsCachedResearchAcrossRealPythonHttp() throws Exception {
+    jdbc.update("""
+      INSERT INTO instruments(id,exchange_id,symbol,series,instrument_type,source,isin)
+      SELECT 900001,id,'BRIDGE_FIXTURE','EQ','EQUITY','BRIDGE_FIXTURE','INE000A01018'
+      FROM exchanges WHERE code='NSE'
+      """);
+    String credentials=json.writeValueAsString(Map.of("email","held-"+UUID.randomUUID()+"@example.test",
+      "password","disposable-strong-password-123"));
+    mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(credentials))
+      .andExpect(status().isOk());
+    var login=mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(credentials))
+      .andExpect(status().isOk()).andReturn().getResponse();
+    String token="Bearer "+json.readTree(login.getContentAsString()).path("access_token").asText();
+    mvc.perform(post("/api/v1/portfolio/holdings").header("Authorization",token)
+      .contentType(MediaType.APPLICATION_JSON).content("""
+      {"symbol":"BRIDGE_FIXTURE","assetType":"EQUITY","quantity":2,"averageCost":100,"lastPrice":102}
+      """)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/portfolio/held-stock-research").header("Authorization",token))
+      .andExpect(status().isOk())
+      .andExpect(header().string("Cache-Control","no-store"))
+      .andExpect(jsonPath("$.summary.exact_count").value(1))
+      .andExpect(jsonPath("$.holdings[0].research_delivery.status").value("DELIVERED"))
+      .andExpect(jsonPath("$.holdings[0].evidence_status.history").value("FRESH"))
+      .andExpect(jsonPath("$.holdings[0].evidence_status.technical").value("FRESH"))
+      .andExpect(jsonPath("$.holdings[0].research.domains.history.data.contiguous_bar_count").value(253))
+      .andExpect(jsonPath("$.holdings[0].evidence_status.annual").value("MISSING"));
+  }
+
   @Test void realPythonBoundaryEnforcesJwtAndSanitizesPayload() throws Exception {
     String email="bridge-"+UUID.randomUUID()+"@example.test";
     String creds=json.writeValueAsString(Map.of("email",email,"password","very-strong-password-123"));

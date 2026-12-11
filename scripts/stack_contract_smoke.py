@@ -7,6 +7,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from local_research_acceptance import LocalSession, held_stock_acceptance
 
 def check(condition, label):
     if not condition:
@@ -57,6 +58,7 @@ def check_legacy_portfolio(browser,symbol,value,headers=None):
 def run(base):
     anonymous=Browser(base)
     anonymous.request("/api/v1/portfolio/review",expected=401)
+    anonymous.request("/api/v1/portfolio/held-stock-research",expected=401)
     anonymous.request("/intelligence/api/v1/internal/portfolio-opportunities",expected=401)
     for path,method,body in legacy_portfolio_routes():
         anonymous.request(path,method,body,expected=401)
@@ -73,7 +75,7 @@ def run(base):
               {"symbol":"SMOKE_A","assetType":"EQUITY","quantity":2,"averageCost":100,"lastPrice":80})
     b.request("/api/v1/portfolio/holdings","POST",
               {"symbol":"SMOKE_B","assetType":"EQUITY","quantity":1,"averageCost":100,"lastPrice":120})
-    for browser,symbol in zip(users,("SMOKE_A","SMOKE_B")):
+    for browser,symbol,token in zip(users,("SMOKE_A","SMOKE_B"),tokens):
         holdings=browser.request("/api/v1/portfolio/holdings")
         check(len(holdings)==1 and holdings[0]["symbol"]==symbol,"holding isolation failed")
         review=browser.request("/api/v1/portfolio/review")
@@ -81,6 +83,19 @@ def run(base):
         check("thesis_summary" in review["holdings"][0],"thesis digest missing")
         check("diversification" in review,"diversification missing")
         check(review["opportunity_context"]["status"]!="UNAVAILABLE","Spring-to-Python opportunity read failed")
+        held=browser.request("/api/v1/portfolio/held-stock-research",required_headers={"Cache-Control":"no-store"})
+        check(held["scope"]=="OWNER_LOCAL_HELD_EQUITY_ONLY" and len(held["holdings"])==1,"wrong held equity scope")
+        position=held["holdings"][0]
+        check(position["recorded_symbol"]==symbol and position["identity_basis"]=="ACTIVE_LISTING_NOT_FOUND",
+              "held identity must stay owner-scoped and unresolved when absent from registry")
+        check(position["market_value_inr"] is None and position["evidence_status"]["price"]=="IDENTITY_REQUIRED",
+              "recorded marks must not masquerade as verified prices")
+        session=LocalSession(base)
+        session.token=token
+        acceptance=held_stock_acceptance(session.request)
+        check(acceptance["runtime"]=="PASS","redacted held-stock acceptance failed")
+        check(acceptance["research_readiness"]["status"]=="BLOCKED" and
+              not acceptance["research_readiness"]["foundation_ready"],"unresolved equity must block research readiness")
         check_legacy_portfolio(browser,symbol,"160.00" if symbol=="SMOKE_A" else "120.00")
     # The autonomous scheduler must complete real internal HTTP registry reads,
     # even on the intentionally empty test database.

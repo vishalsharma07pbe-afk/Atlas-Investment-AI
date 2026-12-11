@@ -69,6 +69,9 @@ def summarize(report,today):
     assets=_values(balance,"detail_rows","current assets",today)
     liabilities=_values(balance,"detail_rows","current liabilities",today)
     net=_values(balance,"detail_rows","net current asset",today)
+    borrowings=_values(balance,"detail_rows","long term borrowings",today)
+    long_term=[{"period":period,"reported_long_term_borrowings":borrowings[period]}
+               for period in _recent_common([borrowings],today)] if all(v>=0 for v in borrowings.values()) else []
     liquidity=[]
     for period in _recent_common([assets,liabilities],today):
         a,l=assets[period],liabilities[period]
@@ -106,7 +109,8 @@ def summarize(report,today):
                       "closing_cash":end if end is not None and end>=0 else None,
                       "cash_balance_movement":movement,
                       "balance_movement_difference":_rounded(movement-combined) if movement is not None else None})
-    return {"status":"REPORTED_ANNUAL_FINANCIAL_STRENGTH" if liquidity or flows else "INSUFFICIENT_MATCHED_EVIDENCE",
+    return {"status":"REPORTED_ANNUAL_FINANCIAL_STRENGTH" if liquidity or flows or long_term else "INSUFFICIENT_MATCHED_EVIDENCE",
             "unit":"INR_CRORE","liquidity":liquidity,"cash_flows":flows,
+            "long_term_borrowings":long_term,"borrowings_source":bs_source if long_term else None,
             "liquidity_source":bs_source if liquidity else None,"cash_flow_source":cf_source if flows else None,
             "free_cash_flow":None,"solvency_rating":None,"notice":NOTICE}

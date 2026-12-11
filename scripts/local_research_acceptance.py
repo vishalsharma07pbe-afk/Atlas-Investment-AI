@@ -44,7 +44,8 @@ class LocalSession:
                 raw=response.read(limit+1)
                 if len(raw)>limit:raise ValueError("RESPONSE_TOO_LARGE")
                 value=json.loads(raw)
-                if not isinstance(value,dict):raise ValueError("INVALID_RESPONSE")
+                expected_type=list if path=="/api/v1/portfolio/holdings" else dict
+                if not isinstance(value,expected_type):raise ValueError("INVALID_RESPONSE")
                 return value
         except urllib.error.HTTPError as exc:
             raise RuntimeError("HTTP_"+str(exc.code)) from None
@@ -1195,6 +1196,123 @@ def collect(request,include_qualification_audit=False,include_advanced_audit=Fal
         result["runtime"]="BLOCKED"
     return result
 
+HELD_DOMAINS=("price","history","corporate_actions","technical","annual","quarterly","business_quality",
+              "financial_health","ownership","governance","sector_peers","valuation","announcements","news")
+HELD_STATES={"FRESH","PARTIAL","PENDING","MISSING","STALE","STALE_CAPTURE","WITHHELD","UNAVAILABLE","IDENTITY_REQUIRED"}
+
+def _held_market_ready(row,domains):
+    price=_obj(row.get("price_evidence"))
+    history=_obj(domains.get("history"))
+    technical=_obj(domains.get("technical"))
+    bars=_obj(history.get("data")).get("contiguous_bar_count")
+    indicators=_obj(_obj(technical.get("data")).get("indicators"))
+    mark=_obj(price.get("data")).get("amount_inr")
+    return (all(v.get("status")=="FRESH" and isinstance(v.get("source"),str) and v["source"] and
+                isinstance(v.get("as_of"),str) and v["as_of"] and
+                isinstance(v.get("retrieved_at"),str) and v["retrieved_at"] for v in (price,history,technical))
+            and type(mark) in (int,float) and isfinite(mark) and mark>0
+            and type(bars) is int and bars>=200
+            and all(type(indicators.get(k)) in (int,float) and isfinite(indicators[k])
+                    for k in ("sma_200","rsi_14","atr_14","relative_volume_20")))
+
+def held_stock_acceptance(request):
+    """Compare signed-in manual holdings to the equity foundation using local data only."""
+    from decimal import Decimal
+    from collections import Counter
+    source=request("/api/v1/portfolio/holdings")
+    report=request("/api/v1/portfolio/held-stock-research")
+    positions=report["holdings"]
+    expected={r["id"]:r for r in source if r["asset_type"]=="EQUITY" and r["quantity"]>0}
+    seen={r["id"] for r in positions}
+    checks={"scope":report.get("scope")=="OWNER_LOCAL_HELD_EQUITY_ONLY" and report.get("methodology")=="HELD-STOCK-RESEARCH-1",
+            "all_held_equities":seen==expected.keys() and len(seen)==len(positions),"position_math":True,
+            "weight_and_totals":True,"domain_statuses":True}
+    def close(actual,wanted):
+        if wanted is None:return actual is None
+        return type(actual) in (int,float) and isfinite(actual) and abs(Decimal(str(actual))-wanted)<=Decimal("0.0001")
+    coverage={}
+    delivered=market_ready=domains_with_evidence=0
+    delivery_reasons=Counter()
+    delivery_states={"DELIVERED","UNAVAILABLE","IDENTITY_REQUIRED"}
+    safe_reasons={"RESEARCH_BRIDGE_NOT_CONFIGURED","RESEARCH_REQUEST_REJECTED","RESEARCH_BRIDGE_AUTHORIZATION_FAILED",
+                  "RESEARCH_SERVICE_UNAVAILABLE","RESPONSE_TOO_LARGE","INVALID_RESEARCH_RESPONSE",
+                  "RESEARCH_REQUEST_INTERRUPTED","HELD_RESEARCH_DISABLED","RESEARCH_PROFILE_MISSING",
+                  "INVALID_RESEARCH_PROFILE","ACTIVE_LISTING_NOT_FOUND","AMBIGUOUS_OR_INCOMPLETE_LISTING",
+                  "EXACT_LISTING_REQUIRED"}
+    columns={"invested_inr":[], "verified_market_value_inr":[], "covered_unrealized_pl_inr":[],
+             "covered_day_change_inr":[]}
+    weights=[]
+    for row in positions:
+        saved=expected.get(row["id"])
+        if not saved:
+            checks["position_math"]=False
+            continue
+        quantity=Decimal(str(saved["quantity"]))
+        avg=saved.get("average_cost")
+        cost=quantity*Decimal(str(avg)) if avg is not None and avg>0 else None
+        price=_obj(row.get("price_evidence"))
+        marks=price.get("data") or {}
+        amount=marks.get("amount_inr")
+        mark=quantity*Decimal(str(amount)) if price.get("status")=="FRESH" and amount is not None else None
+        pnl=mark-cost if mark is not None and cost is not None else None
+        previous=marks.get("previous_close_inr")
+        prior=Decimal(str(previous)) if mark is not None and previous is not None and previous>0 else None
+        move=Decimal(str(amount))-prior if prior is not None else None
+        change=quantity*move if move is not None else None
+        weight=row.get("equity_weight_pct")
+        weights.append((weight,mark))
+        for column,value in zip(columns,(cost,mark,pnl,change)):
+            if value is not None:columns[column].append(value)
+        checks["position_math"] &= (close(row.get("quantity"),quantity) and close(row.get("invested_inr"),cost)
+                                    and close(row.get("market_value_inr"),mark) and close(row.get("unrealized_pl_inr"),pnl)
+                                    and close(row.get("unrealized_return_pct"),100*pnl/cost if pnl is not None else None)
+                                    and close(row.get("day_change_inr"),change)
+                                    and close(row.get("day_change_pct"),100*move/prior if move is not None else None))
+        raw_states=_obj(row.get("evidence_status"))
+        checks["domain_statuses"] &= raw_states.keys()==set(HELD_DOMAINS) and all(
+            isinstance(state,str) and state in HELD_STATES for state in raw_states.values())
+        states={key:state for key,state in raw_states.items() if key in HELD_DOMAINS and
+                isinstance(state,str) and state in HELD_STATES}
+        for key,state in states.items():
+            coverage.setdefault(key,Counter())[state]+=1
+        delivery=_obj(row.get("research_delivery"))
+        research=_obj(row.get("research"))
+        domains=_obj(research.get("domains"))
+        profile_available=(delivery.get("status")=="DELIVERED" and
+                           all(row.get(k) is not None and row[k]==research.get(k)
+                               for k in ("instrument_id","isin","exchange")) and
+                           domains.keys()==set(HELD_DOMAINS) and all(
+                               isinstance(value,dict) and (key=="price" or states.get(key)==value.get("status"))
+                               for key,value in domains.items()))
+        if profile_available:
+            delivered+=1
+            market_ready+=_held_market_ready(row,domains)
+            domains_with_evidence+=sum(value.get("status") in ("FRESH","PARTIAL") and bool(_obj(value.get("data")))
+                                       for value in (price,*(domains[k] for k in HELD_DOMAINS if k!="price")))
+        else:
+            reason=delivery.get("reason")
+            if delivery.get("status") not in delivery_states or not isinstance(reason,str) or reason not in safe_reasons:
+                reason="RESEARCH_PROFILE_UNVERIFIED"
+            delivery_reasons[reason]+=1
+    summary=report.get("summary",{})
+    totals={key:sum(values) if values else None for key,values in columns.items()}
+    denominator=totals["verified_market_value_inr"]
+    checks["weight_and_totals"]=all(close(summary.get(key),value) for key,value in totals.items()) and all(
+        close(weight,100*mark/denominator if mark is not None and denominator else None) for weight,mark in weights)
+    checks["domain_statuses"] &= coverage==report.get("coverage")
+    runtime="PASS" if all(checks.values()) and expected else "BLOCKED"
+    foundation_ready=runtime=="PASS" and market_ready==delivered==len(expected)
+    statuses=Counter()
+    for counts in coverage.values():
+        statuses.update(counts)
+    research_status="BLOCKED" if runtime!="PASS" or not domains_with_evidence else (
+        "READY" if foundation_ready and statuses["FRESH"]==len(expected)*len(HELD_DOMAINS) else "PARTIAL_EVIDENCE")
+    return {"runtime":runtime,"scope":"OWNER_LOCAL_HELD_EQUITY_ONLY","checks":checks,"equity_positions":len(expected),
+            "domain_counts":coverage,"research_readiness":{"status":research_status,"foundation_ready":foundation_ready,
+            "profiles_delivered":delivered,"market_ready_positions":market_ready,
+            "domains_with_evidence":domains_with_evidence,"domain_status_totals":statuses,"delivery_blockers":delivery_reasons}}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__,epilog="Separate public source modes: --source-acceptance or --review-packet (see source acceptance handoff).")
     parser.add_argument("--base-url",choices=BASES,default=BASES[0])
@@ -1210,7 +1328,10 @@ def main():
     parser.add_argument("--require-automated-valuations",action="store_true",help="Require actual source-reconciled FCFF and FCFE scenario outputs; no certification")
     parser.add_argument("--final-engine-audit",action="store_true",help="Audit the six integrated modules and redacted manual-owner workflow; report evidence gaps separately")
     parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
+    parser.add_argument("--held-stock-research",action="store_true",help="Verify the signed-in held equity foundation and print only aggregate coverage")
     args=parser.parse_args()
+    if args.held_stock_research and args.full_acceptance:
+        parser.error("Choose the held-stock check or the full acceptance check")
     if args.full_acceptance:
         for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
                      "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
@@ -1233,7 +1354,7 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit,include_source_audit=args.full_acceptance)
+        result=held_stock_acceptance(session.request) if args.held_stock_research else collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit,include_source_audit=args.full_acceptance)
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1
@@ -1247,6 +1368,7 @@ def main():
                 if result is not None:result["runtime"]="BLOCKED";result["checks"]["session_logout"]="BLOCKED"
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
+    if args.held_stock_research:return 0 if result["runtime"]=="PASS" and result["research_readiness"]["foundation_ready"] else 1
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
     if args.full_acceptance and (result.get("source_audit",{}).get("runtime")!="PASS" or result.get("source_audit",{}).get("status")!="CAPABILITY_AUDIT_COMPLETED"):return 1
