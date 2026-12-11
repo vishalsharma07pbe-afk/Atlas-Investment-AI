@@ -1,6 +1,6 @@
 {
   "schema": "ATLAS-PUBLISHER-REVIEW-CANDIDATES-1",
-  "reviewed_on": "2026-12-10",
+  "reviewed_on": "2026-12-11",
   "authorization_attested": false,
   "notice": "Non-executable candidates only. Index discovery and document formats are not certified. Never treat this as a permission grant.",
   "sources": [
@@ -10,6 +10,24 @@
       "identity": "INE002A01018",
       "url": "https://www.ril.com/investors/financial-reporting",
       "kind": "INDEX",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "RELIANCE",
+      "objective": "ANNUAL_AUDITED",
+      "identity": "INE002A01018",
+      "url": "https://www.ril.com/ar2025-26/pdf/07_RIL_IAR_2025-26_Consolidated_22-05-26.pdf",
+      "kind": "DOCUMENT",
+      "valid_until": null,
+      "permission_reference": null
+    },
+    {
+      "publisher": "INFOSYS",
+      "objective": "ANNUAL_AUDITED",
+      "identity": "INE009A01021",
+      "url": "https://www.infosys.com/investors/reports-filings/quarterly-results/2025-2026/q4/documents/consolidated/consol-fy26-annual-finstatement.pdf",
+      "kind": "DOCUMENT",
       "valid_until": null,
       "permission_reference": null
     },

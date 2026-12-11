@@ -86,7 +86,11 @@ def link_candidates(raw,row):
         if not valid_url(url,row["publisher"]):continue
         path=unquote(urlsplit(url).path).lower()
         if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".xbrl",".rss",".aspx")):continue
-        if not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
+        exact_fiscal=False
+        if row["publisher"]=="RELIANCE" and row["objective"]=="ANNUAL_AUDITED" and row["identity"]=="INE002A01018":
+            from .issuer_fiscal_pdf import URL as reviewed_fiscal_url
+            exact_fiscal=url==reviewed_fiscal_url
+        if not exact_fiscal and not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
         if url!=row["url"]:out.append((url,label,path))
     return out
 
@@ -305,6 +309,10 @@ def receipt(raw,row,instant,report):
             # Exact reviewed selectors can resolve additional taxonomy concepts
             # and issuer identifiers; unreviewed observations remain leads.
             out["structured_filing_lead"]=qsa_xbrl_statement.capture(raw,out,today)
+        elif o=="ANNUAL_AUDITED" and p=="RELIANCE" and raw.startswith(b"%PDF-"):
+            from . import publisher_formats,issuer_fiscal_pdf
+            if u==issuer_fiscal_pdf.URL:
+                out.update(status=issuer_fiscal_pdf.STATUS,observation=publisher_formats.extract_document(raw,"RELIANCE_FISCAL_CASH",today))
         elif o=="VALUATION_CAPITAL" and p in ISSUERS and raw.startswith(b"%PDF-"):
             from . import audited_capital,nse_financial_filings
             periods=[d for d in (date(today.year,3,31),date(today.year-1,3,31)) if nse_financial_filings.annual_period(d,today)]

@@ -40,14 +40,19 @@ def fresh(value,instant,hours=24):
 def provider_report(company,isin,instant):
     """Recompute only authorized current exact-source blocks; never trust a stale derived summary."""
     from .automatic_company_evidence import permitted
-    if not permitted() or company.get("isin")!=isin or not fresh(company.get("retrieved_at"),instant):return {"isin":isin,"sections":{}}
+    if not permitted() or company.get("isin")!=isin:return {"isin":isin,"sections":{}}
+    # The composite timestamp is the oldest retained section, not the
+    # timestamp of every new observation in a partial refresh.
+    latest=company.get("last_refresh_at") or company.get("retrieved_at")
+    if not fresh(latest,instant):return {"isin":isin,"sections":{}}
     sections={}
     for name,suffix in SUFFIX.items():
         block=q.obj(q.obj(company.get("sections")).get(name));source=q.obj(block.get("source"))
         if (block.get("status")=="AVAILABLE" and source.get("provider")=="UPSTOX"
-                and source.get("endpoint")==f"/v2/fundamentals/{isin}/{suffix}" and fresh(source.get("retrieved_at"),instant)):
+                and source.get("endpoint")==f"/v2/fundamentals/{isin}/{suffix}" and fresh(source.get("retrieved_at"),instant)
+                and datetime.fromisoformat(source["retrieved_at"])<=datetime.fromisoformat(latest)):
             sections[name]=block
-    return {"isin":isin,"sections":sections,"retrieved_at":company["retrieved_at"]}
+    return {"isin":isin,"sections":sections,"retrieved_at":company["retrieved_at"],"last_refresh_at":latest}
 
 def details(report,today):
     result=[]
@@ -130,8 +135,11 @@ def statement_research(snapshot, connect, instant):
                 typed = pub.statement(receipt, today)
                 if typed is not None and valid(typed, today):
                     target[isin].append(typed)
-    ids = sorted({*annuals, *quarters}, key=lambda isin: (
-        max(r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])), isin), reverse=True)
+    from . import issuer_fiscal_pdf as fiscal_pdf, provider_fiscal_cash
+    pdfs=[r for r in pub.select(alternate,fiscal_pdf.ISIN,"ANNUAL_AUDITED",instant) if r.get("status")==fiscal_pdf.STATUS]
+    ids = sorted({*annuals, *quarters, *([fiscal_pdf.ISIN] if pdfs else [])}, key=lambda isin: (
+        max([r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])]+[r["retrieved_at"] for r in pdfs if r.get("identity")==isin]), isin), reverse=True)
+    provider_reports=provider_fiscal_cash.cached_reports(connect,[isin for isin in ids[:STATEMENT_RESEARCH_LIMIT] if annuals[isin]],instant)
     rows = []
     for isin in ids[:STATEMENT_RESEARCH_LIMIT]:
         if not q.exact_isin(isin):
@@ -149,6 +157,9 @@ def statement_research(snapshot, connect, instant):
                     "facts_cr": reconciled["issuer_facts"], "source_sha256": annual["source_sha256"],
                     "audit_opinion": reconciled.get("audit_opinion")}
                 row["cash_sensitivity"] = cash_sensitivity(filings_for_issuer, reconciled, isin, instant)
+                if isin in provider_reports and "FCFF" not in q.obj(q.obj(row["cash_sensitivity"]).get("models")):
+                    supported=provider_fiscal_cash.sensitivity(annual,provider_reports[isin],isin,instant)
+                    if supported:row["provider_fiscal_fcff"]=supported
         if filings_for_issuer := quarters[isin]:
             quarter = max(filings_for_issuer, key=lambda value:(value["period"], len(q.obj(value.get("quarter"))), value["retrieved_at"]))
             if any(pub.conflicts(value, quarter) for value in filings_for_issuer):
@@ -160,7 +171,14 @@ def statement_research(snapshot, connect, instant):
                 if facts:
                     row["quarter"] = {"period": quarter["period"], "retrieved_at": quarter["retrieved_at"],
                         "facts_cr": facts, "source_sha256": quarter["source_sha256"], "audit_opinion": quarter.get("audit_opinion")}
-        if row["annual"] or row["quarter"] or row["conflicts"]:
+        if isin==fiscal_pdf.ISIN and pdfs and not row["conflicts"]:
+            # Preserve the independent receipt and model; never splice it into a
+            # native source packet or let an older PDF override a newer period.
+            if len({r["sha256"] for r in pdfs})==1 and all(r["observation"]==pdfs[0]["observation"] for r in pdfs):
+                candidate=fiscal_pdf.sensitivity(pdfs[0],today,annuals[isin])
+                if candidate:
+                    row["publisher_fiscal_fcff"]=candidate
+        if row["annual"] or row["quarter"] or row["conflicts"] or row.get("publisher_fiscal_fcff"):
             rows.append(row)
     return rows
 
@@ -231,6 +249,29 @@ def comparable_observations(snapshot, instant):
     return rows
 
 
+def cached_native_pledges(db,instant):
+    """Read exact, currently authorized native aggregate receipts for broad peers."""
+    from . import nse_pledge_filings as pledge, publisher_integration as pub
+    if not pledge.permitted() or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='nse_pledge_filings'").fetchone():
+        return {}
+    today=instant.astimezone(IST).date()
+    result={}
+    for row in db.execute("SELECT isin,attempted_at,payload FROM nse_pledge_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
+                          ((instant-timedelta(days=7)).isoformat(),instant.isoformat())):
+        try:
+            v=json.loads(row["payload"]);isin=row["isin"]
+            period=date.fromisoformat(v["period"])
+            if (not q.exact_isin(isin) or v.get("isin")!=isin or not pledge.archive_url(v.get("source_url"))
+                or not v["source_url"].endswith(".html") or not fresh(row["attempted_at"],instant,7*24)
+                or pledge.quarter(period.strftime("%d-%b-%Y"),today)!=period
+                or not pub.digest(v.get("source_sha256")) or pub.pledge_fields(v) is None):
+                continue
+            result[isin]={**v,"retrieved_at":row["attempted_at"],"status":"REPORTED_QUARTERLY_AGGREGATE",
+                          "qualified":False,"notice":pledge.NOTICE}
+        except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):continue
+    return result
+
+
 def comparable_reports(snapshot, connect, instant):
     """Reuse fresh cached issuer reports beyond the top-five watch slots."""
     from . import automatic_company_evidence as cache, nse_financial_filings as filings, publisher_integration as pub
@@ -246,6 +287,7 @@ def comparable_reports(snapshot, connect, instant):
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automatic_company_evidence'").fetchone():
             return {}
+        native_pledges=cached_native_pledges(db,instant)
         entries = db.execute("""SELECT isin,payload FROM automatic_company_evidence WHERE status IN ('AVAILABLE','PARTIAL')
             AND attempted_at BETWEEN ? AND ? ORDER BY attempted_at DESC,isin""",
             ((instant-timedelta(hours=24)).isoformat(),instant.isoformat()))
@@ -270,9 +312,11 @@ def comparable_reports(snapshot, connect, instant):
                 quarter_sources = observed["QUARTERLY_FILING"]
                 findings = ["CONFLICTING_FINANCIAL_FILING_EVIDENCE"] if any(
                     pub.conflicts(a,b) for i,a in enumerate(quarter_sources) for b in quarter_sources[i+1:]) else []
-                factor = {**q.summarize(source,{},rows[isin],today),"financial_reconciliation":annual_review}
+                pledge,pledge_conflict=pub.latest_pledge(pub.select(alternate,isin,"SHARE_CAPITAL",instant),isin,today,native=native_pledges.get(isin))
+                if pledge_conflict:findings.append("CONFLICTING_PLEDGE_FILING_EVIDENCE")
+                factor = {**q.summarize(source,pledge,rows[isin],today),"financial_reconciliation":annual_review}
                 supplemental[isin] = {"isin":isin,"qualified":False,"company_evidence":source,
-                    "observations":rows[isin],"quantitative_factor_review":factor,"review_findings":findings}
+                    "independent_pledge_evidence":pledge,"observations":rows[isin],"quantitative_factor_review":factor,"review_findings":findings}
             except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
                 continue
             if len(supplemental) == STATEMENT_RESEARCH_LIMIT:
