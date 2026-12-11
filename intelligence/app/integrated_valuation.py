@@ -412,6 +412,28 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
         sources=[{"role":"AUDITED_ANNUAL","period":annual["period"],"sha256":annual["source_sha256"],
                   "url":annual["source_url"]}]
         missing=[]
+        note=obj(annual.get("audited_share_observation")) or obj(annual.get("audited_share_research"))
+        audited_history=None
+        note_hash=note.get("source_sha256")
+        note_symbol=note.get("nse_symbol")
+        comparison=audited_capital.filing_comparison(note,annual) if note else None
+        if (comparison and filings.index_permitted()
+                and note.get("annual_source_sha256")==annual["source_sha256"]
+                and digest(note_hash) and digest(note.get("index_sha256")) and note_hash!=annual["source_sha256"]
+                and isinstance(note_symbol,str) and audited_capital.archive_url(note.get("source_url"),note_symbol,period)):
+            fields={"audited_weighted_diluted_shares":"diluted_weighted_average_shares",
+                    "audited_fiscal_close_shares":"fiscal_close_outstanding_shares",
+                    "audited_parent_options":"disclosed_parent_options"}
+            if (all(type(note.get(k)) is int and 0<=note[k]<=10**13 for k in fields.values())
+                    and min(note["diluted_weighted_average_shares"],note["fiscal_close_outstanding_shares"])>0):
+                audited_history={"status":audited_capital.STATUS,"period":annual["period"],"source_sha256":note_hash,
+                    "source_url":note["source_url"],**{k:note[v] for k,v in fields.items()},"qualified":False}
+                if comparison==audited_capital.OWNER_PROFIT_CONFLICT:
+                    audited_history.update(status=comparison,
+                        structured_parent_profit_cr=annual["year_to_date"]["owners_profit"],
+                        audited_parent_profit_cr=note["attributable_profit_cr"])
+                    missing.append(comparison)
+                sources.append({"role":"AUDITED_CAPITAL","period":annual["period"],"sha256":note_hash,"url":note["source_url"]})
         if capital is None:missing.append("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED")
         elif capital.get("status")=="CONFLICTING_REPORTED_PERIOD_CAPITAL":
             missing.append("CONFLICTING_REPORTED_PERIOD_CAPITAL")
@@ -427,7 +449,7 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
                 and share_source_valid and digest(share.get("source_sha256"))
                 and pledge.quarter(date.fromisoformat(share["period"]).strftime("%d-%b-%Y"),today)==date.fromisoformat(share["period"])
                 and period<=date.fromisoformat(share["period"])<=today):
-            if share["source_sha256"]==annual["source_sha256"]:return None
+            if share["source_sha256"] in {source["sha256"] for source in sources}:return None
             sources.append({"role":"QUARTERLY_CAPITAL","period":share["period"],
                             "sha256":share["source_sha256"],"url":share["source_url"]})
             quarterly_capital={"status":"REPORTED_FULL_CONVERSION_CAPITAL","period":share["period"],
@@ -492,6 +514,7 @@ def source_bound_input_packet(annual,share,price,today,*,capital=None,balances=N
                         "INDEPENDENT_SCENARIO_ASSUMPTION_REVIEW_REQUIRED"))
         return {"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":isin,
                 "annual_period":period.isoformat(),"sources":sources,"reported_share_checkpoints":capital,
+                "reported_audited_capital":audited_history,
                 "reported_quarterly_capital":quarterly_capital,
                 "reported_cash_debt_checkpoints":balances,"reported_annual_cash_inputs":cash,
                 "annual_fcfe_cash_flow_arithmetic_candidate_cr":fcfe_cash_candidate,

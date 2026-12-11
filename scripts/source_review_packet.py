@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from datetime import date
 from hashlib import sha256
 REVIEW_DIR=Path(__file__).resolve().parents[1]/"data/filing-reports"
-GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLICTING_REPORTED_PERIOD_CAPITAL",
+GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLICTING_REPORTED_PERIOD_CAPITAL","AUDITED_OWNER_PROFIT_CONFLICT",
     "COMPLETE_RECONCILED_ANNUAL_CASH_FLOW_REQUIRED","RECONCILED_AUDITED_INCOME_STATEMENT_REQUIRED",
     "DATED_ANNUAL_AND_INTERIM_BALANCES_REQUIRED","CURRENT_RAW_PRICE_REQUIRED",
     "CURRENT_DILUTED_SHARE_ACTION_AND_FINANCING_REVIEW_REQUIRED","PRICE_DATE_CASH_DEBT_MOVEMENT_REVIEW_REQUIRED",
@@ -13,7 +13,7 @@ GAP_CODES=frozenset(("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED","CONFLI
     "NATIVE_OR_INDEPENDENTLY_REVIEWED_ARCHIVE_BASIS_REQUIRED","INDEPENDENTLY_REVIEWED_ALTERNATE_PUBLISHER_BASIS_REQUIRED",
     "REVIEWED_COMMON_EQUITY_AND_REGULATORY_CAPITAL_REQUIRED","REVIEWED_COMMON_DIVIDENDS_REQUIRED","EXACT_SHARE_FILING_REQUIRED",
     "INDEPENDENTLY_REVIEWED_ALTERNATE_SHARE_BASIS_REQUIRED"))
-FIELDS=("reported_share_checkpoints","reported_quarterly_capital","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
+FIELDS=("reported_share_checkpoints","reported_audited_capital","reported_quarterly_capital","reported_cash_debt_checkpoints","reported_annual_cash_inputs",
         "annual_fcfe_cash_flow_arithmetic_candidate_cr","reported_annual_income","reported_operating_candidates","raw_close",
     "annual_fcff_arithmetic_candidate","reported_parent_equity","reported_parent_dividends_cash_flow_cr")
 def obj(v):return v if isinstance(v,dict) else {}
@@ -30,6 +30,7 @@ def iso(v):
 # Explicit public financial field allowlist. No generic traversal of unknown
 # API response keys or free-text values into a console report.
 NUMERIC_FIELDS=frozenset(("audited_weighted_diluted_shares","audited_fiscal_close_shares","audited_parent_options",
+    "structured_parent_profit_cr","audited_parent_profit_cr",
     "quarterly_outstanding_shares","quarterly_full_conversion_shares","debt_cr","cash_cr","net_debt_cr",
     "capex_cr","net_borrowing_cr","operating_cash_cr","depreciation_cr","closing_cash_cr","cash_movement_cr",
     "revenue","other_income","total_income","expenses","profit_before_tax","total_tax","continuing_profit","net_profit",
@@ -41,6 +42,7 @@ NUMERIC_FIELDS=frozenset(("audited_weighted_diluted_shares","audited_fiscal_clos
     "cash_flow_cr","historical_effective_tax_percent","parent_equity_cr","noncontrolling_equity_cr","total_equity_cr"))
 DATE_FIELDS=frozenset(("date","period","audited_period","quarterly_period","reference_date"))
 STATUS_VALUES=frozenset(("CONFLICTING_REPORTED_PERIOD_CAPITAL","DATED_REPORTED_CAPITAL_CHECKPOINTS",
+    "RECONCILED_AUDITED_HISTORICAL_SHARE_NOTES","AUDITED_OWNER_PROFIT_CONFLICT",
     "RECONCILED_REPORTED_PERIOD_CHECKPOINTS","RECONCILED_ARCHIVE_PERIOD_CHECKPOINTS",
     "RESEARCH_ONLY_ARCHIVE_PERIOD_CHECKPOINTS","REPORTED_FULL_CONVERSION_CAPITAL","REPORTED_BORROWINGS_PLUS_LEASES",
     "PROVIDER_VALIDATED_RAW_CLOSE","OFFICIAL_NSE_FINAL_CLOSE","DESCRIPTIVE_SHARED_CASH_REPLAY",
@@ -89,7 +91,7 @@ def prepare(overview):
         if not isinstance(i,str) or not re.fullmatch(r"INE[A-Z0-9]{9}",i) or i in seen or row.get("qualified") is not False:continue
         if p.get("status")!="OFFICIAL_ISSUER_INPUT_PACKET" or p.get("qualified") is not False or p.get("isin")!=i or not iso(p.get("annual_period")):continue
         sources=p.get("sources")
-        if not isinstance(sources,list) or not 1<=len(sources)<=5 or any(not isinstance(s,dict) or not digest(s.get("sha256")) or not public_url(s.get("url")) or not iso(s.get("period")) or s.get("role") not in ("AUDITED_ANNUAL","QUARTERLY_CAPITAL","INTERIM_BALANCE") for s in sources):continue
+        if not isinstance(sources,list) or not 1<=len(sources)<=5 or any(not isinstance(s,dict) or not digest(s.get("sha256")) or not public_url(s.get("url")) or not iso(s.get("period")) or s.get("role") not in ("AUDITED_ANNUAL","AUDITED_CAPITAL","QUARTERLY_CAPITAL","INTERIM_BALANCE") for s in sources):continue
         if sum(s["role"]=="AUDITED_ANNUAL" and s["period"]==p["annual_period"] for s in sources)!=1:continue
         if len({s["role"] for s in sources})!=len(sources):continue
         gaps=p.get("missing_reviews")

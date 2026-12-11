@@ -20,11 +20,16 @@ class SourceReviewPacketTests(unittest.TestCase):
 
     def test_unsigned_packet_excludes_owner_data_and_missing_inputs(self):
         v={"status":"OFFICIAL_ISSUER_INPUT_PACKET","qualified":False,"isin":"INE002A01018","annual_period":"2026-03-31",
-           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"}],
+           "sources":[{"role":"AUDITED_ANNUAL","period":"2026-03-31","sha256":"a"*64,"url":"https://www.ril.com/a.pdf"},
+                {"role":"AUDITED_CAPITAL","period":"2026-03-31","sha256":"b"*64,"url":"https://www.ril.com/b.pdf"}],
+           "reported_audited_capital":{"status":"RECONCILED_AUDITED_HISTORICAL_SHARE_NOTES","period":"2026-03-31",
+                                       "audited_fiscal_close_shares":10000000,"source_sha256":"b"*64},
            "missing_reviews":["EXACT_SHARE_FILING_REQUIRED"],"reported_annual_cash_inputs":{"operating_cash_cr":123,"unknown_field":"DO_NOT_OUTPUT","unexpected_number":999999}}
         overview={"enabled":True,"scope":"PUBLIC_MARKET_RESEARCH_ONLY","investment_analyst":{"methodology":"INVESTMENT-ANALYST-1","stocks":[{"qualified":False,"isin":v["isin"],"automated_valuation":{"source_bound_input_packet":v}}]}}
         r=prepare(overview)
         self.assertFalse(r["signed"]);self.assertEqual(len(r["issuer_packets"]),1)
+        self.assertEqual(r["issuer_packets"][0]["sources"][1]["role"],"AUDITED_CAPITAL")
+        self.assertEqual(r["issuer_packets"][0]["reported_inputs"]["reported_audited_capital"]["audited_fiscal_close_shares"],10000000)
         self.assertIsNone(r["issuer_packets"][0]["reported_inputs"]["raw_close"])
         self.assertNotIn("DO_NOT_OUTPUT",json.dumps(r))
         self.assertNotIn("unexpected_number",json.dumps(r))

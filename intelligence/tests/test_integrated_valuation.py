@@ -147,6 +147,34 @@ class IntegratedValuationTests(unittest.TestCase):
             bad={**share,"isin":"INE009A01021"}
             self.assertIsNone(v.source_bound_input_packet(annual,bad,price,DAY)["reported_quarterly_capital"])
 
+    def test_review_packet_retains_audited_history_without_current_share_clearance(self):
+        from unittest.mock import patch
+        from test_audited_capital import LINEAR_PAGES, URL, extract_pages
+        _,annual,_,price=inputs()
+        note=extract_pages(LINEAR_PAGES,layout=False)
+        annual["reported_share_inputs"]={key:{"year_to_date":note[field]} for key,field in (
+            ("face_value_inr","face_value_inr"),("paid_up_equity_capital_cr","paid_up_capital_cr"),
+            ("basic_eps_continuing_inr","basic_eps_inr"),("diluted_eps_continuing_inr","diluted_eps_inr"))}
+        annual["year_to_date"]={"owners_profit":note["attributable_profit_cr"]}
+        annual["audited_share_observation"]={**note,"nse_symbol":"EXAMPLE","source_url":URL,
+            "source_sha256":"b"*64,"index_sha256":"c"*64,"annual_source_sha256":annual["source_sha256"]}
+        with (patch.object(v.filings,"annual_document_valid",return_value=True),
+              patch.object(v.filings,"index_permitted",return_value=True)):
+            inputs_packet=v.source_bound_input_packet(annual,{},price,DAY)
+            self.assertIsNone(inputs_packet["reported_quarterly_capital"])
+            self.assertIn("RECONCILED_AUDITED_AND_QUARTERLY_CAPITAL_REQUIRED",inputs_packet["missing_reviews"])
+            self.assertEqual(inputs_packet["sources"][1]["role"],"AUDITED_CAPITAL")
+            self.assertEqual(inputs_packet["reported_audited_capital"]["audited_fiscal_close_shares"],10000000)
+            self.assertFalse(inputs_packet["qualified"])
+            annual["audited_share_research"]=annual.pop("audited_share_observation")
+            annual["year_to_date"]={"owners_profit":0,"net_profit":17}
+            conflict=v.source_bound_input_packet(annual,{},price,DAY)
+            self.assertIn(v.audited_capital.OWNER_PROFIT_CONFLICT,conflict["missing_reviews"])
+            self.assertEqual(conflict["reported_audited_capital"]["structured_parent_profit_cr"],0)
+            self.assertEqual(conflict["reported_audited_capital"]["audited_parent_profit_cr"],17)
+            annual["audited_share_research"]["annual_source_sha256"]="d"*64
+            self.assertIsNone(v.source_bound_input_packet(annual,{},price,DAY)["reported_audited_capital"])
+
     def test_unsigned_alternate_receipts_form_complete_review_packet_without_admission(self):
         from datetime import datetime,timezone
         from unittest.mock import patch

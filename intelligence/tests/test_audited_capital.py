@@ -58,15 +58,76 @@ Expired during the year   2000   30.00   -   -
 Outstanding at the end of the year   40000   30.00   50000   30.00
 """
 
+MILLION_HEADER = "All amounts are in millions of ₹ unless otherwise stated\n31 March 2026\n31 March 2025\n"
+LINEAR_PAGES = [
+    AUDIT.replace("       Other matters", "").replace("at March 31, 2026","as at 31 March 2026"),
+    MILLION_HEADER+"CONSOLIDATED BALANCE SHEET\nEquity share capital 13A  100.00  99.90\n",
+    MILLION_HEADER+"""13A SHARE CAPITAL
+Issued, subscribed and fully paid up
+10,000,000 equity shares (31 March 2025: 9,990,000 equity
+shares) of ₹ 10 each, fully paid-up
+100.00   99.90
+Equity shares as at the beginning of the year  9,990,000  99.90  9,990,000  99.90
+Add: Exercise of share option during the year  10,000  0.10  -  -
+Equity shares as at the end of the year  10,000,000  100.00  9,990,000  99.90
+The Holding Company’s Employee Stock Option Plan is given in note 26.
+""",
+    """26 SHARE BASED PAYMENTS
+All options granted under the Schemes are equity settled. Each option entitles
+the holder thereof to apply for and be allotted equity shares of ₹ 10 each of the Holding Company.
+Options granted during the year  10,000  -  -  10,000  30.00
+Options outstanding at 01 April 2025  50,000  -  -  50,000  30.00
+Options granted during the year  5,000  -  -  5,000  30.00
+""",
+    """Particulars Performance vested Time vested Exit linked Total Weighted
+average exercise price
+Options forfeited/lapsed/expired during the
+year (5,000) - - (5,000) 30.00
+Options exercised during the year (10,000) - - (10,000) 30.00
+Options outstanding at 31 March 2026 40,000 - - 40,000 30.00
+""",
+    MILLION_HEADER+"""31 EARNINGS PER EQUITY SHARE (EPS)
+i. Profit attributable to equity shareholders for basic/diluted earnings per share  170.00  160.00
+ii. Weighted average number of equity shares for basic earnings per
+share (in nos.)  9,995,000  9,990,000
+iii. Effect of share options during the year (in nos.)  12,000  1,000
+iv. Weighted average number of equity shares for diluted earnings per
+share (in nos.)  10,007,000  9,991,000
+Basic earning per equity share of ₹ 10 each (₹)  17.01  16.02
+Diluted earning per equity share of ₹ 10 each (₹)  16.99  16.01
+""",
+]
 
-def extract_pages(pages):
+
+def extract_pages(pages, *, layout=True):
     pdf = SimpleNamespace(is_encrypted=False, pages=[
-        SimpleNamespace(extract_text=lambda extraction_mode=None, page=page: page) for page in pages])
+        SimpleNamespace(extract_text=lambda extraction_mode=None, page=page: page if layout or not extraction_mode else "")
+        for page in pages])
     with patch("pypdf.PdfReader", return_value=pdf):
         return a.extract(b"%PDF-test", COMPANY, PERIOD)
 
 
 class AuditedCapitalTests(unittest.TestCase):
+    def test_linear_text_reconciles_explicit_million_units_and_parent_total(self):
+        outcome = extract_pages(LINEAR_PAGES,layout=False)
+        self.assertEqual(outcome["diluted_weighted_average_shares"],10007000)
+        self.assertEqual(outcome["fiscal_close_parent_options_full_conversion"],10040000)
+        self.assertEqual(outcome["paid_up_capital_cr"],10.0)
+        self.assertEqual(outcome["attributable_profit_cr"],17.0)
+        self.assertFalse(outcome["qualified"])
+
+    def test_linear_report_rejects_wrong_units_modified_opinion_and_standalone_eps(self):
+        for i,old,new in ((0,"true and fair view","qualified opinion"),
+                          (1,"in millions","in crores"),
+                          (4,"40,000 30.00","41,000 30.00")):
+            changed = list(LINEAR_PAGES)
+            changed[i] = changed[i].replace(old,new)
+            self.assertNotEqual(changed,LINEAR_PAGES)
+            with self.assertRaises(ValueError):
+                extract_pages(changed,layout=False)
+        with self.assertRaisesRegex(ValueError,"AUDITED_REPORT_EPS_REQUIRED"):
+            extract_pages([*LINEAR_PAGES[:-1],AUDIT.replace("Consolidated","Standalone"),LINEAR_PAGES[-1]],layout=False)
+
     def test_separates_audited_eps_denominator_from_fiscal_close_capital(self):
         result = a.extract_notes(AUDIT,BALANCE,CAPITAL,EPS,OPTIONS,COMPANY,PERIOD)
         self.assertEqual(result["diluted_weighted_average_shares"],10007000)
@@ -177,6 +238,18 @@ class AuditedCapitalTests(unittest.TestCase):
                 self.assertEqual(a.refresh(public,connect,now+timedelta(hours=2),load),(True,False))
                 with connect() as db:
                     self.assertNotIn(isin,a.cached(db,now+timedelta(hours=2)))
+                    conflict={**annual,"source_sha256":"e"*64,"year_to_date":{"owners_profit":0,"net_profit":17}}
+                    db.execute("UPDATE nse_annual_financial_filings SET payload=?",(json.dumps(conflict),))
+                then=now+timedelta(hours=4)
+                self.assertEqual(a.refresh(public,connect,then,load),(True,False))
+                with connect() as db:
+                    self.assertNotIn(isin,a.cached(db,then))
+                    self.assertEqual(a.cached(db,then,include_conflicts=True)[isin]["reason"],a.OWNER_PROFIT_CONFLICT)
+                f.attach(public,connect,then)
+                attached=watch["independent_annual_financial_evidence"]
+                self.assertNotIn("audited_share_observation",attached)
+                self.assertEqual(attached["audited_share_research"]["attributable_profit_cr"],17)
+                self.assertFalse(a.agrees_with_annual(attached["audited_share_research"],attached))
 
     def test_audited_capital_watch_priority_preserves_background_progress(self):
         instant=datetime(2026,12,2,5,tzinfo=timezone.utc)
