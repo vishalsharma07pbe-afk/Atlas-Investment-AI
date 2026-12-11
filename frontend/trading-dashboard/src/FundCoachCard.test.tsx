@@ -155,4 +155,11 @@ describe("fund coach card",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
   expect(container.querySelector("ol.coach-ladder")).toBeNull();expect(container.textContent).not.toContain("Costs");
  });
+
+ it("shows a crowded-out move as an also-noticed note and hides its details",()=>{
+  const c=card({next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"x"},ladder:{current:5,head:"x",rungs:rungs(5)},move});
+  const {container}=render(<FundCoachCard card={c} capped="Also noticed. We will look at this again at your next review."/>);
+  expect(container.querySelector(".coach-move p")!.textContent).toBe("Also noticed. We will look at this again at your next review.");
+  expect(container.textContent).not.toContain("Stamp duty");expect(container.textContent).not.toContain("Worth thinking about sending");
+ });
 });

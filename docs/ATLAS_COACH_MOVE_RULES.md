@@ -255,3 +255,21 @@ The owner approved the recommended answers to section 12 as follows. Each thresh
 ### Clarification, 11 December 2026 IST: reviews without a usable comparison
 
 A review with no usable comparison leaves the concern counter exactly as it was: it is not reset, not advanced, and `last_seen_on` is not updated. "No usable comparison" means tag TOO_EARLY, a missing or unknown tag, or a coach card built without a comparison (no compared period). The counter resets to 0 only on STRONG or STEADY. A fund in that state builds no move (TOO_EARLY reads "keep going"; an unknown or missing tag reads "not enough information"), and when there is no valid earlier counter nothing is written. This replaces the earlier wording in section 3 that any review where `HEALTH` is not WATCH or FADING resets the counter.
+
+### Phase B2 implementation notes, 11 December 2026 IST
+
+Rungs 2, 3, 4, 6 and the rung 5 mix path are built in `intelligence/app/coach_session_moves.py` (route `/api/v1/intelligence/mutual-funds/coach-session`), because the numbers are typed in for one session and the service stores and logs nothing. Fund facts (health, held_ok, SIP, category) come from the public `fund_moves.funds` list in the review snapshot. The goal arithmetic is the existing `goal_plan`. Cells added where the tables had no row for a case:
+
+| Cell | Meaning |
+|---|---|
+| 2-F | the raise that fits the caps would be under one rupee |
+| 2-G | goal date under 12 months or over 40 years away (the goal planner works in whole years) |
+| 3-D | budget and emergency savings are fine, so no cut |
+| 3-E | the cut that fits would be under one rupee |
+| 4-E | no confirmed SIP to pause |
+| 5-G | no active SIP in the type that sits above target |
+| 5-H | half of that SIP is under one rupee |
+| 6-F | monthly parts would be under one rupee |
+
+Interpretations to confirm (none changes an approved threshold): (1) a raise or cut is rounded **up** to Rs 500, then held inside the 25 percent and budget caps, so it can end below a multiple of 500; (2) the goal planner is run with whole years (months divided by 12, rounded down), with no initial amount, so the shortfall counts only monthly SIPs; the card says so; (3) rung 6 below 36 months offers nothing at all (6-B), not a non-equity fund; (4) without a target mix, rung 6 starts with a Strong fund you already hold, larger SIP first; (5) rung 4 and 6 read the saved research plan for cash and reserve and are disabled when it is missing, unconsented, over 7 days old for its cash date, or expired; (6) the 2-move cap is shared with the rung 5 fund-path moves already on the cards; a crowded-out card move reads "also noticed"; (7) a typed target mix must use the fund types shown and add up to 100, give or take 0.5.
+

@@ -288,11 +288,18 @@ class FundMovesTest {
    assertEquals(FundMoveState.KEYS,b.keySet());
   }
   var summary=(Map<String,Object>)r.get("fund_moves");
-  assertEquals(Set.of("version","max_moves","moves_shown","last_moves","rung_7"),summary.keySet());
+  assertEquals(Set.of("version","max_moves","moves_shown","last_moves","rung_7","stamp_duty_percent","funds"),summary.keySet());
+  assertEquals("0.005",summary.get("stamp_duty_percent"));
+  for(var f:(List<Map<String,Object>>)summary.get("funds"))assertEquals(Set.of("scheme_code","name","category","tag","held_ok","sip_monthly","sip_confirmed"),f.keySet());
   for(var m:(List<Map<String,Object>>)summary.get("last_moves")){
    assertEquals(Set.of("rung","scheme_code","shown_on"),m.keySet());
    assertEquals(5,m.get("rung"));assertTrue(((String)m.get("scheme_code")).matches("[1-9][0-9]{5,8}"));assertTrue(((String)m.get("shown_on")).matches("\\d{4}-\\d{2}-\\d{2}"));
   }
+  var facts=(List<Map<String,Object>>)summary.get("funds");
+  var first=facts.stream().filter(f->"100001".equals(f.get("scheme_code"))).findFirst().orElseThrow();
+  assertEquals("FADING",first.get("tag"));assertEquals(false,first.get("held_ok"));assertEquals("5000",first.get("sip_monthly"));assertEquals(true,first.get("sip_confirmed"));
+  var second=facts.stream().filter(f->"100002".equals(f.get("scheme_code"))).findFirst().orElseThrow();
+  assertEquals(true,second.get("held_ok"));assertNull(second.get("sip_monthly"));
   // a rerun from the stored snapshot gives the same counters
   var again=once(report(D1,sip(100001,"5000"),fund(100001,LARGE,"WATCH").ev("MANAGER_CHANGE",30),fund(100002,LARGE,"STEADY")),json.valueToTree(r),D1);
   assertEquals(holdingOf(r,100001).get("move_baseline"),holdingOf(again,100001).get("move_baseline"));

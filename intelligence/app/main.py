@@ -1020,6 +1020,14 @@ def mutual_fund_goal_plan(request:FundGoalRequest):
     except ValueError:
         raise HTTPException(status_code=422,detail="Goal is outside supported SIP planning limits") from None
 
+from .coach_session_moves import SessionRequest,assess as coach_session_assess
+
+@app.post("/api/v1/intelligence/mutual-funds/coach-session")
+def mutual_fund_coach_session(request:SessionRequest):
+    """Session-only coach steps from typed-in numbers. Answered and forgotten: nothing is stored or logged."""
+    from datetime import datetime,timedelta,timezone
+    return coach_session_assess(request,datetime.now(timezone(timedelta(hours=5,minutes=30))).date())
+
 from .mutual_fund_risk import FundRiskRequest,assess_fund_risk
 
 @app.post("/api/v1/intelligence/mutual-funds/portfolio-risk")

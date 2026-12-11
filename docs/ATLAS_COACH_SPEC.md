@@ -270,6 +270,25 @@ Counter clarification (11 Dec 2026, owner decision): a review with no usable com
 
 Known gaps, not fixed: the move list is not yet compared with the previous review (`last_moves` is stored but not yet used); a fund name taken from AMFI or a SIP record is cleaned to plain letters and digits but its words are not otherwise checked; a Strong or Steady review resets the counter, as the owner decided (a review with no usable comparison no longer does); the counter needs two reviews at least 75 days apart, so FADING cannot appear in the first months after this ships.
 
+### Task 5 Phase B2: session "What if" panel, rungs 2, 3, 4, 6 and the rung 5 mix path (11 Dec 2026)
+
+Built: `intelligence/app/coach_session_moves.py` and its route (new logic in new files; one route hook in `main.py`), a public `fund_moves.funds` list and `stamp_duty_percent` in the review snapshot (public values already in the review), `coachSession.ts` and `CoachWhatIf.tsx` (the labelled "What if" panel; numbers live in React state only), three hook lines in `PortfolioDoctor.tsx`, and a crowded-out note on fund cards. The same ladder picture is reused. Details and the cells added for uncovered cases are in `ATLAS_COACH_MOVE_RULES.md` (B2 notes).
+
+| Item | Evidence |
+|---|---|
+| Cells 2-A to 2-G, 3-A to 3-E, 4-A to 4-E, 5-B, 5-C, 5-E to 5-H, 6-A to 6-F | Run: `test_coach_session_moves.py` (one row per cell) |
+| Boundaries T5 9.99/10/10.01, T6 80 percent, T7 6 months, T8 35/36/37, T9 3996/4000/4003/4004, T10 5/6/7, T11 12 and 12 months + 1 day, T12 4.9/5, T13 50 percent, T15 36 months less a day, T16 six parts, T19 two vs three | Run |
+| Missing input disables the rung with "Add your numbers to see this."; no default is used | Run (every input blanked in turn) |
+| Nothing stored or logged: no file write, no sqlite, no log line (uvicorn, fastapi, starlette, app), no stdout, module has no logging, sqlite, file or network code; browser: no storage write, no cookie, no console call, one POST | Run (Python and vitest) |
+| Only held funds named; loss alone is not an input; rung 7 off; wording bans; one-sentence headlines | Run |
+| Counter clarification (earlier commit), `fund_moves.funds` | Run: `FundMovesTest` |
+| Panel and card text, before and after mix pictures inside the fold | Run: vitest |
+| Running service, browser, real owner data | Not run |
+
+Mutation checks on `coach_session_moves.py`: each of T5, T6, T7, T8, T9, T10, T11, T12, T13, T15, T16 and T19 changed by one unit in both directions, plus Rs 500 rounding (to 100 and 1000), the mix tolerance (0.4 and 0.6), the cash date age (6 and 8), and the flips `<` to `<=` or `>` to `>=` on T5 (rungs 2 and 3), T6 (rungs 2 and 3), T7 (rungs 2 and 3), T8, spare cash against the need, the 12-month window, the 5-point gap, the 36-month safe window, cash after the lump against the reserve, the mix sum, the goal range, rounding that ignores the caps and pause months off by one. All 52 were killed.
+
+Known gaps, not fixed: the typed goal does not include money you already hold for it, so the shortfall can look larger than it is (the panel says so); the cap of two moves is shared across cards and the panel only while the panel is open; fund names are limited to plain characters but not otherwise screened; nothing was seen in a running stack or browser; no Playwright or screen check.
+
 ## 11. Dependencies and blockers
 
 - **Holding identity and folio (MFH-01, MFH-06):** the coach needs exact plan and option per holding. See `ATLAS_MF_PORTFOLIO_REVIEW_AND_ACCEPTANCE.md`.

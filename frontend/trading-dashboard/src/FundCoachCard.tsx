@@ -35,6 +35,7 @@ const BANDS={
 const TEXT={
  ladderTitle:"The steps we can suggest, gentlest first",
  ladderSays:(n:number,label:string)=>"This fund is at step "+n+" of 7: "+label+".",
+ ladderSaysMany:(items:string[])=>"The steps in play are "+items.join(" and ")+".",
  stateWords:{CURRENT:"you are here",NOT_NOW:"not now",NEEDS_YOUR_NUMBERS:"needs your numbers",OFF:"off"} as Record<CoachRung["state"],string>,
  moveTitle:"The step we are looking at",upTo:"Up to Rs ",perMonth:" a month, into a fund you already hold.",
  costs:"Costs",doNothing:"If you do nothing",wouldChange:"What would change our view",sources:"Sources",
@@ -42,8 +43,20 @@ const TEXT={
 };
 const yearsLabel=(y:number)=>y===1?"1 year":y+" years";
 
+/** The ladder picture and the same words under it. Used on each fund card and in the What if panel. */
+export function CoachLadder({rungs,current}:{rungs:CoachRung[];current:number}){
+ const highlighted=rungs.filter(r=>r.state==="CURRENT");
+ const label=(n:number)=>rungs.find(r=>r.rung===n)?.label??"";
+ return <div className="coach-ladder-box">
+  <ol className="coach-ladder" aria-label={TEXT.ladderTitle}>
+   {rungs.map(r=><li key={r.rung} className={(r.state==="CURRENT"?"on ":"")+"s-"+r.state.toLowerCase()} title={r.label+" ("+TEXT.stateWords[r.state]+")"} aria-current={r.state==="CURRENT"?"step":undefined}><b>{r.rung}</b></li>)}
+  </ol>
+  <p className="muted tiny">{highlighted.length>1?TEXT.ladderSaysMany(highlighted.map(r=>r.rung+" ("+r.label+")")):TEXT.ladderSays(current,label(current))}</p>
+ </div>;
+}
+
 /** Layer 1: one tag, one picture, one next step. Numbers sit one tap away. */
-export default function FundCoachCard({card}:{card:CoachCard}){
+export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:string}){
  const tag=TAGS[card.health.tag]??TAGS.TOO_EARLY;
  return <section className={"coach-card "+tag.className} aria-label="Coach summary">
   <header><span className="coach-tag"><b aria-hidden="true">{tag.mark}</b> {tag.label}</span><strong>{card.health.headline}</strong></header>
@@ -60,13 +73,8 @@ export default function FundCoachCard({card}:{card:CoachCard}){
     </li>;
    })}
   </ol>
-  <div className="coach-move"><strong>Next step</strong><p>{card.next_move.text}</p><small>Next check: {card.next_move.review_on}</small></div>
-  {card.ladder&&<div className="coach-ladder-box">
-   <ol className="coach-ladder" aria-label={TEXT.ladderTitle}>
-    {card.ladder.rungs.map(r=><li key={r.rung} className={(r.state==="CURRENT"?"on ":"")+"s-"+r.state.toLowerCase()} title={r.label+" ("+TEXT.stateWords[r.state]+")"} aria-current={r.state==="CURRENT"?"step":undefined}><b>{r.rung}</b></li>)}
-   </ol>
-   <p className="muted tiny">{TEXT.ladderSays(card.ladder.current,card.ladder.rungs.find(r=>r.rung===card.ladder!.current)?.label??"")}</p>
-  </div>}
+  <div className="coach-move"><strong>Next step</strong><p>{capped??card.next_move.text}</p><small>Next check: {card.next_move.review_on}</small></div>
+  {card.ladder&&<CoachLadder rungs={card.ladder.rungs} current={card.ladder.current}/>}
   <p className="coach-confidence">Facts behind this: <b>{card.confidence.facts.level.toLowerCase()}</b> confidence.</p>
   <details><summary>See the numbers</summary>
    <table><thead><tr><th>Period</th><th>This fund (yearly)</th><th>Similar funds, middle</th></tr></thead>
@@ -78,7 +86,7 @@ export default function FundCoachCard({card}:{card:CoachCard}){
     {card.ladder.rungs.map(r=><li key={r.rung}>Step {r.rung}, {r.label}: {TEXT.stateWords[r.state]}{r.reason?". "+r.reason:""}</li>)}
    </ul>}
    {card.why_no_change&&<p className="muted tiny"><b>{TEXT.noChange}:</b> {card.why_no_change}</p>}
-   {card.move&&<div className="muted tiny" aria-label={TEXT.moveTitle}>
+   {card.move&&!capped&&<div className="muted tiny" aria-label={TEXT.moveTitle}>
     <p><b>{TEXT.moveTitle}:</b> {TEXT.upTo}{card.move.monthly_amount_up_to}{TEXT.perMonth}</p>
     <p><b>{TEXT.costs}:</b></p><ul>{card.move.costs.map(c=><li key={c}>{c}</li>)}</ul>
     <p><b>{TEXT.doNothing}:</b> {card.move.do_nothing}</p>

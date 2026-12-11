@@ -118,6 +118,20 @@ final class FundMoves {
     summary.put("version",FundMoveRules.VERSION);summary.put("max_moves",FundMoveRules.MAX_MOVES);
     summary.put("moves_shown",last.size());summary.put("last_moves",last);
     summary.put("rung_7",Map.of("status","DISABLED","reason",FundMoveRules.RUNG7_OFF));
+    // Public facts for the session "What if" panel. Values already in this review; nothing typed in by the owner ever lands here.
+    summary.put("stamp_duty_percent",FundMoveRules.STAMP_DUTY_PERCENT);
+    List<Map<String,Object>> facts=new ArrayList<>();
+    for(F f:funds){
+      if(!f.exact)continue;
+      var fact=new LinkedHashMap<String,Object>();
+      fact.put("scheme_code",f.code);fact.put("name",f.name);
+      fact.put("category",f.category!=null&&f.category.matches("[A-Za-z0-9 &()'.,/-]{1,200}")?f.category:null);
+      fact.put("tag",Set.of("STRONG","STEADY","WATCH","FADING","TOO_EARLY").contains(f.tag)?f.tag:"UNKNOWN");
+      fact.put("held_ok",!f.noComparison&&("STRONG".equals(f.tag)||"STEADY".equals(f.tag))&&f.raising.isEmpty());
+      fact.put("sip_monthly",f.sip.signum()>0?f.sip.toPlainString():null);fact.put("sip_confirmed",f.sip.signum()>0&&f.sipConfirmed);
+      facts.add(fact);
+    }
+    summary.put("funds",facts);
     out.put("fund_moves",summary);
     return out;
   }

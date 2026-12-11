@@ -7,7 +7,7 @@ const pct=(n:number)=>n.toFixed(1)+"%";
 const inr=(n:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
 const fill=(s:Slice,i:number)=>s.known?FILLS[i%FILLS.length]:GREY;
 
-function MixBar({title,slices}:{title:string;slices:Slice[]}){
+export function MixBar({title,slices}:{title:string;slices:Slice[]}){
   const text=slices.map(s=>`${s.label} ${pct(s.percent)}`).join(", ");
   return <div>
     <div role="img" aria-label={`${title}: ${text}`} style={{display:"flex",height:18,borderRadius:4,overflow:"hidden",border:"1px solid #8883"}}>

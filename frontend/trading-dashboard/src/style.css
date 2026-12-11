@@ -1428,3 +1428,5 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .sip-whatif-bars li>span:last-child{grid-column:1/-1;font-size:.9rem}
 .sip-whatif-track{display:block;height:10px;border-radius:5px;background:var(--row-line);overflow:hidden}
 .sip-whatif-track i{display:block;height:100%;background:var(--accent)}
+
+.coach-whatif label{display:flex;flex-direction:column;gap:2px;font-size:13px}.coach-whatif fieldset{border:1px solid var(--row-line);border-radius:6px;margin-top:8px}.coach-whatif article{border-top:1px solid var(--row-line);padding-top:8px;margin-top:8px}
