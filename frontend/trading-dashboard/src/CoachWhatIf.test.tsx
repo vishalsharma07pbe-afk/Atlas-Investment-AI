@@ -76,8 +76,8 @@ describe("What if panel",()=>{
   mockFetch(answer());const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));await screen.findByText(raise.headline);
   expect(container.querySelectorAll("ol.coach-ladder li").length).toBe(7);
-  expect(container.querySelector("ol.coach-ladder li.on")!.textContent).toBe("2");
-  expect(container.querySelector("ol.coach-ladder li.s-off")!.textContent).toBe("7");
+  expect(container.querySelector("ol.coach-ladder li.on b")!.textContent).toBe("2");
+  expect(container.querySelector("ol.coach-ladder li.s-off b")!.textContent).toBe("7");
   expect(container.textContent).toContain("Step 4, Pause SIP: Add your numbers to see this.");
   expect(container.textContent).toContain("Step 7, Worth reviewing a move: tax cannot be estimated for funds yet");
  });

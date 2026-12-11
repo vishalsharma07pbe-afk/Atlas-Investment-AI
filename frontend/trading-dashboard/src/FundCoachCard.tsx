@@ -39,6 +39,7 @@ const TEXT={
  ladderTitle:"The steps we can suggest, gentlest first",
  ladderSays:(n:number,label:string)=>"This fund is at step "+n+" of 7: "+label+".",
  ladderSaysMany:(items:string[])=>"The steps in play are "+items.join(" and ")+".",
+ stateMarks:{CURRENT:"●",NOT_NOW:"–",NEEDS_YOUR_NUMBERS:"?",OFF:"×"} as Record<CoachRung["state"],string>,
  stateWords:{CURRENT:"you are here",NOT_NOW:"not now",NEEDS_YOUR_NUMBERS:"needs your numbers",OFF:"off"} as Record<CoachRung["state"],string>,
  moveTitle:"The step we are looking at",upTo:"Up to Rs ",perMonth:" a month, into a fund you already hold.",
  costs:"Costs",doNothing:"If you do nothing",wouldChange:"What would change our view",sources:"Sources",
@@ -58,7 +59,7 @@ export function CoachLadder({rungs,current}:{rungs:CoachRung[];current:number}){
  const label=(n:number)=>rungs.find(r=>r.rung===n)?.label??"";
  return <div className="coach-ladder-box">
   <ol className="coach-ladder" aria-label={TEXT.ladderTitle}>
-   {rungs.map(r=><li key={r.rung} className={(r.state==="CURRENT"?"on ":"")+"s-"+r.state.toLowerCase()} title={r.label+" ("+TEXT.stateWords[r.state]+")"} aria-current={r.state==="CURRENT"?"step":undefined}><b>{r.rung}</b></li>)}
+   {rungs.map(r=><li key={r.rung} className={(r.state==="CURRENT"?"on ":"")+"s-"+r.state.toLowerCase()} title={r.label+" ("+TEXT.stateWords[r.state]+")"} aria-current={r.state==="CURRENT"?"step":undefined}><b>{r.rung}</b><i aria-hidden="true">{TEXT.stateMarks[r.state]}</i><span className="coach-sr">{"Step "+r.rung+", "+r.label+": "+TEXT.stateWords[r.state]}</span></li>)}
   </ol>
   <p className="muted tiny">{highlighted.length>1?TEXT.ladderSaysMany(highlighted.map(r=>r.rung+" ("+r.label+")")):TEXT.ladderSays(current,label(current))}</p>
  </div>;

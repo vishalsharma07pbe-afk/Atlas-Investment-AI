@@ -129,7 +129,7 @@ describe("fund coach card",()=>{
   const {container}=render(<FundCoachCard card={c}/>);
   expect(container.querySelector(".coach-tag")!.textContent).toContain("Closer look");
   const on=container.querySelectorAll("ol.coach-ladder li.on");
-  expect(on.length).toBe(1);expect(on[0].textContent).toBe("5");expect(on[0].getAttribute("aria-current")).toBe("step");
+  expect(on.length).toBe(1);expect(on[0].querySelector("b")!.textContent).toBe("5");expect(on[0].getAttribute("aria-current")).toBe("step");
   expect(container.querySelectorAll("ol.coach-ladder li").length).toBe(7);
   expect(container.textContent).toContain("This fund is at step 5 of 7: Redirect future SIP.");
  });
@@ -149,7 +149,7 @@ describe("fund coach card",()=>{
   const {container}=render(<FundCoachCard card={c}/>);
   expect(container.querySelector("details")!.textContent).toContain("Why no change yet: We would need a second review");
   expect(container.querySelector("details")!.textContent).not.toContain("Stamp duty");
-  expect(container.querySelector("ol.coach-ladder li.on")!.textContent).toBe("1");
+  expect(container.querySelector("ol.coach-ladder li.on b")!.textContent).toBe("1");
  });
  it("shows no ladder and no move for an older card without them",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
