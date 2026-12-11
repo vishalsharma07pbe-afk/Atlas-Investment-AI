@@ -238,3 +238,14 @@ CO-03 now needs the owner to run the generator with `--fetch`, review the candid
 6. Whether any other person will ever use ATLAS, which triggers the regulatory check in section 2.
 7. Language: English only at first, or English and Hindi from the start. Plain-language rules in section 4a need to be written and tested for each language.
 8. Who the five beginner testers will be for the comprehension test (CO-25).
+
+### Owner decisions recorded (11 Dec 2026)
+
+| Item | Decision | Effect |
+|---|---|---|
+| 3. Fund categories | All fund categories are supported. | No category is excluded from Phase 1. |
+| 7. Language | Card language is English only. All card text stays in one place so a translation can be added later. | Hindi is not built. Task 6 needs no Hindi work. |
+| Approved fund-event hosts (for `fund-events.json`, Task 4) | `amfiindia.com`, `portal.amfiindia.com`, `sebi.gov.in`, and the official domain of each fund house the owner holds. Each fund-house domain is attested individually. | A fund-house domain is not approved until the owner attests it. No wildcard or sibling domains. |
+| Event sources not allowed | No news and no social media sources. | An event with only such a source is rejected. |
+
+Still open: items 1, 2, 4, 5, 6 and 8 above.
