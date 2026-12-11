@@ -57,6 +57,15 @@ def distribution(model,horizon,seed,*,jump=False,paths=PATHS):
     return {"p10_factor":quantile(samples,.1),"p50_factor":quantile(samples,.5),"p90_factor":quantile(samples,.9),
             "negative_fraction":sum(x<1 for x in samples)/len(samples),"paths":paths}
 
+def holdout_price_errors(predictions):
+    """Compare each median forecast and unchanged price on the same folds."""
+    errors,baseline_errors=zip(*((100*abs(predicted-actual),100*abs(1-actual)) for predicted,actual in predictions))
+    mean_error=round(mean(errors),3)
+    return {"median_error_pp":mean_error,"mean_absolute_error_pp":mean_error,
+            "median_absolute_error_pp":round(median(errors),3),
+            "unchanged_baseline_error_pp":round(mean(baseline_errors),3),
+            "unchanged_baseline_median_absolute_error_pp":round(median(baseline_errors),3)}
+
 def _historical_review(prices,horizon,seed,jump):
     # Non-overlapping holdout outcomes; estimates use only preceding sessions.
     rows=[]
@@ -67,11 +76,12 @@ def _historical_review(prices,horizon,seed,jump):
         if not dist:continue
         actual=prices[i+horizon]/prices[i]
         rows.append((dist,actual))
-    if not rows:return {"status":"NO_HOLDOUT_WINDOWS","windows":0}
+    eligible=max(0,(len(prices)-TRAIN-1)//horizon)
+    if not rows:return {"status":"NO_HOLDOUT_WINDOWS","windows":0,"eligible_windows":eligible,"qualified":False}
     return {"status":"DESCRIPTIVE_SMALL_SAMPLE" if len(rows)<12 else "DESCRIPTIVE_HOLDOUT",
-            "windows":len(rows),"interval_coverage_percent":round(100*mean(d["p10_factor"]<=v<=d["p90_factor"] for d,v in rows),3),
-            "median_error_pp":round(100*mean(abs(d["p50_factor"]-v) for d,v in rows),3),
-            "unchanged_baseline_error_pp":round(100*mean(abs(1-v) for d,v in rows),3),
+            "windows":len(rows),"eligible_windows":eligible,
+            "interval_coverage_percent":round(100*mean(d["p10_factor"]<=v<=d["p90_factor"] for d,v in rows),3),
+            **holdout_price_errors((d["p50_factor"],v) for d,v in rows),
             "loss_brier":round(mean((d["negative_fraction"]-(v<1))**2 for d,v in rows),6),
             "qualified":False}
 

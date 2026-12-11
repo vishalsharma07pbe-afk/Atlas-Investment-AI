@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## QSA stock engineering fixes, 11 December 2026 IST
+
+The local intelligence service now uses the updated stock code based on `a95471bd`. It recognizes explicitly reported working-capital subtotals, retains eligible horizon matches beyond the published shortlist, and uses those matches within the existing fundamental collection rotation. Official quarterly discovery includes the missing six-month offset. Historical P/E uses EPS available before each closing date, and holdouts report separate mean and median absolute errors against the unchanged baseline.
+
+The public overview showed 36 QSA rows across 25 issuers, including six rows across four issuers recovered from the broader cache. It returned 36 audited annual statements, 13 quarterly statements and 19 historical FCFE sensitivities. The sampled cache still had zero accepted annual working-capital totals, zero comparable live ranks and zero qualified stock results. The [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#qsa-stock-engineering-fixes-11-december-2026-ist) records local coverage, tests and residual evidence gates.
+
+**Next executable task.** Inspect the next normally due authorized annual and quarterly acquisitions for an explicitly reported working-capital total and the newly discoverable historical quarter. Trace a real issuer into fiscal FCFF and then through the existing per-share reconciliation when exact capital, price-date balances and independent reviews are available. Verify the preceding session display after the next natural rollover. Local owner authentication and hosted CI for the updated revision are pending.
+
 ## QSA issuer evidence continuity after rollover, 11 December 2026 IST
 
 On merged `63d0cba4` (PR #375), the local stack matched checkout and all 51 migration files were applied. The 10 December target session initially matched only 318 of 2,444 sampled NSE histories and 23 of 2,402 BSE histories. The native database still contained 35 available annual receipts. The strict shortlist had zero annual matches because the company projection was bound to a changing same-session watch set.

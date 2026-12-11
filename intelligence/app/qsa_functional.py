@@ -4,10 +4,12 @@ No network, new data entitlement, trading, canonical candle write, imputation,
 or change to the existing decision/qualification path. Comparisons are limited
 to identical criterion masks, venue, horizon, sector and observation periods.
 """
+from contextlib import closing
 from datetime import datetime,date,timedelta
-from collections import defaultdict
+from collections import Counter,defaultdict
 from math import isfinite,sqrt
 from statistics import pstdev
+import json
 import re
 from zoneinfo import ZoneInfo
 from . import quant_stock_review as q, qsa_financial_reconciliation as recon
@@ -184,7 +186,101 @@ def daily_metrics(payload,row,today,basis):
                 "qualified":False}
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):return None
 
-def summarize(snapshot,instant):
+def comparable_observations(snapshot, instant):
+    from . import company_venues
+    if snapshot.get("enabled") is not True or snapshot.get("scope") != "PUBLIC_MARKET_RESEARCH_ONLY":
+        return {}
+    rows = defaultdict(list)
+    today = instant.astimezone(IST).date()
+    for section in q.rows(snapshot.get("sections")):
+        if not isinstance(section,dict):
+            continue
+        venue = section.get("section")
+        result = q.obj(section.get("result"))
+        coverage = q.obj(result.get("discovery_coverage"))
+        if (venue not in ("NSE","BSE") or section.get("status") != "READY"
+                or coverage.get("calendar_status") != "PUBLISHED_SESSION"
+                or coverage.get("calendar_checked_on") != today.isoformat()
+                or not isinstance(coverage.get("expected_session"),str)):
+            continue
+        try:
+            if not 1 <= (today-date.fromisoformat(coverage["expected_session"])).days <= 4:
+                continue
+        except ValueError:
+            continue
+        for observed in q.rows(result.get("company_research_universe"))[:20000]:
+            if not isinstance(observed,dict):
+                continue
+            isin = observed.get("isin")
+            sample = q.obj(observed.get("qsa_horizon_sample"))
+            if (not sample or not q.exact_isin(isin) or observed.get("exchange") != venue or observed.get("as_of") != coverage["expected_session"]
+                    or type(observed.get("id")) is not int or observed["id"] <= 0
+                    or observed.get("security_state") in company_venues.SPECIAL or not isinstance(observed.get("symbol"),str)
+                    or not isinstance(sample.get("history_fingerprint"),str)
+                    or not re.fullmatch(r"[a-f0-9]{64}",sample["history_fingerprint"])
+                    or sample.get("price_basis") not in ("ADJUSTED","RAW_UNADJUSTED")):
+                continue
+            for horizon,horizon_row in q.obj(sample.get("matches")).items():
+                if horizon not in ("SWING","SHORT_TERM","LONG_TERM") or not isinstance(horizon_row,dict):
+                    continue
+                rows[isin].append({**{k:observed[k] for k in ("id","isin","exchange","symbol","as_of")},
+                    "horizon":horizon,"review_horizon":horizon,"security_state":observed.get("security_state"),
+                    "adjustment_status":sample["price_basis"],"close":sample.get("close"),
+                    "replay_evidence_hash":sample["history_fingerprint"],"atr_percent":horizon_row.get("atr_percent"),
+                    "rank_components":{"momentum_percent":horizon_row.get("momentum_percent")}})
+    return rows
+
+
+def comparable_reports(snapshot, connect, instant):
+    """Reuse fresh cached issuer reports beyond the top-five watch slots."""
+    from . import automatic_company_evidence as cache, nse_financial_filings as filings, publisher_integration as pub
+    if not cache.permitted():
+        return {}
+    rows = comparable_observations(snapshot,instant)
+    if not rows:
+        return {}
+    today = instant.astimezone(IST).date()
+    annuals,quarters = filings.cached_statement_research(connect,instant)
+    alternate = q.obj(snapshot.get("_trusted_publisher_evidence"))
+    supplemental = {}
+    with closing(connect()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automatic_company_evidence'").fetchone():
+            return {}
+        entries = db.execute("""SELECT isin,payload FROM automatic_company_evidence WHERE status IN ('AVAILABLE','PARTIAL')
+            AND attempted_at BETWEEN ? AND ? ORDER BY attempted_at DESC,isin""",
+            ((instant-timedelta(hours=24)).isoformat(),instant.isoformat()))
+        for entry in entries:
+            isin = entry["isin"]
+            if isin not in rows:
+                continue
+            try:
+                source = provider_report(json.loads(entry["payload"]),isin,instant)
+                if not source["sections"]:
+                    continue
+                source["financial_trends"] = trends.summarize(source,today.year,as_of=today)
+                annual = annuals.get(isin)
+                quarter = quarters.get(isin)
+                observed = {"ANNUAL_AUDITED":[annual] if annual else [],"QUARTERLY_FILING":[quarter] if quarter else []}
+                for objective,statements in observed.items():
+                    for receipt in pub.select(alternate,isin,objective,instant):
+                        typed = pub.statement(receipt,today)
+                        if typed:
+                            statements.append(typed)
+                annual_review = recon.reconcile(source,observed["ANNUAL_AUDITED"],isin,today)
+                quarter_sources = observed["QUARTERLY_FILING"]
+                findings = ["CONFLICTING_FINANCIAL_FILING_EVIDENCE"] if any(
+                    pub.conflicts(a,b) for i,a in enumerate(quarter_sources) for b in quarter_sources[i+1:]) else []
+                factor = {**q.summarize(source,{},rows[isin],today),"financial_reconciliation":annual_review}
+                supplemental[isin] = {"isin":isin,"qualified":False,"company_evidence":source,
+                    "observations":rows[isin],"quantitative_factor_review":factor,"review_findings":findings}
+            except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+                continue
+            if len(supplemental) == STATEMENT_RESEARCH_LIMIT:
+                break
+    return supplemental
+
+
+def summarize(snapshot,instant,*,supplemental=None):
     base={"methodology":VERSION,"status":"NO_CURRENT_RESEARCH","items":[],"daily_adjusted_samples":[],"qualified":False,"notice":NOTICE}
     if snapshot.get("enabled") is not True or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY":return base
     today=instant.astimezone(IST).date()
@@ -194,7 +290,9 @@ def summarize(snapshot,instant):
         coverage=q.obj(q.obj(section.get("result")).get("discovery_coverage"))
         if coverage.get("calendar_checked_on")==today.isoformat() and coverage.get("calendar_status")=="PUBLISHED_SESSION":current[section["section"]]=coverage.get("expected_session")
     items=[];cohorts=defaultdict(list)
-    for isin,company in list(q.obj(q.obj(snapshot.get("company_reports")).get("items")).items())[:100]:
+    primary = q.obj(q.obj(snapshot.get("company_reports")).get("items"))
+    companies = {**primary, **{isin:company for isin,company in (supplemental or {}).items() if isin not in primary}}
+    for isin,company in list(companies.items())[:100]:
         if not isinstance(company,dict) or not q.exact_isin(isin) or company.get("isin")!=isin or company.get("qualified") is not False:continue
         findings=q.rows(company.get("review_findings"));factor=q.obj(company.get("quantitative_factor_review"))
         reconciliation=q.obj(factor.get("financial_reconciliation"))
@@ -266,6 +364,8 @@ def summarize(snapshot,instant):
             if sector and observed>=40 and not financial_conflict and not ownership_conflict:
                 cohorts[(row["exchange"],horizon,row["as_of"],sector,row.get("adjustment_status"),mask)].append(item)
     for group in cohorts.values():
+        identities=Counter(row["isin"] for row in group)
+        group=[row for row in group if identities[row["isin"]]==1]
         if len(group)<2:continue
         for row in group:
             row["comparison_count"]=len(group)

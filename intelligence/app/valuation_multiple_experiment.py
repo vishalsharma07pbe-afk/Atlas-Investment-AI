@@ -57,7 +57,9 @@ def assess(body,isin,exchange,today):
         for row in rows:
             if set(row)!={"price_date","raw_close","diluted_ttm_eps","earnings_published_on","price_source_sha256","earnings_source_sha256"}:return base
             day,pub=_day(row["price_date"]),_day(row["earnings_published_on"])
-            if not pub<=day<=reviewed or (day-pub).days>180 or (dates and _month(day)!=_month(dates[-1])+1):return base
+            # A date-only publication cannot prove the EPS was public by the
+            # same day's close. Keep the comparison and fit on the same basis.
+            if not pub<day<=reviewed or (day-pub).days>180 or (dates and _month(day)!=_month(dates[-1])+1):return base
             if not all(isinstance(row[k],str) and re.fullmatch(r"[a-f0-9]{64}",row[k]) for k in ("price_source_sha256","earnings_source_sha256")):return base
             p,e=row["raw_close"],row["diluted_ttm_eps"]
             if not _number(p) or not _number(e) or not .1<=p/e<=500:return base
@@ -78,11 +80,9 @@ def assess(body,isin,exchange,today):
             if not _number(p) or not _number(e) or not .1<=p/e<=500:return base
             comparison_day=day;current=p/e;baseline=values
         evidence_hash=sha256(canonical(body)).hexdigest()
-        # No new exact-date factor comparison on ambiguous same-day publication.
-        if all(_day(r["earnings_published_on"])<_day(r["price_date"]) for r in body["observations"]):
-            base["dated_comparison"]={"status":"REVIEWED_DATED_MULTIPLE_COMPARISON","as_of":comparison_day.isoformat(),
-                "current_multiple":round(current,4),"historical_median_multiple":round(median(baseline),4),
-                "historical_observations":len(baseline),"evidence_sha256":evidence_hash,"qualified":False}
+        base["dated_comparison"]={"status":"REVIEWED_DATED_MULTIPLE_COMPARISON","as_of":comparison_day.isoformat(),
+            "current_multiple":round(current,4),"historical_median_multiple":round(median(baseline),4),
+            "historical_observations":len(baseline),"evidence_sha256":evidence_hash,"qualified":False}
         model=fit(values)
         if model is None:return {**base,"blockers":["NO_STABLE_POSITIVE_MEAN_REVERSION_FIT"]}
         horizons=[]
@@ -97,7 +97,12 @@ def assess(body,isin,exchange,today):
                 samples.append((q,actual,values[i-1]))
             review={"windows":len(samples),"status":"DESCRIPTIVE_SMALL_SAMPLE" if len(samples)<12 else "DESCRIPTIVE_HOLDOUT"}
             if samples:
-                review.update(interval_coverage_percent=round(100*mean(q[0]<=v<=q[2] for q,v,_ in samples),2),median_absolute_error=round(mean(abs(q[1]-v) for q,v,_ in samples),4),unchanged_absolute_error=round(mean(abs(last-v) for _,v,last in samples),4))
+                errors = [abs(q[1]-value) for q,value,_ in samples]
+                baseline_errors = [abs(last-value) for _,value,last in samples]
+                review.update(interval_coverage_percent=round(100*mean(q[0]<=v<=q[2] for q,v,_ in samples),2),
+                    median_absolute_error=round(median(errors),4), mean_absolute_error=round(mean(errors),4),
+                    unchanged_absolute_error=round(mean(baseline_errors),4),
+                    unchanged_median_absolute_error=round(median(baseline_errors),4))
             horizons.append({"months":h,"p10_multiple":round(p[0],4),"p50_multiple":round(p[1],4),"p90_multiple":round(p[2],4),"historical_review":review})
         return {**base,"status":"CONDITIONAL_MULTIPLE_EXPERIMENT","as_of":dates[-1].isoformat(),"reviewed_on":reviewed.isoformat(),"observations":len(values),"current_multiple":round(values[-1],4),"historical_median_multiple":round(median(values[:-1]),4),"long_run_log_mean_multiple":round(exp(model[1]),4),"half_life_months":round(log(.5)/log(model[0]),4),"evidence_sha256":sha256(canonical(body)).hexdigest(),"horizons":horizons,"blockers":["INDEPENDENT_MODEL_CALIBRATION_REQUIRED"]}
     except (KeyError,TypeError,ValueError,ArithmeticError,AttributeError):return base

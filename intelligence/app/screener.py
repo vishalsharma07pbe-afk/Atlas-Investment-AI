@@ -251,6 +251,16 @@ def screen(instruments, load_candles, as_of=None, max_age_days=7, universe_limit
                 annual_depth_count+=1
             if batch_loaded and exact_isin(instrument.get("isin")):
                 identity={"id":row["id"],"exchange":row["exchange"],"isin":instrument["isin"],"as_of":row["as_of"],"first_date":candles[0].date}
+                if include_horizons and expected_session is not None and evidence_hash and row["security_state"] not in sector_price_context.SPECIAL:
+                    matched = {horizon: {"momentum_percent": candidate["rank_components"]["momentum_percent"],
+                                         "atr_percent": candidate["atr_percent"]}
+                               for horizon, (_, candidate) in evaluation.items() if candidate is not None}
+                    if matched:
+                        # Keep compact observations before the top-five shortlist
+                        # truncates them. The comparison view alone consumes these.
+                        identity["symbol"] = row["symbol"]
+                        identity["qsa_horizon_sample"] = {"matches":matched,"price_basis":row["adjustment_status"],
+                            "close":row["close"],"history_fingerprint":evidence_hash}
                 # Collect comparable returns for the broad valid sample, not
                 # only bullish candidates. Reuse the already loaded histories.
                 if expected_session is not None:

@@ -4,6 +4,13 @@ from math import exp
 from app import stock_price_experiment as s
 
 class PriceExperimentTest(unittest.TestCase):
+    def test_holdout_reports_mean_and_median_on_same_cases_as_unchanged(self):
+        errors=s.holdout_price_errors([(1.1,1.1),(1.1,1.1),(1.1,1.7)])
+        self.assertEqual(errors["median_absolute_error_pp"],0)
+        self.assertEqual(errors["mean_absolute_error_pp"],20)
+        self.assertEqual(errors["unchanged_baseline_median_absolute_error_pp"],10)
+        self.assertEqual(errors["unchanged_baseline_error_pp"],30)
+
     def test_fit_and_reproducibility(self):
         returns=[.002 if i%2 else -.001 for i in range(252)]
         prices=[100.]

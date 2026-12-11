@@ -35,6 +35,7 @@ INDEX_PAGE_SIZE=40
 INDEX_MAX_PAGES=4
 MAX_BYTES=5_000_000
 PARSER_REVISION=3
+HISTORICAL_QUARTER_OFFSETS=(-12,-9,-6,-3,-15)
 DECLARATION="Declaration of unmodified opinion or statement on impact of audit qualification"
 PERIOD_START="Date of start of reporting period"
 PERIOD_END="Date of end of reporting period"
@@ -145,7 +146,6 @@ CASH_COMPONENT_LABELS={
     # Never use aggregate dividends paid (which may include minority interests).
     "parent_dividends_paid_cr":"Dividends paid to owners of parent",
     "depreciation_amortisation_cr":"Adjustments for depreciation and amortisation expense",
-    "working_capital_cash_adjustment_cr":"Adjustments for changes in working capital",
     "investing_cash_cr":"Net cash flows from (used in) investing activities",
     "financing_cash_cr":"Net cash flows from (used in) financing activities",
     "fx_cash_effect_cr":"Effect of exchange rate changes on cash and cash equivalents",
@@ -153,11 +153,43 @@ CASH_COMPONENT_LABELS={
     "cash_close_cr":"Cash and cash equivalents cash flow statement at end of period",
     "cash_movement_cr":"Net increase (decrease) in cash and cash equivalents",
 }
+
+WORKING_CAPITAL_TOTALS = frozenset({"adjustments for changes in working capital",
+    "total adjustments for changes in working capital", "total changes in working capital",
+    "total working capital changes"})
+
+
+def reported_working_capital_cash(table):
+    """Read explicitly reported signed totals, not arbitrary component sums."""
+    totals = {}
+    for row in table:
+        if len(row) == 2:
+            label, value = row
+        elif len(row) == 3 and re.fullmatch(r"[A-Za-z0-9(). ]{0,12}", row[0]):
+            _, label, value = row
+        else:
+            continue
+        label = " ".join(label.strip().rstrip(":").split()).casefold()
+        if label not in WORKING_CAPITAL_TOTALS or value == "":
+            continue
+        if label in totals:
+            return None
+        try:
+            totals[label] = number(value)
+        except ValueError:
+            return None
+    distinct = set(totals.values())
+    return float(distinct.pop()/100) if len(distinct) == 1 else None
+
+
 def cash_components(table):
     values={}
     for key,label in CASH_COMPONENT_LABELS.items():
         try:values[key]=float(number(field(table,label,1,allow_blank_heading=key=="fx_cash_effect_cr")[0])/100)
         except ValueError:continue
+    working_capital = reported_working_capital_cash(table)
+    if working_capital is not None:
+        values["working_capital_cash_adjustment_cr"] = working_capital
     return values
 
 
@@ -429,10 +461,10 @@ def complete_index(client,symbol):
 
 
 def historical_index_leads(index,symbol,today,latest):
-    """Only complete exact-issuer index rows for predeclared seasonal anchors."""
+    """Only complete exact-issuer index rows for trailing and seasonal quarters."""
     from .quarterly_financials import shift
     if select_index(index,symbol,today)[0]!=latest:return {}
-    periods={shift(latest,n) for n in (-3,-9,-12,-15)}
+    periods={shift(latest,n) for n in HISTORICAL_QUARTER_OFFSETS}
     leads={}
     for period in sorted(periods):
         if not historical_period(period,today):continue
@@ -818,8 +850,8 @@ def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None):
             if not e:continue
             latest=date.fromisoformat(e["period"])
             leads=e.get("historical_document_leads")
-            if not isinstance(leads,dict) or len(leads)>4:continue
-            for offset in (-12,-9,-3,-15):
+            if not isinstance(leads,dict) or len(leads)>len(HISTORICAL_QUARTER_OFFSETS):continue
+            for offset in HISTORICAL_QUARTER_OFFSETS:
                 period=shift(latest,offset);key=period.isoformat();url=leads.get(key)
                 if not historical_period(period,today) or not valid_url(url):continue
                 old=db.execute("""SELECT payload FROM issuer_filing_versions WHERE isin=? AND lane='QUARTER'

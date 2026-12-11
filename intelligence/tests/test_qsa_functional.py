@@ -57,6 +57,47 @@ class FunctionalQsaTests(unittest.TestCase):
             other["quantitative_factor_review"]["venue_technical_criteria"][0]["criteria"].pop()
             self.assertTrue(all(row["comparison_rank"] is None for row in f.summarize(self.snapshot,self.instant)["items"]))
 
+    def test_current_cached_peer_outside_watchlist_joins_read_only_comparison(self):
+        other_isin = "INE009A01021"
+        peer = deepcopy(self.provider)
+        peer["isin"] = other_isin
+        for section in peer["sections"].values():
+            section["source"]["endpoint"] = section["source"]["endpoint"].replace(self.isin,other_isin)
+        peer["sections"]["income_statement"]["data"]["rows"][1]["history"][1]["value"] = 9
+        observed = self.company["observations"][0]
+        observed["adjustment_status"] = "ADJUSTED"
+        self.company["quantitative_factor_review"]["venue_technical_criteria"] = [{**observed,"criteria":[
+            {"criterion":"POSITIVE_HORIZON_MOMENTUM","observed":4,"basis":"DATED_ADJUSTED_TECHNICAL"},
+            {"criterion":"ATR_AT_MOST_FIVE_PERCENT","observed":3,"basis":"DATED_ADJUSTED_TECHNICAL"}]}]
+        sample = {"id":2,"isin":other_isin,"exchange":"NSE","symbol":"OTHER","as_of":observed["as_of"],
+                  "qsa_horizon_sample":{"price_basis":"ADJUSTED","close":101,"history_fingerprint":"b"*64,
+                    "matches":{"SWING":{"momentum_percent":3,"atr_percent":3}}}}
+        self.snapshot["sections"][0]["result"]["company_research_universe"] = [sample]
+        with TemporaryDirectory() as folder:
+            def connect():
+                db = sqlite3.connect(Path(folder)/"research.sqlite3")
+                db.row_factory = sqlite3.Row
+                return db
+            with closing(connect()) as db, db:
+                a._table(db)
+                stamp = self.instant.isoformat()
+                db.execute("INSERT INTO automatic_company_evidence VALUES(?,?,?,'PARTIAL',?)",
+                           (other_isin,stamp,stamp,json.dumps(peer)))
+            with patch.object(a,"permitted",return_value=True):
+                saved = deepcopy(self.snapshot)
+                peers = f.comparable_reports(self.snapshot,connect,self.instant)
+                ranked = f.summarize(self.snapshot,self.instant,supplemental=peers)["items"]
+                self.assertEqual([(row["isin"],row["comparison_rank"]) for row in ranked],[(self.isin,1),(other_isin,2)])
+                self.assertTrue(all(not row["qualified"] for row in ranked))
+                self.assertEqual(self.snapshot,saved)
+                self.company["observations"].append(deepcopy(observed))
+                duplicate = f.summarize(self.snapshot,self.instant)["items"]
+                self.assertTrue(all(row["comparison_rank"] is None for row in duplicate))
+                sample["as_of"] = "2026-12-08"
+                self.assertEqual(f.comparable_reports(self.snapshot,connect,self.instant),{})
+            with patch.object(a,"permitted",return_value=False):
+                self.assertEqual(f.comparable_reports(self.snapshot,connect,self.instant),{})
+
     def test_revocation_stale_or_conflict_withholds_financial_points(self):
         with patch.object(a,"permitted",return_value=False):
             self.assertEqual(f.summarize(self.snapshot,self.instant)["items"][0]["observed_weight"],0)

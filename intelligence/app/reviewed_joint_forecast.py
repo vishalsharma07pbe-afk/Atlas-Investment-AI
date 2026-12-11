@@ -143,7 +143,10 @@ def _review(prices,earnings,h):
     out={}
     for k,rows in lanes.items():
         result={"windows":len(rows),"eligible_windows":total,"status":"DESCRIPTIVE_HOLDOUT" if len(rows)>=12 else "INSUFFICIENT_CALIBRATION_WINDOWS","qualified":False}
-        if rows:result.update(interval_coverage_percent=round(100*mean(lo<=a<=hi for lo,_,hi,_,a in rows),3),median_error_pp=round(100*mean(abs(mid-a) for _,mid,_,_,a in rows),3),unchanged_baseline_error_pp=round(100*mean(abs(1-a) for *_,a in rows),3),loss_brier=round(mean((p-(a<1))**2 for _,_,_,p,a in rows),6))
+        if rows:
+            result.update(price_model.holdout_price_errors((mid,actual) for _,mid,_,_,actual in rows),
+                interval_coverage_percent=round(100*mean(lo<=a<=hi for lo,_,hi,_,a in rows),3),
+                loss_brier=round(mean((p-(a<1))**2 for _,_,_,p,a in rows),6))
         out[k]=result
     return out
 

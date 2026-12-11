@@ -1,5 +1,19 @@
 # ATLAS acceptance matrix
 
+## QSA stock engineering fixes, 11 December 2026 IST
+
+| Attached blocker IDs | Software changes and remaining verification |
+| --- | --- |
+| E01, E06 | The native parser accepts unambiguous, explicitly reported working-capital subtotals with the original sign and fiscal scope. The authorized filing index now includes the missing quarter six months before the latest period. Existing source cadence and original observation dates apply. The running annual cache still has no accepted working-capital total. |
+| E02, E03, E08 | Exact current horizon matches beyond the watchlist can reuse authorized cached data and break ties in the existing broad acquisition rotation. Cohorts still require matching venue, session, horizon, sector, price basis, criterion mask and observation periods. A repeated issuer cannot create a second peer. Live comparison ranks and complete five-domain scores still depend on matching issuer and ownership evidence. |
+| E04, E05 | Existing official session and corporate-action paths passed the regression suite. The remaining historical discrepancies require authorized calendar and action evidence. BSE adjusted histories still require confirmed methodology and permission. |
+| E07, E12 | Date-only same-day EPS is excluded from historical comparison and model fitting. P/E, price and joint-model holdouts report absolute errors and matched unchanged-price comparisons. The running evidence mount had no reviewed point-in-time issuer histories. Independent calibration and mature forward validation remain open. |
+| E09–E11 | Existing diluted-capital, date-matched cash/debt and per-share valuation paths passed the regression suite. Actual valuation remains gated on exact issuer documents, reviewed price-date movements and signed assumptions. |
+
+At the post-restart public check, the 10 December session had 753 of 2,445 sampled NSE histories and 291 of 2,403 BSE histories. QSA returned 36 listing/horizon rows across 25 issuers, including six rows from four additional cached issuers. Of the 36 rows, 25 fell below the comparison evidence threshold and the other 11 were in single-member cohorts. All 36 had incomplete ownership criteria. Issuer research returned 36 annual and 13 quarterly statements across 38 issuers, 19 fiscal FCFE sensitivities and zero fiscal FCFF. No available annual was due for normal refresh at the check. The prior-session display has yet to be observed after a natural rollover on this running revision.
+
+All 1,451 offline intelligence tests, 185 API mappings and the isolated full-stack HTTP smoke passed. Backup `20261211T034530Z` passed integrity verification before the intelligence-only restart. The running Python source and research configuration matched the checkout, with all 51 migrations installed. `--full-acceptance --require-live` returned `AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED`. Hosted CI for these working-tree changes remains open.
+
 ## QSA rollover continuity and recovered statement research, 11 December 2026 IST
 
 P01–P05, P07 and P3-18/P3-19. The overview reports per-venue matching and eligible histories separately from scan completion. A bounded, display-only archive keys past momentum observations by exact venue and verified session, preserving original dates during partial ingestion. Neither the archive nor the standalone issuer statements feed current ranking, valuation qualification, or decisions. Native and already authorized alternate statements use the existing freshness, identity, scope, and audit checks. Contradictory same-period reports withhold the affected result. Existing fiscal cash sensitivities now run from authorized annual statements even when the issuer has no current price watch.

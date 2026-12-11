@@ -207,6 +207,26 @@ class CompanyEvidenceTests(unittest.TestCase):
         result["company_research_universe"][1]["id"]=1
         self.assertEqual(list(company.identify_sample(self.snapshot,self.now)),[])
 
+    def test_current_qsa_peer_takes_broad_tie_breaker_with_no_extra_requests(self):
+        self.snapshot["scope"]="PUBLIC_MARKET_RESEARCH_ONLY"
+        result=self.snapshot["sections"][0]["result"]
+        day="2026-11-23"
+        ordinary="INE009A01021"
+        peer="INE242A01010"
+        result.update(eligible_count=2,discovery_coverage={"calendar_status":"PUBLISHED_SESSION",
+            "calendar_checked_on":"2026-11-24","expected_session":day},company_research_universe=[
+                {"id":1,"exchange":"NSE","isin":ordinary,"as_of":day},
+                {"id":2,"exchange":"NSE","isin":peer,"as_of":day,"symbol":"PEER",
+                 "qsa_horizon_sample":{"matches":{"LONG_TERM":{"momentum_percent":10,"atr_percent":3}},
+                    "price_basis":"ADJUSTED","close":100,"history_fingerprint":"b"*64}}])
+        calls=[]
+        def load(isin,key):
+            calls.append(isin)
+            return {"isin":isin,"sections":{"profile":{"status":"AVAILABLE","data":{"sector":"Example"}}}}
+        for _ in range(4):
+            company.refresh(self.snapshot,research._connect,load,self.now)
+        self.assertEqual(calls,[self.isin,peer,ordinary])
+
     def test_detailed_balance_and_cash_fields_are_preserved(self):
         def loader(isin,key):
             def row(particular,a,b):

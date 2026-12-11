@@ -850,7 +850,11 @@ def read_overview():
     # alter qualified decisions, strict scoring or canonical price marks.
     from . import qsa_functional
     try:
-        report["qsa_functional"]=qsa_functional.summarize(snapshot,instant)
+        supplemental = qsa_functional.comparable_reports(snapshot, _connect, instant)
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError,sqlite3.Error):
+        supplemental = {}
+    try:
+        report["qsa_functional"]=qsa_functional.summarize(snapshot,instant,supplemental=supplemental)
     except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError):
         report["qsa_functional"]={"methodology":qsa_functional.VERSION,"status":"UNAVAILABLE","qualified":False,"items":[],"notice":qsa_functional.NOTICE}
     try:

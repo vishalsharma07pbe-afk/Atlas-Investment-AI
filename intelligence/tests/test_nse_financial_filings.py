@@ -20,6 +20,14 @@ def html(declaration="Statement on impact of audit qualification"):
     return ("<table>"+"".join(row([k,v]) for k,v in meta.items())+"</table><table>"+"".join(row(["",*r]) for r in income)+"</table><table>"+"".join(row(r) for r in cash)+"</table><table>"+row(["Auditor's opinion","Qualified opinion"])+"</table>").encode()
 
 class FinancialFilingTests(unittest.TestCase):
+    def test_working_capital_requires_a_reported_unambiguous_signed_total(self):
+        heading = ["Adjustments for changes in working capital:", ""]
+        subtotal = ["Total Changes in Working Capital", "(625.50)"]
+        self.assertEqual(f.cash_components([heading,subtotal])["working_capital_cash_adjustment_cr"],-6.255)
+        for rows in ([heading,["Change in inventories","100"]], [heading,subtotal,subtotal],
+                     [heading,subtotal,["Total working capital changes","(625.51)"]]):
+            self.assertNotIn("working_capital_cash_adjustment_cr",f.cash_components(rows))
+
     def test_optional_operating_detail_is_exact_and_remains_unqualified(self):
         from decimal import Decimal
         income=[["Finance costs","100","500"]]
@@ -347,11 +355,13 @@ class FinancialFilingTests(unittest.TestCase):
             "horizons":{"SWING":{"candidates":[item]}}}}]}
         prior_url=URL.replace("_209923_","_209924_")
         target_url=URL.replace("_209923_","_209925_")
+        trailing_url=URL.replace("_209923_","_209926_")
         rows=[{"symbol":"TEST","qe_Date":day,"consolidated":"Consolidated","ixbrl":url}
-              for day,url in (("30-Sep-2026",URL),("30-Sep-2025",prior_url),("31-Dec-2025",target_url))]
+              for day,url in (("30-Sep-2026",URL),("30-Sep-2025",prior_url),("31-Dec-2025",target_url),
+                              ("31-Mar-2026",trailing_url))]
         index={"page":1,"totalCount":len(rows),"data":rows}
         leads=f.historical_index_leads(index,"TEST",TODAY,PERIOD)
-        self.assertEqual(leads,{"2025-09-30":prior_url,"2025-12-31":target_url})
+        self.assertEqual(leads,{"2025-09-30":prior_url,"2025-12-31":target_url,"2026-03-31":trailing_url})
         current={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,
             "acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64,
             "historical_document_leads":leads,"audit_opinion":"NOT_ESTABLISHED",
@@ -363,7 +373,7 @@ class FinancialFilingTests(unittest.TestCase):
             def loader(isin,period,url,today):
                 amount=100 if period.month==9 else 120
                 return {**current,"isin":isin,"period":period.isoformat(),"source_url":url,
-                    "source_sha256":("c" if period.month==9 else "d")*64,
+                    "source_sha256":{9:"c",12:"d",3:"e"}[period.month]*64,
                     "board_approval_date":(period+timedelta(days=20)).isoformat(),
                     "quarter":{"revenue":amount,"net_profit":amount}}
             with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
@@ -383,7 +393,12 @@ class FinancialFilingTests(unittest.TestCase):
                     self.assertEqual(json.loads(stored["payload"])["status"],"HISTORICAL_ANCHOR_OBSERVED")
                     with patch.object(f,"index_permitted",return_value=False):
                         self.assertIsNone(official.freeze(db,receipts[ISIN],second))
-                self.assertEqual(f.refresh_historical(snapshot,connect,second+timedelta(hours=1),path=manifest,loader=loader),(False,False))
+                third=second+timedelta(hours=1)
+                self.assertEqual(f.refresh_historical(snapshot,connect,third,path=manifest,loader=loader),(True,True))
+                with connect() as db:
+                    stored=db.execute("SELECT observed_at FROM issuer_filing_versions WHERE period='2026-03-31'").fetchone()
+                    self.assertEqual(stored["observed_at"],third.isoformat())
+                self.assertEqual(f.refresh_historical(snapshot,connect,third+timedelta(hours=1),path=manifest,loader=loader),(False,False))
 
     def test_public_index_refresh_and_private_read_only_reuse(self):
         from datetime import datetime,timezone,timedelta
