@@ -4,8 +4,7 @@ Current supported layout: Reliance consolidated annual statement pages.
 No invented zero, no inferred gross capex from net investing flows, no
 automatic publication/permissions, no promotion to signed valuation inputs.
 """
-from datetime import date,datetime,timedelta
-from decimal import Decimal
+from datetime import date
 import re
 from .nse_financial_filings import number,annual_period
 from .valuation_scenarios import pv
@@ -18,7 +17,7 @@ URL="https://www.ril.com/ar2025-26/pdf/07_RIL_IAR_2025-26_Consolidated_22-05-26.
 NOTICE=("Historical operating EBIT arithmetic before associate profit, historical effective tax, "
         "reported gross capital purchases and reconciled working-capital cash adjustments. "
         "Illustrative cash streams, not enterprise/equity value, WACC, per-share price or recommendation.")
-def flat(text):return " ".join(text.split()).casefold()
+def flat(text):return " ".join(text.split()).casefold().replace("31 st march","31st march")
 
 def pair_rows(text,label,*,note=False):
     """Two explicit comparative columns; optional note reference is not a fact."""

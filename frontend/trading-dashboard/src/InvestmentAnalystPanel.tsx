@@ -58,7 +58,7 @@ type CapabilitySample={state:string;observations:number;conflicts:number;remaini
 type SourceCapabilities={status:string;qualified:false;stocks:Record<string,CapabilitySample|Record<string,CapabilitySample>>;funds:Record<string,Record<string,CapabilitySample>>;notice:string};
 type SupplementaryHistory={methodology:string;status:string;qualified:false;notice:string;items:{isin:string;instrument_id:number;exchange:string;symbol:string;as_of:string;observations:number;adjusted_return_252_sessions_percent:number;annualized_observed_volatility_percent:number;above_200_session_mean:boolean;qualified:false}[]};
 type IssuerStatementFacts={period:string;retrieved_at:string;facts_cr:Record<string,number>;source_sha256:string;audit_opinion?:string|null};
-type IssuerStatement={isin:string;annual:IssuerStatementFacts|null;quarter:IssuerStatementFacts|null;cash_sensitivity:PersonalCashSensitivity|null;publisher_fiscal_fcff?:PersonalCashSensitivity|null;conflicts?:string[];qualified:false};
+type IssuerStatement={isin:string;annual:IssuerStatementFacts|null;quarter:IssuerStatementFacts|null;cash_sensitivity:PersonalCashSensitivity|null;publisher_fiscal_fcff?:PersonalCashSensitivity|null;provider_fiscal_fcff?:PersonalCashSensitivity|null;conflicts?:string[];qualified:false};
 function IssuerStatementResearch({items}:{items:IssuerStatement[]}) {
  const rows=items.filter(row=>row.qualified===false);
  if(!rows.length)return null;
@@ -73,7 +73,7 @@ function IssuerStatementResearch({items}:{items:IssuerStatement[]}) {
     {statement.audit_opinion&&<p>{statement.audit_opinion.replace(/_/g," ")}</p>}
     {Object.entries(statement.facts_cr).map(([key,value])=><p key={key}>{key.replace(/_/g," ")} · {money(value)} crore</p>)}
    </div>)}
-   {row.publisher_fiscal_fcff?.status==="HISTORICAL_CASH_INPUT_SENSITIVITY"&&row.publisher_fiscal_fcff.qualified===false&&row.publisher_fiscal_fcff.independently_reviewed===false&&<details><summary>Official issuer PDF · fiscal FCFF arithmetic sensitivity</summary><p>{row.publisher_fiscal_fcff.fiscal_period} · {row.publisher_fiscal_fcff.notice}</p>{Object.entries(row.publisher_fiscal_fcff.models).map(([model,result])=><div key={model}><strong>{model} · {money(result.cash_base_cr)} crore</strong>{result.scenarios.map(s=><p key={s.case}>{s.case} · {money(s.discounted_cash_stream_cr)} crore · discount {s.discount_percent}%</p>)}</div>)}</details>}
+   {([["Official issuer PDF",row.publisher_fiscal_fcff],["Issuer and provider cash reconciliation",row.provider_fiscal_fcff]] as const).map(([label,scenario])=>scenario?.status==="HISTORICAL_CASH_INPUT_SENSITIVITY"&&scenario.qualified===false&&scenario.independently_reviewed===false&&<details key={label}><summary>{label} · fiscal FCFF arithmetic sensitivity</summary><p>{scenario.fiscal_period} · {scenario.notice}</p>{Object.entries(scenario.models).map(([model,result])=><div key={model}><strong>{model} · {money(result.cash_base_cr)} crore</strong>{result.scenarios.map(s=><p key={s.case}>{s.case} · {money(s.discounted_cash_stream_cr)} crore · discount {s.discount_percent}%</p>)}</div>)}</details>)}
    {row.cash_sensitivity?.status==="HISTORICAL_CASH_INPUT_SENSITIVITY"&&row.cash_sensitivity.qualified===false&&
     row.cash_sensitivity.independently_reviewed===false&&<details><summary>Fiscal cash-flow sensitivity · {row.cash_sensitivity.fiscal_period}</summary>
      <p>{row.cash_sensitivity.notice}</p>

@@ -129,9 +129,9 @@ def project3_functional(overview,valid):
     statements = [r for r in rows(f.get("issuer_statements"))[:100] if r.get("qualified") is False] if current else []
     independent = {"audited_annual": sum(bool(obj(r.get("annual")).get("facts_cr")) for r in statements),
         "quarterly": sum(bool(obj(r.get("quarter")).get("facts_cr")) for r in statements),
-        "fiscal_cash_sensitivity": sum(any(obj(r.get(k)).get("status") == "HISTORICAL_CASH_INPUT_SENSITIVITY" for k in ("cash_sensitivity","publisher_fiscal_fcff")) for r in statements),
-        "fiscal_fcff":sum(any(obj(r.get(k)).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" and obj(obj(r.get(k)).get("models")).get("FCFF",{}).get("scenarios") for k in ("cash_sensitivity","publisher_fiscal_fcff")) for r in statements),
-        "fiscal_fcfe":sum(obj(r.get("cash_sensitivity")).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" and bool(obj(obj(r.get("cash_sensitivity")).get("models")).get("FCFE",{}).get("scenarios")) for r in statements)}
+        "fiscal_cash_sensitivity": sum(any(obj(r.get(k)).get("status") == "HISTORICAL_CASH_INPUT_SENSITIVITY" for k in ("cash_sensitivity","publisher_fiscal_fcff","provider_fiscal_fcff")) for r in statements),
+        "fiscal_fcff":sum(any(obj(r.get(k)).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" and obj(obj(obj(r.get(k)).get("models")).get("FCFF")).get("scenarios") for k in ("cash_sensitivity","publisher_fiscal_fcff","provider_fiscal_fcff")) for r in statements),
+        "fiscal_fcfe":sum(obj(r.get("cash_sensitivity")).get("status")=="HISTORICAL_CASH_INPUT_SENSITIVITY" and bool(obj(obj(obj(r.get("cash_sensitivity")).get("models")).get("FCFE")).get("scenarios")) for r in statements)}
     return {"methodology":"ATLAS-QSA-FUNCTIONAL-ACCEPTANCE-1","runtime":"PASS" if current else "BLOCKED",
             "observations":counts,"pending_samples":[k for k,v in counts.items() if not v],"qualified":False,
             "issuer_statement_observations":independent,"independent_certification":"NOT_CERTIFIED"}

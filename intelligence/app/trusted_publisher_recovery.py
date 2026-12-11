@@ -86,8 +86,10 @@ def link_candidates(raw,row):
         if not valid_url(url,row["publisher"]):continue
         path=unquote(urlsplit(url).path).lower()
         if not path.endswith((".pdf",".csv",".xlsx",".html",".htm",".xml",".xbrl",".rss",".aspx")):continue
-        from .issuer_fiscal_pdf import URL as reviewed_fiscal_url
-        exact_fiscal=(row["publisher"]=="RELIANCE" and row["objective"]=="ANNUAL_AUDITED" and row["identity"]=="INE002A01018" and url==reviewed_fiscal_url)
+        exact_fiscal=False
+        if row["publisher"]=="RELIANCE" and row["objective"]=="ANNUAL_AUDITED" and row["identity"]=="INE002A01018":
+            from .issuer_fiscal_pdf import URL as reviewed_fiscal_url
+            exact_fiscal=url==reviewed_fiscal_url
         if not exact_fiscal and not any(word in (label+" "+path.replace("-"," ").replace("_"," ")).casefold() for word in OBJECTIVES[row["objective"]]):continue
         if url!=row["url"]:out.append((url,label,path))
     return out

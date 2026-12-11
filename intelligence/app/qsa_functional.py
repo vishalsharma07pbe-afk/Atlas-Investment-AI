@@ -130,7 +130,8 @@ def statement_research(snapshot, connect, instant):
                 typed = pub.statement(receipt, today)
                 if typed is not None and valid(typed, today):
                     target[isin].append(typed)
-    from . import issuer_fiscal_pdf as fiscal_pdf
+    from . import issuer_fiscal_pdf as fiscal_pdf, provider_fiscal_cash
+    provider_reports=provider_fiscal_cash.cached_reports(connect,annuals.keys(),instant)
     pdfs=[r for r in pub.select(alternate,fiscal_pdf.ISIN,"ANNUAL_AUDITED",instant) if r.get("status")==fiscal_pdf.STATUS]
     ids = sorted({*annuals, *quarters, *([fiscal_pdf.ISIN] if pdfs else [])}, key=lambda isin: (
         max([r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])]+[r["retrieved_at"] for r in pdfs if r.get("identity")==isin]), isin), reverse=True)
@@ -151,6 +152,9 @@ def statement_research(snapshot, connect, instant):
                     "facts_cr": reconciled["issuer_facts"], "source_sha256": annual["source_sha256"],
                     "audit_opinion": reconciled.get("audit_opinion")}
                 row["cash_sensitivity"] = cash_sensitivity(filings_for_issuer, reconciled, isin, instant)
+                if isin in provider_reports and "FCFF" not in q.obj(q.obj(row["cash_sensitivity"]).get("models")):
+                    supported=provider_fiscal_cash.sensitivity(annual,provider_reports[isin],isin,instant)
+                    if supported:row["provider_fiscal_fcff"]=supported
         if filings_for_issuer := quarters[isin]:
             quarter = max(filings_for_issuer, key=lambda value:(value["period"], len(q.obj(value.get("quarter"))), value["retrieved_at"]))
             if any(pub.conflicts(value, quarter) for value in filings_for_issuer):

@@ -74,3 +74,41 @@ class IssuerFiscalPdfTests(unittest.TestCase):
         self.assertEqual(p.discover(raw,root),[f.URL])
         self.assertFalse(p.discover(raw,{**root,"identity":"INE009A01021"}))
         self.assertFalse(p.active({**root,"root_url":root["url"],"url":f.URL,"kind":"DOCUMENT"},[]))
+
+    def test_explicit_promoter_encumbrance_columns_only(self):
+        from app.publisher_formats import reliance_aggregate_capital
+        cover="L17110MH1973PLC019786 500325 RELIANCE Reliance Industries Limited Shareholding Pattern as on September 30, 2026"
+        identity="Regulation 31(1)(b) September 30, 2026"
+        header="Reliance Industries Limited Table I Summary Statement holding of specified securities fully paid up partly depository receipts outstanding convertible fully diluted promoter pledged non-disposal other encumbrance total number of shares encumbered"
+        values=["47","671 54 96 096","0","0","671 54 96 096","50.44","671 54 96 096.00","0","671 54 96 096.00","49.62","0","671 54 96 096","50.44","0","0.00","0","0.00","0","0.00","0","0.00","0","0.00","671 54 96 096"]
+        total=["Total","50 72 457","1331 27 48 854","0","21 97 89 868","1353 25 38 722","100.00","1353 25 38 722.00","0","1353 25 38 722.00","100.00","9 93 949","1353 35 32 671","100.00"]
+        def parse(cells):
+            return reliance_aggregate_capital([cover,identity,header+"\n(A)  Promoter & Promoter Group  "+"  ".join(cells)+"\n"+"  ".join(total)],TODAY)
+        v=parse(values)
+        self.assertEqual(v["promoter_shares"],6715496096)
+        self.assertEqual(v["total_encumbered_shares"],0)
+        self.assertIsNotNone(pi.pledge_fields(v))
+        values[15]="***"
+        self.assertNotIn("total_encumbered_shares",parse(values))
+
+    def test_cross_source_working_capital_never_writes_native_packet(self):
+        from app import provider_fiscal_cash as cross, automatic_company_evidence as cache, integrated_valuation as iv,nse_financial_filings as filings
+        from copy import deepcopy
+        values={"profit before tax":123162,"income before wc changes":189224,"change in assets":-74112,"change in liabilities":86609,"change in wc":12497,"cash flow from operations":192113}
+        def points(v):return [{"period":"Mar 2025","value":v},{"period":"Mar 2026","value":v}]
+        source={"provider":"UPSTOX","endpoint":"/v2/fundamentals/"+f.ISIN+"/cash-flow","retrieved_at":NOW.isoformat()}
+        report={"isin":f.ISIN,"retrieved_at":NOW.isoformat(),"sections":{"cash_flow":{"status":"AVAILABLE","source":source,"data":{"units":"crore","statement_type":"consolidated","time_period":"yearly","detail_rows":[{"name":k,"history":points(v)} for k,v in values.items()],"rows":[{"name":"operating","history":points(192113)}]}}}}
+        annual={"isin":f.ISIN,"period":"2026-03-31","retrieved_at":NOW.isoformat(),"source_sha256":"a"*64,"source_url":"https://nsearchives.nseindia.com/fixture.html"}
+        packet={"reported_annual_cash_inputs":{"operating_cash_cr":192113,"depreciation_cr":57688,"capex_cr":122916},"reported_annual_income":{"profit_before_tax":123162,"total_tax":27552},"reported_operating_candidates":{"operating_ebit_arithmetic_candidate_cr":121261}}
+        original=deepcopy(packet)
+        with patch.object(cache,"permitted",return_value=True) as allowed,patch.object(filings,"permitted",return_value=True),patch("app.qsa_financial_reconciliation.valid_annual",return_value=True),patch.object(iv,"source_bound_input_packet",return_value=packet):
+            result=cross.sensitivity(annual,report,f.ISIN,NOW)
+            self.assertIsNotNone(result)
+            self.assertEqual(result["provider_working_capital"]["reported_cash_adjustment_cr"],12497)
+            self.assertEqual(packet,original)
+            self.assertFalse(result["qualified"])
+            bad=deepcopy(report)
+            next(x for x in bad["sections"]["cash_flow"]["data"]["detail_rows"] if x["name"]=="change in wc")["history"][1]["value"]=12498+10
+            self.assertIsNone(cross.sensitivity(annual,bad,f.ISIN,NOW))
+            allowed.return_value=False
+            self.assertIsNone(cross.sensitivity(annual,report,f.ISIN,NOW))
