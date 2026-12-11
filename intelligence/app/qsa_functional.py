@@ -130,8 +130,10 @@ def statement_research(snapshot, connect, instant):
                 typed = pub.statement(receipt, today)
                 if typed is not None and valid(typed, today):
                     target[isin].append(typed)
-    ids = sorted({*annuals, *quarters}, key=lambda isin: (
-        max(r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])), isin), reverse=True)
+    from . import issuer_fiscal_pdf as fiscal_pdf
+    pdfs=[r for r in pub.select(alternate,fiscal_pdf.ISIN,"ANNUAL_AUDITED",instant) if r.get("status")==fiscal_pdf.STATUS]
+    ids = sorted({*annuals, *quarters, *([fiscal_pdf.ISIN] if pdfs else [])}, key=lambda isin: (
+        max([r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])]+[r["retrieved_at"] for r in pdfs if r.get("identity")==isin]), isin), reverse=True)
     rows = []
     for isin in ids[:STATEMENT_RESEARCH_LIMIT]:
         if not q.exact_isin(isin):
@@ -160,7 +162,14 @@ def statement_research(snapshot, connect, instant):
                 if facts:
                     row["quarter"] = {"period": quarter["period"], "retrieved_at": quarter["retrieved_at"],
                         "facts_cr": facts, "source_sha256": quarter["source_sha256"], "audit_opinion": quarter.get("audit_opinion")}
-        if row["annual"] or row["quarter"] or row["conflicts"]:
+        if isin==fiscal_pdf.ISIN and pdfs and not row["conflicts"]:
+            # Preserve the independent receipt and model; never splice it into a
+            # native source packet or let an older PDF override a newer period.
+            if len({r["sha256"] for r in pdfs})==1 and all(r["observation"]==pdfs[0]["observation"] for r in pdfs):
+                candidate=fiscal_pdf.sensitivity(pdfs[0],today,annuals[isin])
+                if candidate:
+                    row["publisher_fiscal_fcff"]=candidate
+        if row["annual"] or row["quarter"] or row["conflicts"] or row.get("publisher_fiscal_fcff"):
             rows.append(row)
     return rows
 
@@ -270,9 +279,11 @@ def comparable_reports(snapshot, connect, instant):
                 quarter_sources = observed["QUARTERLY_FILING"]
                 findings = ["CONFLICTING_FINANCIAL_FILING_EVIDENCE"] if any(
                     pub.conflicts(a,b) for i,a in enumerate(quarter_sources) for b in quarter_sources[i+1:]) else []
-                factor = {**q.summarize(source,{},rows[isin],today),"financial_reconciliation":annual_review}
+                pledge,pledge_conflict=pub.latest_pledge(pub.select(alternate,isin,"SHARE_CAPITAL",instant),isin,today)
+                if pledge_conflict:findings.append("CONFLICTING_PLEDGE_FILING_EVIDENCE")
+                factor = {**q.summarize(source,pledge,rows[isin],today),"financial_reconciliation":annual_review}
                 supplemental[isin] = {"isin":isin,"qualified":False,"company_evidence":source,
-                    "observations":rows[isin],"quantitative_factor_review":factor,"review_findings":findings}
+                    "independent_pledge_evidence":pledge,"observations":rows[isin],"quantitative_factor_review":factor,"review_findings":findings}
             except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
                 continue
             if len(supplemental) == STATEMENT_RESEARCH_LIMIT:

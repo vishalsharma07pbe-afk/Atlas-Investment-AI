@@ -1,5 +1,12 @@
 # ATLAS acceptance matrix
 
+## QSA official issuer cash and ownership recovery — 11 December 2026 IST
+
+Verified public source pages (web-rendered, not live local acquisition): [Reliance consolidated FY2026 annual statement](https://www.ril.com/ar2025-26/pdf/07_RIL_IAR_2025-26_Consolidated_22-05-26.pdf), printed pages 198 and 202; [Reliance Sep 2026 shareholding pattern](https://www.ril.com/sites/default/files/2026-10/SHP30092026.pdf), Table I. The cash statement's current WC adjustments sum to INR 12,497 crore; pre-WC cash of 189,224 plus that total reconciles to cash generated of 201,721. The source-specific adapter checks both comparative columns and reports an aggregate FCFF arithmetic sensitivity separately from native FCFE and signed per-share valuation. It requires actual current scoped PDF receipts; the new candidate URLs are inactive until authorized. Table I explicitly reports promoter encumbrance categories; exact layout counts/percentages are required and the aggregate capital-only path remains if extraction fails. Broader cached stock cohorts can now use the already-authorized alternate pledge evidence. The strict qualification contracts are unchanged.
+
+[Infosys FY2026 consolidated statements](https://www.infosys.com/investors/reports-filings/quarterly-results/2025-2026/q4/documents/consolidated/consol-fy26-annual-finstatement.pdf), printed pages 2, 5 and 6, provide historical EPS and WC component leads. The cash-flow capex amount is net of disposal proceeds, so it is not used as gross capex. This is a non-executable source candidate only. Exact issuer-PDF bytes were not accessible in the development environment; transcribed layout fixtures and source screenshots are not full PDF extraction or owner runtime evidence. Hosted CI, valid local grants, native ingestion, broad ranking, BSE adjustments, independent review and owner acceptance remain open.
+
+
 ## QSA stock engineering fixes, 11 December 2026 IST
 
 | Attached blocker IDs | Software changes and remaining verification |

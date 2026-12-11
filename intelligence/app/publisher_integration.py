@@ -401,7 +401,7 @@ def latest_pledge(receipts,isin,today,*,native=None):
     values=[]
     for r in receipts:
         try:
-            if (r.get("status") not in ("TYPED_SHARE_CAPITAL_CANDIDATE","TYPED_OWNERSHIP_AGGREGATE_RESEARCH_ONLY")
+            if (r.get("status") not in ("TYPED_SHARE_CAPITAL_CANDIDATE","TYPED_OWNERSHIP_AGGREGATE_RESEARCH_ONLY","REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY")
                     or r.get("objective")!="SHARE_CAPITAL" or r.get("identity")!=isin
                     or r.get("qualified") is not False or not digest(r["sha256"])
                     or not p.compatible(r["publisher"],"SHARE_CAPITAL",isin) or not p.valid_url(r["url"],r["publisher"])):continue

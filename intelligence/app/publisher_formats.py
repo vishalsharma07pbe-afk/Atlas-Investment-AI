@@ -104,9 +104,32 @@ def reliance_aggregate_capital(pages,today):
         return {"fully_paid_shares":a,"partly_paid_shares":b,"depositary_receipt_shares":c,
                 "reported_total_shares":d,"combined_potential_conversion_shares":x,"reported_fully_diluted_shares":y}
     value=aggregate()
-    return {"isin":"INE002A01018","period":period.isoformat(),"status":"REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",
+    result={"isin":"INE002A01018","period":period.isoformat(),"status":"REPORTED_AGGREGATE_CAPITAL_RESEARCH_ONLY",
             "reported_capital":value,"qualified":False,"methodology":VERSION,
             "missing_reviews":["EXACT_CONVERTIBLE_WARRANT_ESOP_BREAKDOWN_REQUIRED","DEPOSITARY_RECEIPT_TREATMENT_REVIEW_REQUIRED","PRICE_DATE_CAPITAL_MOVEMENT_REVIEW_REQUIRED"]}
+    # Table I explicitly separates pledge, NDU, other and total encumbrance.
+    # Do not treat the declarations/check marks, locked-in shares, or total
+    # shares as encumbrance. Failure to parse leaves capital research intact.
+    try:
+        if not all(word in flat for word in ("promoter","pledged","non-disposal","other encumbrance","total number of shares encumbered")):return result
+        promoter=single([line.strip() for line in table.splitlines() if re.match(r"^\s*\(A\)\s+Promoter & Promoter Group\s",line,re.I)],"PROMOTER_ROW")
+        # Category and label can occupy separate fixed layout cells.
+        promoter=re.sub(r"^\(A\)\s+Promoter & Promoter Group\s+","",promoter,flags=re.I)
+        cells=re.split(r"\s{2,}",promoter)
+        # shareholder count, fully/partly paid, DRs, total, %, voting
+        # X/Y/total/%, conversion, diluted, %, locked count/%, 4 pairs, demat.
+        if len(cells)!=24:return result
+        total=integer(cells[4])
+        if not 0<total<=value["reported_total_shares"] or sum(integer(cells[j]) for j in (1,2,3))!=total:return result
+        fields={"promoter_shares":total}
+        for index,key in enumerate(("pledged","non_disposal","other_encumbrance","total_encumbered")):
+            n=integer(cells[15+2*index]);pct=float(number(cells[16+2*index]))
+            if not 0<=n<=total or not 0<=pct<=100 or abs(pct-100*n/total)>.020001:return result
+            fields[key+"_shares"]=n;fields[key+"_percent_of_promoter_shares"]=pct
+        if sum(fields[k+"_shares"] for k in ("pledged","non_disposal","other_encumbrance"))!=fields["total_encumbered_shares"]:return result
+        result.update(fields)
+    except (ValueError,TypeError,IndexError,ArithmeticError):pass
+    return result
 
 def number(text):
     if not isinstance(text,str) or not re.fullmatch(r"-?(?:[0-9]{1,15}|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,6})?|\([0-9,]+(?:\.[0-9]{1,6})?\)",text):
@@ -370,6 +393,10 @@ def _worker(raw,kind,today,params):
     if kind in ("BSE_ANNOUNCEMENT","NSE_ANNOUNCEMENT"):
         from .finsight_disclosures import bse_pdf_text
         return bse_pdf_text(pdf.pages[0].extract_text() or "",params["isin"],today,kind.split("_")[0])
+    if kind=="RELIANCE_FISCAL_CASH":
+        from .issuer_fiscal_pdf import fiscal_reliance
+        if len(pdf.pages)<19:raise ValueError("FISCAL_PAGES")
+        return fiscal_reliance(*(pdf.pages[i].extract_text(extraction_mode="layout") or "" for i in (0,14,18)),today)
     if kind=="RELIANCE_SHARE_AGGREGATE":
         if len(pdf.pages)<3:raise ValueError("PDF_PAGES")
         return reliance_aggregate_capital([pdf.pages[0].extract_text() or "",pdf.pages[1].extract_text() or "",pdf.pages[2].extract_text(extraction_mode="layout") or ""],today)
