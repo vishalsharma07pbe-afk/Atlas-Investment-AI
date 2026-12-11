@@ -142,6 +142,16 @@ def fixture_payloads():
     summary = {"holding_count":len(holdings),"priced_count":len(holdings),"costed_count":len(holdings),"pnl_count":len(holdings),
                "day_change_count":len(holdings),"covered_day_change_inr":185.57,"verified_market_value_inr":market_value,
                "invested_inr":sum(h["invested_inr"] for h in holdings),"covered_unrealized_pl_inr":sum(h["unrealized_pl_inr"] for h in holdings)}
+    baseline = {"whole_shares_added":0,"added_notional_inr":0,"stress_cost_buffer_inr":0,"cash_required_inr":0,
+                "post_add_shares":40,"new_average_before_cost_inr":260.53,"break_even_with_cost_buffer_inr":260.53,
+                "exposure_valuation_mark_inr":284.5,"projected_holding_value_inr":11380,
+                "projected_holding_weight_pct":8.35,"pl_at_adverse_after_cost_buffer_inr":-2421.2,
+                "incremental_downside_with_cost_buffer_inr":0}
+    scenario = {"whole_shares_added":1,"added_notional_inr":250,"stress_cost_buffer_inr":2.5,"cash_required_inr":252.5,
+                "post_add_shares":41,"new_average_before_cost_inr":260.27,"break_even_with_cost_buffer_inr":260.33,
+                "exposure_valuation_mark_inr":284.5,"projected_holding_value_inr":11664.5,
+                "projected_holding_weight_pct":8.54,"pl_at_adverse_after_cost_buffer_inr":-2473.7,
+                "incremental_downside_with_cost_buffer_inr":52.5}
     return {
         "/api/v1/auth/me":{"id":"synthetic-owner","email":"sample@example.test","role":"USER"},
         "/api/v1/portfolio/holdings":holdings,
@@ -153,11 +163,7 @@ def fixture_payloads():
                    "portfolio":{"cash_status":"OWNER_MANDATE_REQUIRED"}},
         DECISIONS+"/24":{"scope":SCOPE,"status":"HISTORICAL_RESEARCH_ONLY","revision":24,"plan":{"holdings":decisions}},
         DECISIONS+"/averaging":{"scope":SCOPE,"methodology":"HELD-STOCK-DECISION-2","status":"OWNER_DEFINED_HYPOTHETICAL",
-                                "funding_status":"NO_CAPITAL_RESERVED","no_addition_baseline":{"whole_shares_added":0,
-                                 "new_average_before_cost_inr":260.53},"scenario":{"whole_shares_added":1,"cash_required_inr":252.5,
-                                  "stress_cost_buffer_inr":2.5,"post_add_shares":41,"new_average_before_cost_inr":260.27,
-                                  "break_even_with_cost_buffer_inr":260.33,"projected_holding_weight_pct":6.5,
-                                  "incremental_downside_with_cost_buffer_inr":52.5}},
+                                "funding_status":"NO_CAPITAL_RESERVED","no_addition_baseline":baseline,"scenario":scenario},
         MANDATE:{"active":False,"revision":0,"availability":"MANDATE_REQUIRED","plan":{"status":"MANDATE_REQUIRED","allocations":[]}},
     }
 
@@ -181,7 +187,8 @@ def screenshots(browser, base, output):
             assert_width(page, coach)
             if size == VIEWPORTS[1]:
                 check(not coach.get_by_role("complementary", name="Equity holdings").is_visible(), "MOBILE_SELECTED_VIEW")
-            detail.screenshot(path=output/("holding-desktop.png" if size == VIEWPORTS[0] else "holding-mobile.png"), animations="disabled")
+            frame = coach.locator(".stock-coach-workspace") if size == VIEWPORTS[0] else detail
+            frame.screenshot(path=output/("holding-desktop.png" if size == VIEWPORTS[0] else "holding-mobile.png"), animations="disabled")
             select_tools(coach)
             calculate(page, coach, 250, 200)
             assert_width(page, coach)
