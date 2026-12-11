@@ -313,21 +313,62 @@ jobs:
           find "$RUNNER_TEMP/atlas-maven-seed/repository" -name '*.lastUpdated' -delete
       # Build the real development Dockerfile, retaining its dependency layers
       # between CI runs. Do not reuse a stale application image.
-      - uses: docker/setup-buildx-action@v3
+      - name: Initialize Buildx with bounded retries and an Engine fallback
+        id: stack-builder
+        shell: bash
+        run: |
+          builder=atlas-stack-contract
+          gha_cache=false
+          if timeout --kill-after=5s 20s docker buildx create --name "$builder" --driver docker-container; then
+            for attempt in 1 2 3; do
+              if timeout --kill-after=5s 45s docker buildx inspect "$builder" --bootstrap; then
+                gha_cache=true
+                break
+              fi
+              if (( attempt < 3 )); then
+                sleep "$((attempt * 5))"
+              fi
+            done
+          fi
+          if [[ "$gha_cache" == false ]]; then
+            # The runner's Docker driver uses the Engine's integrated BuildKit.
+            # It starts without pulling a separate BuildKit container image.
+            echo "::warning::Container builder unavailable after bounded initialization. Using the Docker Engine builder."
+            builder="$(docker context show)"
+            timeout --kill-after=5s 30s docker buildx inspect "$builder" --bootstrap
+            if driver_status="$(timeout --kill-after=5s 10s docker info --format '{{json .DriverStatus}}')" &&
+              [[ "$driver_status" == *io.containerd.snapshotter.v1* ]]; then
+              gha_cache=true
+            fi
+          fi
+          printf 'builder=%s\ngha-cache=%s\n' "$builder" "$gha_cache" >> "$GITHUB_OUTPUT"
       - name: Build local backend with reusable dependency layers
         uses: docker/build-push-action@v6
         with:
+          builder: ${{ steps.stack-builder.outputs.builder }}
           context: backend/trading-core
           file: backend/trading-core/Dockerfile
           build-contexts: maven-seed=${{ runner.temp }}/atlas-maven-seed
           load: true
           tags: atlas-ci-contract-backend:latest
-          cache-from: type=gha,scope=atlas-local-backend-v1
-          cache-to: type=gha,scope=atlas-local-backend-v1,mode=max,ignore-error=true
+          cache-from: ${{ steps.stack-builder.outputs.gha-cache == 'true' && 'type=gha,scope=atlas-local-backend-v1' || '' }}
+          cache-to: ${{ steps.stack-builder.outputs.gha-cache == 'true' && 'type=gha,scope=atlas-local-backend-v1,mode=max,ignore-error=true' || '' }}
       - name: Build remaining actual local application images
         run: docker compose build intelligence frontend
+      - name: Pull disposable database and cache service images with bounded retries
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if timeout --kill-after=5s 90s docker compose pull --policy always postgres redis; then
+              exit 0
+            fi
+            if (( attempt < 3 )); then
+              sleep "$((attempt * 5))"
+            fi
+          done
+          exit 1
       - name: Start actual local services using images from this commit
-        run: docker compose up --no-build -d --wait --wait-timeout 240
+        run: docker compose up --no-build --pull never -d --wait --wait-timeout 240
       - name: Wait for frontend proxy and Python
         run: |
           for attempt in $(seq 1 40); do
