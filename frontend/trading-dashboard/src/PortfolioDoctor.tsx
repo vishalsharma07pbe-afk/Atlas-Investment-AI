@@ -8,6 +8,7 @@ import CompanyEvidenceCard,{type CompanyEvidence} from "./CompanyEvidenceCard";
 import AutomaticCompanyNews,{type NewsEvidence} from "./AutomaticCompanyNews";
 import OwnerAcceptanceCard from "./OwnerAcceptanceCard";
 import FundCoachCard,{type CoachCard} from "./FundCoachCard";
+import PortfolioMixMap from "./PortfolioMixMap";
 
 type Thesis={status:string;company_evidence:CompanyEvidence|null;news_evidence:NewsEvidence|null;ai_status:string;ai_review:{provider:string;findings:{statement:string;evidence_ids:string[]}[];notice:string}|null};
 type FundHistory={scheme_name:string;nav:number;nav_date:string;cagr_3y_percent:number;drawdown_3y_percent:number;weekly_volatility_percent?:number;sources:string[];notice:string};
@@ -278,6 +279,7 @@ function DiversificationDigest({report,correlation}:{report:Diversification;corr
   {report.monthly_contribution_research&&<MonthlyContributionsDigest report={report.monthly_contribution_research}/>}
   {report.exposure_stress&&<ExposureStressDigest report={report.exposure_stress}/>}
   {report.look_through&&<LookThroughDigest report={report.look_through}/>}
+  {report.fund_category_exposure.length>0&&<PortfolioMixMap diversification={report}/>}
   {report.review_prompts.length>0&&<><h4>Portfolio-level review prompts</h4><ul>{report.review_prompts.map(p=><li key={p}>{p}</li>)}</ul></>}
   <details><summary>Asset, sector and fund category exposures</summary>
    <ExposureList title="Asset allocation · priced portfolio" rows={report.asset_exposure}/>
