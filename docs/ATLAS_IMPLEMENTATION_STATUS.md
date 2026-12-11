@@ -1,5 +1,19 @@
 # ATLAS implementation checkpoint
 
+## Fragment 1 Batch 1 owner research delivery, 11 December 2026 IST
+
+The initial signed-in owner check passed its five structural and arithmetic checks and produced 126 `PENDING` domains. In the running stack, Java's default cleartext HTTP/2 upgrade left FastAPI with no JSON body. It returned 422 and Java suppressed the failure. The portfolio bridge now uses HTTP/1.1, reports typed delivery failures, and retries smaller batches when a response exceeds the existing size cap. The rebuilt backend delivered **9/9 actual profiles** with **zero delivery failures**. The signed-in owner rerun at 15:58 IST passed all five checks and reported nine market-ready holdings, 95 populated assessments and zero pending. Overall source coverage was `PARTIAL_EVIDENCE`. See the [acceptance record](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-1-owner-research-delivery-11-december-2026-ist).
+
+The owner accepted the authenticated result as `FOUNDATION_READY_WITH_PARTIAL_EVIDENCE`. Continue authorized background filing acquisition at the existing cadence. Announcements and independent corporate actions still require an authorized source or export. Current valuations still require independently reviewed capital, price-date balances and model assumptions. Batch 2 starts after the Batch 1 merge.
+
+## Fragment 1 Batch 1 held-stock research, 11 December 2026 IST
+
+The frozen [Portfolio Stock Coach blueprint](ATLAS_PORTFOLIO_STOCK_COACH_BLUEPRINT.md) is present in the repository. The existing manual portfolio now has an owner-only held-equity research route. It resolves exact active listings, computes covered position values and returns each holding's price, technical, company, ownership, valuation and event evidence with its provenance and status. The existing PostgreSQL market data, private thesis cache, technical and financial models, and provider workers are reused. Held-issuer filings run in the existing exchange source jobs under their shared leases. The held report has no public-shortlist or fund prerequisite.
+
+Local deployment on the Batch 1 working tree over `98296e50` found **9/9 exact local equities, official 10 December closing marks, and 253 contiguous daily bars each**. The normal 14:20 IST private research job refreshed all nine. Seven had annual and quarterly results, business and financial analysis, ownership, sector and peer context. The first scheduled private filing run added one accepted official quarterly statement. The first scheduled ownership filing withheld masked pledge fields. Individual coverage and freshness are recorded in the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-1-held-stock-research-11-december-2026-ist).
+
+At this initial checkpoint the local signed-in owner check was still pending. The newer owner delivery checkpoint above records the rerun and remaining source work.
+
 ## VMM audited capital source recovery, 11 December 2026 IST
 
 The official VMM FY2026 PDF yielded empty layout text for the auditor and capital pages. The bounded worker now handles the report's numbered, linear-text statements and validates its fiscal periods, rupee millions, paid-up shares, diluted EPS and parent option movements. The archived PDF and the indexed NSE copy matched byte for byte. A replay using the live public VMM filing receipts and final close recovered the historical share figures and surfaced an explicit parent-profit discrepancy in an unsigned review packet. See the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#vmm-audited-capital-source-recovery-11-december-2026-ist) and [local reviewer packet](../data/filing-reports/unsigned-source-preparation-eb92ef80b6c06335a85b388487b2a21c000dac72b87c48577f38944a511ea9b4.json).

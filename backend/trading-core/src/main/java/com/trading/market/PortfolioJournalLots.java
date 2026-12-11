@@ -22,6 +22,15 @@ final class PortfolioJournalLots {
       """,owner);
     return assess(holdings,trades,today);
   }
+  static Map<String,Object> collectEquity(JdbcTemplate jdbc,UUID owner,List<Map<String,Object>> holdings,LocalDate today){
+    var trades=jdbc.queryForList("""
+      SELECT symbol,asset_type,transaction_type,transaction_date,quantity,unit_price,cash_amount,source_reference
+      FROM portfolio_transactions WHERE user_id=? AND asset_type='EQUITY'
+        AND transaction_type IN ('BUY','SELL','DIVIDEND','FEE')
+      ORDER BY transaction_date,id LIMIT 5001
+      """,owner);
+    return assess(holdings,trades,today);
+  }
   private static String key(Map<String,Object> row){
     return row.get("asset_type")+":"+String.valueOf(row.get("symbol")).toUpperCase(Locale.ROOT);
   }

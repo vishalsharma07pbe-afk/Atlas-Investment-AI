@@ -14,7 +14,10 @@ import org.springframework.stereotype.Service;
 public class PortfolioThesisService {
  private final ObjectMapper json;
  private final FundHistoryResearchService funds;
- private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+ // Uvicorn serves HTTP/1.1 over the Compose network. Its cleartext upgrade
+ // handling can discard the JSON POST body sent by Java's default client.
+ private final HttpClient client=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+  .connectTimeout(Duration.ofSeconds(2)).build();
  @Value("${INTERNAL_SERVICE_TOKEN:}") String serviceToken="";
  @Value("${atlas.ai.intelligence-url:http://intelligence:8000}") String intelligenceUrl;
  public PortfolioThesisService(ObjectMapper json,FundHistoryResearchService funds){this.json=json;this.funds=funds;}
@@ -37,7 +40,7 @@ public class PortfolioThesisService {
    try{var identity=funds.holdingIdentity(code);if(identity!=null)fundIdentities.add(identity);}
    catch(RuntimeException ignored){/* Metadata unavailable. */}
   }
-  JsonNode evidence=identities.isEmpty()&&fundIdentities.isEmpty()?json.createObjectNode():cached(identities,fundIdentities);
+  JsonNode evidence=identities.isEmpty()&&fundIdentities.isEmpty()?json.createObjectNode():cached(identities,fundIdentities,false).payload();
   Set<String> allowedFunds=new HashSet<>();
   for(var identity:fundIdentities)allowedFunds.add(String.valueOf(identity.get("scheme_code")));
   int fundReads=0;
@@ -95,21 +98,79 @@ public class PortfolioThesisService {
   catch(Exception ex){return json.createObjectNode();}
  }
 
- private JsonNode cached(List<Map<String,String>> identities,List<Map<String,Object>> fundIdentities){
-  if(serviceToken==null||serviceToken.length()<32)return json.createObjectNode();
+ record HeldEvidence(Map<String,JsonNode> profiles,Map<String,String> unavailable) {}
+ private record BridgeRead(JsonNode payload,String failure) {}
+
+ HeldEvidence heldEvidence(List<Map<String,Object>> holdings){
+  var identities=holdings.stream().filter(row->row.get("instrument_id")!=null)
+    .map(row->Map.of("isin",row.get("isin"),"exchange",row.get("exchange"),"instrument_id",row.get("instrument_id")))
+    .distinct().toList();
+  Map<String,JsonNode> result=new HashMap<>();
+  Map<String,String> unavailable=new HashMap<>();
+  for(int first=0;first<identities.size();first+=12){
+   addHeldPage(identities.subList(first,Math.min(first+12,identities.size())),result,unavailable);
+  }
+  return new HeldEvidence(result,unavailable);
+ }
+
+ private void addHeldPage(List<Map<String,Object>> page,Map<String,JsonNode> result,Map<String,String> unavailable){
+  BridgeRead read=cached(page,List.of(),true);
+  if("RESPONSE_TOO_LARGE".equals(read.failure())&&page.size()>1){
+   int middle=page.size()/2;
+   addHeldPage(page.subList(0,middle),result,unavailable);
+   addHeldPage(page.subList(middle,page.size()),result,unavailable);
+   return;
+  }
+  String failure=read.failure();
+  JsonNode found=read.payload().path("items");
+  if(failure==null){
+   if("DISABLED".equals(read.payload().path("status").asText()))failure="HELD_RESEARCH_DISABLED";
+   else if(!"HELD-STOCK-RESEARCH-1".equals(read.payload().path("methodology").asText())||!found.isObject())
+    failure="INVALID_RESEARCH_RESPONSE";
+  }
+  for(var identity:page){
+   String key=heldKey(identity);
+   JsonNode item=found.path(key);
+   if(failure==null&&item.isObject()&&identity.get("isin").equals(item.path("isin").asText())
+      &&identity.get("exchange").equals(item.path("exchange").asText())
+      &&item.path("instrument_id").isIntegralNumber()
+      &&((Number)identity.get("instrument_id")).longValue()==item.path("instrument_id").asLong()
+      &&HeldStockResearch.DOMAINS.stream().allMatch(domain->item.path("domains").path(domain).path("status").isTextual()))
+    result.put(key,item);
+   else unavailable.put(key,failure!=null?failure:item.isMissingNode()?"RESEARCH_PROFILE_MISSING":"INVALID_RESEARCH_PROFILE");
+  }
+ }
+
+ static String heldKey(Map<String,Object> identity){
+  return identity.get("exchange")+":"+identity.get("isin")+":"+identity.get("instrument_id");
+ }
+
+ private BridgeRead failed(String reason){return new BridgeRead(json.createObjectNode(),reason);}
+
+ private BridgeRead cached(List<? extends Map<String,?>> identities,List<Map<String,Object>> fundIdentities,boolean foundation){
+  if(serviceToken==null||serviceToken.length()<32)return failed("RESEARCH_BRIDGE_NOT_CONFIGURED");
   try{
+   Map<String,Object> payload=new LinkedHashMap<>();
+   payload.put("identities",identities);payload.put("funds",fundIdentities);
+   if(foundation)payload.put("foundation",true);
    var request=HttpRequest.newBuilder(URI.create(intelligenceUrl+"/api/v1/internal/portfolio-thesis"))
     .timeout(Duration.ofSeconds(4)).header("Content-Type","application/json")
     .header("X-Atlas-Service-Token",serviceToken)
-    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("identities",identities,"funds",fundIdentities)))).build();
+    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build();
    var response=client.send(request,HttpResponse.BodyHandlers.ofInputStream());
    try(InputStream body=response.body()){
-    if(response.statusCode()!=200)return json.createObjectNode();
-    byte[] bytes=body.readNBytes(2_000_001);if(bytes.length>2_000_000)return json.createObjectNode();
+    int status=response.statusCode();
+    if(status!=200)return failed(switch(status){
+     case 400,422->"RESEARCH_REQUEST_REJECTED";
+     case 401,403->"RESEARCH_BRIDGE_AUTHORIZATION_FAILED";
+     default->"RESEARCH_SERVICE_UNAVAILABLE";
+    });
+    byte[] bytes=body.readNBytes(2_000_001);if(bytes.length>2_000_000)return failed("RESPONSE_TOO_LARGE");
     JsonNode root=json.readTree(bytes);
-    return root!=null&&root.isObject()?root:json.createObjectNode();
+    return root!=null&&root.isObject()?new BridgeRead(root,null):failed("INVALID_RESEARCH_RESPONSE");
    }
-  }catch(InterruptedException ex){Thread.currentThread().interrupt();return json.createObjectNode();}
-  catch(Exception ex){return json.createObjectNode();}
+  }catch(InterruptedException ex){Thread.currentThread().interrupt();return failed("RESEARCH_REQUEST_INTERRUPTED");}
+  catch(com.fasterxml.jackson.core.JsonProcessingException ex){return failed("INVALID_RESEARCH_RESPONSE");}
+  catch(java.io.IOException|IllegalArgumentException ex){return failed("RESEARCH_SERVICE_UNAVAILABLE");}
  }
 }

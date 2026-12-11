@@ -363,14 +363,32 @@ def acquisition_diagnostics(connect,instant):
         return {"status":"UNAVAILABLE","lanes":{}}
 
 
-def refresh(snapshot,connect,instant,loader=load):
+def reserve_window(connect,instant):
+    stamp=instant.isoformat()
+    cut=(instant-timedelta(seconds=INTERVAL)).isoformat()
+    with closing(connect()) as db,db:
+        _table(db);db.execute("BEGIN IMMEDIATE")
+        block=db.execute("SELECT blocked_until FROM nse_pledge_filing_cooldown WHERE singleton=1").fetchone()
+        if block and block[0]>stamp:return False
+        if db.execute("SELECT 1 FROM nse_pledge_filings WHERE attempted_at>? OR (status='RUNNING' AND next_due>?) LIMIT 1",
+                      (cut,stamp)).fetchone():return False
+        db.execute("INSERT OR REPLACE INTO nse_pledge_filing_cooldown VALUES(1,?)",((instant+timedelta(seconds=INTERVAL)).isoformat(),))
+    return True
+
+
+def refresh(snapshot,connect,instant,loader=load,*,reserve_held=None):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
     from . import nse_financial_filings as financials
     with closing(connect()) as db:
         annual=(complementary_available(db,"nse_annual_financial_filings",instant,timedelta(days=7))
                 if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" and financials.permitted() else set())
-    targets,priority=targets_for(snapshot,instant,annual)
+    held=snapshot.get("scope")=="HELD_STOCK_RESEARCH_ONLY"
+    if held:
+        if not callable(reserve_held):return False
+        targets=financials.held_symbols(snapshot);priority=set(targets)
+    else:
+        targets,priority=targets_for(snapshot,instant,annual)
     stamp=instant.isoformat()
     with closing(connect()) as db,db:
         _table(db);db.execute("BEGIN IMMEDIATE")
@@ -385,6 +403,7 @@ def refresh(snapshot,connect,instant,loader=load):
         due=sorted((i for i in targets if i not in old or old[i]["next_due"]<=stamp),key=lambda i:(old[i]["attempted_at"] if i in old else "",i))
         if not due:
             return any(i in old and old[i]["status"]=="AVAILABLE" and old[i]["attempted_at"]>=(instant-timedelta(hours=24)).isoformat() for i in targets)
+        if held and not reserve_held():return False
         rotation=db.execute("SELECT priority_streak FROM nse_pledge_filing_rotation WHERE singleton=1").fetchone()
         streak=rotation[0] if rotation else 0
         preferred=[i for i in due if i in priority];broad=[i for i in due if i not in priority]

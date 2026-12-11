@@ -1142,7 +1142,9 @@ def _execute_job(job):
         if not nse_financial_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         from . import audited_capital,filing_recovery
         instant=now();snapshot=_filing_priority_snapshot(instant)
-        attempted,available=audited_capital.refresh(snapshot,_connect,instant)
+        attempted,available=portfolio_thesis.refresh_official(_connect,instant)
+        if not attempted:
+            attempted,available=audited_capital.refresh(snapshot,_connect,instant)
         if not attempted:
             attempted,available=filing_recovery.refresh(snapshot,_connect,instant)
         if not attempted:
@@ -1153,6 +1155,8 @@ def _execute_job(job):
     if job=="NSE_PLEDGE_FILINGS":
         if not nse_pledge_filings.permitted():return "DISABLED_OR_NOT_AUTHORIZED"
         instant=now()
+        attempted,available=portfolio_thesis.refresh_official(_connect,instant,ownership=True)
+        if attempted:return "PASS_COMPLETED" if available else "WAITING_EVIDENCE"
         return "PASS_COMPLETED" if nse_pledge_filings.refresh(_filing_priority_snapshot(instant),_connect,instant) else "WAITING_EVIDENCE"
     if job=="NSE_SURVEILLANCE":
         if not nse_surveillance.permitted():return "DISABLED_OR_NOT_AUTHORIZED"

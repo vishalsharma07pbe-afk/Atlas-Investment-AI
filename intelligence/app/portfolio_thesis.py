@@ -40,7 +40,7 @@ def identities(rows):
     if not isinstance(rows,list):
         raise ValueError("INVALID_IDENTITIES")
     unique=set()
-    for row in rows[:200]:
+    for row in rows:
         if not isinstance(row,dict):
             continue
         isin,exchange=row.get("isin"),row.get("exchange")
@@ -51,7 +51,7 @@ def identities(rows):
 
 def selection(rows):
     selected=identities(rows)
-    return {"enabled":True,"sections":[{"section":exchange,"status":"READY",
+    return {"enabled":True,"scope":"HELD_STOCK_RESEARCH_ONLY","sections":[{"section":exchange,"status":"READY",
         "result":{"horizons":{"LONG_TERM":{"candidates":[{"isin":isin,"exchange":ex} for ex,isin in selected if ex==exchange]}}}}
         for exchange in ("NSE","BSE")]}
 
@@ -218,7 +218,10 @@ def refresh(db_connect=connect,loader=backend_json,runner=ai_failover.grounded_r
     if not enabled():
         return
     instant=instant or datetime.now(timezone.utc)
-    snapshot=selection(loader("/api/v1/portfolio-research-identities"))
+    rows=loader("/api/v1/portfolio-research-identities")
+    snapshot=selection(rows)
+    from . import held_stock_research
+    held_stock_research.refresh_market(rows,db_connect,loader,instant)
     active = identities([{"isin":item["isin"],"exchange":item["exchange"]} for item in _items(snapshot)])
     # Remove evidence for identities no longer selected. The public cache is untouched.
     with closing(db_connect()) as db,db:
@@ -254,6 +257,13 @@ def refresh(db_connect=connect,loader=backend_json,runner=ai_failover.grounded_r
     _review(_items(snapshot),db_connect,runner,instant)
 
 
+def public_connect():
+    path=Path(os.getenv("ATLAS_RESEARCH_SNAPSHOT_DB","/app/ingestion-data/research_snapshots.sqlite3")).resolve()
+    db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+    db.row_factory=sqlite3.Row
+    return db
+
+
 def _attach_public_filings(snapshot,instant):
     """Reuse existing independent public filings without writes or acquisition.
     
@@ -261,17 +271,10 @@ def _attach_public_filings(snapshot,instant):
     public claims, or add holding identities to any public discovery section.
     """
     from . import nse_pledge_filings, nse_financial_filings
-    path=Path(os.getenv("ATLAS_RESEARCH_SNAPSHOT_DB","/app/ingestion-data/research_snapshots.sqlite3")).resolve()
-    if not path.is_file():
-        return
-    def readonly():
-        db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
-        db.row_factory=sqlite3.Row
-        return db
     for adapter,field in ((nse_pledge_filings,"independent_pledge_evidence"),
                           (nse_financial_filings,"independent_financial_evidence")):
         try:
-            adapter.attach(snapshot,readonly,instant)
+            adapter.attach(snapshot,public_connect,instant)
         except (sqlite3.Error,OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):
             # An absent table, incompatible cache or malformed source must not
             # suppress the existing private review or leave partial attachments.
@@ -322,6 +325,47 @@ def read(rows,db_connect=connect,instant=None):
                     result["ai_review"]={"provider":"OLLAMA","reviewed_at":cached["attempted_at"],"findings":json.loads(cached["payload"]),"notice":NOTICE}
             output[key]=result
     return {"items":output,"status":"ENABLED"}
+
+
+def read_foundation(rows,db_connect=connect,instant=None):
+    if not enabled():return {"items":{},"status":"DISABLED"}
+    from . import held_stock_research
+    return held_stock_research.read(rows,read,db_connect,public_connect,instant or datetime.now(timezone.utc))
+
+
+def refresh_official(shared_connect,instant,*,db_connect=connect,loader=backend_json,ownership=False):
+    """Use one existing NSE source slot per hour per lane for held issuers only."""
+    from . import filing_recovery, nse_financial_filings as filings, nse_pledge_filings as pledge
+    from fastapi import HTTPException
+    if not enabled() or not (pledge.permitted() if ownership else filings.index_permitted()):return False,False
+    adapter=pledge if ownership else filings
+    reserve_window=pledge.reserve_window if ownership else filing_recovery._reserve
+    tables=("nse_pledge_filings",) if ownership else ("nse_financial_filings","nse_annual_financial_filings")
+    cooldown="nse_pledge_filing_cooldown" if ownership else "nse_financial_filing_cooldown"
+    try:
+        with closing(db_connect()) as db,db:
+            adapter._table(db)
+            cutoff=(instant-timedelta(hours=1)).isoformat()
+            for table in tables:
+                if db.execute(f"SELECT 1 FROM {table} WHERE attempted_at>? LIMIT 1",(cutoff,)).fetchone():return False,False
+        listings=loader("/api/v1/portfolio-research-identities")
+        if not isinstance(listings,list):return False,False
+        attempted=False
+        def reserve():
+            nonlocal attempted
+            attempted=reserve_window(shared_connect,instant)
+            return attempted
+        available=adapter.refresh({"enabled":True,"scope":"HELD_STOCK_RESEARCH_ONLY","held_listings":listings},
+                                  db_connect,instant,reserve_held=reserve)
+        if attempted:
+            with closing(db_connect()) as db:
+                block=db.execute(f"SELECT blocked_until FROM {cooldown} WHERE singleton=1").fetchone()
+            if block and block[0]>instant.isoformat():
+                # Only an aggregate publisher cooldown crosses the cache boundary.
+                with closing(shared_connect()) as db,db:
+                    db.execute(f"UPDATE {cooldown} SET blocked_until=max(blocked_until,?) WHERE singleton=1",(block[0],))
+        return attempted,bool(attempted and available)
+    except (HTTPException,sqlite3.Error,OSError,ValueError,TypeError):return False,False
 
 
 def fund_evidence(rows,instant=None):
