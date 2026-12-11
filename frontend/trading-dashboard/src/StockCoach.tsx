@@ -189,18 +189,22 @@ export default function StockCoach({revision}:{revision:number}){
  const refresh=revision+":"+retry;
  const [loaded,setLoaded]=useState("");
  useEffect(()=>recoveringPolling(async signal=>{
-  const results=await Promise.allSettled([
-   request<Research>(RESEARCH_ROUTE,signal), request<Decisions>(DECISION_ROUTE,signal),
-   request<MandateSummary>(MANDATE_ENDPOINT,signal),
-  ]);
-  if(signal.aborted)return false;
-  const [r,d,m]=results;
-  const available=r.status==="fulfilled"&&r.value.scope==="OWNER_LOCAL_HELD_EQUITY_ONLY"&&Array.isArray(r.value.holdings);
-  setResearch(available?r.value:null);
-  setDecisions(d.status==="fulfilled"&&d.value.scope===DECISION_SCOPE?d.value:null);
-  setMandate(m.status==="fulfilled"?m.value:null);
-  setLoaded(refresh);setNow(Date.now());
-  return available&&d.status==="fulfilled";
+  const amounts=request<Research>(RESEARCH_ROUTE,signal).catch(()=>null).then(result=>{
+   const available=result?.scope==="OWNER_LOCAL_HELD_EQUITY_ONLY"&&Array.isArray(result.holdings);
+   if(!signal.aborted)setResearch(available?result:null);
+   return available;
+  });
+  const decision=request<Decisions>(DECISION_ROUTE,signal).catch(()=>null).then(result=>{
+   const available=result?.scope===DECISION_SCOPE;
+   if(!signal.aborted){setDecisions(available?result:null);setLoaded(refresh);setNow(Date.now());}
+   return available;
+  });
+  return (await Promise.all([amounts,decision])).every(Boolean);
+ },60_000),[refresh]);
+ useEffect(()=>recoveringPolling(async signal=>{
+  const result=await request<MandateSummary>(MANDATE_ENDPOINT,signal).catch(()=>null);
+  if(!signal.aborted)setMandate(result);
+  return result!==null;
  },60_000),[refresh]);
  useEffect(()=>{
   const expires=Date.parse(decisions?.expires_at??"");
