@@ -62,3 +62,16 @@ export function measureHome(root:HTMLElement):HomeMeasure{
 export function homeOverLimit(m:HomeMeasure):string[]{
  return (Object.keys(HOME_FIRST_VIEW_LIMITS) as (keyof HomeMeasure)[]).filter(k=>m[k]>HOME_FIRST_VIEW_LIMITS[k]).map(k=>k+": "+m[k]+" > "+HOME_FIRST_VIEW_LIMITS[k]);
 }
+
+/** Stock detail keeps necessary position figures visible. Its research tools own the expanded view. */
+export const STOCK_FIRST_VIEW_LIMITS={reasons:1,actions:1,priceCharts:1,tables:0,toolPanels:0} as const;
+export function stockFirstView(root:HTMLElement){
+ const first=withoutDetails(root);
+ return {
+  reasons:measure(first).headlineSentences,
+  actions:first.querySelectorAll('[aria-label="Next best move"]').length,
+  priceCharts:first.querySelectorAll('[aria-label="Historical closing prices"]').length,
+  tables:first.querySelectorAll("table").length,
+  toolPanels:first.querySelectorAll(".stock-coach-tool").length,
+ };
+}

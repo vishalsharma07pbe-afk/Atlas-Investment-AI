@@ -1,5 +1,16 @@
 # ATLAS acceptance matrix
 
+## Fragment 1 Batch 3 Stock Coach browser acceptance, 12 December 2026 IST
+
+| Gate | Verified result |
+| --- | --- |
+| A01, A02, A11, A14 | Signed-in local Chromium selected nine of nine actual equities at 1440 and 390 pixels. All nine price charts rendered from stored observations. The two-width run checked selection, first-view clarity, responsive boundaries, panel navigation and the actual recorded position. |
+| A03–A06, A08–A09 | Live coverage included eight dated financial observations, three dated company event checkpoints, eight support and nine resistance observations, one supported thesis and seven grounded local reviews. No approved entry, target, stop-loss, staged-addition or valuation scenario was published. Matching sector comparisons remain unavailable. |
+| A07, A10, A15 | The authenticated browser exercised the existing server-side hypothetical averaging route, retained decision history and optional access to the shared capital mandate. All eight held-stock contract checks passed during the same authenticated session. |
+| A13, A16 | Credentials, positions and calculator inputs stayed local. Only a separate fictional browser fixture can save screenshots. The frontend was rebuilt with the existing merged research services. The full research runtime, stored evidence and source audit passed. Advanced integrated outputs and final evidence remain incomplete. |
+
+The local frontend regression passed 690 tests, both the main and private builds passed, and all 185 API mapping declarations remained compatible. The disposable Chromium regression opened all 11 existing pages, checked navigation and chart rendering at desktop and mobile widths, and verified the preserved portfolio tools. The full-stack HTTP contract smoke passed.
+
 ## Fragment 1 Batch 2 integration regression criteria, 11 December 2026 IST
 
 | Gate | Regression exercised |

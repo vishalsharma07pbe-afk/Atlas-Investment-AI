@@ -15,10 +15,11 @@ export const MANDATE_ENDPOINT="/api/v1/portfolio/capital-plan";
 const LABEL=/^[A-Za-z0-9 &()'.,/-]{1,200}$/;
 
 /** A blank box is "not entered" (sent as null). Anything else must be a plain non-negative number or the form is refused. */
-export function num(text:string):string|null|"BAD"{
+export function num(text:string, decimalPlaces:4|6=4):string|null|"BAD"{
  const t=text.trim();
  if(t==="")return null;
- return /^[0-9]{1,12}(\.[0-9]{1,4})?$/.test(t)?t:"BAD";
+ const pattern=decimalPlaces===6?/^[0-9]{1,12}(\.[0-9]{1,6})?$/:/^[0-9]{1,12}(\.[0-9]{1,4})?$/;
+ return pattern.test(t)?t:"BAD";
 }
 export function dateOrNull(text:string):string|null|"BAD"{
  const t=text.trim();

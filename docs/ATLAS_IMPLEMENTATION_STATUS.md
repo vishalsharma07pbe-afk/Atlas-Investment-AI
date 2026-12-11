@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## Fragment 1 Batch 3 Visual Investment Coach, 12 December 2026 IST
+
+Batch 2 was approved with partial evidence. [PR #379](https://github.com/vishalsharma07pbe-afk/Atlas-Investment-AI/pull/379) merged at `8a8039c4` after all 19 hosted checks passed. Batch 3 starts from that merge. My Portfolio opens to the equity overview and searchable holdings. The selected stock shows its current decision, recorded position and verified price history. Nine contextual tools share one open panel. The existing investment management and Fund Coach workflows remain accessible under a disclosure on the same page. The app reuses the four owner stock endpoints and the existing capital mandate.
+
+On 11 December at 23:33 IST, the signed-in Chromium check selected all nine actual holdings at 1440 and 390 pixels with nine verified chart renders. The averaging request, a retained decision revision and mandate access passed. The check emitted aggregate results and captured no owner screenshots. See the [Batch 3 acceptance record](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-3-stock-coach-browser-acceptance-12-december-2026-ist).
+
+**Next executable task.** Review the Visual Investment Coach PR, its CI and synthetic screenshots. Holdings with missing or conflicting evidence continue to receive monitoring guidance. Source-supported valuations, comparable sector history and an active owner mandate still gate their dependent components. Batch 4 awaits visual review.
+
 ## Fragment 1 Batch 2 stock and fund integration, 11 December 2026 IST
 
 The Stock Coach branch incorporates main at `b31f8f99`, including the held-stock foundation and Mutual Fund Coach. Decision contract `HELD-STOCK-DECISION-2` carries dated financial observations, source-bound event dates, separate technical monitoring levels, and the unchanged-position and reassessment patterns used by Fund Coach. Stock and fund research keep their own evidence and decision rules.

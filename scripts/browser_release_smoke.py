@@ -2,6 +2,7 @@
 """Real Chromium smoke on the disposable CI development stack only."""
 import argparse
 import uuid
+from urllib.parse import urlsplit
 from datetime import date, timedelta
 import re
 from pathlib import Path
@@ -10,8 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 PAGES=("Overview","My Portfolio","Intraday","Swing Trading","Short-Term Equity",
        "Long-Term Investments","Mutual Funds","Market Intelligence","Stock Explorer","AI Research","Settings")
 
-def run():
-    base="http://127.0.0.1:5173"
+def run(base):
     email=f"browser-{uuid.uuid4().hex}@example.test"
     password="disposable-browser-password-123"
     with sync_playwright() as p:
@@ -96,6 +96,10 @@ def run():
             for width in (768,320,1440):
                 page.set_viewport_size({"width":width,"height":900})
                 go("My Portfolio")
+                expect(page.get_by_role("region",name="Stock Coach")).to_be_visible()
+                management=page.locator(".advanced-tools").filter(has=page.get_by_text("Manage investments and Fund Coach",exact=True))
+                if not management.evaluate("(element)=>element.open"):
+                    management.locator(":scope > summary").click()
                 expect(page.get_by_role("region",name="Recorded portfolio charts")).to_be_visible()
                 expect(page.get_by_role("region",name="Recorded valuation history")).to_be_visible()
                 assert page.locator(".terminal-portfolio-visuals").evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1}"),f"portfolio charts overflow viewport {width}"
@@ -169,5 +173,9 @@ def run():
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disposable-ci-stack",action="store_true",required=True)
-    parser.parse_args()
-    run()
+    parser.add_argument("--base",default="http://127.0.0.1:5173")
+    args=parser.parse_args()
+    local=urlsplit(args.base)
+    if local.scheme!="http" or local.hostname not in ("127.0.0.1","localhost") or local.username or local.password:
+        parser.error("--base must be a local HTTP address")
+    run(args.base)

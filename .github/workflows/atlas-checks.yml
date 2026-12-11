@@ -345,7 +345,10 @@ jobs:
           python3 -m pip install playwright==1.51.0
           python3 -m playwright install --with-deps chromium
       - name: Verify actual browser workflows at desktop and mobile widths
-        run: python3 scripts/browser_release_smoke.py --disposable-ci-stack
+        run: |
+          python3 scripts/browser_release_smoke.py --disposable-ci-stack
+          python3 scripts/stock_coach_browser.py --disposable-ci-stack
+          python3 scripts/stock_coach_browser.py --synthetic-screenshots browser-preview/stock-coach
       - name: Save disposable browser design previews
         if: always()
         uses: actions/upload-artifact@v4

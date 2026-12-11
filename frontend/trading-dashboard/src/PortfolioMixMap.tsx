@@ -7,14 +7,15 @@ const pct=(n:number)=>n.toFixed(1)+"%";
 const inr=(n:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(n);
 const fill=(s:Slice,i:number)=>s.known?FILLS[i%FILLS.length]:GREY;
 
-export function MixBar({title,slices}:{title:string;slices:Slice[]}){
-  const text=slices.map(s=>`${s.label} ${pct(s.percent)}`).join(", ");
+export function MixBar({title,slices,colors,showPercent=true}:{title:string;slices:Slice[];colors?:string[];showPercent?:boolean}){
+  const text=slices.map(s=>showPercent?`${s.label} ${pct(s.percent)}`:s.label).join(", ");
+  const color=(s:Slice,i:number)=>colors?.[i]??fill(s,i);
   return <div>
     <div role="img" aria-label={`${title}: ${text}`} style={{display:"flex",height:18,borderRadius:4,overflow:"hidden",border:"1px solid #8883"}}>
-      {slices.map((s,i)=><div key={s.label} style={{width:`${s.percent}%`,background:fill(s,i)}}/>)}
+      {slices.map((s,i)=><div key={s.label} style={{width:`${s.percent}%`,background:color(s,i)}}/>)}
     </div>
     <ul style={{listStyle:"none",padding:0,margin:"6px 0 0",display:"flex",flexWrap:"wrap",gap:"4px 14px"}}>
-      {slices.map((s,i)=><li key={s.label}><span aria-hidden="true" style={{display:"inline-block",width:10,height:10,background:fill(s,i),marginRight:5}}/>{s.label} · {pct(s.percent)}</li>)}
+      {slices.map((s,i)=><li key={s.label}><span aria-hidden="true" style={{display:"inline-block",width:10,height:10,background:color(s,i),marginRight:5}}/>{s.label}{showPercent&&" · "+pct(s.percent)}</li>)}
     </ul>
   </div>;
 }
