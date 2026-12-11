@@ -25,9 +25,9 @@
  gap: 12px;
  align-items: flex-start;
  justify-content: space-between;
+ margin-bottom: 0;
 }
 .stock-coach-header p { color: var(--ink-soft); margin-top: 4px; }
-.stock-coach > .stock-coach-header { margin-bottom: 0; }
 .stock-coach-stock-count {
  white-space: nowrap;
  font-size: 12px;
@@ -168,7 +168,7 @@
 .stock-coach-facts { gap: 1px; overflow-wrap: anywhere; }
 .stock-coach-facts > div { box-shadow: inset 0 0 0 .35px var(--stock-line); }
 .stock-coach-evidence { display: grid; gap: 5px; border-top: 1px solid var(--stock-line); padding-top: 8px; }
-.stock-coach-evidence > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; justify-content: space-between; }
+.stock-coach-evidence > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; justify-content: space-between; margin-bottom: 0; }
 .stock-coach-evidence a { width: fit-content; font-size: 12px; }
 .stock-coach-roadmap { display: grid; gap: 4px; }
 .stock-coach-roadmap li { display: grid; grid-template-columns: minmax(80px,1fr) minmax(62px,1fr) minmax(80px,auto); align-items: center; gap: 9px; font-size: 11px; }

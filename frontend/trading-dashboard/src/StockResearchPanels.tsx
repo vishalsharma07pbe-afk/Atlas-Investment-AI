@@ -23,6 +23,13 @@ function EvidenceBlock({label,evidence,children}:{label:string;evidence?:Evidenc
  </section>;
 }
 const positiveNumber=(n:unknown):n is number=>finite(n)&&n>0;
+function reportedValue(value:unknown,unit:unknown){
+ if(!finite(value))return "Unavailable";
+ if(unit==="PERCENT")return exactPercent(value);
+ if(unit==="RATIO")return fmt(value)+"×";
+ if(unit==="INR_CRORE")return money(value)+" cr";
+ return fmt(value);
+}
 function band(value:unknown){
  const b=object(value);
  return positiveNumber(b.lower_inr)&&positiveNumber(b.upper_inr)&&b.upper_inr>=b.lower_inr&&text(b.method)
@@ -161,7 +168,7 @@ export function StockFinancials({holding,plan}:{holding:Holding;plan?:Plan}){
   </EvidenceBlock>
   <EvidenceBlock label="Business quality" evidence={business}>
    {text(profile.company_profile)&&<p>{String(profile.company_profile).slice(0,380)}</p>}
-   {ratios.length>0?<Facts items={ratios.slice(0,4).map(r=>[words(r.metric??r.name),finite(r.company_value)?fmt(r.company_value):"Unavailable"])}/>
+   {ratios.length>0?<Facts items={ratios.slice(0,4).map(r=>[words(r.metric),reportedValue(r.company,r.unit)])}/>
     :<p>Comparable profitability and quality ratios are unavailable.</p>}
   </EvidenceBlock>
  </>;
@@ -171,13 +178,28 @@ export function StockOwnership({holding}:{holding:Holding}){
  const ownership=domain(holding,"ownership"),governance=domain(holding,"governance");
  const categories=rows(ownership?.data?.categories);
  const findings=strings(governance?.data?.findings);
+ const pledge=object(governance?.data?.independent_pledge_evidence);
+ const declarations=object(pledge.reported_declarations);
+ const declared=(v:unknown)=>v===true?"Reported":v===false?"None declared":"Unavailable";
+ const governanceDocs=rows(governance?.data?.official_disclosures);
  return <>
   <EvidenceBlock label="Reported ownership" evidence={ownership}>
    {categories.length?<Facts items={categories.slice(0,7).map(r=>[words(r.category),exactPercent(r.latest_percent)])}/>:<p>Ownership percentages are unavailable.</p>}
   </EvidenceBlock>
   <EvidenceBlock label="Governance and pledging" evidence={governance}>
    {findings.length?<ul>{findings.map(f=><li key={f}>{words(f)}</li>)}</ul>:<p>No result has been published for governance review.</p>}
-   {!governance?.data?.independent_pledge_evidence&&<p>Independently verified pledging data is unavailable.</p>}
+   {pledge.status==="REPORTED_QUARTERLY_AGGREGATE"?<Facts items={[
+    ["Pledged share of promoter holdings",exactPercent(pledge.pledged_percent_of_promoter_shares)],
+    ["Total promoter holdings subject to restrictions",exactPercent(pledge.total_encumbered_percent_of_promoter_shares)],
+   ]}/>:pledge.status==="REPORTED_QUARTERLY_DECLARATIONS"?<Facts items={[
+    ["Promoter pledging declaration",declared(declarations.pledged)],
+    ["Other restrictions on promoter shares",declared(declarations.other_encumbrance)],
+   ]}/>:<p>Independently verified pledging data is unavailable.</p>}
+   {dateLabel(pledge.period)&&<small>Promoter filing for {dateLabel(pledge.period)}. <Source url={pledge.source_url} label="Open filing"/></small>}
+   {governanceDocs.length>0&&<ul className="stock-coach-event-list">{governanceDocs.slice(0,4).map((d,i)=><li key={i}>
+    <strong>{text(d.subject)??"Governance filing"}</strong><small>{dateLabel(d.document_date)??"Date unavailable"}</small>
+    <Source url={d.source_url} label="Open filing"/>
+   </li>)}</ul>}
   </EvidenceBlock>
  </>;
 }
@@ -191,9 +213,19 @@ export function StockPeers({holding,plan}:{holding:Holding;plan?:Plan}){
  return <>
   <EvidenceBlock label="Sector and peers" evidence={peers}>
    <Facts items={[["Sector",text(peers?.data?.sector)??"Unavailable"],["Industry",text(peers?.data?.industry)??"Unavailable"]]}/>
-   {comps.length>0&&<Facts items={comps.slice(0,5).map(r=>[words(r.metric??r.name),[
-    finite(r.company_value)?fmt(r.company_value):"Unavailable",finite(r.sector_value)?fmt(r.sector_value):"Unavailable"].join(" vs ")])}/>}
-   {peerRows.length>0&&<p>{peerRows.length} measures have comparable peer observations.</p>}
+   {comps.length>0&&<>
+    <p>Provider ratios for this stock and the sector. The observation periods are unverified.</p>
+    <Facts items={comps.slice(0,5).map(r=>[words(r.metric),
+     reportedValue(r.company,r.unit)+" vs "+reportedValue(r.sector,r.unit)])}/>
+   </>}
+   {peerRows.length>0?<div className="stock-coach-evidence">
+    <h4>Stock and peer median</h4>
+    <dl className="stock-coach-facts">{peerRows.slice(0,6).map((r,i)=><div key={i}>
+     <dt>{words(r.metric)}</dt><dd>{reportedValue(r.company_value,r.unit)} vs {reportedValue(r.peer_median,r.unit)}</dd>
+     <small>{text(r.period)?.split(" / ").map(d=>dateLabel(d)??d).join(" to ")??"Period unavailable"}
+      {finite(r.peer_count)&&" · "+r.peer_count+" matched peers"}</small>
+    </div>)}</dl>
+   </div>:<p>No matched company peer figures are available.</p>}
   </EvidenceBlock>
   {[["Sector index",sector],["Broad market",market]].map(([label,info])=>{
    const window=info as Data;
