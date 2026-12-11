@@ -1,8 +1,6 @@
 /** @vitest-environment jsdom */
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
-import fs from "fs";
-import path from "path";
 import FundCoachCard,{TAGS} from "./FundCoachCard";
 import CoachWhatIf from "./CoachWhatIf";
 import CoachHome,{HOME_TEXT} from "./CoachHome";
@@ -10,10 +8,10 @@ import CoachTerms from "./CoachTerms";
 import GrowthLine from "./GrowthLine";
 import {TAG_ORDER} from "./homeAttention";
 import {ANSWERS,card,diversification,summary,TAGS as FIXTURE_TAGS} from "./coachFixtures";
+import css from "./style.css?raw";
 import {contrast,deltaE,MIN_CONTRAST,MIN_DELTA_E,paletteProblems,simulate,VISIONS} from "./colourCheck";
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
-const css=fs.readFileSync(path.join(__dirname,"style.css"),"utf8");
 const STATES=["strong","steady","watch","fading","early"] as const;
 
 // ---------- the palette, read from the stylesheet so the test cannot drift from what ships ----------
