@@ -85,6 +85,30 @@ class FundHistoryResearchServiceTest {
   assertNull(FundHistoryResearchService.metrics(rows.subList(0,100),end));
  }
 
+ @Test void twoAndFiveYearReturnsAreObservedOrNull(){
+  LocalDate end=LocalDate.of(2026,11,24);
+  List<Map<String,Object>> longRows=new ArrayList<>();
+  for(int i=0;i<=1900;i++)longRows.add(Map.of("nav_date",end.minusDays(1900-i),"nav",BigDecimal.valueOf(100+i*.01),"source_code",i==1900?"AMFI":"MFAPI"));
+  var full=FundHistoryResearchService.metrics(longRows,end);
+  assertNotNull(full);
+  assertNotNull(full.get("cagr_2y_percent"));assertNotNull(full.get("cagr_5y_percent"));
+  assertEquals(full.get("cagr_3y_percent")==null,false);
+  // Existing windows are unchanged by extra older history.
+  List<Map<String,Object>> shortRows=new ArrayList<>(longRows.subList(1900-1100,1901));
+  var base=FundHistoryResearchService.metrics(shortRows,end);
+  assertNotNull(base);
+  assertEquals(base.get("cagr_3y_percent"),full.get("cagr_3y_percent"));
+  assertEquals(base.get("cagr_1y_percent"),full.get("cagr_1y_percent"));
+  assertEquals(base.get("cagr_2y_percent"),full.get("cagr_2y_percent"));
+  // A young fund has no 5y figure rather than an estimate.
+  assertNull(base.get("cagr_5y_percent"));
+  // A gap longer than 14 days inside the 5y window removes only the 5y figure.
+  List<Map<String,Object>> gapped=new ArrayList<>(longRows);
+  gapped.subList(100,130).clear();
+  var withGap=FundHistoryResearchService.metrics(gapped,end);
+  assertNotNull(withGap);assertNull(withGap.get("cagr_5y_percent"));assertNotNull(withGap.get("cagr_2y_percent"));
+ }
+
  @Test void newerSecondaryNavNeverDisplacesRecentOfficialAnchor(){
   LocalDate end=LocalDate.of(2026,11,23),today=end.plusDays(2);
   List<Map<String,Object>> rows=new ArrayList<>();

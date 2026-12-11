@@ -293,9 +293,10 @@ public class FundHistoryResearchService {
     if(schemes.isEmpty())return null;
     var rows=jdbc.queryForList("""
       SELECT nav_date,nav,source_code FROM mutual_fund_nav
-      WHERE scheme_code=? AND nav_date BETWEEN ?::date-1120 AND ?::date
+      WHERE scheme_code=? AND nav_date BETWEEN ?::date-1900 AND ?::date
         AND source_code IN ('AMFI','MFAPI') ORDER BY nav_date
       """,schemeCode,today,today);
+    // 1900 days covers the 5y coach window plus the 14-day start tolerance; 1y/2y/3y use the same rows.
     var result=metrics(rows,today);
     if(result==null)return null;
     result.putAll(schemes.getFirst());
@@ -351,6 +352,9 @@ public class FundHistoryResearchService {
     result.put("cagr_3y_percent",round(100*(Math.pow(current/base3,365.2425/ChronoUnit.DAYS.between(start3,end))-1)));
     result.put("cagr_1y_percent",round(100*(Math.pow(current/base1,365.2425/ChronoUnit.DAYS.between(start1,end))-1)));
     result.put("drawdown_3y_percent",round(drawdown*100));result.put("observations",count);
+    // Coach windows (additive): 2y and 5y annualised, null when the observed history is too short or has gaps.
+    result.put("cagr_2y_percent",windowCagr(rows,end,2));
+    result.put("cagr_5y_percent",windowCagr(rows,end,5));
     result.putAll(weeklyRisk(rows,end));
     double annual=((Number)result.get("cagr_3y_percent")).doubleValue();
     // No infinite ratio, and no ratio for effectively flat/no-drawdown histories.
@@ -375,6 +379,27 @@ public class FundHistoryResearchService {
     result.put("current_observed_underwater_days",drawdownStart==null?0L:ChronoUnit.DAYS.between(drawdownStart,end));
     result.put("sources",rows.stream().map(r->String.valueOf(r.get("source_code"))).distinct().sorted().toList());
     return result;
+  }
+  /** Annualised return over an exact N-year window ending at the official anchor.
+   * Needs an observation within 14 days before the window start and no gap over 14 days
+   * inside it. Returns null, never an estimate, when that history is not observed. */
+  static Double windowCagr(List<Map<String,Object>> rows,LocalDate end,int years){
+    if(years<1||rows.isEmpty())return null;
+    LocalDate target=end.minusYears(years),start=null,prior=null;
+    double base=0,current=0;
+    for(var row:rows){
+      LocalDate d=date(row.get("nav_date"));
+      if(d==null||!(row.get("nav") instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()<=0)return null;
+      if(d.isAfter(end))break;
+      if(!d.isAfter(target)){base=n.doubleValue();start=d;}
+      else if(start!=null){
+        if(prior!=null&&ChronoUnit.DAYS.between(prior,d)>14)return null;
+      }
+      prior=d;current=n.doubleValue();
+    }
+    if(start==null||start.isBefore(target.minusDays(14))||base<=0)return null;
+    double value=100*(Math.pow(current/base,365.2425/ChronoUnit.DAYS.between(start,end))-1);
+    return Double.isFinite(value)?round(value):null;
   }
   private record Anchor(LocalDate date,double nav){}
   private record Window(LocalDate start,LocalDate end){}
