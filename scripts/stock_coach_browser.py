@@ -187,6 +187,12 @@ def screenshots(browser, base, output):
             assert_width(page, coach)
             if size == VIEWPORTS[1]:
                 check(not coach.get_by_role("complementary", name="Equity holdings").is_visible(), "MOBILE_SELECTED_VIEW")
+            slider = detail.get_by_label("Inspect a trading day")
+            recent = slider.get_attribute("aria-valuetext")
+            slider.press("Home")
+            check(slider.get_attribute("aria-valuetext") != recent, "CHART_KEYBOARD_OBSERVATION")
+            slider.press("End")
+            page.mouse.move(1,1)
             frame = coach.locator(".stock-coach-workspace") if size == VIEWPORTS[0] else detail
             frame.screenshot(path=output/("holding-desktop.png" if size == VIEWPORTS[0] else "holding-mobile.png"), animations="disabled")
             select_tools(coach)
@@ -229,8 +235,11 @@ def verify_owner(browser, base):
         check(buttons.count() == len(ids), "ALL_STOCKS_VISIBLE")
         stats = {"actual_holdings":len(ids),"desktop_selected":0,"mobile_selected":0,"rendered_charts":0}
         for index in range(buttons.count()):
-            buttons.nth(index).click()
+            button = buttons.nth(index)
+            expected_title = button.locator(".stock-coach-holding-title strong").inner_text()
+            button.click()
             detail = coach.get_by_role("article", name="Selected stock")
+            check(detail.locator("h3").first.inner_text()==expected_title,"SELECTED_HOLDING_MATCH")
             check(detail.get_by_role("region", name="Next best move").is_visible(), "NEXT_MOVE_VISIBLE")
             check(detail.get_by_label("Your stock position").is_visible(), "POSITION_VISIBLE")
             chart = detail.get_by_role("img", name="Observed daily stock closing prices")

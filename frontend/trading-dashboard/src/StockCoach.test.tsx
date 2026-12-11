@@ -14,6 +14,11 @@ const first:Holding={id:17,instrument_id:101,exchange:"NSE",isin:"INE000A01018",
   technical:{...fresh,data:{session_count:253}},
   annual:{status:"PARTIAL",as_of:"2026-03-31",data:{items:[{metric:"REVENUE",latest_period:"2026-03",latest_value:230}]}},
   quarterly:{status:"WITHHELD"},
+  business_quality:{status:"PARTIAL",data:{quality:{sector_comparisons:[{metric:"ROCE",company:12.4,sector:9,unit:"PERCENT"}]}}},
+  sector_peers:{status:"PARTIAL",data:{sector:"Paper",sector_comparisons:[{metric:"PE",company:16,sector:14,unit:"RATIO"}],
+   peers:{metrics:[{metric:"NET_MARGIN",company_value:11,peer_median:9,unit:"PERCENT",period:"2026-03",peer_count:3}]}}},
+  governance:{status:"PARTIAL",data:{independent_pledge_evidence:{status:"REPORTED_QUARTERLY_AGGREGATE",
+   pledged_percent_of_promoter_shares:0,total_encumbered_percent_of_promoter_shares:1.5,period:"2026-09-30"}}},
  }}};
 const second:Holding={id:19,instrument_id:null,isin:null,exchange:null,recorded_symbol:"UNMATCHED",quantity:2,average_cost:null};
 const plan:Plan={holding_id:17,instrument_id:101,exchange:"NSE",isin:first.isin,position:{quantity:10,recorded_average_inr:80},
@@ -86,10 +91,32 @@ describe("Stock Coach",()=>{
   expect(screen.queryByRole("region",{name:"Price roadmap"})).toBeNull();
   const financials=screen.getByRole("region",{name:"Financials and business"});
   expect(within(financials).getByText("₹230 cr")).toBeTruthy();
+  expect(within(financials).getByText("12.4%")).toBeTruthy();
   expect(within(financials).getByText("Under review")).toBeTruthy();
   fireEvent.keyDown(financials,{key:"Escape"});
   expect(screen.queryByRole("region",{name:"Financials and business"})).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button",{name:"Financials and business"}));
+ });
+ it("projects provider sector, matched peer and promoter filing values using their reported units",async()=>{
+  stub();render(<StockCoach revision={0}/>);
+  await selectFirst();
+  fireEvent.click(screen.getByRole("button",{name:"Sector and peers"}));
+  const peers=screen.getByRole("region",{name:"Sector and peers"});
+  expect(within(peers).getByText("16× vs 14×")).toBeTruthy();
+  expect(within(peers).getByText("11% vs 9%")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Ownership and governance"}));
+  const ownership=screen.getByRole("region",{name:"Ownership and governance"});
+  expect(within(ownership).getByText("0%")).toBeTruthy();
+  expect(within(ownership).getByText("1.5%")).toBeTruthy();
+ });
+ it("keeps the stock workspace available while the optional capital request has not resolved",async()=>{
+  vi.stubGlobal("fetch",vi.fn((url:string)=>{
+   if(url===MANDATE_ENDPOINT)return new Promise(()=>{});
+   return Promise.resolve(ok(url===RESEARCH_ROUTE?research:decisions));
+  }));
+  render(<StockCoach revision={0}/>);
+  const detail=await selectFirst();
+  expect(within(detail).getByText("Wait for more evidence")).toBeTruthy();
  });
  it("uses one server request for averaging, clears changed inputs and reads historical revisions",async()=>{
   const fetch=stub();render(<StockCoach revision={0}/>);
