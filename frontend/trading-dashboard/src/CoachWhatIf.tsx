@@ -1,4 +1,5 @@
 import {useState} from "react";
+import CoachTerms from "./CoachTerms";
 import {CoachLadder} from "./FundCoachCard";
 import {MixBar} from "./PortfolioMixMap";
 import {buildMix,redirectSip,type MixInput} from "./portfolioMix";
@@ -97,6 +98,7 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
     return i===0?body:<details key={m.rung+m.scheme_code+m.cell}><summary>{TEXT.otherStep}</summary>{body}</details>;
    })}
    {answer.also_noticed.length>0&&<p className="muted tiny">{answer.cap_note}</p>}
+   <CoachTerms strings={[TEXT.ladderHead,TEXT.none,...answer.moves.slice(0,1).map(m=>m.headline),...answer.ladder.filter(r=>r.state==="CURRENT").map(r=>r.label),answer.cap_note??"",answer.notice]}/>
    <details><summary>{TEXT.cells}</summary>
     <ul className="muted tiny">{answer.cells.map(c=><li key={c.cell}>Step {c.rung} ({c.cell}): {c.text}</li>)}</ul>
     <ul className="muted tiny">{answer.ladder.filter(r=>r.reason).map(r=><li key={r.rung}>Step {r.rung}, {r.label}: {r.reason}</li>)}</ul>

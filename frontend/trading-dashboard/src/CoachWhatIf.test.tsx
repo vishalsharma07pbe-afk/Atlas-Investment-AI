@@ -16,7 +16,7 @@ const rungs=(current:number[])=>[1,2,3,4,5,6,7].map(n=>({rung:n,label:["Keep goi
 const raise={rung:2,cell:"2-A",kind:"RAISE_SIP",scheme_code:"100001",fund_name:"Alpha Large Cap",headline:"Adding Rs 1000 a month to Alpha Large Cap may help close the gap to your goal.",amount:"1000",review_on:"2027-06-11",
  costs:["Stamp duty on each new payment is 0.005 percent, about Rs 0.05 on Rs 1000.","No units are redeemed, so there is no exit load and no tax."],do_nothing:"If you change nothing, your SIPs stay as they are and the gap to your goal stays about Rs 228282.",
  what_would_change_our_view:["Your goal amount or date changing."],numbers:["Goal shortfall: Rs 228282, about 22.8 percent of your target."],sources:[{name:"Numbers you typed in this session (not stored)",date:"2026-12-11"}],sip:"4000"};
-const mixMove={...raise,rung:5,cell:"5-B",kind:"REDIRECT_FUTURE_SIP_MIX",headline:"Your Large Cap Fund holdings sit a bit above your target and Mid Cap Fund a bit below, so you could send part of your Alpha Large Cap SIP to Delta Mid Cap, a fund you already hold.",
+const mixMove={...raise,rung:5,cell:"5-B",kind:"REDIRECT_FUTURE_SIP_MIX",headline:"Part of your Alpha Large Cap SIP could go to Delta Mid Cap, to balance your mix.",
  amount:"2000",from_category:LARGE,to_category:MID,to_scheme_code:"100004",to_fund_name:"Delta Mid Cap"};
 const answer=(moves:any[]=[raise]):SessionAnswer=>({version:"SESSION-MOVES-1",stored:false,
  cells:[{rung:2,cell:"2-A",state:"APPLIES",text:raise.headline},{rung:4,cell:"4-D",state:"DISABLED",text:"Add your numbers to see this."}],

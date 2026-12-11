@@ -189,7 +189,7 @@ class Rung5Mix(unittest.TestCase):
         out=run(self.mix("60","40"));c=cell(out,5);self.assertEqual((c["cell"],c["state"]),("5-B","APPLIES"))
         m=[x for x in out["moves"] if x["rung"]==5][0]
         self.assertEqual((m["scheme_code"],m["to_scheme_code"],m["amount"]),("100001","100004","2000"))
-        self.assertTrue(m["headline"].startswith("Your Large Cap Fund holdings sit a bit above your target and Mid Cap Fund a bit below"))
+        self.assertTrue(m["headline"].endswith("to balance your mix."))
         self.assertIn(cs.NO_SALE,m["costs"])
     def test_T12_gap_boundary_5_points(self):
         for large,mid,cellid in (("55","45","5-B"),("54.9","45.1","5-E"),("45","55","5-B")):

@@ -1433,3 +1433,6 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .coach-home-bar{display:flex;gap:2px;list-style:none;margin:6px 0;padding:0}.coach-home-bar li{padding:6px 8px;border-left:4px solid var(--row-line);font-size:13px;min-width:0}.coach-home-items{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:4px}.coach-home-items button{text-align:left}
 .coach-growth-sentence{margin:.25rem 0;font-size:.9rem}
 .coach-growth-key{display:flex;gap:1rem;list-style:none;padding:0;margin:.25rem 0}
+.coach-terms{margin:.35rem 0;font-size:.85rem}
+.coach-terms dt{font-weight:600}
+.coach-terms dd{margin:0 0 .35rem}

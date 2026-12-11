@@ -322,7 +322,7 @@ class FundMovesTest {
   strings(all.get("fund_moves"),texts);
   for(var s:FundMoveRules.EVENT_PHRASE.values())texts.add(s+FundMoveRules.FADING_WHY_TAIL);
   for(var t:texts)assertFalse(BANNED.matcher(t).find(),t);
-  assertTrue(texts.stream().anyMatch(t->t.contains("Worth thinking about sending part of your monthly SIP")));
+  assertTrue(texts.stream().anyMatch(t->t.startsWith("Part of your monthly SIP from ")&&t.contains(" could go to ")));
  }
  @Test void injectedTextInEventTitlesAndOddNamesNeverReachesTheWords(){
   var r=twice(sip(100001,"5000"),fund(100001,LARGE,"WATCH").ev("REGULATOR_ORDER",30),fund(100002,LARGE,"STEADY"));

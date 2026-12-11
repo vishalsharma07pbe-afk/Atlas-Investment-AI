@@ -62,7 +62,7 @@ def short_category(label:str)->str:
     m=re.search(r"\(([^()]*)\)\s*$",label)
     inner=m.group(1) if m else label
     return inner.split(" - ",1)[1] if " - " in inner else inner
-def mix_headline(fund,to,over,under):return f"Your {short_category(over)} holdings sit a bit above your target and {short_category(under)} a bit below, so you could send part of your {fund} SIP to {to}, a fund you already hold."
+def mix_headline(fund,to,over,under):return f"Part of your {fund} SIP could go to {to}, to balance your mix."
 def stamp_line(amount,duty,percent):return f"Stamp duty on each new payment is {percent} percent, about Rs {duty} on Rs {amount}."
 def do_nothing_raise(gap):return f"If you change nothing, your SIPs stay as they are and the gap to your goal stays about Rs {gap}."
 def do_nothing_lower(strained):return "If you change nothing, your SIPs stay as they are and your budget stays tight." if strained else "If you change nothing, your SIPs stay as they are and your emergency savings stay thin."

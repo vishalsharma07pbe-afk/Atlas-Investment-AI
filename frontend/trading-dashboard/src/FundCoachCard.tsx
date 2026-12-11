@@ -1,4 +1,5 @@
 import {finite,signed} from "./ResearchVisuals";
+import CoachTerms from "./CoachTerms";
 import GrowthLine,{type GrowthLineData} from "./GrowthLine";
 
 export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number;no_longer_listed_count?:number;confirmed_closed_or_merged_count?:number;unplaced_no_longer_listed_count?:number;existed_at_start_count?:number};
@@ -43,6 +44,12 @@ const TEXT={
  costs:"Costs",doNothing:"If you do nothing",wouldChange:"What would change our view",sources:"Sources",
  noChange:"Why no change yet"
 };
+/** The one line under each period. Also the words the term notes are chosen from. */
+function periodNote(p:CoachPeriod):string{
+ const band=p.status==="COMPARED"&&p.band?BANDS[p.band]:null;
+ if(!band)return p.status==="SMALL_COHORT"?"Too few similar funds to compare":"Not enough history yet";
+ return finite(p.beats_count)&&finite(p.peer_count)?"Ahead of "+p.beats_count+" of "+p.peer_count+" similar funds":band.text;
+}
 const yearsLabel=(y:number)=>y===1?"1 year":y+" years";
 
 /** The ladder picture and the same words under it. Used on each fund card and in the What if panel. */
@@ -70,8 +77,8 @@ export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:stri
      <span className="coach-year">{yearsLabel(p.years)}</span>
      {band?<>
       <span className="coach-scale" role="img" aria-label={band.text}>{[0,1,2].map(i=><i key={i} className={i===band.slot?"on":""}/>)}</span>
-      <span className="coach-note">{finite(p.beats_count)&&finite(p.peer_count)?"Ahead of "+p.beats_count+" of "+p.peer_count+" similar funds":band.text}</span>
-     </>:<span className="coach-note muted">{p.status==="SMALL_COHORT"?"Too few similar funds to compare":"Not enough history yet"}</span>}
+      <span className="coach-note">{periodNote(p)}</span>
+     </>:<span className="coach-note muted">{periodNote(p)}</span>}
     </li>;
    })}
   </ol>
@@ -106,6 +113,7 @@ export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:stri
    <p className="muted tiny">{card.confidence.outcome}</p>
    {card.comparison_note&&<p className="muted tiny">{card.comparison_note}</p>}
   </details>
+  <CoachTerms strings={[card.health.headline,card.health.why,capped??card.next_move.text,...card.periods.map(periodNote),...(card.periods.length?["How this fund compares with similar funds"]:[])]}/>
   <p className="muted tiny">{card.notice}</p>
  </section>;
 }

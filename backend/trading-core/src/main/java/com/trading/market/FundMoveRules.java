@@ -59,7 +59,7 @@ final class FundMoveRules {
     "FEE_CHANGE","A change in the fund's fees was reported");
 
   static String redirectHeadline(String from,String to){
-    return "Worth thinking about sending part of your monthly SIP from "+from+" to "+to+", a fund you already hold.";
+    return "Part of your monthly SIP from "+from+" could go to "+to+", a fund you hold.";
   }
   static String doNothing(String from,String review){
     return "If you change nothing, your SIP keeps going into "+from+" as it does now, and we look again on "+review+".";

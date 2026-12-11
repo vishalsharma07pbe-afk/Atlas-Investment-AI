@@ -118,7 +118,7 @@ describe("fund coach card",()=>{
  const rungs=(cur:number)=>[1,2,3,4,5,6,7].map(n=>({rung:n,label:["Keep going","Raise SIP","Lower SIP","Pause SIP","Redirect future SIP","Stage a lump sum","Worth reviewing a move"][n-1],
   state:(n===cur?"CURRENT":n===7?"OFF":[2,3,4,6].includes(n)?"NEEDS_YOUR_NUMBERS":"NOT_NOW") as "CURRENT"|"NOT_NOW"|"NEEDS_YOUR_NUMBERS"|"OFF",
   ...(n===7?{reason:"tax cannot be estimated for funds yet"}:{})}));
- const move={rung:5,headline:"Worth thinking about sending part of your monthly SIP from Fund A to Fund B, a fund you already hold.",monthly_amount_up_to:"2500",
+ const move={rung:5,headline:"Part of your monthly SIP from Fund A could go to Fund B, a fund you hold.",monthly_amount_up_to:"2500",
   costs:["Stamp duty on the new purchase is 0.005 percent, about Rs 0.13 on each payment of Rs 2500.","No units are redeemed, so there is no exit load and no tax."],
   do_nothing:"If you change nothing, your SIP keeps going into Fund A as it does now, and we look again on 2027-03-11.",
   what_would_change_our_view:["The fund catching up with similar funds at the next review."],review_on:"2027-03-11",
@@ -141,7 +141,7 @@ describe("fund coach card",()=>{
    expect(fold.textContent).toContain(t);
   const outside=container.textContent!.replace(fold.textContent!,"");
   expect(outside).not.toContain("0.005 percent");expect(outside).not.toContain("dated 2026-11-11");
-  expect(outside).toContain("Worth thinking about sending part of your monthly SIP");
+  expect(outside).toContain("Part of your monthly SIP from Fund A could go to Fund B");
   expect(container.textContent).not.toMatch(/\b(sell|buy|switch now)\b/i);
  });
  it("says why there is no change yet inside the fold and shows no move",()=>{
@@ -160,6 +160,6 @@ describe("fund coach card",()=>{
   const c=card({next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"x"},ladder:{current:5,head:"x",rungs:rungs(5)},move});
   const {container}=render(<FundCoachCard card={c} capped="Also noticed. We will look at this again at your next review."/>);
   expect(container.querySelector(".coach-move p")!.textContent).toBe("Also noticed. We will look at this again at your next review.");
-  expect(container.textContent).not.toContain("Stamp duty");expect(container.textContent).not.toContain("Worth thinking about sending");
+  expect(container.textContent).not.toContain("Stamp duty");expect(container.textContent).not.toContain("could go to Fund B");
  });
 });
