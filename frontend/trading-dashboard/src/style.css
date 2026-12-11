@@ -1431,3 +1431,5 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 
 .coach-whatif label{display:flex;flex-direction:column;gap:2px;font-size:13px}.coach-whatif fieldset{border:1px solid var(--row-line);border-radius:6px;margin-top:8px}.coach-whatif article{border-top:1px solid var(--row-line);padding-top:8px;margin-top:8px}
 .coach-home-bar{display:flex;gap:2px;list-style:none;margin:6px 0;padding:0}.coach-home-bar li{padding:6px 8px;border-left:4px solid var(--row-line);font-size:13px;min-width:0}.coach-home-items{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:4px}.coach-home-items button{text-align:left}
+.coach-growth-sentence{margin:.25rem 0;font-size:.9rem}
+.coach-growth-key{display:flex;gap:1rem;list-style:none;padding:0;margin:.25rem 0}

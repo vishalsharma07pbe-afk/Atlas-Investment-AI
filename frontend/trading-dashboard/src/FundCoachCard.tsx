@@ -1,4 +1,5 @@
 import {finite,signed} from "./ResearchVisuals";
+import GrowthLine,{type GrowthLineData} from "./GrowthLine";
 
 export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number;no_longer_listed_count?:number;confirmed_closed_or_merged_count?:number;unplaced_no_longer_listed_count?:number;existed_at_start_count?:number};
 export type CoachEvent={type:string;text:string;origin?:"AUTOMATIC"|"OWNER_ATTESTED";raises_watch?:boolean;before?:string;after?:string;detected_on:string;source:{name:string;url:string;document_date:string;previous_document_date?:string;effective_date?:string}};
@@ -16,6 +17,7 @@ export type CoachCard={
  move?:CoachMove;
  why_no_change?:string;
  comparison_note?:string;
+ growth_line?:GrowthLineData;
  notice:string;
 };
 
@@ -77,6 +79,7 @@ export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:stri
   <p className="coach-confidence">Facts behind this: <b>{card.confidence.facts.level.toLowerCase()}</b> confidence.</p>
   <details><summary>See the numbers</summary>
    {card.ladder&&<CoachLadder rungs={card.ladder.rungs} current={card.ladder.current}/>}
+   <GrowthLine line={card.growth_line}/>
    <table><thead><tr><th>Period</th><th>This fund (yearly)</th><th>Similar funds, middle</th></tr></thead>
     <tbody>{card.periods.filter(p=>p.status==="COMPARED").map(p=><tr key={p.years}><td>{yearsLabel(p.years)}</td><td>{signed(p.fund_percent)}</td><td>{signed(p.peer_median_percent)}</td></tr>)}</tbody></table>
    {card.periods.some(p=>finite(p.existed_at_start_count))&&<ul className="muted tiny" aria-label="Funds that are no longer listed">

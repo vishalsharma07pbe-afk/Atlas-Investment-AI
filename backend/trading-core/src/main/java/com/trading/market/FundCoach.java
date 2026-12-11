@@ -75,6 +75,7 @@ final class FundCoach {
     card.put("confidence",Map.of("facts",factConfidence,
         "outcome","Future results are uncertain. Confidence in our own suggestions is not measured yet."));
     if(raw instanceof Map<?,?> comparison&&comparison.get("notice") instanceof String note)card.put("comparison_note",note);
+    if(holding.get("fund_growth_line") instanceof Map<?,?>)card.put("growth_line",holding.get("fund_growth_line"));
     card.put("qualified",false);
     card.put("notice",NOTICE);
     return card;

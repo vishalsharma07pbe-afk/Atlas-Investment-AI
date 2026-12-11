@@ -347,6 +347,48 @@ public class FundHistoryResearchService {
     var withIdentity=new LinkedHashMap<>(built);withIdentity.put("cohort_identity",Map.of("category",category,"plan",plan,"option",option));
     return withIdentity;
   }
+  /** CO-01: growth line for one held scheme. Public NAV rows only; see FundGrowthLine. */
+  public Map<String,Object> growthLine(long schemeCode){
+    LocalDate today=LocalDate.now(MarketCalendarService.IST);
+    var rows=jdbc.queryForList("""
+      SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=? AND nav>0 AND source_code IN ('AMFI','MFAPI')
+      AND nav_date>=?::date-interval '5 years'-interval '15 days' AND nav_date<=? ORDER BY nav_date
+      """,schemeCode,today,today);
+    List<FundGrowthLine.Obs> fund=observations(rows);
+    var window=FundGrowthLine.window(fund,today);
+    if(window==null)return FundGrowthLine.unavailable();
+    Map<Long,List<FundGrowthLine.Obs>> peers=new LinkedHashMap<>();
+    var self=jdbc.queryForList("SELECT category,amfi_plan,amfi_option FROM mutual_fund_schemes WHERE scheme_code=?",schemeCode);
+    if(!self.isEmpty()&&self.getFirst().get("category") instanceof String category&&self.getFirst().get("amfi_plan") instanceof String plan
+        &&self.getFirst().get("amfi_option") instanceof String option&&!category.isBlank()){
+      // One sampled read of at most PEER_LIMIT similar funds, one lookup per week; never the held fund itself.
+      var peerRows=jdbc.queryForList("""
+        WITH peers AS (SELECT scheme_code FROM mutual_fund_schemes WHERE category=? AND amfi_plan=? AND amfi_option=? AND scheme_code<>? ORDER BY scheme_code LIMIT ?),
+        grid AS (SELECT d::date AS g FROM generate_series(?::date,?::date,interval '7 days') d UNION SELECT ?::date)
+        SELECT p.scheme_code,n.nav_date,n.nav FROM peers p CROSS JOIN grid
+        JOIN LATERAL (SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=p.scheme_code AND nav>0
+          AND source_code IN ('AMFI','MFAPI') AND nav_date<=grid.g AND nav_date>=grid.g-14 ORDER BY nav_date DESC LIMIT 1) n ON true
+        ORDER BY p.scheme_code,n.nav_date
+        """,category,plan,option,schemeCode,PEER_LIMIT,window[0],window[1],window[1]);
+      Map<Long,List<Map<String,Object>>> by=new LinkedHashMap<>();
+      for(var r:peerRows)if(r.get("scheme_code") instanceof Number c)by.computeIfAbsent(c.longValue(),k->new ArrayList<>()).add(r);
+      for(var e:by.entrySet()){
+        var sorted=new ArrayList<FundGrowthLine.Obs>();LocalDate prior=null;
+        for(var o:observations(e.getValue()))if(prior==null||o.date().isAfter(prior)){sorted.add(o);prior=o.date();}
+        peers.put(e.getKey(),sorted);
+      }
+    }
+    return FundGrowthLine.build(fund,peers,today);
+  }
+  static final int PEER_LIMIT=60;
+  private static List<FundGrowthLine.Obs> observations(List<Map<String,Object>> rows){
+    List<FundGrowthLine.Obs> out=new ArrayList<>();
+    for(var r:rows){
+      LocalDate d=date(r.get("nav_date"));
+      if(d!=null&&r.get("nav") instanceof Number n)out.add(new FundGrowthLine.Obs(d,n.doubleValue()));
+    }
+    return out;
+  }
   private static final long COHORT_TTL_SECONDS=1800;
   private static final int MAX_COHORTS_CACHED=64;
   private record CohortCache(Instant at,LocalDate day,List<Map<String,Object>> rows){}

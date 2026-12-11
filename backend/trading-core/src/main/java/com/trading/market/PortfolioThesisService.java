@@ -55,8 +55,11 @@ public class PortfolioThesisService {
     catch(RuntimeException ignored){/* Never fabricate missing fund evidence. */}
     try{var similar=funds.similarFunds(Long.parseLong(code));if(similar!=null)h.put("fund_similar_comparison",FundSurvivorship.apply(similar,closures));}
     catch(RuntimeException ignored){/* Comparison is optional context. */}
+    try{h.put("fund_growth_line",funds.growthLine(Long.parseLong(code)));}
+    catch(RuntimeException ignored){/* The line is optional; never invent one. */}
     try{h.put("coach_card",FundCoach.card(h,java.time.LocalDate.now(MarketCalendarService.IST)));}
     catch(RuntimeException ignored){/* The card is optional; never block the review. */}
+    h.remove("fund_growth_line");/* it lives on the card only */
     JsonNode fund=evidence.path("fund_items").path(code);
     if(allowedFunds.contains(code)&&fund.isObject()&&"SECONDARY_REPORTED_EVIDENCE".equals(fund.path("status").asText())&&code.equals(fund.path("disclosure").path("scheme_code").asText()))h.put("fund_thesis_evidence",fund);
    }
