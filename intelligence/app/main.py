@@ -988,6 +988,13 @@ from .mutual_fund_sip_whatif import SipWhatIfRequest,sip_what_if
 
 from .fund_closures import status_view as _fund_closures_status;app.add_api_route("/api/v1/intelligence/mutual-funds/closure-manifest-status",_fund_closures_status,methods=["GET"])
 
+@app.get("/api/v1/internal/fund-closures/survivorship")
+def internal_fund_closures_survivorship(request: FastAPIRequest):
+    """Validated survivorship counts only; backend reads it, no owner data involved."""
+    _require_internal_service(request)
+    from .fund_closures import internal_survivorship
+    return internal_survivorship()
+
 @app.post("/api/v1/intelligence/mutual-funds/sip-what-if")
 def mutual_fund_sip_what_if(request:SipWhatIfRequest):
     """Illustrative raise or lower SIP side-by-side; read-only, nothing stored."""
