@@ -1097,12 +1097,12 @@ def attach(snapshot,connect,instant,path=PATH):
         saved={r["isin"]:r for r in db.execute("SELECT * FROM nse_financial_filings WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?",
             ((instant-timedelta(days=7)).isoformat(),instant.isoformat()))}
         approved_annual=approved_annual_rows(db,instant,today,links,annual_manifest_links,allow_index)
-        audited=audited_capital.cached(db,instant) if allow_index and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" else {}
+        audited=audited_capital.cached(db,instant,include_conflicts=True) if allow_index and snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY" else {}
     if snapshot.get("scope")=="PUBLIC_MARKET_RESEARCH_ONLY":
         from . import independent_valuation,valuation_scenarios
         if independent_valuation.permitted():
             summary["reported_cash_flow_research"]=valuation_scenarios.reported_coverage(approved_annual.values(),instant)
-    matched=set();annual_matched=set();audited_matched=set()
+    matched=set();annual_matched=set();audited_matched=set();audited_conflicts=set()
     priority_items=list(identify_priority(snapshot))
     recovered={};recovery_conflicts=set();recovered_matches=set();partial={}
     with closing(connect()) as db:
@@ -1146,12 +1146,17 @@ def attach(snapshot,connect,instant,path=PATH):
                 period=date.fromisoformat(annual_e["period"])
                 if row and row["annual_hash"]==annual_e["source_sha256"]:
                     note=json.loads(row["payload"])
-                    if (note["annual_source_sha256"]==row["annual_hash"] and audited_capital.agrees_with_annual(note,annual_e)
+                    if (note["annual_source_sha256"]==row["annual_hash"]
                             and audited_capital.archive_url(note["source_url"],note["nse_symbol"],period)
                             and all(re.fullmatch(r"[a-f0-9]{64}",note[k]) for k in ("source_sha256","index_sha256"))):
-                        item["independent_annual_financial_evidence"]["audited_share_observation"]={
-                            **note,"retrieved_at":row["attempted_at"]}
-                        audited_matched.add(isin)
+                        comparison=audited_capital.filing_comparison(note,annual_e)
+                        note={**note,"retrieved_at":row["attempted_at"]}
+                        if row["status"]=="AVAILABLE" and comparison=="MATCHED":
+                            item["independent_annual_financial_evidence"]["audited_share_observation"]=note
+                            audited_matched.add(isin)
+                        elif row["status"]=="CONFLICT_REVIEW_REQUIRED" and comparison==audited_capital.OWNER_PROFIT_CONFLICT:
+                            item["independent_annual_financial_evidence"]["audited_share_research"]=note
+                            audited_conflicts.add(isin)
             except (ValueError, TypeError, KeyError, AttributeError):
                 pass
         if isin not in saved:continue
@@ -1177,6 +1182,7 @@ def attach(snapshot,connect,instant,path=PATH):
                    matched_companies=len(matched), annual_matched_companies=len(annual_matched),
                    audited_income_only_companies=len(partial),
                    audited_share_matched_companies=len(audited_matched),
+                   audited_share_conflict_companies=len(audited_conflicts),
                    recovered_research_annual_companies=sum(annual for _,annual in recovered_matches),
                    recovered_research_quarterly_companies=sum(not annual for _,annual in recovered_matches),
                    supplied_links=len(links), supplied_annual_links=len(annual_links),

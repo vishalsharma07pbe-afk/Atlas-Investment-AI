@@ -1,5 +1,11 @@
 # ATLAS implementation checkpoint
 
+## VMM audited capital source recovery, 11 December 2026 IST
+
+The official VMM FY2026 PDF yielded empty layout text for the auditor and capital pages. The bounded worker now handles the report's numbered, linear-text statements and validates its fiscal periods, rupee millions, paid-up shares, diluted EPS and parent option movements. The archived PDF and the indexed NSE copy matched byte for byte. A replay using the live public VMM filing receipts and final close recovered the historical share figures and surfaced an explicit parent-profit discrepancy in an unsigned review packet. See the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#vmm-audited-capital-source-recovery-11-december-2026-ist) and [local reviewer packet](../data/filing-reports/unsigned-source-preparation-eb92ef80b6c06335a85b388487b2a21c000dac72b87c48577f38944a511ea9b4.json).
+
+**Next executable task.** Observe VMM's next eligible acquisition under the existing cadence. Obtain exact, unmasked current capital and a fresh interim balance receipt, then reconcile the reporting discrepancy and price-date movements in the signed issuer review. Obtain signed model assumptions before qualification. A live peer comparison still needs a second exact comparable issuer. Owner sign-in and hosted CI for the changes remain pending.
+
 ## QSA stock engineering fixes, 11 December 2026 IST
 
 The local intelligence service now uses the updated stock code based on `a95471bd`. It recognizes explicitly reported working-capital subtotals, retains eligible horizon matches beyond the published shortlist, and uses those matches within the existing fundamental collection rotation. Official quarterly discovery includes the missing six-month offset. Historical P/E uses EPS available before each closing date, and holdouts report separate mean and median absolute errors against the unchanged baseline.

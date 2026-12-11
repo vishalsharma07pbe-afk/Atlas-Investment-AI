@@ -23,6 +23,7 @@ MAX_PDF_BYTES = 32_000_000
 MAX_PAGES = 500
 VERSION = "AUDITED-CAPITAL-NOTES-1"
 STATUS = "RECONCILED_AUDITED_HISTORICAL_SHARE_NOTES"
+OWNER_PROFIT_CONFLICT = "AUDITED_OWNER_PROFIT_CONFLICT"
 OPTION_HEADING = re.compile(r"^[ \t]*Note (\d+)[ \t]*:[ \t]*Share Based Payments([ \t]+\(Contd\.\))?[ \t]*$", re.M|re.I)
 PLAN_ISSUER_HEADING = re.compile(r"^[ \t]*(?P<issuer>[A-Za-z0-9.,&() -]{2,156} (?:Limited|Ltd\.?|LLP|Inc\.?|Corp\.?|PLC))"
                                  r"(?:[ \t]+\([^\n()]{1,36}\))?[ \t]*$", re.M|re.I)
@@ -36,6 +37,8 @@ PDF_FAILURES = frozenset({
     "AUDITED_NOTE_CAPITAL_RECONCILIATION", "AUDITED_NOTE_EPS_RECONCILIATION",
     "AUDITED_NOTE_PARENT_OPTIONS", "AUDITED_NOTE_OPTION_RECONCILIATION",
 })
+REPORT_MILLIONS = re.compile(r"\ball amounts are in millions of [₹`] unless otherwise stated\b", re.I)
+REPORT_NUMBER = r"(?:\(?[0-9][0-9,]*(?:\.[0-9]{1,4})?\)?|[-–—])"
 NOTICE = ("Audited fiscal-year EPS denominator and disclosed parent capital. The share count used for EPS is a weighted "
           "average. Fiscal-close options reflect the disclosed parent plan only. A complete current diluted valuation "
           "denominator and financing treatment require additional reconciled evidence.")
@@ -227,13 +230,124 @@ def extract_notes(audit, balance, capital, eps, options, company, period, *, opt
     if (closing-previous!=exercised or opening_options+option("Granted during the year")
             -option("Lapsed/Forfeited during the year")-exercised-option("Expired during the year")!=options_close):
         raise ValueError("AUDITED_NOTE_OPTION_RECONCILIATION")
+    return _receipt(period, closing, options_close, face, _amount(equity[2]), _amount(profit[0]),
+                    _count(basic[0]), _count(diluted[0]), _amount(eps_values[0][0]), _amount(eps_values[1][0]))
+
+
+def _receipt(period, closing, options, face, paid, profit, basic, diluted, basic_eps, diluted_eps):
     return {"status":STATUS,"methodology":VERSION,"period":period.isoformat(),"scope":"CONSOLIDATED",
-            "basic_weighted_average_shares":_count(basic[0]),"diluted_weighted_average_shares":_count(diluted[0]),
-            "fiscal_close_outstanding_shares":closing,"disclosed_parent_options":options_close,
-            "fiscal_close_parent_options_full_conversion":closing+options_close,"face_value_inr":float(face),
-            "paid_up_capital_cr":float(_amount(equity[2])),"attributable_profit_cr":float(_amount(profit[0])),
-            "basic_eps_inr":float(_amount(eps_values[0][0])),"diluted_eps_inr":float(_amount(eps_values[1][0])),
-            "qualified":False,"notice":NOTICE}
+            "basic_weighted_average_shares":basic,"diluted_weighted_average_shares":diluted,
+            "fiscal_close_outstanding_shares":closing,"disclosed_parent_options":options,
+            "fiscal_close_parent_options_full_conversion":closing+options,"face_value_inr":float(face),
+            "paid_up_capital_cr":float(paid),"attributable_profit_cr":float(profit),
+            "basic_eps_inr":float(basic_eps),"diluted_eps_inr":float(diluted_eps),"qualified":False,"notice":NOTICE}
+
+
+def _report_row(page, label, width):
+    cells = r"[ \t]+".join(f"({REPORT_NUMBER})" for _ in range(width))
+    return _one(re.findall(rf"^[ \t]*{label}[ \t\r\n]+{cells}[ \t]*$", page, re.M|re.I))
+
+
+def _report_amount(value):
+    integer = value.split(".")[0]
+    _count(integer)
+    return _amount(value.replace(",", ""))
+
+
+def _extract_million_statement(audit, pages, company, period, audit_page):
+    """Read numbered consolidated statements whose PDF exposes linear text only."""
+    end = f"31 March {period.year}"
+    prior = f"31 March {period.year-1}"
+    opinion = _one(re.findall(r"^[ \t]*INDEPENDENT AUDITOR['’]S REPORT[ \t]*\n(.*?)\bBASIS FOR OPINION\b",
+                             audit, re.M|re.I|re.S), "AUDITED_REPORT_AUDITOR_REQUIRED")
+    bound = " ".join(opinion.split())
+    if (not re.search(rf"^To the Members of {re.escape(company)}(?:\s*\(|\s+Report on)", bound, re.I)
+            or not all(label.casefold() in bound.casefold() for label in (
+                "Report on the Audit of the Consolidated Financial Statements", f"as at {end}", "true and fair view"))):
+        raise ValueError("AUDITED_REPORT_SCOPE")
+    if re.search(r"\b(?:qualified opinion|adverse opinion|disclaimer of opinion|except for)\b", bound, re.I):
+        raise ValueError("AUDITED_REPORT_MODIFIED_OPINION")
+
+    def page_with(heading, reason):
+        return _one([(i,text,match) for i,text in pages.items()
+                     for match in re.finditer(rf"^[ \t]*{heading}[ \t]*$", text, re.M|re.I)], reason)
+
+    balance_no,balance,_ = page_with("CONSOLIDATED BALANCE SHEET", "AUDITED_REPORT_BALANCE_REQUIRED")
+    capital_no,capital,capital_heading = page_with(r"(\d+[A-Z]?) SHARE CAPITAL", "AUDITED_REPORT_CAPITAL_REQUIRED")
+    eps_no,eps,eps_heading = page_with(r"\d+ EARNINGS PER EQUITY SHARE \(EPS\)", "AUDITED_REPORT_EPS_REQUIRED")
+    if not audit_page < balance_no < capital_no < eps_no:
+        raise ValueError("AUDITED_REPORT_PAGE_ORDER")
+    for page in (balance,capital,eps):
+        if not REPORT_MILLIONS.search(page) or not re.search(rf"{end}.*?{prior}",page,re.I|re.S):
+            raise ValueError("AUDITED_NOTE_UNIT")
+
+    capital = capital[capital_heading.end():]
+    issued = _one(re.findall(rf"^[ \t]*Issued, subscribed and fully paid up\s+({REPORT_NUMBER}) equity shares\s*"
+                             rf"\({prior}:\s*({REPORT_NUMBER}) equity\s+shares\) of [₹`]\s*(\d+) each, fully paid-up"
+                             rf"\s+({REPORT_NUMBER})[ \t]+({REPORT_NUMBER})[ \t]*$",capital,re.M|re.I))
+    close,opening,face = _count(issued[0]),_count(issued[1]),_amount(issued[2])
+    paid = tuple(_report_amount(v) for v in issued[3:])
+    balance_amounts = _report_row(balance, rf"Equity share capital[ \t]+{capital_heading[1]}", 2)
+    opened = _report_row(capital, "Equity shares as at the beginning of the year", 4)
+    allotted = _report_row(capital, "Add: Exercise of share option during the year", 4)
+    closed = _report_row(capital, "Equity shares as at the end of the year", 4)
+    if (not close or not opening or not face or paid != tuple(_report_amount(v) for v in balance_amounts)
+            or (_count(closed[0]),_count(closed[2]),_count(opened[0])) != (close,opening,opening)):
+        raise ValueError("AUDITED_NOTE_CAPITAL_RECONCILIATION")
+    for i in (0,2):
+        count = _count(closed[i])
+        if (_count(opened[i])+_count(allotted[i])!=count or paid[i//2]!=_report_amount(closed[i+1])
+                or abs(Decimal(count)*face/1_000_000-paid[i//2])>Decimal("0.00501")):
+            raise ValueError("AUDITED_NOTE_CAPITAL_RECONCILIATION")
+
+    eps = eps[eps_heading.end():]
+    profit = tuple(_report_amount(v) for v in _report_row(eps,
+        r"i\.\s+Profit attributable to equity shareholders for basic/diluted earnings per\s+share", 2))
+    basic = tuple(_count(v) for v in _report_row(eps,
+        r"ii\.\s+Weighted average number of equity shares for basic earnings per\s+share \(in nos\.\)", 2))
+    dilution = tuple(_count(v) for v in _report_row(eps, r"iii\.\s+Effect of share options during the year \(in nos\.\)", 2))
+    diluted = tuple(_count(v) for v in _report_row(eps,
+        r"iv\.\s+Weighted average number of equity shares for diluted earnings per\s+share \(in nos\.\)", 2))
+    eps_values = [tuple(_report_amount(v) for v in _report_row(eps,
+        rf"{kind} earning per equity share of [₹`]\s*{int(face)} each \([₹`]\)", 2)) for kind in ("Basic","Diluted")]
+    for i in range(2):
+        if (not basic[i] or basic[i]+dilution[i]!=diluted[i]
+                or any(abs(profit[i]*1_000_000/shares-values[i])>Decimal("0.0055")
+                       for shares,values in zip((basic[i],diluted[i]),eps_values))):
+            raise ValueError("AUDITED_NOTE_EPS_RECONCILIATION")
+
+    option_note = _one(re.findall(r"Holding Company.s Employee Stock Option Plan.*?given in\s+note (\d+)\.",
+                                  capital,re.I|re.S), "AUDITED_NOTE_PARENT_OPTIONS")
+    options_no,options,options_heading = page_with(rf"{option_note} SHARE BASED PAYMENTS", "AUDITED_REPORT_PARENT_OPTIONS_REQUIRED")
+    continuation = pages.get(options_no+1, "")
+    options = options[options_heading.end():]
+    if (not capital_no < options_no < options_no+1 < eps_no or not re.search(
+            rf"All options granted under the Schemes are equity settled.*?Each option entitles\s+the holder thereof to apply for and be allotted equity shares of [₹`]\s*{int(face)} each of the Holding Company",
+            options,re.I|re.S)):
+        raise ValueError("AUDITED_NOTE_PARENT_OPTIONS")
+    opening_label = rf"Options outstanding at 01 April {period.year-1}"
+    opened_options = _count(_report_row(options,opening_label,5)[3])
+    opening_row = re.search(rf"^[ \t]*{opening_label}\b",options,re.M|re.I)
+    granted = _count(_report_row(options[opening_row.end():], "Options granted during the year", 5)[3])
+    if not re.search(r"\bExit linked\s+Total\s+Weighted\s+average\s+exercise price",continuation,re.I):
+        raise ValueError("AUDITED_NOTE_PARENT_OPTIONS")
+
+    def decrease(label):
+        total = _report_row(continuation,label,5)[3]
+        if total in ("-","–","—"):
+            return 0
+        if not total.startswith("(") or not total.endswith(")"):
+            raise ValueError("AUDITED_NOTE_OPTION_RECONCILIATION")
+        return _count(total[1:-1])
+
+    lost = decrease(r"Options forfeited/lapsed/expired during the\s+year")
+    exercised = decrease("Options exercised during the year")
+    options_close = _count(_report_row(continuation,f"Options outstanding at {end}",5)[3])
+    if exercised!=_count(allotted[0]) or opened_options+granted-lost-exercised!=options_close:
+        raise ValueError("AUDITED_NOTE_OPTION_RECONCILIATION")
+    result = _receipt(period,close,options_close,face,paid[0]/10,profit[0]/10,basic[0],diluted[0],eps_values[0][0],eps_values[1][0])
+    return {**result,"document_pages":{"auditor":audit_page+1,"balance":balance_no+1,"capital":capital_no+1,
+        "eps":eps_no+1,"parent_options":options_no+2}}
 
 
 def extract(raw, company, period):
@@ -263,6 +377,19 @@ def extract(raw, company, period):
         layout=page.extract_text(extraction_mode="layout") or ""
         if len(layout)>180_000:
             raise ValueError("AUDITED_REPORT_TEXT_LIMIT")
+        if audit_page and not layout.strip() and not auditor:
+            pages = {}
+            for n in range(i+1,len(pdf.pages)):
+                section = pdf.pages[n].extract_text() or ""
+                if len(section)>180_000:
+                    raise ValueError("AUDITED_REPORT_TEXT_LIMIT")
+                normalized = " ".join(section.casefold().split())
+                if "report on the audit of the standalone financial statements" in normalized:
+                    break
+                if "report on the audit of the consolidated financial statements" in normalized:
+                    raise ValueError("AUDITED_NOTE_AMBIGUOUS")
+                pages[n] = section
+            return _extract_million_statement(plain,pages,company,period,i)
         if audit_page:
             try:_audit(layout,company,period)
             except ValueError:continue
@@ -325,17 +452,30 @@ def parse_pdf(raw, company, period):
     raise ValueError("AUDITED_REPORT_EXTRACTION_FAILED")
 
 
-def agrees_with_annual(note, annual):
+def filing_comparison(note, annual):
     try:
         shares=annual["reported_share_inputs"]
         facts={"face_value_inr":shares["face_value_inr"]["year_to_date"],
                "paid_up_capital_cr":shares["paid_up_equity_capital_cr"]["year_to_date"],
-               "attributable_profit_cr":annual["year_to_date"]["owners_profit"],
                "basic_eps_inr":shares["basic_eps_continuing_inr"]["year_to_date"],
                "diluted_eps_inr":shares["diluted_eps_continuing_inr"]["year_to_date"]}
-        return (note["status"]==STATUS and note["period"]==annual["period"] and note["qualified"] is False
-                and all(type(v) in (int,float) and abs(v-note[key])<=.010001 for key,v in facts.items()))
-    except (KeyError,TypeError,ValueError):return False
+        if (note["status"]!=STATUS or note["period"]!=annual["period"] or note["qualified"] is not False
+                or not all(type(v) in (int,float) and abs(v-note[key])<=.010001 for key,v in facts.items())):
+            return None
+        earnings=annual["year_to_date"]
+        owners=earnings["owners_profit"]
+        reported=note["attributable_profit_cr"]
+        if type(owners) not in (int,float):return None
+        if abs(owners-reported)<=.010001:return "MATCHED"
+        total=earnings.get("net_profit")
+        if owners==0 and type(total) in (int,float) and abs(total-reported)<=.010001:
+            return OWNER_PROFIT_CONFLICT
+        return None
+    except (KeyError,TypeError,ValueError):return None
+
+
+def agrees_with_annual(note, annual):
+    return filing_comparison(note,annual)=="MATCHED"
 
 
 def download(symbol, period, today):
@@ -414,13 +554,19 @@ def refresh(snapshot, connect, instant, loader=download):
         digest=annual["source_sha256"]
         db.execute("INSERT OR REPLACE INTO nse_audited_capital VALUES(?,?,?,?,'RUNNING',NULL,NULL)",
                    (isin,digest,stamp,(instant+timedelta(hours=1)).isoformat()))
-    result=None;reason=None;blocked=None
+    result=None;reason=None;blocked=None;status="UNAVAILABLE"
     try:
         value=loader(eligible[isin],period,today)
-        if (not agrees_with_annual(value,annual) or not archive_url(value["source_url"],eligible[isin],period)
+        comparison=filing_comparison(value,annual)
+        if (comparison is None or not archive_url(value["source_url"],eligible[isin],period)
                 or any(not re.fullmatch(r"[a-f0-9]{64}",value[key]) for key in ("source_sha256","index_sha256"))):
             raise ValueError("AUDITED_REPORT_RECONCILIATION")
         result={**value,"nse_symbol":eligible[isin],"annual_source_sha256":digest}
+        if comparison=="MATCHED":
+            status="AVAILABLE"
+        else:
+            status="CONFLICT_REVIEW_REQUIRED"
+            reason=comparison
     except (ValueError,TypeError,KeyError,OSError,httpx.HTTPError,subprocess.SubprocessError) as error:
         reason=("TRANSPORT_TIMEOUT" if isinstance(error,httpx.TimeoutException) else
                 "PUBLISHER_HTTP_REJECTED" if isinstance(error,httpx.HTTPStatusError) else
@@ -437,21 +583,22 @@ def refresh(snapshot, connect, instant, loader=download):
             blocked=deadline.isoformat()
     with closing(connect()) as db,db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""UPDATE nse_audited_capital SET status=?,reason=?,payload=?,next_due=?
+        updated=db.execute("""UPDATE nse_audited_capital SET status=?,reason=?,payload=?,next_due=?
             WHERE isin=? AND attempted_at=? AND status='RUNNING'""",
-            ("AVAILABLE" if result else "UNAVAILABLE",reason,json.dumps(result,allow_nan=False) if result else None,
-             (instant+timedelta(days=7 if result else 1)).isoformat(),isin,stamp))
+            (status,reason,json.dumps(result,allow_nan=False) if result else None,
+             (instant+timedelta(days=7 if result else 1)).isoformat(),isin,stamp)).rowcount
         if blocked:
             db.execute("""INSERT INTO nse_financial_filing_cooldown VALUES(1,?)
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(blocked,))
-    return True,result is not None
+    return True,bool(updated and status=="AVAILABLE")
 
 
-def cached(db, instant):
+def cached(db, instant, *, include_conflicts=False):
     table(db)
+    statuses=("AVAILABLE","CONFLICT_REVIEW_REQUIRED" if include_conflicts else "AVAILABLE")
     return {row["isin"]:row for row in db.execute("""SELECT * FROM nse_audited_capital
-        WHERE status='AVAILABLE' AND attempted_at BETWEEN ? AND ?""",
-        ((instant-timedelta(days=14)).isoformat(),instant.isoformat()))}
+        WHERE status IN (?,?) AND attempted_at BETWEEN ? AND ?""",
+        (*statuses,(instant-timedelta(days=14)).isoformat(),instant.isoformat()))}
 
 
 def diagnostics(connect, instant):
