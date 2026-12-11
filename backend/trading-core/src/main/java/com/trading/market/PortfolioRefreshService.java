@@ -67,20 +67,16 @@ public class PortfolioRefreshService {
       try{
         if("EQUITY".equals(row.get("asset_type"))){
           if(rejectedOwners.containsKey(user)){skipped.add(issue(symbol,rejectedOwners.get(user)));continue;}
-          List<String> keys=jdbc.queryForList("""
-            SELECT m.instrument_key FROM upstox_instrument_map m JOIN exchanges e ON e.code=m.exchange_code
-            JOIN instruments i ON i.exchange_id=e.id AND i.symbol=m.trading_symbol AND i.isin=m.isin
-            WHERE upper(m.trading_symbol)=upper(?) AND m.isin ~ '^IN[A-Z0-9]{10}$'
-              AND m.instrument_type IN ('EQ','EQUITY') AND i.active AND i.series='EQ'
-              AND i.listing_status='ACTIVE' AND i.instrument_type IN ('EQ','EQUITY','STOCK')
-              AND NOT EXISTS(SELECT 1 FROM instruments other JOIN exchanges venue ON venue.id=other.exchange_id
-                WHERE venue.code IN ('NSE','BSE') AND upper(other.symbol)=upper(m.trading_symbol)
-                  AND other.active AND other.series='EQ' AND other.listing_status='ACTIVE'
-                  AND other.isin IS DISTINCT FROM m.isin)
-            ORDER BY CASE WHEN m.exchange_code='NSE' THEN 0 ELSE 1 END,m.instrument_key LIMIT 1
-            """,String.class,symbol);
-          if(keys.isEmpty()){skipped.add(issue(symbol,"INSTRUMENT_NOT_MAPPED"));continue;}
-          String key=keys.get(0);
+          var mappings=jdbc.queryForList("""
+            SELECT i.id,i.exchange,m.instrument_key FROM (SELECT CAST(? AS text) AS symbol) p
+            """+PortfolioEquityIdentity.JOIN+"""
+            JOIN upstox_instrument_map m ON m.exchange_code=i.exchange AND m.trading_symbol=i.symbol
+              AND m.isin=i.isin AND m.instrument_key=i.exchange||'_EQ|'||i.isin
+              AND m.instrument_type IN ('EQ','EQUITY')
+            """,symbol);
+          if(mappings.size()!=1){skipped.add(issue(symbol,"INSTRUMENT_NOT_MAPPED"));continue;}
+          var mapping=mappings.get(0);
+          String key=(String)mapping.get("instrument_key");
           JsonNode quote=upstox.quote(user,key);
           if(!quote.path("ltp").isNumber()||quote.path("ltp").decimalValue().signum()<=0)
             throw new IllegalStateException("INVALID_QUOTE");
@@ -98,22 +94,21 @@ public class PortfolioRefreshService {
           if(includeHistory){
             try{
               LocalDate today=LocalDate.now(MarketCalendarService.IST);
-              // Never mark a possibly unfinished current-day candle complete.
-              LocalDate end=today.minusDays(1);
+              // Use the exact published previous session without touching today.
+              LocalDate end=new MarketCalendarService(jdbc).lastTradingDay((String)mapping.get("exchange"),today);
               Map<String,Object> history=jdbc.queryForMap("""
-                SELECT count(c.*) candle_count,max(c.candle_time)::date latest_date
-                FROM instruments i JOIN exchanges e ON e.id=i.exchange_id
-                LEFT JOIN market_candles c ON c.instrument_id=i.id AND c.timeframe='1d'
-                  AND c.is_complete AND c.quality_status IN ('VALIDATED_MANUAL','PROVIDER_VALIDATED')
-                JOIN upstox_instrument_map m ON m.exchange_code=e.code AND m.trading_symbol=i.symbol AND m.isin=i.isin
-                AND i.series='EQ' AND i.active AND i.listing_status='ACTIVE'
-                WHERE m.instrument_key=? GROUP BY i.id
-                """,key);
+                SELECT count(*) AS candle_count,max((c.candle_time AT TIME ZONE 'Asia/Kolkata')::date) AS latest_date
+                FROM market_candles c WHERE c.instrument_id=? AND c.timeframe='1d' AND c.is_complete
+                  AND c.quality_status IN ('VALIDATED_MANUAL','PROVIDER_VALIDATED')
+                  AND (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date<=?
+                """,mapping.get("id"),end);
               long count=((Number)history.get("candle_count")).longValue();
               Object raw=history.get("latest_date");
               LocalDate latest=raw instanceof java.sql.Date d?d.toLocalDate():raw instanceof LocalDate d?d:null;
-              if(count<21||latest==null||latest.isBefore(today.minusDays(5)))
-                historySynced+=upstox.dailyCandles(user,key,today.minusMonths(6),end);
+              if(count<21||latest==null||latest.isBefore(end)){
+                LocalDate start=count<21||latest==null?today.minusMonths(6):latest.plusDays(1);
+                historySynced+=upstox.dailyCandles(user,key,start,end);
+              }
             }catch(FeedHttp.ProviderHttpException ex){
               if(Set.of(401,403,429).contains(ex.status()))rejectedOwners.put(user,ex.reason());
               skipped.add(issue(symbol,ex.reason()));

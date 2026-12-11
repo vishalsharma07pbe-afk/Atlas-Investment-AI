@@ -12,8 +12,44 @@ public class PortfolioReviewService {
   private final JdbcTemplate jdbc;
   private final com.fasterxml.jackson.databind.ObjectMapper json;
   private final PortfolioThesisService thesis;
+  @org.springframework.beans.factory.annotation.Value("${MARKET_DATA_USAGE_RIGHTS_CONFIRMED:false}") boolean marketRights;
+  @org.springframework.beans.factory.annotation.Value("${MARKET_DATA_ENTITLEMENT_CONFIRMED:false}") boolean marketEntitlement;
   public PortfolioReviewService(JdbcTemplate jdbc,com.fasterxml.jackson.databind.ObjectMapper json,PortfolioThesisService thesis){
     this.jdbc=jdbc;this.json=json;this.thesis=thesis;
+  }
+
+  public Map<String,Object> heldStocks(UUID owner){
+    Instant now=Instant.now();
+    var holdings=jdbc.queryForList("""
+      SELECT p.id,p.symbol AS recorded_symbol,p.quantity,p.average_cost,p.last_price AS recorded_mark,
+        p.price_as_of AS recorded_mark_at,i.id AS instrument_id,i.exchange,i.isin,i.symbol,i.security_name,i.identity_basis,
+        q.ltp AS provider_mark,q.quoted_at AS provider_mark_at,q.received_at AS provider_mark_received_at
+      FROM personal_holdings p
+      """+PortfolioEquityIdentity.JOIN+"""
+      LEFT JOIN upstox_market_quotes q ON ? AND q.instrument_key=i.exchange||'_EQ|'||i.isin
+        AND q.source_code='UPSTOX' AND q.ltp>0 AND q.quoted_at BETWEEN now()-interval '15 minutes' AND now()
+        AND q.received_at BETWEEN q.quoted_at AND now()
+        AND EXISTS (SELECT 1 FROM market_sessions ms JOIN exchanges e ON e.id=ms.exchange_id
+          WHERE e.code=i.exchange AND ms.session_date=(now() AT TIME ZONE 'Asia/Kolkata')::date
+            AND ms.session_type='REGULAR' AND ms.is_trading_day AND q.quoted_at>=ms.open_time AND now()<ms.close_time)
+      WHERE p.user_id=? AND p.asset_type='EQUITY' AND p.quantity>0 ORDER BY p.id
+      """,marketRights&&marketEntitlement,owner);
+    var report=new LinkedHashMap<>(HeldStockResearch.assess(holdings,thesis.heldEvidence(holdings),now));
+    if(!holdings.isEmpty()){
+      var journalHoldings=holdings.stream().map(h->{
+        Map<String,Object> row=new LinkedHashMap<>(h);
+        row.put("symbol",h.get("recorded_symbol"));row.put("asset_type","EQUITY");
+        if(h.get("average_cost") instanceof BigDecimal cost)row.put("invested",((BigDecimal)h.get("quantity")).multiply(cost));
+        return row;
+      }).toList();
+      try{
+        var journal=PortfolioJournalLots.collectEquity(jdbc,owner,journalHoldings,now.atZone(MarketCalendarService.IST).toLocalDate());
+        report.put("holding_period_evidence",Map.of("status",journal.get("status"),"holdings",journal.get("holdings")));
+      }catch(org.springframework.dao.DataAccessException ignored){
+        report.put("holding_period_evidence",Map.of("status","JOURNAL_UNAVAILABLE","holdings",List.of()));
+      }
+    }
+    return report;
   }
 
   private String revision(UUID owner){

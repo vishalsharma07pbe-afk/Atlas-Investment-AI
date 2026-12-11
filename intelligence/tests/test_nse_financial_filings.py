@@ -20,6 +20,28 @@ def html(declaration="Statement on impact of audit qualification"):
     return ("<table>"+"".join(row([k,v]) for k,v in meta.items())+"</table><table>"+"".join(row(["",*r]) for r in income)+"</table><table>"+"".join(row(r) for r in cash)+"</table><table>"+row(["Auditor's opinion","Qualified opinion"])+"</table>").encode()
 
 class FinancialFilingTests(unittest.TestCase):
+    def test_held_exchange_filing_uses_exact_registry_without_public_selection(self):
+        from contextlib import closing
+        from pathlib import Path
+        instant=datetime(2026,11,27,6,tzinfo=timezone.utc)
+        exact={"id":7,"symbol":"EXAMPLE","isin":ISIN,"exchange":"NSE"}
+        snapshot={"enabled":True,"scope":"HELD_STOCK_RESEARCH_ONLY","held_listings":[exact,
+            {**exact,"id":8,"exchange":"BSE"},{**exact,"id":9,"isin":"INE009A01021","symbol":"UNCHECKED SPACE"}]}
+        receipt={**f.parse(html(),ISIN,PERIOD,TODAY),"source_url":URL,"source_sha256":"a"*64,
+            "acquisition_method":f.INDEX_METHOD,"index_source":f.INDEX,"index_sha256":"b"*64}
+        with tempfile.TemporaryDirectory() as folder:
+            def connect():
+                db=sqlite3.connect(Path(folder)/"held.sqlite3");db.row_factory=sqlite3.Row;return db
+            loader=Mock(return_value=receipt)
+            with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
+                self.assertFalse(f.refresh(snapshot,connect,instant,index_loader=loader))
+                self.assertFalse(f.refresh(snapshot,connect,instant,index_loader=loader,reserve_held=lambda:False))
+                loader.assert_not_called()
+                self.assertTrue(f.refresh(snapshot,connect,instant,index_loader=loader,reserve_held=lambda:True))
+                loader.assert_called_once_with("EXAMPLE",ISIN,TODAY)
+                with closing(connect()) as db:
+                    self.assertEqual([(r[0],r[1]) for r in db.execute("SELECT isin,status FROM nse_financial_filings")],[(ISIN,"AVAILABLE")])
+
     def test_working_capital_requires_a_reported_unambiguous_signed_total(self):
         heading = ["Adjustments for changes in working capital:", ""]
         subtotal = ["Total Changes in Working Capital", "(625.50)"]

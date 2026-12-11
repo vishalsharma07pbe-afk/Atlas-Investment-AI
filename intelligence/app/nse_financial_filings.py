@@ -629,22 +629,43 @@ def _targets(snapshot,instant,links):
     return targets,priority
 
 
-def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover,*,annual_loader=None):
+def held_symbols(snapshot):
+    """Exact registry listings supplied by the private, authenticated backend feed."""
+    listings={}
+    for row in snapshot.get("held_listings",[]):
+        if not isinstance(row,dict) or row.get("exchange")!="NSE":continue
+        isin,symbol,listing=row.get("isin"),row.get("symbol"),row.get("id")
+        if exact_isin(isin) and isinstance(symbol,str) and re.fullmatch(r"[A-Z0-9._&-]{1,40}",symbol) and type(listing) is int and listing>0:
+            listings.setdefault(isin,set()).add((listing,symbol))
+    return {i:next(iter(matches))[1] for i,matches in listings.items() if len(matches)==1}
+
+
+def _held_targets(snapshot, links):
+    automatic=index_permitted()
+    return {i:None if i in links else symbol for i,symbol in held_symbols(snapshot).items() if i in links or automatic}
+
+
+def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover,*,annual_loader=None,reserve_held=None):
     if not snapshot.get("enabled") or not permitted():return False
     today=instant.astimezone(IST).date()
     links=read_manifest(today,path)
     annual_manifest_links = annual_manifest(today, path)
     annual_links = annual_manifest_links or {}
-    targets,priority=_targets(snapshot,instant,links)
     public = snapshot.get("scope") == "PUBLIC_MARKET_RESEARCH_ONLY"
+    held = snapshot.get("scope")=="HELD_STOCK_RESEARCH_ONLY"
+    if held:
+        if not callable(reserve_held):return False
+        targets=_held_targets(snapshot,links);priority=set(targets)
+    else:
+        targets,priority=_targets(snapshot,instant,links)
     if public:
         from . import official_earnings_validation
         # Only prioritize already authorized exact public acquisition targets.
         # Never broaden the publisher scope to arbitrary historical identities.
         priority.update(set(official_earnings_validation.due_identities(connect,instant)) & targets.keys())
     annual_candidates = targets
-    if public and annual_links:
-        extra_targets, annual_priority = _targets(snapshot, instant, annual_links)
+    if (public or held) and annual_links:
+        extra_targets,annual_priority=(_held_targets(snapshot,annual_links),set()) if held else _targets(snapshot,instant,annual_links)
         annual_candidates = targets | extra_targets
         priority = priority | annual_priority
     stamp=instant.isoformat()
@@ -679,14 +700,14 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
         # Share the publisher cooldown and alternate due annual and quarterly requests.
         annual_targets = {}
         current_annual = False
-        allow_index = public and index_permitted()
+        allow_index = (public or held) and index_permitted()
         # An official annual link may outlive the rotating public watch sample.
         # Finish the already discovered document under its original grant and
         # timestamp. Publication still requires a current matching issuer.
-        if allow_index:
+        if allow_index and public:
             annual_candidates = set(annual_candidates) | {isin for isin,row in old.items()
                 if isin not in links and row["payload"] and annual_lead(row,today,instant)}
-        if public and (allow_index or annual_manifest_links is not None):
+        if (public or held) and (allow_index or annual_manifest_links is not None):
             for isin in annual_candidates:
                 lead = annual_source(isin, annual_links, None if isin in links else old.get(isin),
                                      today, instant, allow_index)
@@ -716,6 +737,7 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             return current_annual or any(i in old and old[i]["status"]=="AVAILABLE"
                 and old[i]["attempted_at"]>=(instant-timedelta(hours=24)).isoformat()
                 and not changed(i) for i in targets)
+        if held and not reserve_held():return False
         rotation=db.execute("SELECT priority_streak FROM nse_financial_filing_rotation WHERE singleton=1").fetchone()
         streak=rotation[0] if rotation else 0
         preferred=[i for i in due if i in priority]

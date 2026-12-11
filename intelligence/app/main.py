@@ -1367,6 +1367,7 @@ def automatic_watch_outcomes(horizon: Literal["SWING", "SHORT_TERM", "LONG_TERM"
 class PortfolioThesisIdentity(BaseModel):
     isin: str = Field(pattern=r"^IN[A-Z0-9]{10}$")
     exchange: Literal["NSE","BSE"]
+    instrument_id: int | None = Field(default=None,ge=1,strict=True)
     model_config = {"extra":"forbid"}
 
 
@@ -1384,15 +1385,20 @@ class PortfolioThesisFund(BaseModel):
 class PortfolioThesisRead(BaseModel):
     identities: list[PortfolioThesisIdentity] = Field(max_length=100)
     funds: list[PortfolioThesisFund] = Field(default_factory=list,max_length=20)
+    foundation: bool = False
     model_config = {"extra":"forbid"}
 
 
 @app.post("/api/v1/internal/portfolio-thesis")
 def internal_portfolio_thesis(request: FastAPIRequest, body: PortfolioThesisRead):
     _require_internal_service(request)
-    from .portfolio_thesis import read, fund_evidence
+    from .portfolio_thesis import read, read_foundation, fund_evidence
     try:
-        result=read([item.model_dump() for item in body.identities]) if body.identities else {"items":{},"status":"NO_EQUITY_IDENTITIES"}
+        if body.foundation:
+            if body.funds or any(item.instrument_id is None for item in body.identities):
+                raise HTTPException(status_code=422,detail="Expected exact held equity identities")
+            return read_foundation([item.model_dump() for item in body.identities])
+        result=read([item.model_dump(exclude_none=True) for item in body.identities]) if body.identities else {"items":{},"status":"NO_EQUITY_IDENTITIES"}
         if body.funds:
             result["fund_items"]=fund_evidence([item.model_dump() for item in body.funds])
         return result

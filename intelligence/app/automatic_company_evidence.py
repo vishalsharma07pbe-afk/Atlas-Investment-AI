@@ -517,7 +517,7 @@ def _refresh(snapshot, connect, loader, instant, *, explicit_isins=None, followu
         if explicit_isins is None:
             rotation=db.execute("SELECT priority_streak FROM automatic_company_rotation WHERE scope='STOCK'").fetchone()
             streak=rotation["priority_streak"] if rotation else 0
-            peers=peer_candidates(rows,candidates,instant)
+            peers={} if snapshot.get("scope")=="HELD_STOCK_RESEARCH_ONLY" else peer_candidates(rows,candidates,instant)
             peer_due=sorted((i for i in peers if due_now(i)),
                             key=lambda i:(rows[i]["attempted_at"] if i in rows else "",i))
             sample_due=sorted((i for i in sample if i not in candidates and i not in peers and due_now(i)),

@@ -95,7 +95,7 @@ jobs:
       - name: Check Python source syntax
         run: python3 -m compileall -q intelligence/app intelligence/tests scripts tests
       - name: Test production operations safeguards
-        run: python3 -m unittest tests.test_p3_operations -v
+        run: python3 -m unittest tests.test_p3_operations tests.test_held_stock_acceptance -v
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -234,6 +234,9 @@ jobs:
       - name: Start actual Python HTTP intelligence service
         env:
           INTERNAL_SERVICE_TOKEN: bridge-integration-secret-at-least-32-chars
+          ATLAS_AUTONOMOUS_RESEARCH_ENABLED: 'true'
+          ATLAS_PORTFOLIO_THESIS_ENABLED: 'true'
+          ATLAS_RESEARCH_SNAPSHOT_DB: ${{ runner.temp }}/bridge-research.sqlite3
           ATLAS_AI_BUDGET_DB_PATH: ${{ runner.temp }}/ai-bridge-budget.sqlite3
           ATLAS_BRIDGE_CAPTURE_FILE: ${{ runner.temp }}/ai-bridge-capture.json
           PYTHONPATH: intelligence/intelligence-tests:./intelligence/tests:./intelligence

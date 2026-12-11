@@ -287,25 +287,31 @@ def refresh_final_close(snapshot,connect,instant,loader=fetch_final_close):
     return True,bool(items)
 
 
-def attach_final_close(snapshot,connect,instant):
+def cached_final_close(connect,day,instant):
     from contextlib import closing
     import json,re,sqlite3
-    if not final_close_permitted():return
-    day=_close_day(snapshot,instant)
-    if day is None:return
+    if not final_close_permitted() or day is None:return {},None,None
     try:
         with closing(connect()) as db:
-            _close_table(db)
             saved=db.execute("SELECT * FROM nse_final_close WHERE session_date=? AND status='AVAILABLE'",(day.isoformat(),)).fetchone()
-        if not saved or not re.fullmatch(r"[a-f0-9]{64}",saved["source_hash"] or ""):return
+        if not saved or not re.fullmatch(r"[a-f0-9]{64}",saved["source_hash"] or ""):return {},None,None
         t=stamp(saved["attempted_at"])
-        if t is None or not instant-timedelta(hours=48)<=t<=instant:return
+        if t is None or not instant-timedelta(hours=48)<=t<=instant:return {},None,None
         rows=json.loads(saved["payload"])
-        if not isinstance(rows,list) or len(rows)>30000:return
+        if not isinstance(rows,list) or len(rows)>30000:return {},None,None
         values={}
         for i,s,p in rows:
-            if not exact_isin(i) or not isinstance(s,str) or not re.fullmatch(r"[A-Z0-9._&-]{1,40}",s) or type(p) not in (int,float) or number(p) is None or p<=0 or (i,s) in values:return
+            if not exact_isin(i) or not isinstance(s,str) or not re.fullmatch(r"[A-Z0-9._&-]{1,40}",s) or type(p) not in (int,float) or number(p) is None or p<=0 or (i,s) in values:return {},None,None
             values[i,s]=p
+        return values,saved["source_hash"],saved["attempted_at"]
+    except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error):return {},None,None
+
+
+def attach_final_close(snapshot,connect,instant):
+    day=_close_day(snapshot,instant)
+    values,source_hash,_=cached_final_close(connect,day,instant)
+    if not values:return
+    try:
         for section in snapshot.get("sections",[]):
             if section.get("section")!="NSE" or section.get("status")!="READY":continue
             for row in (section.get("result") or {}).get("venue_observations",[]):
@@ -313,6 +319,6 @@ def attach_final_close(snapshot,connect,instant):
                 p=values.get((row.get("isin"),row.get("symbol")))
                 if p is None:continue
                 row["valuation_reference_price"]={"status":"OFFICIAL_NSE_FINAL_CLOSE","source":"NSE_UDIFF_FINAL",
-                    "source_sha256":saved["source_hash"],"price_inr":p,"price_date":day.isoformat(),
+                    "source_sha256":source_hash,"price_inr":p,"price_date":day.isoformat(),
                     "id":row["id"],"exchange":"NSE","isin":row["isin"],"qualified":False}
-    except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error):return
+    except (ValueError,TypeError,KeyError,AttributeError):return
