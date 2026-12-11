@@ -61,6 +61,26 @@ describe("fund coach card",()=>{
   unmount();
   expect(render(<FundCoachCard card={mk(0)}/>).container.textContent).not.toMatch(/Another/);
  });
+ it("lists a found change with its source and dates only inside the numbers fold",()=>{
+  const event={type:"MANAGER_CHANGE",text:"The fund managers named in the fund's scheme document changed.",before:"Manager A",after:"Manager B",detected_on:"2026-11-25",
+   source:{name:"AMFI scheme information document (as reported by a secondary AMFI-derived dataset, not independently verified)",url:"https://example.org/x",document_date:"2026-11-25",previous_document_date:"2026-11-24"}};
+  const c=card({health:{tag:"WATCH",headline:"Worth watching",why:event.text+" Look again at your next review."},events:[event],
+   root_cause:{status:"SOURCED_EVENTS",text:event.text+" caveat",caveat:"These are changes we can see in documents. We cannot say they explain the fund's results."}});
+  const {container}=render(<FundCoachCard card={c}/>);
+  const fold=container.querySelector("details")!;
+  expect(fold.textContent).toContain("document dated 2026-11-25");
+  expect(fold.textContent).toContain("We noticed it on 2026-11-25");
+  expect(fold.textContent).toContain("Before: Manager A. Now: Manager B.");
+  expect(fold.textContent).toContain("We cannot say they explain the fund's results.");
+  const outside=container.textContent!.replace(fold.textContent!,"");
+  expect(outside).not.toContain("Manager A");expect(outside).not.toContain("document dated");   // first screen keeps its budget
+  expect(container.querySelector(".coach-tag")!.textContent).toContain("Watch");
+ });
+ it("keeps the we-have-not-checked wording when there is no event source",()=>{
+  const {container}=render(<FundCoachCard card={card()}/>);
+  expect(container.querySelector("details")!.textContent).toContain("We have not checked");
+  expect(container.querySelector("ul[aria-label='Changes found at the fund']")).toBeNull();
+ });
  it("shows no survivorship line and invents nothing without counts",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
   expect(container.textContent).not.toMatch(/no longer listed|closed or merged/);

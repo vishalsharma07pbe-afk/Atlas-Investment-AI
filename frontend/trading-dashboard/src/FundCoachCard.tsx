@@ -1,11 +1,13 @@
 import {finite,signed} from "./ResearchVisuals";
 
 export type CoachPeriod={years:number;status:string;band?:"AHEAD_OF_SIMILAR"|"IN_LINE_WITH_SIMILAR"|"BEHIND_SIMILAR";fund_percent?:number|null;peer_median_percent?:number;beats_count?:number;peer_count?:number;cohort_size?:number;no_longer_listed_count?:number;confirmed_closed_or_merged_count?:number;unplaced_no_longer_listed_count?:number;existed_at_start_count?:number};
+export type CoachEvent={type:string;text:string;before:string;after:string;detected_on:string;source:{name:string;url:string;document_date:string;previous_document_date:string}};
 export type CoachCard={
  methodology:string;
  health:{tag:"STRONG"|"STEADY"|"WATCH"|"TOO_EARLY";headline:string;why:string};
  periods:CoachPeriod[];
- root_cause:{status:string;text:string};
+ root_cause:{status:string;text:string;caveat?:string};
+ events?:CoachEvent[];
  next_move:{move:string;text:string;review_on:string;what_would_change_our_view:string};
  confidence:{facts:{level:"HIGH"|"MEDIUM"|"LOW";periods_compared:number;smallest_group:number};outcome:string};
  comparison_note?:string;
@@ -52,7 +54,12 @@ export default function FundCoachCard({card}:{card:CoachCard}){
     {card.periods.filter(p=>finite(p.existed_at_start_count)&&finite(p.no_longer_listed_count)).map(p=><li key={p.years}>{yearsLabel(p.years)} ago: {p.existed_at_start_count} similar funds existed. At least {p.no_longer_listed_count} {p.no_longer_listed_count===1?"is":"are"} no longer listed.{finite(p.confirmed_closed_or_merged_count)&&p.confirmed_closed_or_merged_count>0?` ${p.confirmed_closed_or_merged_count} of ${p.confirmed_closed_or_merged_count===1?"them is":"them are"} confirmed closed or merged.`:""} They are not ranked.{finite(p.unplaced_no_longer_listed_count)&&p.unplaced_no_longer_listed_count>0?` Another ${p.unplaced_no_longer_listed_count} ${p.unplaced_no_longer_listed_count===1?"scheme in this category is":"schemes in this category are"} also no longer listed. AMFI did not say whether they were Direct or Regular, so we can't tell if they're comparable.`:""}</li>)}
    </ul>}
    <p className="muted tiny">What would change our view: {card.next_move.what_would_change_our_view}</p>
-   <p className="muted tiny">{card.root_cause.text}</p>
+   {card.events&&card.events.length>0?<>
+    <ul className="muted tiny" aria-label="Changes found at the fund">
+     {card.events.map(e=><li key={e.type+e.source.document_date}>{e.text} Source: {e.source.name}, document dated {e.source.document_date} (the one before was dated {e.source.previous_document_date}). We noticed it on {e.detected_on}. Before: {e.before}. Now: {e.after}.</li>)}
+    </ul>
+    {card.root_cause.caveat&&<p className="muted tiny">{card.root_cause.caveat}</p>}
+   </>:<p className="muted tiny">{card.root_cause.text}</p>}
    <p className="muted tiny">{card.confidence.outcome}</p>
    {card.comparison_note&&<p className="muted tiny">{card.comparison_note}</p>}
   </details>
