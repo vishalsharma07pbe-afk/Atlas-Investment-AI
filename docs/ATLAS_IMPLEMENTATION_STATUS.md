@@ -1,5 +1,13 @@
 # ATLAS implementation checkpoint
 
+## Fragment 1 Batch 2 held-stock decisions, 11 December 2026 IST
+
+Batch 1 merged as PR #377 at `d7121204` after all 19 hosted jobs passed. Its accepted source limitations remain in force and its existing acquisition jobs remain active. Batch 2 runs locally on `codex/held-stock-personal-decision-intelligence`. The owner API publishes versioned held-equity decisions, nine candidate actions, separate assessments, source links, conditional price and valuation components, local position arithmetic and a shared capital and risk budget. It reuses the private research profile, portfolio scheduler, cash journal, existing accepted valuation models and the optional local AI challenge.
+
+Final signed-in acceptance at 20:16 IST on implementation `4dc2e42f` passed all eight checks across nine holdings. The report contained nine decision and monitoring plans, eight matched broad-market histories, eight observed pivot checkpoints, eight price-risk review levels and seven prior revisions visible to the owner. The registry worker retained authorized NSE tick metadata and the benchmark comparison accepted verified date-labelled Upstox equity bars. See the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-2-held-stock-decisions-11-december-2026-ist).
+
+**Next executable task.** Review the signed-in Batch 2 result. Source acquisition continues at its existing cadence. Comparable issuer filings, supported industry mappings, exact valuation inputs, signed review and a current owner mandate remain prerequisites for their dependent components. Batch 2 hosted CI is pending. Batch 3 awaits review.
+
 ## Fragment 1 Batch 1 owner research delivery, 11 December 2026 IST
 
 The initial signed-in owner check passed its five structural and arithmetic checks and produced 126 `PENDING` domains. In the running stack, Java's default cleartext HTTP/2 upgrade left FastAPI with no JSON body. It returned 422 and Java suppressed the failure. The portfolio bridge now uses HTTP/1.1, reports typed delivery failures, and retries smaller batches when a response exceeds the existing size cap. The rebuilt backend delivered **9/9 actual profiles** with **zero delivery failures**. The signed-in owner rerun at 15:58 IST passed all five checks and reported nine market-ready holdings, 95 populated assessments and zero pending. Overall source coverage was `PARTIAL_EVIDENCE`. See the [acceptance record](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-1-owner-research-delivery-11-december-2026-ist).
