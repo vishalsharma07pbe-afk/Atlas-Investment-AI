@@ -44,7 +44,10 @@ final class PortfolioHoldingRelativeStrength {
          AND ds.enabled AND c.candle_time<=now()
          AND EXISTS(SELECT 1 FROM market_sessions ms WHERE ms.exchange_id=i.exchange_id
            AND ms.session_date=(c.candle_time AT TIME ZONE 'Asia/Kolkata')::date
-           AND ms.session_type='REGULAR' AND ms.is_trading_day AND ms.close_time=c.candle_time)) AS eligible
+           AND ms.session_type='REGULAR' AND ms.is_trading_day AND ms.close_time<=now()
+           AND (ms.close_time=c.candle_time OR (
+             ds.source_code='UPSTOX' AND c.source_revision='UPSTOX_V3_PRICE_ADJUSTED_V1'
+             AND (c.candle_time AT TIME ZONE 'Asia/Kolkata')::time=TIME '00:00:00')))) AS eligible
      FROM market_candles c JOIN instruments i ON i.id=c.instrument_id
      JOIN exchanges e ON e.id=i.exchange_id LEFT JOIN data_sources ds ON ds.id=c.source_id
      WHERE c.instrument_id=? AND i.isin=? AND e.code='NSE' AND i.active AND i.listing_status='ACTIVE'

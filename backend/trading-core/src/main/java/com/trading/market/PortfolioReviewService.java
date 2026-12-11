@@ -22,7 +22,7 @@ public class PortfolioReviewService {
     Instant now=Instant.now();
     var holdings=jdbc.queryForList("""
       SELECT p.id,p.symbol AS recorded_symbol,p.quantity,p.average_cost,p.last_price AS recorded_mark,
-        p.price_as_of AS recorded_mark_at,i.id AS instrument_id,i.exchange,i.isin,i.symbol,i.security_name,i.identity_basis,
+        p.price_as_of AS recorded_mark_at,i.id AS instrument_id,i.exchange,i.isin,i.symbol,i.security_name,i.tick_size,i.identity_basis,
         q.ltp AS provider_mark,q.quoted_at AS provider_mark_at,q.received_at AS provider_mark_received_at
       FROM personal_holdings p
       """+PortfolioEquityIdentity.JOIN+"""

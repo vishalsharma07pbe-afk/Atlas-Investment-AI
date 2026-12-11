@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  }
  public UpstoxFeedService(JdbcTemplate jdbc,FeedHttp http,VersionedVaultReader vault){this.jdbc=jdbc;this.http=http;this.vault=vault;}
  private static final String MASTER="https://assets.upstox.com/market-quote/instruments/exchange/";
+ static final String NSE_TICK_MASTER_REVISION="UPSTOX_INSTRUMENT_MASTER_NSE_TICK_V1";
  enum MasterFailure { INVALID_JSON, INVALID_ENVELOPE, DUPLICATE_KEY, NO_VALID_EQUITIES, REGISTRY_WRITE_FAILED, MAPPING_WRITE_FAILED, IDENTITY_CONFLICT }
  static final class MasterImportException extends IllegalStateException{
   private final String code;
@@ -63,6 +64,9 @@ import org.springframework.transaction.annotation.Transactional;
     if(!validEquityIdentity(exchange,key,isin))continue;
     if(key.matches("BSE_EQ[|][0-9]{1,10}")&&!key.equals("BSE_EQ|"+item.path("exchange_token").asText("")))continue;
     if(!seen.add(key))throw new MasterImportException(exchange,MasterFailure.DUPLICATE_KEY);
+    boolean refreshNseTick=retainRoster&&"NSE".equals(exchange);
+    BigDecimal tick=refreshNseTick&&"NSE_EQ".equals(item.path("segment").asText())?nseCashTickInr(item.path("tick_size")):null;
+    String revision=refreshNseTick?NSE_TICK_MASTER_REVISION:"UPSTOX_INSTRUMENT_MASTER";
     Object[] observation={key,isin,symbol,type,securityType(item),false};
     if(retainRoster)roster.add(observation);
     // Do not relabel existing historical observations to a different security.
@@ -79,24 +83,26 @@ import org.springframework.transaction.annotation.Transactional;
       if(identities.size()!=1||!"EQ".equals(identities.getFirst().get("series")))continue;
       mapped=jdbc.update("""
         UPDATE instruments i SET symbol=?,security_name=COALESCE(?,i.security_name),
+          tick_size=CASE WHEN ? THEN ? ELSE i.tick_size END,
           instrument_type='EQ',listing_status='ACTIVE',active=true,
-          source='UPSTOX',source_revision='UPSTOX_INSTRUMENT_MASTER',updated_at=now()
+          source='UPSTOX',source_revision=?,updated_at=now()
         WHERE i.id=? AND i.isin=? AND i.series='EQ'
           AND NOT EXISTS(SELECT 1 FROM instruments other WHERE other.exchange_id=i.exchange_id
             AND other.symbol=? AND other.series='EQ' AND other.id<>i.id)
-        """,symbol,displayName,identities.getFirst().get("id"),isin,symbol);
+        """,symbol,displayName,refreshNseTick,tick,revision,identities.getFirst().get("id"),isin,symbol);
      }else mapped=jdbc.update("""
-      INSERT INTO instruments(exchange_id,symbol,series,isin,security_name,instrument_type,
+      INSERT INTO instruments(exchange_id,symbol,series,isin,security_name,instrument_type,tick_size,
         listing_status,active,source,source_revision,updated_at)
-      VALUES ((SELECT id FROM exchanges WHERE code=?),?,'EQ',?,?,?,'ACTIVE',true,
-        'UPSTOX','UPSTOX_INSTRUMENT_MASTER',now())
+      VALUES ((SELECT id FROM exchanges WHERE code=?),?,'EQ',?,?,?,?,'ACTIVE',true,
+        'UPSTOX',?,now())
       ON CONFLICT(exchange_id,symbol,series) DO UPDATE SET
         isin=EXCLUDED.isin,security_name=COALESCE(EXCLUDED.security_name,instruments.security_name),
+        tick_size=CASE WHEN ? THEN EXCLUDED.tick_size ELSE instruments.tick_size END,
         instrument_type=EXCLUDED.instrument_type,listing_status='ACTIVE',active=true,
-        source='UPSTOX',source_revision='UPSTOX_INSTRUMENT_MASTER',updated_at=now()
+        source='UPSTOX',source_revision=EXCLUDED.source_revision,updated_at=now()
       WHERE instruments.isin=EXCLUDED.isin OR (instruments.isin IS NULL AND NOT EXISTS(
         SELECT 1 FROM market_candles c WHERE c.instrument_id=instruments.id))
-      """,exchange,symbol,isin,displayName,"EQ");}
+      """,exchange,symbol,isin,displayName,"EQ",tick,revision,refreshNseTick);}
     catch(org.springframework.dao.DataAccessException ex){throw new MasterImportException(exchange,MasterFailure.REGISTRY_WRITE_FAILED);}
     if(mapped!=1)continue;
     int written;
@@ -148,6 +154,14 @@ import org.springframework.transaction.annotation.Transactional;
  static String securityType(JsonNode item){
   String type=item.path("security_type").asText("");
   return Set.of("NORMAL","SME","RELIST","PCA","IPO").contains(type)?type:"UNKNOWN";
+ }
+ // The NSE cash BOD master carries whole paise. The registry stores INR.
+ // An unfamiliar unit or segment cannot supply an executable price increment.
+ static BigDecimal nseCashTickInr(JsonNode value){
+  if(!value.isNumber()||!Double.isFinite(value.asDouble()))return null;
+  BigDecimal paise=value.decimalValue().stripTrailingZeros();
+  if(paise.signum()<=0||paise.compareTo(BigDecimal.valueOf(1000))>0||paise.scale()>0)return null;
+  return paise.movePointLeft(2);
  }
  static boolean validEquityIdentity(String exchange,String key,String isin){
   return isin.matches("IN[A-Z0-9]{9}[0-9]") && (

@@ -14,7 +14,7 @@ class LiveFeedsMockHttpTest {
   JdbcTemplate db=mock(JdbcTemplate.class);FeedHttp http=mock(FeedHttp.class);
   UpstoxFeedService svc=new UpstoxFeedService(db,http,mock(VersionedVaultReader.class));
   try{
-   when(db.update(anyString(),any(),any(),any(),any(),any())).thenReturn(1);
+   when(db.update(contains("INSERT INTO instruments"),any(Object[].class))).thenReturn(1);
    when(db.update(anyString(),any(),any(),any(),any(),any(),any(),any())).thenReturn(1);
    when(http.get(contains("NSE.json.gz"),isNull(),anyInt())).thenReturn("[{\"instrument_key\":\"NSE_EQ|INE002A01018\",\"exchange\":\"NSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"RELIANCE\",\"name\":\"Reliance Industries Limited\",\"isin\":\"INE002A01018\"}]".getBytes());
    when(http.get(contains("BSE.json.gz"),isNull(),anyInt())).thenReturn("[{\"instrument_key\":\"BSE_EQ|500325\",\"exchange\":\"BSE\",\"exchange_token\":\"500325\",\"instrument_type\":\"A\",\"trading_symbol\":\"RELIANCE\",\"name\":\"Reliance Industries Limited\",\"isin\":\"INE002A01018\"}]".getBytes());
@@ -27,7 +27,7 @@ class LiveFeedsMockHttpTest {
   var svc=new UpstoxFeedService(db,http,mock(VersionedVaultReader.class));
   String nse="{\"instrument_key\":\"NSE_EQ|INE002A01018\",\"exchange\":\"NSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"RELIANCE\",\"isin\":\"INE002A01018\"}";
   String bse="{\"instrument_key\":\"BSE_EQ|500325\",\"exchange\":\"BSE\",\"exchange_token\":\"500325\",\"instrument_type\":\"A\",\"trading_symbol\":\"RELIANCE\",\"isin\":\"INE002A01018\"}";
-  when(db.update(anyString(),any(),any(),any(),any(),any())).thenReturn(1);
+  when(db.update(contains("INSERT INTO instruments"),any(Object[].class))).thenReturn(1);
   when(db.update(anyString(),any(),any(),any(),any(),any(),any(),any())).thenReturn(1);
   when(http.get(contains("NSE.json.gz"),isNull(),anyInt())).thenReturn(("["+nse+"]").getBytes());
   when(http.get(contains("BSE.json.gz"),isNull(),anyInt())).thenReturn(("["+bse+","+bse+"]").getBytes());
@@ -40,7 +40,7 @@ class LiveFeedsMockHttpTest {
   assertThatThrownBy(svc::syncMaster).isInstanceOfSatisfying(UpstoxFeedService.MasterImportException.class,
     ex->assertThat(FeedRefreshScheduler.failureCode(ex)).isEqualTo("UPSTOX_BSE_MASTER_NO_VALID_EQUITIES"));
   when(http.get(contains("BSE.json.gz"),isNull(),anyInt())).thenReturn( ("["+bse+"]").getBytes());
-  when(db.update(contains("INSERT INTO instruments"),eq("BSE"),any(),any(),any(),any()))
+  when(db.update(contains("INSERT INTO instruments"),eq("BSE"),any(),any(),any(),any(),any(),any(),any()))
     .thenThrow(new org.springframework.dao.DataIntegrityViolationException("private database detail"));
   assertThatThrownBy(svc::syncMaster).isInstanceOfSatisfying(UpstoxFeedService.MasterImportException.class,
     ex->{assertThat(FeedRefreshScheduler.failureCode(ex)).isEqualTo("UPSTOX_BSE_MASTER_REGISTRY_WRITE_FAILED");

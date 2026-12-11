@@ -9,7 +9,7 @@ public final class PortfolioEquityIdentity {
   public static final String JOIN = """
     LEFT JOIN LATERAL (
       WITH candidates AS (
-        SELECT x.id,e.code AS exchange,x.isin,x.symbol,x.security_name
+        SELECT x.id,e.code AS exchange,x.isin,x.symbol,x.security_name,x.tick_size
         FROM instruments x JOIN exchanges e ON e.id=x.exchange_id
         WHERE upper(x.symbol)=upper(p.symbol) AND x.active AND x.series='EQ'
           AND x.listing_status='ACTIVE' AND x.instrument_type IN ('EQ','EQUITY','STOCK')

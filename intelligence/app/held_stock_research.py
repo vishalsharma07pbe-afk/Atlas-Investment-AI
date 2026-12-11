@@ -224,7 +224,7 @@ def _filing_domain(value,fields,comparison=None):
 
 
 def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,alternate,mark,action_events,instant,*,venue_actions=None):
-    from . import official_announcement_leads, reviewed_valuation_assumptions, valuation_scenarios
+    from . import finsight_reviewed_events, official_announcement_leads, reviewed_valuation_assumptions, valuation_scenarios
     today=instant.astimezone(IST).date()
     original=private.get("company_evidence") or {}
     provider=qsa_functional.provider_report(original,isin,instant)
@@ -257,10 +257,14 @@ def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,al
         report("quarterly","quarterly_income",reported_quarter,reported_quarter.get("latest_period"))
     if annual_value:
         domains["annual"]=_filing_domain(annual_value,("year_to_date","reported_share_inputs","annual_balance_sheet","cash_flow_ytd"),reconciliation)
+        if income_periods:
+            domains["annual"]["data"]["provider_comparisons"]=trends
     elif reconciliation.get("status")=="ISSUER_SOURCE_CONFLICT":
         domains["annual"]=_domain("WITHHELD","CONFLICTING_ANNUAL_FILINGS",data=reconciliation)
     if quarter_value:
         domains["quarterly"]=_filing_domain(quarter_value,("quarter","year_to_date","reported_share_inputs","interim_balance_sheet","cash_flow_ytd"))
+        if reported_quarter.get("latest_period")==quarter_value["period"]:
+            domains["quarterly"]["data"]["provider_comparisons"]=reported_quarter
     elif quarter_conflict:
         domains["quarterly"]=_domain("WITHHELD","CONFLICTING_QUARTERLY_FILINGS")
 
@@ -291,7 +295,8 @@ def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,al
         share=native_pledge
     governance=governance_review.assess({"isin":isin,"independent_pledge_evidence":pledge,
         "independent_financial_evidence":quarter_value},provider,today)
-    disclosures=finsight_disclosures.current(alternate,isin,instant)["groups"]
+    disclosure_report=finsight_disclosures.current(alternate,isin,instant)
+    disclosures=disclosure_report["groups"]
     governance["official_disclosures"]=disclosures.get("GOVERNANCE_FILING",{}).get("receipts",[])
     if pledge_conflict or share_conflict or quarter_conflict or reconciliation.get("status")=="ISSUER_SOURCE_CONFLICT":
         domains["governance"]=_domain("WITHHELD","CONFLICTING_ISSUER_EVIDENCE",data=governance)
@@ -304,14 +309,16 @@ def issuer_domains(isin,private,annual_reports,quarter_reports,native_pledges,al
             retrieved_at=evidence.get("retrieved_at") or shareholding_source.get("retrieved_at"),data=governance)
 
     report("sector_peers","profile",{"sector":profile.get("sector"),"industry":profile.get("industry"),
-        "sector_comparisons":quality.get("sector_comparisons"),"peers":original.get("peer_research")}
+        "sector_comparisons":quality.get("sector_comparisons"),"peers":original.get("peer_research"),
+        "sector_benchmark_key":private.get("sector_benchmark_key")}
         if profile.get("sector") or profile.get("industry") else None)
     official=disclosures.get("COMPANY_ANNOUNCEMENT",{}).get("receipts",[])
     leads=official_announcement_leads.current(alternate,isin,instant)
+    news=private.get("news_evidence") or {}
     if official or leads.get("events"):
         domains["announcements"]=_domain("PARTIAL",source="AUTHORIZED_EXCHANGE_DISCLOSURES",retrieved_at=instant.isoformat(),
-            basis="DOCUMENTS_AND_SEPARATELY_LABELLED_LEADS",data={"official":official,"leads":leads})
-    news=private.get("news_evidence") or {}
+            basis="DOCUMENTS_AND_SEPARATELY_LABELLED_LEADS",data={"official":official,"leads":leads,
+             "independent_events":finsight_reviewed_events.assess(isin,disclosure_report,news,instant)["assessments"]})
     articles=news.get("articles")
     if articles:
         domains["news"]=_domain("PARTIAL",source="AUTHORIZED_COMPANY_NEWS",as_of=articles[0].get("published_at"),
@@ -441,5 +448,6 @@ def read(rows,prior_read,connect,public_connect,instant):
                 if domains[domain]["status"]=="MISSING" and domains[domain]["reason"]=="AUTHORIZED_EVIDENCE_REQUIRED":
                     domains[domain]=_domain("STALE","PROVIDER_CAPTURE_EXPIRED",retrieved_at=old.isoformat())
         out[f"{exchange}:{isin}:{instrument}"]={"isin":isin,"exchange":exchange,"instrument_id":instrument,
-             "methodology":VERSION,"checked_at":instant.isoformat(),"qualified":False,"domains":domains}
+             "methodology":VERSION,"checked_at":instant.isoformat(),"qualified":False,"domains":domains,
+             "local_challenge":private.get("ai_review"),"local_challenge_status":private.get("ai_status")}
     return {"items":out,"status":"ENABLED","methodology":VERSION}

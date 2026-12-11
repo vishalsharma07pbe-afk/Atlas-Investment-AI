@@ -59,6 +59,9 @@ def run(base):
     anonymous=Browser(base)
     anonymous.request("/api/v1/portfolio/review",expected=401)
     anonymous.request("/api/v1/portfolio/held-stock-research",expected=401)
+    anonymous.request("/api/v1/portfolio/held-stock-decisions",expected=401)
+    anonymous.request("/api/v1/portfolio/held-stock-decisions/averaging","POST",
+                      {"holdingId":1,"wholeShares":1,"entryPriceInr":100},expected=401)
     anonymous.request("/intelligence/api/v1/internal/portfolio-opportunities",expected=401)
     for path,method,body in legacy_portfolio_routes():
         anonymous.request(path,method,body,expected=401)
