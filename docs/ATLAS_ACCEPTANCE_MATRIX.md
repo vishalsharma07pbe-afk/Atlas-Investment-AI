@@ -10,7 +10,9 @@
 
 At 20:36 IST the signed-in run passed all nine checks on nine actual holdings. The added check independently verified exposure, costs, break-even and downside for nine owner-defined hypothetical additions with no cash reservation. All nine had review checkpoints. Eight had dated financial observations, eight had technical support, nine had technical resistance and two had source-dated company events. Before and after, one was hold-and-monitor, eight were insufficient evidence, two holdings had supported causes and one had a supported thesis. Six still lacked comparable growth evidence and two still needed comparable current annual and quarterly results. No signed valuation scenario, qualified entry range, target, staged addition, actionable stop-loss or matched sector comparison was published. The separate whole-engine check passed runtime, stored evidence and the source audit. Advanced outputs and final evidence remain incomplete.
 
-Both coaches compile and pass their integrated tests. Local results were 516 Java, 1,560 offline intelligence, 682 frontend and 29 operations tests, 185 compatible API mappings, and a disposable full-stack HTTP smoke. The verified local backup is `20261211T150233Z`. Production-scale and hosted checks are linked in [PR #379](https://github.com/vishalsharma07pbe-afk/Atlas-Investment-AI/pull/379).
+The resumed Ollama service returned an unsupported citation through the earlier general research schema. The typed local schema restricted choices to existing source observations. The subsequent budgeted run produced one grounded review in the private research cache.
+
+Both coaches compile and pass their integrated tests. Local results were 516 Java, 1,561 offline intelligence, 682 frontend and 29 operations tests, 185 compatible API mappings, and a disposable full-stack HTTP smoke. The verified local backup is `20261211T150233Z`. Production-scale and hosted checks are linked in [PR #379](https://github.com/vishalsharma07pbe-afk/Atlas-Investment-AI/pull/379).
 
 ## Fragment 1 Batch 2 held-stock decisions, 11 December 2026 IST
 

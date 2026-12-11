@@ -130,8 +130,16 @@ class AIFailoverTests(unittest.TestCase):
             self.assertEqual(reserve.call_count,2)
 
     def test_local_challenge_restricts_citations_to_known_paths(self):
+        import json
         path="/FINANCIAL/QUARTER/NET_PROFIT/has_seasonal_comparison"
-        with patch.object(ai,"_order",return_value=["OLLAMA","GROQ"]), +             patch.object(ai,"_enabled",return_value=True), +             patch.object(ai.ai_budgets,"reserve",return_value=True), +             patch.object(ai,"_record_success"), +             patch.object(ai,"_defer_failure"), +             patch.object(ai,"_generate",return_value=json.dumps({"review":[path]})) as generate:
+        with (
+            patch.object(ai,"_order",return_value=["OLLAMA","GROQ"]),
+            patch.object(ai,"_enabled",return_value=True),
+            patch.object(ai.ai_budgets,"reserve",return_value=True),
+            patch.object(ai,"_record_success"),
+            patch.object(ai,"_defer_failure"),
+            patch.object(ai,"_generate",return_value=json.dumps({"review":[path]})) as generate,
+        ):
             result=ai.local_evidence_challenge("Review supplied evidence",[path])
             self.assertEqual(result["status"],"MODEL_GROUNDED")
             provider,_,schema,_=generate.call_args.args
