@@ -50,7 +50,7 @@ def main():
         for spec in args.snapshot:
             years,rest=spec.split("=",1);day,path=rest.split(":",1)
             schemes,s=cand.parse_listing(Path(path).read_text(errors="replace"))
-            snapshots[int(years)]=(date.fromisoformat(day),schemes,s["unclassified_codes"])
+            snapshots[int(years)]=(date.fromisoformat(day),schemes,s["unclassified_categories"])
     else:
         for years in cand.WINDOW_YEARS:
             day=cand.snapshot_target(current_date,years)
@@ -59,7 +59,7 @@ def main():
                 if len(schemes)>=MIN_SCHEMES and s["most_common_date"]==day:break
                 day=cand.snapshot_target(day-timedelta(days=1),0)
             else:sys.exit(f"No usable AMFI report near {years} years back; stopping without a candidate.")
-            snapshots[years]=(day,schemes,s["unclassified_codes"])
+            snapshots[years]=(day,schemes,s["unclassified_categories"])
     candidate,result=cand.build_candidate(current,current_date,snapshots,stats["unclassified_codes"])
     args.out.write_text(json.dumps(candidate,indent=1)+"\n")
     print(json.dumps({"written":str(args.out),"current_listing_date":current_date.isoformat(),**result},indent=1))

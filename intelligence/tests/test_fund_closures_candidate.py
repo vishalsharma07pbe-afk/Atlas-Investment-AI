@@ -54,14 +54,15 @@ class NoGuessingTests(unittest.TestCase):
         self.assertEqual(stats["unclassified_codes"],{200001,200002,200003})
     def test_unplaced_schemes_that_left_the_listing_are_counted_not_guessed(self):
         now,ns=cand.parse_listing(NAVALL);then,hs=cand.parse_listing(BLANK)
-        c,stats=cand.build_candidate(now,date(2026,12,10),{5:(date(2021,12,10),then,hs["unclassified_codes"])},ns["unclassified_codes"])
+        c,stats=cand.build_candidate(now,date(2026,12,10),{5:(date(2021,12,10),then,hs["unclassified_categories"])},ns["unclassified_codes"])
         self.assertEqual([e["scheme_code"] for e in c["entries"]],[200004])
         self.assertEqual(stats["windows"][5]["no_longer_listed_but_not_placeable"],3)
+        self.assertEqual(c["unplaced_no_longer_listed"],[{"category":"Open Ended Schemes(Debt Scheme - Liquid Fund)","years":5,"count":3}])
 
 class CandidateTests(unittest.TestCase):
     def build(self):
         now,ns=cand.parse_listing(NAVALL);then,hs=cand.parse_listing(HIST)
-        return cand.build_candidate(now,date(2026,12,10),{5:(date(2021,12,10),then,hs["unclassified_codes"])},ns["unclassified_codes"])
+        return cand.build_candidate(now,date(2026,12,10),{5:(date(2021,12,10),then,hs["unclassified_categories"])},ns["unclassified_codes"])
     def test_only_schemes_missing_today_become_candidates_with_no_invented_event(self):
         c,stats=self.build()
         self.assertEqual([e["scheme_code"] for e in c["entries"]],[100050])

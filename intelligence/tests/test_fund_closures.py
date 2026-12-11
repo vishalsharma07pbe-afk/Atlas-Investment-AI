@@ -61,7 +61,11 @@ class FundClosureManifestTests(unittest.TestCase):
              {"snapshots":[{"years":1,"date":"2025-12-02"}]},                  # after the window start
              {"snapshots":[{"years":1,"date":"2025-11-01"}]},                  # more than 14 days before it
              {"snapshots":[{"years":7,"date":"2019-12-01"}]},
-             {"current_listing_date":"not a date"}]
+             {"current_listing_date":"not a date"},
+             {"unplaced_no_longer_listed":"x"},{"unplaced_no_longer_listed":[{"category":CAT,"years":4,"count":2}]},
+             {"unplaced_no_longer_listed":[{"category":CAT,"years":5,"count":0}]},
+             {"unplaced_no_longer_listed":[{"category":CAT,"years":5,"count":True}]},
+             {"unplaced_no_longer_listed":[{"category":CAT,"years":5,"count":2},{"category":CAT,"years":5,"count":3}]}]
         for over in bad:
             with self.subTest(over=over):
                 r=self.load(doc(**over));self.assertEqual((r["status"],r["entries"]),("INVALID_IGNORED",[]))
@@ -100,6 +104,15 @@ class SurvivorshipCountTests(unittest.TestCase):
                        entry(scheme_code=2,event="CLOSED",merged_into_code=None,listed_in_years=[5]),
                        entry(scheme_code=3,event="MERGED",merged_into_code=9,listed_in_years=[3,5])])
         self.assertEqual(s["counts"][KEY],{"3":1,"5":3});self.assertEqual(s["confirmed"][KEY],{"3":1,"5":2})
+    def test_unplaced_counts_pass_through_by_normalized_category_only_when_valid(self):
+        rows=[{"category":CAT,"years":5,"count":7},{"category":CAT,"years":3,"count":2}]
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"f.json";p.write_text(json.dumps(doc(unplaced_no_longer_listed=rows)))
+            s=fc.survivorship(fc.load(TODAY,p))
+            self.assertEqual(s["unplaced"],{"Open Ended Schemes(Equity Scheme - Large Cap Fund)":{"5":7,"3":2}})
+            p.write_text(json.dumps(doc(unplaced_no_longer_listed=rows,attested_on="2026-12-01",current_listing_date="2026-12-01")|{"authorization_attested":False}))
+            self.assertEqual(fc.survivorship(fc.load(TODAY,p))["unplaced"],{})
+        self.assertEqual(self.counts([entry()])["unplaced"],{})       # the field is optional
     def test_buckets_are_per_category_plan_and_option(self):
         s=self.counts([entry(scheme_code=1),entry(scheme_code=2,plan="REGULAR",merged_into_code=9),entry(scheme_code=3,option="IDCW",merged_into_code=9)])
         self.assertEqual(len(s["counts"]),3)
@@ -118,4 +131,4 @@ class InternalRouteTests(unittest.TestCase):
             self.assertEqual(client.get("/api/v1/internal/fund-closures/survivorship").status_code,401)
             r=client.get("/api/v1/internal/fund-closures/survivorship",headers={"X-Atlas-Service-Token":token})
         self.assertEqual(r.status_code,200)
-        self.assertEqual(set(r.json()),{"status","attested_on","current_listing_date","windows","counts","confirmed"})
+        self.assertEqual(set(r.json()),{"status","attested_on","current_listing_date","windows","counts","confirmed","unplaced"})

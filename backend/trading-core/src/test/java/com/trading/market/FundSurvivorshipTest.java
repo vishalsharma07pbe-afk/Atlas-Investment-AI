@@ -20,7 +20,10 @@ class FundSurvivorshipTest {
   return closures(status,windows,counts,"{}");
  }
  static com.fasterxml.jackson.databind.JsonNode closures(String status,String windows,String counts,String confirmed)throws Exception{
-  return JSON.readTree("{\"status\":\""+status+"\",\"attested_on\":\"2026-12-01\",\"current_listing_date\":\"2026-12-01\",\"windows\":"+windows+",\"counts\":"+counts+",\"confirmed\":"+confirmed+"}");
+  return closures(status,windows,counts,confirmed,"{}");
+ }
+ static com.fasterxml.jackson.databind.JsonNode closures(String status,String windows,String counts,String confirmed,String unplaced)throws Exception{
+  return JSON.readTree("{\"unplaced\":"+unplaced+",\"status\":\""+status+"\",\"attested_on\":\"2026-12-01\",\"current_listing_date\":\"2026-12-01\",\"windows\":"+windows+",\"counts\":"+counts+",\"confirmed\":"+confirmed+"}");
  }
  static final String COUNTS="{\""+CATEGORY+"|DIRECT|GROWTH\":{\"3\":2,\"5\":3}}";
 
@@ -50,6 +53,16 @@ class FundSurvivorshipTest {
   assertEquals(1,FundSimilarComparisonTest.window(some,5).get("confirmed_closed_or_merged_count"));
   assertFalse(FundSurvivorship.NOTE.contains("closed or merged since"));
   assertTrue(FundSurvivorship.NOTE.contains("no longer listed"));
+ }
+ @Test void unplacedLeaversAreReportedPerCategoryOnlyWhenPositiveAndValid()throws Exception{
+  String unplaced="{\""+CATEGORY+"\":{\"5\":7,\"3\":0}}";
+  var result=FundSurvivorship.apply(comparison("Open Ended Schemes ( Equity Scheme - Large Cap Fund )"),closures("VALID","[3,5]",COUNTS,"{}",unplaced));
+  assertEquals(7,FundSimilarComparisonTest.window(result,5).get("unplaced_no_longer_listed_count"));
+  assertFalse(FundSimilarComparisonTest.window(result,3).containsKey("unplaced_no_longer_listed_count"));
+  var base=comparison(CATEGORY);
+  assertSame(base,FundSurvivorship.apply(base,closures("STALE_IGNORED","[]","{}","{}",unplaced)));
+  var none=FundSurvivorship.apply(comparison(CATEGORY),closures("VALID","[5]",COUNTS));
+  assertFalse(FundSimilarComparisonTest.window(none,5).containsKey("unplaced_no_longer_listed_count"));
  }
  @Test void aMergedFundIsCountedOnceAsTheFileCountsIt()throws Exception{
   // The service counts one merged scheme once per window it was listed; its merge target is never added.

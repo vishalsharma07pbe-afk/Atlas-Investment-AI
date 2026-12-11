@@ -34,6 +34,8 @@ final class FundSurvivorship {
         w.put("no_longer_listed_count",closed);
         w.put("confirmed_closed_or_merged_count",Math.min(closed,closures.path("confirmed").path(key).path(String.valueOf(years.intValue())).asInt(0)));
         w.put("existed_at_start_count",cohort.intValue()+closed);
+        int unplaced=closures.path("unplaced").path(normalize(category)).path(String.valueOf(years.intValue())).asInt(0);
+        if(unplaced>0)w.put("unplaced_no_longer_listed_count",unplaced);   // plan and option not stated by AMFI
         any=true;
       }
       windows.add(w);

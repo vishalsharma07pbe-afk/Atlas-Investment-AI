@@ -62,6 +62,19 @@ def _snapshots(rows,current):
         out[years]=day.isoformat()
     return out
 
+def _unplaced(rows,snapshots):
+    """Optional: per category and window, schemes that left the listing without a stated plan or option."""
+    if rows is None:return {}
+    if not isinstance(rows,list) or len(rows)>MAX_ENTRIES:raise ValueError("UNPLACED")
+    out={}
+    for row in rows:
+        if not isinstance(row,dict) or not _text(row.get("category"),200):raise ValueError("UNPLACED")
+        years=row.get("years");count=row.get("count");key=normalize_category(row["category"])
+        if type(years) is not int or years not in snapshots or type(count) is not int or not 1<=count<=100000:raise ValueError("UNPLACED")
+        if str(years) in out.setdefault(key,{}):raise ValueError("UNPLACED")
+        out[key][str(years)]=count
+    return out
+
 def _entry(row,snapshots):
     if not isinstance(row,dict):raise ValueError("ENTRY")
     code=row.get("scheme_code");into=row.get("merged_into_code");event=row.get("event");listed=row.get("listed_in_years")
@@ -81,7 +94,7 @@ def _entry(row,snapshots):
 def load(today:date,path:Path=PATH)->dict:
     """Never raises. Returns status, entries (empty unless VALID) and counts."""
     out={"schema":VERSION,"status":"NOT_PRESENT","entries":[],"entry_count":0,"attested_on":None,
-        "current_listing_date":None,"snapshots":{},"notice":NOTICE}
+        "current_listing_date":None,"snapshots":{},"unplaced":{},"notice":NOTICE}
     try:raw=_read(path)
     except FileNotFoundError:return out
     except (OSError,ValueError):out["status"]="INVALID_IGNORED";return out
@@ -95,6 +108,7 @@ def load(today:date,path:Path=PATH)->dict:
         age=(today-attested_on).days
         if current>attested_on or attested_on>today:raise ValueError("DATES")
         snapshots=_snapshots(data.get("snapshots"),current)
+        unplaced=_unplaced(data.get("unplaced_no_longer_listed"),snapshots)
         entries=[];seen=set()
         for row in rows:
             entry=_entry(row,snapshots)
@@ -102,7 +116,7 @@ def load(today:date,path:Path=PATH)->dict:
             seen.add(entry["scheme_code"]);entries.append(entry)
     except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
         out["status"]="INVALID_IGNORED";return out
-    out.update(attested_on=attested_on.isoformat(),current_listing_date=current.isoformat(),snapshots=snapshots)
+    out.update(attested_on=attested_on.isoformat(),current_listing_date=current.isoformat(),snapshots=snapshots,unplaced=unplaced)
     if age>STALE_DAYS:
         out["status"]="STALE_IGNORED";return out
     out.update(status="VALID",entries=sorted(entries,key=lambda e:e["scheme_code"]),entry_count=len(entries))
@@ -113,10 +127,11 @@ def survivorship(result:dict)->dict:
     whatever it merged into; a scheme not listed at a window start never counts for that window.
     Empty unless the file is VALID."""
     out={"status":result["status"],"attested_on":result["attested_on"],"current_listing_date":result["current_listing_date"],
-        "windows":sorted(result["snapshots"]),"counts":{},"confirmed":{}}
+        "windows":sorted(result["snapshots"]),"counts":{},"confirmed":{},"unplaced":{}}
     if result["status"]!="VALID":
         out["windows"]=[]
         return out
+    out["unplaced"]=result["unplaced"]   # category -> {years: schemes with no stated plan or option}
     for e in result["entries"]:
         key=f'{e["category"]}|{e["plan"]}|{e["option"]}'
         bucket=out["counts"].setdefault(key,{});sure=out["confirmed"].setdefault(key,{})

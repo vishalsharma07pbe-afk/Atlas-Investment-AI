@@ -52,6 +52,15 @@ describe("fund coach card",()=>{
   const {container}=render(<FundCoachCard card={c}/>);
   expect(container.querySelector("details")!.textContent).toContain("At least 3 are no longer listed. 1 of them is confirmed closed or merged. They are not ranked.");
  });
+ it("adds the unknown-plan count only inside the numbers fold and only when above zero",()=>{
+  const base=card();
+  const mk=(n:number)=>card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,no_longer_listed_count:3,unplaced_no_longer_listed_count:n}:p)});
+  const {container,unmount}=render(<FundCoachCard card={mk(40)}/>);
+  expect(container.querySelector("details")!.textContent).toContain("Another 40 schemes in this category are also no longer listed. AMFI did not say whether they were Direct or Regular, so we can't tell if they're comparable.");
+  expect(container.querySelector("p.coach-why")!.textContent).not.toMatch(/Another/);
+  unmount();
+  expect(render(<FundCoachCard card={mk(0)}/>).container.textContent).not.toMatch(/Another/);
+ });
  it("shows no survivorship line and invents nothing without counts",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
   expect(container.textContent).not.toMatch(/no longer listed|closed or merged/);
