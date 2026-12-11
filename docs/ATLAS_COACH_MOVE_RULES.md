@@ -206,13 +206,13 @@ One table-driven JUnit test class per rung (`Rung1RulesTest`...`Rung7RulesTest`)
 
 New-fund discovery, SIP automation, order placement, goal/budget storage (Q1), fund tax rules (Q2), stocks, AI-written reasons.
 
-## 12. Owner approvals needed
+## 12. Owner approvals needed (original proposal; the decisions are in section 13)
 
 | # | Item | PROPOSED value | Why | Question |
 |---|---|---|---|---|
 | Q1 | Store budget, expenses, goal date, cash need, lump sum, target mix | none stored; SESSION only | avoids a migration and private data at rest | Keep session-only, so rungs 2 to 4 and 6 never appear in background reviews? Or approve a migration (I would write it under `docs/` for review)? |
 | Q2 | Fund tax estimate for rung 7 | rung 7 off | existing code covers listed shares only | Approve extending the tax reference to equity-oriented funds, after official rules are re-verified? |
-| T3 | Min gap between counted reviews | 28 days | stops repeat refreshes counting as persistence | OK? |
+| T3 | Min gap between counted reviews | 28 days (CHANGED to 75, see section 13) | stops repeat refreshes counting as persistence | OK? |
 | T4 | Counter stale | 220 days | six-month cadence plus slack | OK? |
 | T5 | Goal gap that matters | 10 percent of target | small gaps are noise | OK? |
 | T6 | SIP strain | above 80 percent of investable amount | leaves room for living costs | OK? |
@@ -227,7 +227,7 @@ New-fund discovery, SIP automation, order placement, goal/budget storage (Q1), f
 | T15 | Safe window for equity lump sum | 36 months | same logic as T8 | OK? |
 | T16 | Staging | 6 monthly parts | smooths entry | OK? |
 | T17 | Max cost of a move | 2 percent of amount | benefit cannot be forecast, so cost must be small | OK? |
-| T18 | Goal-path reduce | goal within 24 months and equity 50 percent or more | spec says "goal near, risk too high" without numbers | OK? |
+| T18 | Goal-path reduce | goal within 24 months and equity 50 percent or more (CHANGED to 36 months, see section 13) | spec says "goal near, risk too high" without numbers | OK? |
 | T19 | Moves per review | 2 (SPEC) | confirmation | Keep? |
 | Q3 | Fallback for 5-B without a target mix | none | no guessing | Allow a plain cap (no category above 40 percent) as a fallback? |
 | Q4 | FADING event types | all `WATCH_TYPES` except cash high | cash high may be deliberate | OK? |
