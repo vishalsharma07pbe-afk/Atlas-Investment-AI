@@ -131,10 +131,10 @@ def statement_research(snapshot, connect, instant):
                 if typed is not None and valid(typed, today):
                     target[isin].append(typed)
     from . import issuer_fiscal_pdf as fiscal_pdf, provider_fiscal_cash
-    provider_reports=provider_fiscal_cash.cached_reports(connect,annuals.keys(),instant)
     pdfs=[r for r in pub.select(alternate,fiscal_pdf.ISIN,"ANNUAL_AUDITED",instant) if r.get("status")==fiscal_pdf.STATUS]
     ids = sorted({*annuals, *quarters, *([fiscal_pdf.ISIN] if pdfs else [])}, key=lambda isin: (
         max([r["retrieved_at"] for r in (*annuals[isin], *quarters[isin])]+[r["retrieved_at"] for r in pdfs if r.get("identity")==isin]), isin), reverse=True)
+    provider_reports=provider_fiscal_cash.cached_reports(connect,[isin for isin in ids[:STATEMENT_RESEARCH_LIMIT] if annuals[isin]],instant)
     rows = []
     for isin in ids[:STATEMENT_RESEARCH_LIMIT]:
         if not q.exact_isin(isin):
