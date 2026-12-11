@@ -1,4 +1,4 @@
-import React,{useState} from "react";
+import {useState} from "react";
 import {buildMix,redirectSip,type MixInput,type Slice} from "./portfolioMix";
 
 const FILLS=["#2f6f9f","#c27c0e","#4f8a5b","#8a5a9e","#b04a4a","#5b6b7a","#9a8f2e","#2a8a8a"];
