@@ -365,6 +365,12 @@ class FinancialFilingTests(unittest.TestCase):
             self.assertEqual(f.complete_index(None,"TEST")[1],sha256(single).hexdigest())
 
     def test_exact_historical_anchors_recover_current_scenario_without_backdating(self):
+        self._check_historical_anchor()
+
+    def test_held_history_requires_private_reservation_and_prefers_same_quarter(self):
+        self._check_historical_anchor(held=True)
+
+    def _check_historical_anchor(self,held=False):
         from pathlib import Path
         from unittest.mock import patch
         from app import issuer_filing_lifecycle as life,official_earnings_validation as official
@@ -375,6 +381,8 @@ class FinancialFilingTests(unittest.TestCase):
             "discovery_coverage":{"calendar_status":"PUBLISHED_SESSION","calendar_checked_on":TODAY.isoformat(),
                 "expected_session":item["as_of"]},"venue_observations":[dict(item)],
             "horizons":{"SWING":{"candidates":[item]}}}}]}
+        if held:
+            snapshot={"enabled":True,"scope":"HELD_STOCK_RESEARCH_ONLY","held_listings":[item]}
         prior_url=URL.replace("_209923_","_209924_")
         target_url=URL.replace("_209923_","_209925_")
         trailing_url=URL.replace("_209923_","_209926_")
@@ -399,13 +407,31 @@ class FinancialFilingTests(unittest.TestCase):
                     "board_approval_date":(period+timedelta(days=20)).isoformat(),
                     "quarter":{"revenue":amount,"net_profit":amount}}
             with patch.object(f,"permitted",return_value=True),patch.object(f,"index_permitted",return_value=True):
-                self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:current))
+                self.assertTrue(f.refresh(snapshot,connect,instant,path=manifest,index_loader=lambda *a:current,
+                                          reserve_held=lambda:True))
                 first=instant+timedelta(minutes=15)
-                self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader),(True,True))
-                self.assertEqual(f.refresh_historical(snapshot,connect,first+timedelta(minutes=15),path=manifest,loader=loader),(False,False))
+                if held:
+                    self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader),(False,False))
+                    self.assertEqual(f.refresh_historical(snapshot,connect,first,path=manifest,loader=loader,
+                                                         reserve_held=lambda:False),(False,False))
+                def recover(at):
+                    return f.refresh_historical(snapshot,connect,at,path=manifest,loader=loader,
+                                                reserve_held=lambda:True)
+                self.assertEqual(recover(first),(True,True))
+                if held:
+                    receipt=f.cached_current_quarters(connect,first,{ISIN},path=manifest)[ISIN]
+                    comparison=official.quarter_comparisons(connect,receipt,first)
+                    self.assertEqual(comparison["prior_period"],"2025-09-30")
+                    self.assertEqual(comparison["items"][0]["year_over_year_growth_percent"],10)
+                    return
+                self.assertEqual(recover(first+timedelta(minutes=15)),(False,False))
                 second=first+timedelta(hours=1)
-                self.assertEqual(f.refresh_historical(snapshot,connect,second,path=manifest,loader=loader),(True,True))
+                self.assertEqual(recover(second),(True,True))
                 receipts=f.cached_current_quarters(connect,second,{ISIN},path=manifest)
+                comparison=official.quarter_comparisons(connect,receipts[ISIN],second)
+                self.assertEqual(comparison["prior_period"],"2025-09-30")
+                self.assertEqual(comparison["source_hashes"]["2025-09-30"],"c"*64)
+                self.assertEqual(comparison["items"][0]["year_over_year_growth_percent"],10)
                 with connect() as db:
                     scenario=official.freeze(db,receipts[ISIN],second)
                     self.assertEqual(scenario["metrics"]["revenue"]["persistence_amount_cr"],132)
@@ -416,11 +442,11 @@ class FinancialFilingTests(unittest.TestCase):
                     with patch.object(f,"index_permitted",return_value=False):
                         self.assertIsNone(official.freeze(db,receipts[ISIN],second))
                 third=second+timedelta(hours=1)
-                self.assertEqual(f.refresh_historical(snapshot,connect,third,path=manifest,loader=loader),(True,True))
+                self.assertEqual(recover(third),(True,True))
                 with connect() as db:
                     stored=db.execute("SELECT observed_at FROM issuer_filing_versions WHERE period='2026-03-31'").fetchone()
                     self.assertEqual(stored["observed_at"],third.isoformat())
-                self.assertEqual(f.refresh_historical(snapshot,connect,third+timedelta(hours=1),path=manifest,loader=loader),(False,False))
+                self.assertEqual(recover(third+timedelta(hours=1)),(False,False))
 
     def test_public_index_refresh_and_private_read_only_reuse(self):
         from datetime import datetime,timezone,timedelta

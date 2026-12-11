@@ -1,5 +1,23 @@
 # ATLAS implementation checkpoint
 
+## Fragment 1 Batch 2 stock and fund integration, 11 December 2026 IST
+
+The Stock Coach branch incorporates main at `b31f8f99`, including the held-stock foundation and Mutual Fund Coach. Decision contract `HELD-STOCK-DECISION-2` carries dated financial observations, source-bound event dates, separate technical monitoring levels, and the unchanged-position and reassessment patterns used by Fund Coach. Stock and fund research keep their own evidence and decision rules.
+
+The provider's four quarterly observations do not cover the same quarter a year earlier. The private NSE filing worker now uses its existing lease to recover matched historical quarters when a current receipt supplies an exact document lead. It retains the current native source version alongside the historical anchor. The decision engine requires compatible periods, scope and freshness. A projected position uses one market mark for all shares, with separate acquisition cost and downside.
+
+The 20:36 IST authenticated check passed for nine current plans and nine read-only averaging scenarios. Eight holdings had current dated financial observations, two had sourced company event dates, and nine had monitoring checkpoints. One supported thesis remained. The local integration and aggregate results are recorded in the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-2-integration-regression-criteria-11-december-2026-ist). The later local model fix constrains the existing Ollama review to known observation paths after the free-form citation envelope produced unsupported citations. The engine renders the corresponding facts from its source evidence.
+
+**Next executable task.** Review [PR #379](https://github.com/vishalsharma07pbe-afk/Atlas-Investment-AI/pull/379) with its hosted checks and observe the existing authorized historical filing attempts. The comparative quarter, signed valuation inputs, exact sector mappings and independently sourced governance, action and announcement records remain evidence dependencies. Batch 3 awaits the integrated acceptance review.
+
+## Fragment 1 Batch 2 held-stock decisions, 11 December 2026 IST
+
+Batch 1 merged as PR #377 at `d7121204` after all 19 hosted jobs passed. Its accepted source limitations remain in force and its existing acquisition jobs remain active. Batch 2 runs locally on `codex/held-stock-personal-decision-intelligence`. The owner API publishes versioned held-equity decisions, nine candidate actions, separate assessments, source links, conditional price and valuation components, local position arithmetic and a shared capital and risk budget. It reuses the private research profile, portfolio scheduler, cash journal, existing accepted valuation models and the optional local AI challenge.
+
+Final signed-in acceptance at 20:16 IST on implementation `4dc2e42f` passed all eight checks across nine holdings. The report contained nine decision and monitoring plans, eight matched broad-market histories, eight observed pivot checkpoints, eight price-risk review levels and seven prior revisions visible to the owner. The registry worker retained authorized NSE tick metadata and the benchmark comparison accepted verified date-labelled Upstox equity bars. See the [acceptance matrix](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-2-held-stock-decisions-11-december-2026-ist).
+
+**Next executable task.** Review the signed-in Batch 2 result. Source acquisition continues at its existing cadence. Comparable issuer filings, supported industry mappings, exact valuation inputs, signed review and a current owner mandate remain prerequisites for their dependent components. Batch 2 hosted CI is pending. Batch 3 awaits review.
+
 ## Fragment 1 Batch 1 owner research delivery, 11 December 2026 IST
 
 The initial signed-in owner check passed its five structural and arithmetic checks and produced 126 `PENDING` domains. In the running stack, Java's default cleartext HTTP/2 upgrade left FastAPI with no JSON body. It returned 422 and Java suppressed the failure. The portfolio bridge now uses HTTP/1.1, reports typed delivery failures, and retries smaller batches when a response exceeds the existing size cap. The rebuilt backend delivered **9/9 actual profiles** with **zero delivery failures**. The signed-in owner rerun at 15:58 IST passed all five checks and reported nine market-ready holdings, 95 populated assessments and zero pending. Overall source coverage was `PARTIAL_EVIDENCE`. See the [acceptance record](ATLAS_ACCEPTANCE_MATRIX.md#fragment-1-batch-1-owner-research-delivery-11-december-2026-ist).

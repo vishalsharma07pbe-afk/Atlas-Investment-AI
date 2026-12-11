@@ -14,6 +14,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
+import com.trading.market.PortfolioReviewScheduler;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -22,6 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
   "ALLOW_REGISTRATION=true",
   "ATLAS_JWT_SECRET=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
   "INTERNAL_SERVICE_TOKEN=bridge-integration-secret-at-least-32-chars",
+  "ATLAS_PORTFOLIO_REVIEW_ENABLED=true",
+  "atlas.portfolio.review.initial-ms=600000",
   "atlas.ai.proxy-enabled=true",
   "atlas.ai.intelligence-url=http://127.0.0.1:18000"
 })
@@ -38,6 +41,7 @@ class AiBridgeHttpIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired ObjectMapper json;
+  @Autowired PortfolioReviewScheduler portfolioScheduler;
 
   @Test void authenticatedExactHoldingReadsCachedResearchAcrossRealPythonHttp() throws Exception {
     jdbc.update("""
@@ -65,6 +69,46 @@ class AiBridgeHttpIntegrationTest {
       .andExpect(jsonPath("$.holdings[0].evidence_status.technical").value("FRESH"))
       .andExpect(jsonPath("$.holdings[0].research.domains.history.data.contiguous_bar_count").value(253))
       .andExpect(jsonPath("$.holdings[0].evidence_status.annual").value("MISSING"));
+
+    portfolioScheduler.scheduled();
+    var response=mvc.perform(get("/api/v1/portfolio/held-stock-decisions").header("Authorization",token))
+      .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+      .andExpect(jsonPath("$.status").value("CURRENT"))
+      .andExpect(jsonPath("$.holdings[0].primary_action").value("INSUFFICIENT_EVIDENCE"))
+      .andExpect(jsonPath("$.holdings[0].price_plan.status").value("NO_SUPPORTED_ENTRY_RANGE"))
+      .andExpect(jsonPath("$.holdings[0].averaging.no_addition_baseline.gross_recorded_cost_inr").value(200))
+      .andReturn().getResponse();
+    long revision=json.readTree(response.getContentAsString()).path("revision").asLong();
+    long holdingId=json.readTree(response.getContentAsString()).path("holdings").get(0).path("holding_id").asLong();
+    mvc.perform(post("/api/v1/portfolio/held-stock-decisions/averaging").header("Authorization",token)
+      .contentType(MediaType.APPLICATION_JSON).content("""
+        {"holdingId":%d,"wholeShares":2,"entryPriceInr":80,"adversePriceInr":50}
+        """.formatted(holdingId)))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("OWNER_DEFINED_HYPOTHETICAL"))
+      .andExpect(jsonPath("$.scenario.new_average_before_cost_inr").value(90));
+
+    String otherCredentials=json.writeValueAsString(Map.of("email","other-"+UUID.randomUUID()+"@example.test",
+      "password","disposable-strong-password-123"));
+    mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(otherCredentials))
+      .andExpect(status().isOk());
+    var otherLogin=mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(otherCredentials))
+      .andExpect(status().isOk()).andReturn().getResponse();
+    String other="Bearer "+json.readTree(otherLogin.getContentAsString()).path("access_token").asText();
+    mvc.perform(get("/api/v1/portfolio/held-stock-decisions/"+revision).header("Authorization",other))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REVISION_UNAVAILABLE"));
+    mvc.perform(post("/api/v1/portfolio/held-stock-decisions/averaging").header("Authorization",other)
+      .contentType(MediaType.APPLICATION_JSON).content("""
+        {"holdingId":%d,"wholeShares":2,"entryPriceInr":80}
+        """.formatted(holdingId))).andExpect(status().isNotFound());
+    mvc.perform(post("/api/v1/portfolio/holdings").header("Authorization",token)
+      .contentType(MediaType.APPLICATION_JSON).content("""
+      {"symbol":"BRIDGE_FIXTURE","assetType":"EQUITY","quantity":3,"averageCost":100}
+      """)).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/portfolio/held-stock-decisions").header("Authorization",token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AWAITING_CURRENT_PLAN"));
+    mvc.perform(get("/api/v1/portfolio/held-stock-decisions/"+revision).header("Authorization",token))
+      .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("HISTORICAL_RESEARCH_ONLY"))
+      .andExpect(jsonPath("$.plan.holdings[0].position.quantity").value(2));
   }
 
   @Test void realPythonBoundaryEnforcesJwtAndSanitizesPayload() throws Exception {

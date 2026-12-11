@@ -81,7 +81,22 @@ import org.springframework.transaction.support.TransactionTemplate;
  public void retry(){
   if(!enabled)return;
   attempt("UPSTOX","MASTER_RETRY",true);
+  if(tickRegistryUpgradeDue()&&stocks.hasConfiguredMarketToken())
+   attempt("UPSTOX","MASTER_TICK_METADATA_RECOVERY",false);
   attempt("AMFI","NAV_RETRY",true);
+ }
+
+ private boolean tickRegistryUpgradeDue(){
+  return Boolean.TRUE.equals(jdbc.queryForObject("""
+    SELECT EXISTS(SELECT 1 FROM public_feed_schedule WHERE provider='UPSTOX' AND status='SUCCESS'
+      AND next_attempt_at<=now())
+      AND EXISTS(SELECT 1 FROM personal_holdings p
+        JOIN instruments i ON upper(i.symbol)=upper(p.symbol)
+        JOIN exchanges e ON i.exchange_id=e.id AND e.code='NSE'
+        WHERE p.asset_type='EQUITY' AND p.quantity>0 AND i.series='EQ' AND i.active
+          AND i.listing_status='ACTIVE' AND i.source='UPSTOX' AND i.tick_size IS NULL
+          AND i.source_revision IS DISTINCT FROM ?)
+    """,Boolean.class,UpstoxFeedService.NSE_TICK_MASTER_REVISION));
  }
 
  boolean attempt(String provider,String job,boolean retryOnly){

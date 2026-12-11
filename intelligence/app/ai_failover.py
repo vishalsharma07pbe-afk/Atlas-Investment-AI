@@ -420,6 +420,21 @@ def grounded_research(prompt, evidence_ids, providers=None, *, background=False)
     return _run_grounded(prompt, evidence_ids, providers, background, RESEARCH_SCHEMA,
                          "atlas_grounded_research", _check_research)
 
+def local_evidence_challenge(prompt, observation_paths):
+    """Choose the observations worth checking from an exact local allowlist."""
+    paths=list(observation_paths)
+    allowed=set(paths)
+    if not 1<=len(paths)<=100 or len(paths)!=len(allowed):
+        raise ValueError("INVALID_OBSERVATION_PATHS")
+    schema={"type":"object","properties":{"review":{"type":"array","minItems":1,"maxItems":8,
+        "items":{"type":"string","enum":paths}}},"required":["review"],"additionalProperties":False}
+    def check(parsed,eligible):
+        rows=parsed.get("review") if isinstance(parsed,dict) else None
+        if (not isinstance(rows,list) or set(parsed)!={"review"} or not 1<=len(rows)<=8 or
+            any(not isinstance(path,str) or path not in eligible for path in rows) or len(set(rows))!=len(rows)):
+            raise AIProviderError("UNSUPPORTED_CITATION")
+    return _run_grounded(prompt,paths,["OLLAMA"],True,schema,"atlas_local_evidence_challenge",check)
+
 
 def committee_research(prompt, evidence_ids, providers=None):
     """Use a typed decision object and the existing provider permission and budget path."""

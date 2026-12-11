@@ -13,7 +13,7 @@ NOTICE=("Only exact values of supplied observations are checked. Shared matches 
         "conflicts are assertions about the same observation, not general interpretive disagreement. "
         "No investment verdict or calibrated confidence.")
 
-def _catalog(supplied):
+def catalog(supplied):
     result={}
     def visit(value,path,depth):
         if depth>8 or len(result)>=600:
@@ -49,7 +49,7 @@ def _equal(actual,claimed):
     return type(actual) is type(claimed) and actual==claimed
 
 def audit(supplied,findings):
-    catalog=_catalog(supplied)
+    observations=catalog(supplied)
     proposed={}
     rejected=0
     duplicates=0
@@ -63,10 +63,10 @@ def audit(supplied,findings):
             if not isinstance(obj,dict) or set(obj)!={"path","value"}:
                 raise ValueError("INVALID_CLAIM")
             path,value=obj["path"],obj["value"]
-            if (not isinstance(path,str) or not PATH.fullmatch(path) or path not in catalog
+            if (not isinstance(path,str) or not PATH.fullmatch(path) or path not in observations
                 or cited!=[path.split("/")[1]] or not _scalar(value)):
                 raise ValueError("UNSUPPORTED_CLAIM")
-            proposed.setdefault(path,[]).append(_equal(catalog[path],value))
+            proposed.setdefault(path,[]).append(_equal(observations[path],value))
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
             rejected+=1
     claims=[]
@@ -80,12 +80,12 @@ def audit(supplied,findings):
         if checks[0]:
             # Render only the trusted scalar and its exact location. Preserve
             # source scope via domain ID; never reuse the model's statement.
-            clean.append({"statement":path+" = "+json.dumps(catalog[path],ensure_ascii=True),
+            clean.append({"statement":path+" = "+json.dumps(observations[path],ensure_ascii=True),
                           "evidence_ids":[path.split("/")[1]],"claim_path":path})
     return {"claims":claims,"findings":clean,"rejected_count":rejected,"duplicate_count":duplicates}
 
 def compare(supplied,reviews):
-    catalog=_catalog(supplied)
+    observations=catalog(supplied)
     indexed={}
     rejected=duplicates=0
     seen=set()
@@ -106,7 +106,7 @@ def compare(supplied,reviews):
         for row in rows[:8]:
             path=row.get("path")
             status=row.get("status")
-            if path not in catalog or status not in ("MATCHED","CONTRADICTED"):
+            if path not in observations or status not in ("MATCHED","CONTRADICTED"):
                 continue
             if sum(r.get("path")==path for r in rows)!=1:
                 continue

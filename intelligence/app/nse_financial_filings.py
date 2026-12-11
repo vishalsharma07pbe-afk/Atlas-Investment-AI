@@ -765,7 +765,7 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             table="nse_financial_filings"
         # Seed a previously acquired native receipt before its destructive
         # refresh claim. Preserve its original acquisition time, not today.
-        if public:
+        if public or held and not annual:
             previous=(annual_old if annual else old).get(isin)
             if previous and previous["status"]=="AVAILABLE":
                 try:
@@ -826,7 +826,7 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
             (instant+timedelta(days=7 if annual else 1) if result else instant+timedelta(hours=6)).isoformat(),period.isoformat() if period else "",url,isin,stamp)).rowcount
         if updated:
             record_filing_attempt(db,table,isin,stamp,reason)
-            if public and result:
+            if result and (public or held and not annual):
                 from . import issuer_filing_lifecycle
                 issuer_filing_lifecycle.retain(db,result,"ANNUAL" if annual else "QUARTER",instant)
         if publisher_block:
@@ -834,20 +834,22 @@ def refresh(snapshot,connect,instant,loader=load,path=PATH,index_loader=discover
                 ON CONFLICT(singleton) DO UPDATE SET blocked_until=max(blocked_until,excluded.blocked_until)""",(publisher_block,))
     return result is not None
 
-def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None):
+def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None,reserve_held=None):
     """Recover historical seasonal inputs from an already validated current index.
 
     One older document per hour at most; all native issuer workers still share
     the same publisher lease/cooldown. No guessed URLs, provider fallback,
     retrospective forecast publication or changes to current receipt freshness.
     """
-    if (not snapshot.get("enabled") or snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY"
-            or not index_permitted()):return False,False
+    held=snapshot.get("scope")=="HELD_STOCK_RESEARCH_ONLY"
+    if (not snapshot.get("enabled") or not index_permitted() or
+            (not callable(reserve_held) if held else snapshot.get("scope")!="PUBLIC_MARKET_RESEARCH_ONLY")):
+        return False,False
     from . import issuer_filing_lifecycle as life
     from .quarterly_financials import shift
     today=instant.astimezone(IST).date();stamp=instant.isoformat()
     links=read_manifest(today,path)
-    _,priority=_targets(snapshot,instant,links)
+    priority=set(held_symbols(snapshot)) if held else _targets(snapshot,instant,links)[1]
     if not priority:return False,False
     with closing(connect()) as db,db:
         _table(db);life.table(db)
@@ -873,7 +875,9 @@ def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None):
             latest=date.fromisoformat(e["period"])
             leads=e.get("historical_document_leads")
             if not isinstance(leads,dict) or len(leads)>len(HISTORICAL_QUARTER_OFFSETS):continue
-            for offset in HISTORICAL_QUARTER_OFFSETS:
+            # Held coaching needs same-quarter last year first. Public model
+            # experiments retain their separate seasonally matched schedule.
+            for offset in ((-12,-3,-15) if held else HISTORICAL_QUARTER_OFFSETS):
                 period=shift(latest,offset);key=period.isoformat();url=leads.get(key)
                 if not historical_period(period,today) or not valid_url(url):continue
                 old=db.execute("""SELECT payload FROM issuer_filing_versions WHERE isin=? AND lane='QUARTER'
@@ -885,10 +889,15 @@ def refresh_historical(snapshot,connect,instant,*,path=PATH,loader=None):
                             and prior.get("facts",{}).get("net_profit") is not None):continue
                 attempt=db.execute("SELECT * FROM nse_historical_quarter_attempts WHERE isin=? AND period=?",(isin,key)).fetchone()
                 if attempt and attempt["url"]==url and attempt["next_due"]>stamp:continue
-                due.append((0 if offset in (-12,-9) else 1,attempt["attempted_at"] if attempt else "",
-                            isin,period,url,e["index_sha256"]))
+                due.append((0 if offset==-12 or not held and offset==-9 else 1,attempt["attempted_at"] if attempt else "",
+                            isin,period,url,e["index_sha256"],row["attempted_at"],e))
         if not due:return False,False
-        _,_,isin,period,url,index_hash=min(due)
+        if held and not reserve_held():return False,False
+        _,_,isin,period,url,index_hash,observed_at,current=min(due)
+        if held:
+            # Legacy held caches kept only the current receipt. Preserve its
+            # actual observation when joining it to a newly acquired anchor.
+            life.retain(db,current,"QUARTER",datetime.fromisoformat(observed_at))
         db.execute("""INSERT INTO nse_historical_quarter_attempts VALUES(?,?,?,?,?,'RUNNING')
             ON CONFLICT(isin,period) DO UPDATE SET url=excluded.url,attempted_at=excluded.attempted_at,
             next_due=excluded.next_due,status='RUNNING'""",

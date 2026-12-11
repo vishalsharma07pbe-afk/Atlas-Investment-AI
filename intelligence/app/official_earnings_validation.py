@@ -124,6 +124,34 @@ def freeze(db,receipt,instant):
     result["anchor_hashes"]={d.isoformat():hashes[d.isoformat()] for d in sorted(anchors)}
     return result
 
+def quarter_comparisons(connect,receipt,instant):
+    """Project accepted native same-quarter comparisons for descriptive review."""
+    try:
+        with closing(connect()) as db:
+            observed=series(db,receipt,instant)
+        if not observed:return None
+        _,latest,values,hashes,_=observed
+        prior=f.q.shift(latest,-12)
+        if prior.isoformat() not in hashes:return None
+        preceding=f.q.shift(latest,-3)
+        preceding_year=f.q.shift(latest,-15)
+        used={latest,prior}
+        if all(d.isoformat() in hashes for d in (preceding,preceding_year)):
+            used.update((preceding,preceding_year))
+        rows=[]
+        for metric in ("revenue","net_profit"):
+            points=values[metric]
+            current,prior_value=points[latest],points[prior]
+            previous=points.get(preceding)
+            previous_year=points.get(preceding_year)
+            rows.append({"metric":metric,"latest_value":current,"previous_year_value":prior_value,
+                "year_over_year_growth_percent":f.q.growth(current,prior_value),
+                "prior_year_over_year_growth_percent":f.q.growth(previous,previous_year)})
+        return {"basis":"NATIVE_MATCHED_CONSOLIDATED_INR_CRORE","latest_period":latest.isoformat(),
+                "prior_period":prior.isoformat(),"source_hashes":{d.isoformat():hashes[d.isoformat()] for d in sorted(used)},"items":rows}
+    except (sqlite3.Error,OSError,ValueError,TypeError,KeyError):
+        return None
+
 def current_baselines(snapshot,connect,instant):
     """Project only currently authorized, exact-version native observations."""
     from . import nse_financial_filings as filings

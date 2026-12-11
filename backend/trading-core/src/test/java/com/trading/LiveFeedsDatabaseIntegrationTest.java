@@ -1361,6 +1361,7 @@ class LiveFeedsDatabaseIntegrationTest {
  @Test
  @org.springframework.transaction.annotation.Transactional
  void masterRenamesSameIsinWithoutLosingHistoryAndSkipsAmbiguousIdentities()throws Exception{
+  authorizeSyntheticMarketData();
   db.update("""
     INSERT INTO instruments(exchange_id,symbol,series,source,isin,instrument_type)
     VALUES ((SELECT id FROM exchanges WHERE code='NSE'),'UMIYA-MRO','EQ','MANUAL_CSV','INE398B01018','EQ'),
@@ -1377,11 +1378,21 @@ class LiveFeedsDatabaseIntegrationTest {
     INSERT INTO upstox_instrument_map(instrument_key,exchange_code,trading_symbol,isin,instrument_type)
     VALUES ('NSE_EQ|INE398B01018','NSE','UMIYA-MRO','INE398B01018','EQ')
     """);
-  when(http.get(contains("NSE.json.gz"),isNull(),anyInt())).thenReturn("[{\"instrument_key\":\"NSE_EQ|INE398B01018\",\"exchange\":\"NSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"MROTEK\",\"isin\":\"INE398B01018\",\"name\":\"MROTEK\"},{\"instrument_key\":\"NSE_EQ|INE000A01901\",\"exchange\":\"NSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"RENAMEOCCUPIED\",\"isin\":\"INE000A01901\",\"name\":\"RENAMEOCCUPIED\"},{\"instrument_key\":\"NSE_EQ|INE000A01903\",\"exchange\":\"NSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"RENAMEOTHER\",\"isin\":\"INE000A01903\",\"name\":\"RENAMEOTHER\"},{\"instrument_key\":\"NSE_EQ|INE000A0190X\",\"exchange\":\"NSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"BADISIN\",\"isin\":\"INE000A0190X\",\"name\":\"BADISIN\"}]".getBytes());
+  when(http.get(contains("NSE.json.gz"),isNull(),anyInt())).thenReturn("""
+    [{"instrument_key":"NSE_EQ|INE398B01018","exchange":"NSE","segment":"NSE_EQ","tick_size":5.0,
+      "instrument_type":"EQ","trading_symbol":"MROTEK","isin":"INE398B01018","name":"MROTEK"},
+     {"instrument_key":"NSE_EQ|INE000A01901","exchange":"NSE","instrument_type":"EQ",
+      "trading_symbol":"RENAMEOCCUPIED","isin":"INE000A01901","name":"RENAMEOCCUPIED"},
+     {"instrument_key":"NSE_EQ|INE000A01903","exchange":"NSE","instrument_type":"EQ",
+      "trading_symbol":"RENAMEOTHER","isin":"INE000A01903","name":"RENAMEOTHER"},
+     {"instrument_key":"NSE_EQ|INE000A0190X","exchange":"NSE","instrument_type":"EQ",
+      "trading_symbol":"BADISIN","isin":"INE000A0190X","name":"BADISIN"}]
+    """.getBytes());
   when(http.get(contains("BSE.json.gz"),isNull(),anyInt())).thenReturn("[{\"instrument_key\":\"BSE_EQ|INE000A01904\",\"exchange\":\"BSE\",\"instrument_type\":\"EQ\",\"trading_symbol\":\"REGRECONBSE\",\"isin\":\"INE000A01904\",\"name\":\"REGRECONBSE\"}]".getBytes());
   assertThat(stocks.syncMaster()).isEqualTo(2);
   assertThat(stocks.syncMaster()).isEqualTo(2);
   assertThat(db.queryForObject("SELECT id FROM instruments WHERE symbol='MROTEK'",Long.class)).isEqualTo(id);
+  assertThat(db.queryForObject("SELECT tick_size FROM instruments WHERE id=?",BigDecimal.class,id)).isEqualByComparingTo("0.05");
   assertThat(db.queryForObject("SELECT close FROM market_candles WHERE instrument_id=?",BigDecimal.class,id)).isEqualByComparingTo("105");
   assertThat(db.queryForObject("SELECT trading_symbol FROM upstox_instrument_map WHERE instrument_key='NSE_EQ|INE398B01018'",String.class)).isEqualTo("MROTEK");
   assertThat(db.queryForObject("SELECT isin FROM instruments WHERE symbol='RENAMEOCCUPIED'",String.class)).isEqualTo("INE000A01902");

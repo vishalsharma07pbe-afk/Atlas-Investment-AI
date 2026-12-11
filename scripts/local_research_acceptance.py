@@ -1329,9 +1329,10 @@ def main():
     parser.add_argument("--final-engine-audit",action="store_true",help="Audit the six integrated modules and redacted manual-owner workflow; report evidence gaps separately")
     parser.add_argument("--full-acceptance",action="store_true",help="Run every research output, integrated workflow and recovery gate; add --require-live during market hours")
     parser.add_argument("--held-stock-research",action="store_true",help="Verify the signed-in held equity foundation and print only aggregate coverage")
+    parser.add_argument("--held-stock-decisions",action="store_true",help="Verify the signed-in decision plans and print only aggregate coverage")
     args=parser.parse_args()
-    if args.held_stock_research and args.full_acceptance:
-        parser.error("Choose the held-stock check or the full acceptance check")
+    if args.held_stock_research and (args.full_acceptance or args.held_stock_decisions):
+        parser.error("Run the held-stock research check separately")
     if args.full_acceptance:
         for flag in ("qualification_audit","advanced_audit","recovery_audit","require_research_results",
                      "investment_analyst_audit","require_analyst_results","require_multi_strategy_results",
@@ -1339,6 +1340,14 @@ def main():
             setattr(args,flag,True)
     session=LocalSession(args.base_url)
     result=None
+    def full_report():
+        return collect(session.request,include_qualification_audit=args.qualification_audit,
+            include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,
+            include_result_acceptance=args.require_research_results,
+            include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,
+            include_multi_strategy_audit=args.require_multi_strategy_results,
+            include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,
+            include_final_engine_audit=args.final_engine_audit,include_source_audit=args.full_acceptance)
     try:
         # Keep stdout machine-readable when the report is redirected or piped.
         import sys
@@ -1354,7 +1363,23 @@ def main():
         session.token=token
         del login,token
         session.request("/api/v1/auth/me")
-        result=held_stock_acceptance(session.request) if args.held_stock_research else collect(session.request,include_qualification_audit=args.qualification_audit,include_advanced_audit=args.advanced_audit,include_recovery_audit=args.recovery_audit,include_result_acceptance=args.require_research_results,include_analyst_audit=args.investment_analyst_audit or args.require_analyst_results,include_multi_strategy_audit=args.require_multi_strategy_results,include_advanced_engine_audit=args.require_advanced_engine_results or args.require_automated_valuations,include_final_engine_audit=args.final_engine_audit,include_source_audit=args.full_acceptance)
+        if args.held_stock_decisions:
+            from held_stock_decision_acceptance import accept
+            result=accept(session.request)
+            if args.full_acceptance:
+                try:
+                    broad=full_report()
+                    result["full_acceptance"]={"runtime":broad.get("runtime"),"live_feed":broad.get("live_feed"),
+                        "stored_provider_evidence":broad.get("stored_provider_evidence"),
+                        "final_evidence":_obj(broad.get("final_engine_audit")).get("evidence_status"),
+                        "source_audit":_obj(broad.get("source_audit")).get("status"),
+                        "advanced_evidence":_obj(broad.get("advanced_engine_acceptance")).get("status")}
+                except (RuntimeError,ValueError,TypeError,KeyError,AttributeError):
+                    result["full_acceptance"]={"runtime":"BLOCKED","reason":"LOCAL_ACCEPTANCE_REQUEST_OR_CONTRACT_FAILED"}
+        elif args.held_stock_research:
+            result=held_stock_acceptance(session.request)
+        else:
+            result=full_report()
     except EOFError:
         print(json.dumps({"runtime":"BLOCKED","reason":"AUTHORIZED_LOCAL_OWNER_LOGIN_REQUIRED"}))
         return 1
@@ -1369,6 +1394,14 @@ def main():
             finally:session.token=None
     print(json.dumps(result,indent=2,sort_keys=True))
     if args.held_stock_research:return 0 if result["runtime"]=="PASS" and result["research_readiness"]["foundation_ready"] else 1
+    if args.held_stock_decisions:
+        if result["runtime"]!="PASS":return 1
+        if not args.full_acceptance:return 0
+        full=result["full_acceptance"]
+        return 0 if (full["runtime"]=="PASS" and full.get("stored_provider_evidence")=="PASS"
+            and full.get("final_evidence")=="OBSERVED" and full.get("source_audit")=="CAPABILITY_AUDIT_COMPLETED"
+            and full.get("advanced_evidence")=="INTEGRATED_OUTPUTS_OBSERVED"
+            and (not args.require_live or full.get("live_feed")=="OBSERVED")) else 1
     if args.final_engine_audit and result["final_engine_audit"]["contract_status"]!="PASS":return 1
     if args.full_acceptance and result["final_engine_audit"]["evidence_status"]!="OBSERVED":return 1
     if args.full_acceptance and (result.get("source_audit",{}).get("runtime")!="PASS" or result.get("source_audit",{}).get("status")!="CAPABILITY_AUDIT_COMPLETED"):return 1

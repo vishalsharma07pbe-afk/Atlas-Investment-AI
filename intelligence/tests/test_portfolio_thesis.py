@@ -27,15 +27,37 @@ class PortfolioThesisTests(unittest.TestCase):
     def test_local_model_only_and_evidence_hash(self):
         item=thesis._items(thesis.selection(self.rows))[0]
         item["company_evidence"]={"isin":item["isin"],"sections":{"ratios":{"status":"AVAILABLE","data":[{"name":"P/E","company_value":20,"sector_value":15,"unit":"RATIO","sector_unit":"RATIO"},{"name":"Unknown ratio","company_value":999}]}}}
-        def runner(prompt,ids,providers):
-            self.assertEqual(providers,["OLLAMA"])
+        def runner(prompt,paths):
             self.assertNotIn("private-owner",prompt)
             self.assertNotIn("999",prompt)
-            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"findings":[{"statement":'{"path":"/RATIOS/PE/company","value":20}',"evidence_ids":["RATIOS"]}]}}
+            self.assertIn("/RATIOS/PE/company",paths)
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"review":["/RATIOS/PE/company"]}}
         with patch.object(thesis,"_local_enabled",return_value=True):
             thesis._review([item],thesis.connect,runner,datetime.now(timezone.utc))
             with thesis.connect() as db:
                 self.assertEqual(db.execute("SELECT status FROM portfolio_local_ai").fetchone()[0],"AVAILABLE")
+
+    def test_financial_period_gaps_are_grounded_and_owner_inputs_stay_local(self):
+        instant=datetime(2026,12,11,10,tzinfo=timezone.utc)
+        item={**self.rows[0],"available_cash":"portfolio-cash"}
+        endpoint=f"/v2/fundamentals/{item['isin']}/income-statement"
+        item["company_evidence"]={"isin":item["isin"],"retrieved_at":instant.isoformat(),"sections":{
+            "quarterly_income":{"status":"AVAILABLE","source":{"provider":"UPSTOX","endpoint":endpoint,
+                "retrieved_at":instant.isoformat()},"data":{"statement_type":"consolidated","time_period":"quarterly",
+                "units":"crore","series":{"net_profit":[{"period":"2026-09-30","value":28}]}}}}}
+        def runner(prompt,paths):
+            for private in (item["isin"],"private-owner","portfolio-cash","quantity"):
+                self.assertNotIn(private,prompt)
+            path="/FINANCIAL/QUARTER/NET_PROFIT/has_seasonal_comparison"
+            self.assertIn(path,paths)
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"review":[path]}}
+        with patch.object(thesis,"_local_enabled",return_value=True),patch.object(company,"permitted",return_value=True):
+            thesis._review([item],thesis.connect,runner,instant)
+        with thesis.connect() as db:
+            status,payload=db.execute("SELECT status,payload FROM portfolio_local_ai").fetchone()
+        self.assertEqual(status,"AVAILABLE")
+        self.assertIn("false",payload)
+        self.assertNotIn("999",payload)
 
     def test_internal_read_requires_token_and_rejects_private_fields(self):
         client=TestClient(app)
@@ -83,18 +105,16 @@ class PortfolioThesisTests(unittest.TestCase):
         with patch.object(fund_disclosures,"permitted",return_value=False):
             self.assertEqual(thesis.fund_evidence([row],instant),{})
 
-    def test_local_claims_reject_wrong_value_prose_and_unsafe_units(self):
+    def test_local_claims_reject_unknown_paths_and_unsafe_units(self):
         item=thesis._items(thesis.selection(self.rows))[0]
         row={"name":"P/E","company_value":20,"sector_value":15,"unit":"RATIO","sector_unit":"RATIO"}
         item["company_evidence"]={"isin":item["isin"],"sections":{"ratios":{"status":"AVAILABLE","data":[row]}}}
         pack=thesis._pack(item)
         self.assertEqual(pack["RATIOS"]["PE"]["company"],20)
-        def runner(prompt,ids,providers):
-            self.assertEqual(providers,["OLLAMA"])
+        def runner(prompt,paths):
             self.assertNotIn(item["isin"],prompt)
-            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"findings":[
-                {"statement":'{"path":"/RATIOS/PE/company","value":999}',"evidence_ids":["RATIOS"]},
-                {"statement":"Unsupported prose","evidence_ids":["RATIOS"]}]}}
+            self.assertNotIn("/RATIOS/UNRELATED/company",paths)
+            return {"status":"MODEL_GROUNDED","provider":"OLLAMA","response":{"review":["/RATIOS/UNRELATED/company"]}}
         with patch.object(thesis,"_local_enabled",return_value=True):
             thesis._review([item],thesis.connect,runner,datetime.now(timezone.utc))
         with thesis.connect() as db:
