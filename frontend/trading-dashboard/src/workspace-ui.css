@@ -84,3 +84,4 @@
 .dashboard[data-navigation="wide"] #atlas-workspace-nav{display:block}
 .dashboard .atlas-mobile-navigation>.atlas-report-trigger{width:100%;justify-content:space-between;text-align:left;gap:8px}
 .dashboard .atlas-mobile-navigation .atlas-report-dialog{max-width:min(480px,calc(100vw - 16px))}
+.dashboard :is(.workspace-sidebar,.market-strip-empty,.appearance-panel){color:var(--ink)}

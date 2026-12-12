@@ -167,6 +167,7 @@ function OverviewGroup({compact,title,description,children}:{compact:boolean;tit
 }
 
 function BriefingDiagnostics({report}:{report:Briefing}){
+ const words=(value:string)=>value.toLowerCase().replace(/_/g," ");
  const watches=Object.values(report.horizons).reduce((n,h)=>n+(h?.displayed_watch_count??0),0);
  const funds=report.funds.growth_pick_count??0;
  const reviewed=Object.values(report.horizons).reduce((n,h)=>n+(h?.ai_reviewed_count??0),0);

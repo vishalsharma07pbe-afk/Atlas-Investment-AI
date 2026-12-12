@@ -94,7 +94,11 @@ def run(base, engine="chromium", screenshots=Path("browser-preview")):
                 for opacity,blur in ((0,0),(0,32),(65,20),(100,40)):
                     panel.locator("#panel-opacity").fill(str(opacity))
                     panel.locator("#panel-blur").fill(str(blur))
-                    page.wait_for_function("(blur)=>getComputedStyle(document.querySelector('.canvas')).filter.includes('blur('+blur+'px)')",arg=blur)
+                    page.wait_for_function("""blur => {
+                        const canvas=getComputedStyle(document.querySelector('.canvas'));
+                        return canvas.getPropertyValue('--canvas-blur').trim()===blur+'px' &&
+                            (canvas.filter.includes('blur('+blur+'px)') || blur===0 && canvas.filter==='none');
+                    }""",arg=blur)
 
                     assert page.evaluate("getComputedStyle(document.documentElement).overflowY !== 'hidden' && getComputedStyle(document.body).overflowY !== 'hidden'"),"appearance must not lock page scrolling"
                     page.evaluate("window.scrollTo(0,0)")
