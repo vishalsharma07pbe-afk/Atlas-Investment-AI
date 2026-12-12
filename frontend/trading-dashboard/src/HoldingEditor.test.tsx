@@ -35,11 +35,11 @@ describe("HoldingEditor",()=>{
   ]),{status:200,headers:{"Content-Type":"application/json"}}));
   const saveHolding=vi.fn(),saveSip=vi.fn().mockResolvedValue(undefined);
   render(<HoldingEditor busy={false} onSave={saveHolding} onSaveSip={saveSip}/>);
-  fireEvent.change(screen.getByLabelText("Asset type"),{target:{value:"MUTUAL_FUND"}});
+  fireEvent.click(screen.getByRole("button",{name:"Mutual fund",exact:true}));
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"HDFC"}});
   fireEvent.click(await screen.findByText("HDFC Balanced Advantage Fund - Direct Plan - Growth Option"));
   expect((screen.getByLabelText("Last price") as HTMLInputElement).value).toBe("512.34");
-  fireEvent.change(screen.getByLabelText("Mutual fund investment mode"),{target:{value:"SIP"}});
+  fireEvent.click(screen.getByRole("button",{name:"SIP every month"}));
   fireEvent.change(screen.getByLabelText("Monthly SIP amount"),{target:{value:"7500"}});
   fireEvent.click(screen.getByRole("button",{name:/Save SIP/}));
   await waitFor(()=>expect(saveSip).toHaveBeenCalledWith(expect.objectContaining({schemeCode:12345,monthlyAmount:7500})));
