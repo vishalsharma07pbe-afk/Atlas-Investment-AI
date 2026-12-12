@@ -42,6 +42,16 @@ describe("chart-first stock terminal",()=>{
  });
 });
 
+
+it("displays an exact exchange archive close independently of the older chart candle",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>url.startsWith("/api/v1/instruments?")?[item]:url.includes("/instrument-close/")?{
+  instrument_id:item.id,exchange:item.exchange,isin:item.isin,expected_session:"2026-11-26",status:"INDEPENDENT_CLOSE_MATCH",official_close:123.45,provider_close:123.45,source:"NSE_BHAVCOPY"
+ }:url.endsWith("/summary")?{research:null,notice:"test"}:url.includes("/resolve?")?{subscription_ready:false,blocker:"NOT_CONFIGURED"}:{instrument:item,status:"AVAILABLE",as_of:"2026-11-25",candles,indicators:{},patterns:[]}})));
+ render(<StockExplorer initialTarget={{id:item.id,isin:item.isin,symbol:item.symbol,exchange:item.exchange}}/>);
+ expect(await screen.findByText("Latest exchange close")).toBeTruthy();
+ expect(screen.getByText("₹123.45")).toBeTruthy();
+ expect(screen.getByText("Exchange and raw provider close match")).toBeTruthy();
+});
 it("opens only the exact registry identity from the Elite research card",async()=>{
  const fetchMock=vi.fn(async(url:string)=>({ok:true,json:async()=>url.startsWith("/api/v1/instruments?")?[{...item,id:99},item]:url.endsWith("/summary")?{research:null,notice:"test"}:url.includes("/resolve?")?{subscription_ready:false}:{instrument:item,status:"AVAILABLE",as_of:"2026-11-25",candles,indicators:{},patterns:[]}}));
  vi.stubGlobal("fetch",fetchMock);

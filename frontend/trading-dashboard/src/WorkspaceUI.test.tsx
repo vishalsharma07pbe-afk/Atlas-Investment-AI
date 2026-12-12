@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
-import {afterEach,describe,expect,it} from "vitest";
+import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
-import {FinancialChange,ReportDialog,WorkspaceSections} from "./WorkspaceUI";
+import {FinancialChange,ReportDialog,WorkspaceChoicePicker,WorkspaceSections} from "./WorkspaceUI";
 afterEach(cleanup);
 describe("shared visual workspace",()=>{
  it("shows only the selected content and never stacks reports",()=>{
@@ -34,4 +34,18 @@ describe("shared visual workspace",()=>{
   expect(screen.getByText("-3.0%").className).toBe("atlas-loss");
   expect(screen.getByText("—").className).toBe("");
  });
+});
+
+it("uses a searchable choice dialog for long lists and confirms exactly one selection",()=>{
+ const select=vi.fn();const options=Array.from({length:12},(_,i)=>({id:String(i),label:"Option "+i}));
+ const {container}=render(<WorkspaceChoicePicker label="Choose category" value="" options={options} onChange={select}/>);
+ expect(container.querySelector("select")).toBeNull();
+ expect(screen.queryByRole("dialog")).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"Choose category: Choose"}));
+ const modal=screen.getByRole("dialog",{name:"Choose category"});
+ fireEvent.change(within(modal).getByRole("searchbox"),{target:{value:"Option 11"}});
+ expect(within(modal).queryByRole("button",{name:"Option 1"})).toBeNull();
+ fireEvent.click(within(modal).getByRole("button",{name:"Option 11"}));
+ expect(select).toHaveBeenCalledExactlyOnceWith("11");
+ expect(screen.queryByRole("dialog")).toBeNull();
 });

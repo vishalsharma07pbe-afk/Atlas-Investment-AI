@@ -35,7 +35,7 @@ describe("HoldingEditor",()=>{
   ]),{status:200,headers:{"Content-Type":"application/json"}}));
   const saveHolding=vi.fn(),saveSip=vi.fn().mockResolvedValue(undefined);
   render(<HoldingEditor busy={false} onSave={saveHolding} onSaveSip={saveSip}/>);
-  fireEvent.click(screen.getByRole("button",{name:"Mutual fund",exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"Mutual fund"}));
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"HDFC"}});
   fireEvent.click(await screen.findByText("HDFC Balanced Advantage Fund - Direct Plan - Growth Option"));
   expect((screen.getByLabelText("Last price") as HTMLInputElement).value).toBe("512.34");
