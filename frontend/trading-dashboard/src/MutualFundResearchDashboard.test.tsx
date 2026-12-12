@@ -155,7 +155,10 @@ it("uses the exact per-report disclosure beyond the five-item display and preser
  expect(screen.getAllByText("No fund currently qualifies")).toHaveLength(2);
  fireEvent.click(screen.getByRole("button",{name:"Sixth Fund"}));
  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Legacy Fund"}));
+ expect(screen.getByText("Other Manager 0 · 2026-10-01",{selector:"dd"})).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Reported fund disclosures (5)"}));
  expect(screen.getAllByText("Other Manager 0 · 2026-10-01",{selector:"dd"})).toHaveLength(2);
+ fireEvent.click(screen.getByRole("button",{name:"Close report"}));
  fireEvent.click(screen.getByRole("button",{name:"Legacy Fund"}));
  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Explicitly Missing Fund"}));
  expect(screen.getByText("No current matched secondary disclosure in this bounded snapshot.")).toBeTruthy();

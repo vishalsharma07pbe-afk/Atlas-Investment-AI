@@ -15,7 +15,10 @@ describe("MutualFundHoldings",()=>{
   it("shows only fund holdings and warns when NAV is missing",()=>{
     render(<MutualFundHoldings holdings={[fund,stock]}/>);
     fireEvent.click(screen.getByRole("button",{name:/Overview/}));
+    expect(screen.getAllByText("TEST-FUND")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button",{name:"View detailed numbers"}));
     expect(screen.getAllByText("TEST-FUND")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button",{name:"Close report"}));
     expect(screen.queryByText("TEST-STOCK")).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("1 fund position");
     expect(screen.getByText(/Benchmark returns, expense ratios/)).toBeTruthy();
@@ -23,7 +26,10 @@ describe("MutualFundHoldings",()=>{
   it("renders empty state without inventing values",()=>{
     render(<MutualFundHoldings holdings={[]}/>);
     fireEvent.click(screen.getByRole("button",{name:/Overview/}));
+    expect(screen.getAllByText(/No mutual fund holdings saved/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button",{name:"View detailed numbers"}));
     expect(screen.getAllByText(/No mutual fund holdings saved/)).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button",{name:"Close report"}));
     expect(screen.getByText("Funds owned")).toBeTruthy();
   });
 });
@@ -45,7 +51,10 @@ it("opens a dedicated fund editor directly and saves existing units with exact s
 it("shows fund name and opens an existing position for total-unit editing",()=>{
   render(<MutualFundHoldings holdings={[{...fund,symbol:"123456",notes:"Example Direct Growth"}]} onSave={vi.fn()}/>);
   fireEvent.click(screen.getByRole("button",{name:/My holdings/}));
-  expect(screen.getAllByText("Example Direct Growth")).toHaveLength(2);
+  expect(screen.getAllByText("Example Direct Growth")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button",{name:"View detailed numbers"}));
+    expect(screen.getAllByText("Example Direct Growth")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button",{name:"Close report"}));
   fireEvent.click(screen.getByRole("button",{name:"Edit holding"}));
   expect((screen.getByLabelText("Symbol") as HTMLInputElement).value).toBe("123456");
   expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("2");

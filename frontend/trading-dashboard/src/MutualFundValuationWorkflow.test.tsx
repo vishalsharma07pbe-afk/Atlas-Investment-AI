@@ -32,7 +32,10 @@ describe("Validated NAV to portfolio reconciliation",()=>{
   expect(JSON.parse(String(options?.body))).toEqual({positions:[{holding_id:7,scheme_code:"12345",units:2,invested:200,recorded_value:null}],
    navs:[{scheme_code:"12345",nav:"11",as_of:"2025-01-02",source_name:"Local CSV"}]});
   fireEvent.click(screen.getByRole("button",{name:/Overview/}));
+  expect(screen.getAllByText("FUND-TEST")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button",{name:"View detailed numbers"}));
   expect(screen.getAllByText("FUND-TEST")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button",{name:"Close report"}));
   expect(holding.market_value).toBeNull();
  });
  it("rejects missing holding scheme mapping before network request",async()=>{

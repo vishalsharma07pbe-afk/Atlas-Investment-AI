@@ -20,7 +20,8 @@ describe("horizon research",()=>{
  });
  it("suppresses candidates from failed snapshots",async()=>{
   stub("FAILED");render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
-  expect(await screen.findByText("failed")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button",{name:"Market coverage and source diagnostics"}));
+ expect(await screen.findByText("failed")).toBeTruthy();
   expect(screen.queryByText("TEST")).toBeNull();
  });
 
@@ -118,6 +119,7 @@ it("keeps split normalization diagnostics separate from technical candidates",as
  const market={...section,result:{...section.result,corporate_action_review}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Market coverage and source diagnostics"}));
  fireEvent.click(await screen.findByText("NSE · corporate action diagnostics (1 previews, 1 withheld)"));
  expect(screen.getByText(/SPLITTEST · known-action price-only preview/)).toBeTruthy();
  expect(screen.getByText(/Normalized daily price change: 2%/)).toBeTruthy();
@@ -196,6 +198,7 @@ it("shows unusual price volume research separately from technical picks",async()
  const market={...section,result:{...section.result,price_volume_review:{evaluated_count:4,flagged_count:1,downside_items:[{id:2,symbol:"DOWNTEST",exchange:"NSE",as_of:"2026-11-23",price_volume_pressure:pressure}],upside_items:[],notice:"Bounded diagnostic sample."}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Market coverage and source diagnostics"}));
  fireEvent.click(await screen.findByText("NSE · unusual price and volume (1 of 4 assessed)"));
  expect(screen.getByText("DOWNTEST")).toBeTruthy();
  expect(screen.getByText("high volume decline review")).toBeTruthy();
@@ -288,6 +291,7 @@ it("shows failed breakout follow-through without inventing a trading signal",asy
  const market={...section,result:{...section.result,breakout_review:{evaluated_count:5,event_listing_count:1,items:[{id:2,symbol:"BREAKOUT",exchange:"NSE",as_of:"2026-11-23",followthrough:follow}],notice:"Bounded sample."}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Market coverage and source diagnostics"}));
  fireEvent.click(await screen.findByText("NSE · breakout follow-through (1 of 5 assessed)"));
  expect(screen.getByText(/upside · reentry observed/)).toBeTruthy();
  expect(screen.getByText(/re-entry 2026-11-23/)).toBeTruthy();
