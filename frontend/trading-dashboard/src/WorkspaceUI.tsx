@@ -11,6 +11,11 @@ export function WorkspaceSections({label,sections,initial,value,onChange}:{label
  if(!active)return null;
  return <div className="atlas-workspace"><WorkspaceFilters label={label} options={sections} value={active.id} onChange={id=>{setSelected(id);onChange?.(id);}}/><div className="atlas-workspace-content" key={active.id} aria-label={typeof active.label==="string"?active.label+" content":undefined}>{active.content}</div></div>;
 }
+// Search inputs can consume Escape in WebKit before the dialog's native cancel
+// event. Handle it at capture time, but only for the last opened report.
+// A stack also prevents Escape from closing both an editor and its child picker.
+const reportStack:HTMLDialogElement[]=[];
+function topReport(){return reportStack[reportStack.length-1];}
 let lockCount=0,oldOverflow="";
 function lockPage(){if(lockCount++===0){oldOverflow=document.body.style.overflow;document.body.style.overflow="hidden";}return()=>{if(--lockCount===0)document.body.style.overflow=oldOverflow;};}
 export function ReportDialog({title,children,className="",buttonLabel,open:controlledOpen,openRequest,onOpenChange,retainContent=false,id:triggerId,disabled=false,focusSearch=false,inline=false}:{
@@ -36,20 +41,36 @@ export function ReportDialog({title,children,className="",buttonLabel,open:contr
   const release=lockPage();
   if(typeof el.showModal==="function")el.showModal();
   else el.setAttribute("open","");
+  reportStack.push(el);
   if(focusSearch)el.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
   const opener=trigger.current;
+  const escape=(event:KeyboardEvent)=>{
+   if(event.key!=="Escape"||event.isComposing||event.repeat||topReport()!==el)return;
+   // Do not intercept Escape from an unrelated native dialog.
+   const target=event.target instanceof Element?event.target.closest("dialog[open]"):null;
+   if(target&&target!==el)return;
+   event.preventDefault();
+   event.stopImmediatePropagation();
+   setOpen(false);
+   onChange.current?.(false);
+  };
+  document.addEventListener("keydown",escape,true);
   return()=>{
+   document.removeEventListener("keydown",escape,true);
+   const index=reportStack.lastIndexOf(el);
+   const wasTop=index===reportStack.length-1;
+   if(index>=0)reportStack.splice(index,1);
    if(el.open&&typeof el.close==="function")el.close();
    else el.removeAttribute("open");
    release();
-   opener?.focus();
+   if(wasTop&&opener?.isConnected)opener.focus({preventScroll:true});
   };
  },[open,focusSearch]);
  if(inline)return <section className={"atlas-report-inline "+className} aria-labelledby={id}><h3 id={id}>{title}</h3>{children}</section>;
  return <div className={"atlas-report-entry "+className}>
   <button ref={trigger} id={triggerId} type="button" className="atlas-report-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={()=>change(true)}>{buttonLabel??title}</button>
   {(open||retainContent)&&<dialog ref={dialog} className="atlas-report-dialog" aria-labelledby={id} aria-modal="true"
-   onCancel={event=>{if(event.target===event.currentTarget){event.preventDefault();change(false);}}}
+   onCancel={event=>{if(event.target===event.currentTarget){event.preventDefault();if(topReport()===event.currentTarget)change(false);}}}
    onClick={event=>{if(event.target===event.currentTarget||(event.target instanceof Element&&event.target.closest("[data-atlas-close-report]")?.closest("dialog")===event.currentTarget))change(false);}}>
    <div className="atlas-report-frame">{open&&<header className="atlas-report-header"><h2 id={id}>{title}</h2><button type="button" className="atlas-report-close" aria-label="Close report" onClick={()=>change(false)}>×</button></header>}<div className="atlas-report-body">{children}</div></div>
   </dialog>}

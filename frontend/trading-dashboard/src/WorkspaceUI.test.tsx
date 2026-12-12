@@ -49,3 +49,33 @@ it("uses a searchable choice dialog for long lists and confirms exactly one sele
  expect(select).toHaveBeenCalledExactlyOnceWith("11");
  expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("closes only the topmost nested search dialog on Escape and restores each opener",()=>{
+ const overflow=document.body.style.overflow;
+ render(<ReportDialog title="Edit holding"><ReportDialog title="Choose stock" focusSearch><input type="search" aria-label="Symbol"/></ReportDialog></ReportDialog>);
+ const editor=screen.getByRole("button",{name:"Edit holding"});
+ fireEvent.click(editor);
+ const outer=screen.getByRole("dialog",{name:"Edit holding"});
+ const picker=within(outer).getByRole("button",{name:"Choose stock"});
+ fireEvent.click(picker);
+ const inner=screen.getByRole("dialog",{name:"Choose stock"});
+ const search=within(inner).getByRole("searchbox",{name:"Symbol"});
+ expect(document.activeElement).toBe(search);
+ fireEvent.keyDown(search,{key:"Escape",code:"Escape"});
+ expect(screen.queryByRole("dialog",{name:"Choose stock"})).toBeNull();
+ expect(screen.getByRole("dialog",{name:"Edit holding"})).toBe(outer);
+ expect(document.activeElement).toBe(picker);
+ expect(document.body.style.overflow).toBe("hidden");
+ fireEvent.keyDown(picker,{key:"Escape",code:"Escape"});
+ expect(screen.queryByRole("dialog")).toBeNull();
+ expect(document.activeElement).toBe(editor);
+ expect(document.body.style.overflow).toBe(overflow);
+});
+it("keeps a controlled report in sync with Escape",()=>{
+ const change=vi.fn();
+ const {rerender}=render(<ReportDialog title="Controlled" open={true} onOpenChange={change}><p>Content</p></ReportDialog>);
+ fireEvent.keyDown(screen.getByRole("dialog",{name:"Controlled"}),{key:"Escape"});
+ expect(change).toHaveBeenCalledExactlyOnceWith(false);
+ rerender(<ReportDialog title="Controlled" open={false} onOpenChange={change}><p>Content</p></ReportDialog>);
+ expect(screen.queryByRole("dialog")).toBeNull();
+});
