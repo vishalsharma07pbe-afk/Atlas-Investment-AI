@@ -76,7 +76,7 @@ it("calculates weighted purchase NAV from total cost and allotted units",async()
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"Example"}});
   fireEvent.click(await screen.findByText("Example Growth"));
   fireEvent.change(screen.getByLabelText("Quantity"),{target:{value:"12.5"}});
-  fireEvent.change(screen.getByLabelText("Purchase cost entry"),{target:{value:"TOTAL"}});
+  fireEvent.click(screen.getByRole("button",{name:"Total cost of units held"}));
   fireEvent.change(screen.getByLabelText("Total invested"),{target:{value:"1250"}});
   fireEvent.click(screen.getByRole("button",{name:/Save holding/}));
   await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({symbol:"123456",quantity:12.5,averageCost:100})));

@@ -147,7 +147,10 @@ it("prioritizes dated fund disclosure changes and does not treat lower fees as r
  expect(await screen.findByText("HIGHERFEE",{selector:"strong"})).toBeTruthy();
  expect(screen.getAllByRole("article")[0].textContent).toContain("HIGHERFEE");
  expect(screen.getByText(/0.7% \(2026-11-24\) → 0.9% \(2026-11-25\)/)).toBeTruthy();
+ expect(screen.getByText(/Review required. Secondary reported evidence/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"LOWERFEE"}));
  expect(screen.getByText(/Observation only. Secondary reported evidence/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"HIGHERFEE"}));
  expect(screen.getByText("Needs review")).toBeTruthy();
 });
 
@@ -281,11 +284,14 @@ it("shows provisional recorded acquisition dates and reconciliation gaps",async(
  fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Provisional journal evidence, not verified tax lots.")).toBeTruthy();
  expect(screen.getByRole("heading",{name:"Hypothetical sale gain and loss research"})).toBeTruthy();
+ expect(screen.getAllByText("₹120")).toHaveLength(1);
+ fireEvent.click(await screen.findByRole("button",{name:/direct equity allocation.*equal weights.*evidence/i}));
  expect(screen.getAllByText("₹120")).toHaveLength(2);
+ expect(screen.getByText("100–400")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getAllByText("Withheld")).toHaveLength(3);
  fireEvent.click(await screen.findByRole("button",{name:/concentration redistribution.*evidence/i}));
  expect(screen.getByText("MISSING: reconciled journal acquisition lots required")).toBeTruthy();
- expect(screen.getByText("100–400")).toBeTruthy();
  fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Conditional listed-equity tax reference")).toBeTruthy();
  fireEvent.click(await screen.findByRole("button",{name:"Conditional listed-equity tax reference"}));

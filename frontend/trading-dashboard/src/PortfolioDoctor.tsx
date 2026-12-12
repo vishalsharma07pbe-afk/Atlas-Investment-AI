@@ -80,9 +80,7 @@ function CostSensitivityDigest({report}:{report:CostSensitivity}){
  const [rate,setRate]=useState(50);
  return <ReportDialog className="thesis-digest" title={<>One-time transaction cost sensitivity</>}>
   {report.status==="ILLUSTRATIVE_COST_SENSITIVITY"?<>
-   <label>Assumed charge per purchase and sale <select aria-label="Assumed transaction cost rate" value={rate} onChange={e=>setRate(Number(e.target.value))}>
-    {report.basis_points_per_side.map(bps=><option key={bps} value={bps}>{bps} bps ({(bps/100).toFixed(2)}%) per side</option>)}
-   </select></label>
+   <label>Assumed charge per purchase and sale <WorkspaceFilters label="Assumed transaction cost rate" value={String(rate)} onChange={v=>setRate(Number(v))} options={report.basis_points_per_side.map(bps=>({id:String(bps),label:`${bps} bps (${(bps/100).toFixed(2)}%) per side`}))}/></label>
    <div className="tablewrap"><table><thead><tr><th>Scenario</th><th>Purchases / sales</th><th>Gross turnover</th><th>Estimated one-time cost</th><th>Cost / recorded value</th><th>Additional cash incl. cost</th></tr></thead><tbody>
     {report.scenarios.map(s=>{const e=s.estimates.find(x=>x.basisPointsPerSide===rate);return <tr key={s.label}><td>{s.label.replace(/_/g," ").toLowerCase()}</td><td>{money(s.purchaseNotional)} / {money(s.saleNotional)}</td><td>{money(s.grossNotional)}</td><td>{e?money(e.hypotheticalCost):"Unavailable"}</td><td>{e?e.costPercentOfRecordedValue.toFixed(4)+"%":"Unavailable"}</td><td>{e?money(e.additionalCashIncludingCost):"Unavailable"}</td></tr>})}
    </tbody></table></div>
@@ -100,7 +98,7 @@ function MonthlyContributionsDigest({report}:{report:MonthlyContributions}){
   <h4>Automatic monthly contribution research</h4>
   {report.status==="MONTHLY_ILLUSTRATIONS_AVAILABLE"?<>
    <p>Compare no-sale paths at unchanged recorded prices. Required monthly amounts are calculated, not assumed affordable.</p>
-   <label>Contribution period <select aria-label="Monthly contribution period" value={months} onChange={e=>setMonths(Number(e.target.value))}>{[6,12,24,36].map(m=><option key={m} value={m}>{m} months</option>)}</select></label>
+   <label>Contribution period <WorkspaceFilters label="Monthly contribution period" value={String(months)} onChange={v=>setMonths(Number(v))} options={[6,12,24,36].map(m=>({id:String(m),label:`${m} months`}))}/></label>
    <div className="tablewrap"><table><thead><tr><th>Hypothetical path</th><th>Monthly investment</th><th>Monthly cash incl. illustrative 0.5% charge</th><th>Total invested</th><th>Midpoint largest / top three</th><th>Final largest / top three</th></tr></thead><tbody>
     {plans.map(p=><tr key={p.kind+":"+p.hypotheticalNewIdentities}><td>{label(p)}</td><td>{money(p.monthlyContribution)}</td><td>{money(p.monthlyCashAt50Bps)}</td><td>{money(p.totalContribution)}</td><td>{p.midpointLargestPercent.toFixed(4)}% / {p.midpointTopThreePercent.toFixed(4)}%</td><td>{p.finalLargestPercent.toFixed(4)}% / {p.finalTopThreePercent.toFixed(4)}% · {p.meetsIllustrativeLimits?"Within illustrative limits":"Outside illustrative limits"}</td></tr>)}
    </tbody></table></div>
@@ -234,9 +232,7 @@ function RebalancingFundingDigest({report}:{report:RebalancingFunding}){
  return <section className="doctor-item" aria-label="Combined rebalancing funding research">
   <h3>Combined rebalancing funding research</h3>
   <p>Additional hypothetical cash to preserve the proposed weights before costs. Tax and exit-load amounts are conditional references, not verified charges.</p>
-  <label>Assumed transaction charge excluding tax and exit load <select aria-label="Combined funding transaction rate" value={rate} onChange={e=>setRate(Number(e.target.value))}>
-    {[10,50,100].map(bps=><option key={bps} value={bps}>{bps} bps per side</option>)}
-  </select></label>
+  <label>Assumed transaction charge excluding tax and exit load <WorkspaceFilters label="Combined funding transaction rate" value={String(rate)} onChange={v=>setRate(Number(v))} options={[10,50,100].map(bps=>({id:String(bps),label:`${bps} bps per side`}))}/></label>
   <div className="tablewrap"><table><thead><tr><th>Scenario</th><th>Cash before costs</th><th>Transaction cost</th><th>Conditional exit load</th><th>Cash with transaction cost and exit load</th><th>Cash with conditional base tax (threshold unused / used)</th></tr></thead><tbody>
    {report.comparisons.map(s=>{const e=s.estimates.find(x=>x.basisPointsPerSide===rate);return <tr key={s.scope+":"+s.kind}>
     <td>{s.scope.replace(/_/g," ").toLowerCase()} · {s.kind.replace(/_/g," ").toLowerCase()}{s.evidenceGaps.length>0&&<ul>{s.evidenceGaps.map(g=><li key={g}>{g}</li>)}</ul>}</td>

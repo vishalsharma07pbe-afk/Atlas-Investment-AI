@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import {afterEach,describe,expect,it} from "vitest";
-import {fireEvent,cleanup,render} from "@testing-library/react";
+import {fireEvent,cleanup,render,screen} from "@testing-library/react";
 import FundCoachCard,{type CoachCard} from "./FundCoachCard";
 import GrowthLine,{GROWTH_TEXT,type GrowthLineData} from "./GrowthLine";
 import {overLimit,measure} from "./coachFirstView";
