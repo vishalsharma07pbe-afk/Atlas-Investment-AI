@@ -37,6 +37,7 @@ def login(page, base, email, password):
     page.get_by_label("Account email").fill(email)
     page.get_by_label("Account password").fill(password)
     page.get_by_role("button", name="Open dashboard").click()
+    page.get_by_role("group", name="Portfolio sections").get_by_role("button", name="Stock coach", exact=True).click()
     page.get_by_role("region", name="Stock Coach").get_by_role("heading", name="Stock Coach").wait_for()
 
 
@@ -78,14 +79,23 @@ def calculate(page, coach, entry, adverse):
 
 def history(coach, required=False):
     coach.get_by_role("button", name="Previous decisions", exact=True).click()
-    picker = coach.get_by_label("Saved decision")
-    count = picker.locator("option").count()
-    check(not required or count > 1, "REVISION_LIST_UNAVAILABLE")
-    if count > 1:
-        picker.select_option(index=1)
-        coach.get_by_role("heading", name="Historical decision").wait_for()
+    picker = coach.get_by_role("button", name="Saved decision: Choose a revision")
+    if picker.count():
+        picker.click()
+        modal = coach.get_by_role("dialog", name="Saved decision")
+        choices = modal.get_by_role("group", name="Saved decision options").get_by_role("button")
+        count = choices.count()
+        check(not required or count > 0, "REVISION_LIST_UNAVAILABLE")
+        if count:
+            choices.first.click()
+            coach.get_by_role("heading", name="Historical decision").wait_for()
+        else:
+            modal.get_by_role("button", name="Close report").click()
+    else:
+        count = 0
+        check(not required, "REVISION_LIST_UNAVAILABLE")
     coach.get_by_role("button", name="Close", exact=True).click()
-    return count > 1
+    return count > 0
 
 
 def fixture_payloads():
