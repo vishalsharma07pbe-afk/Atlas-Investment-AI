@@ -5,11 +5,11 @@ type Option={id:string;label:ReactNode};
 export function WorkspaceFilters({label,options,value,onChange}:{label:string;options:Option[];value:string;onChange:(id:string)=>void}){
  return <div className="atlas-workspace-filters" role="group" aria-label={label}>{options.map(o=><button type="button" key={o.id} aria-pressed={value===o.id} onClick={()=>onChange(o.id)}>{o.label}</button>)}</div>;
 }
-export function WorkspaceSections({label,sections,initial}:{label:string;sections:(Option&{content:ReactNode})[];initial?:string}){
+export function WorkspaceSections({label,sections,initial,value,onChange}:{label:string;sections:(Option&{content:ReactNode})[];initial?:string;value?:string;onChange?:(id:string)=>void}){
  const [selected,setSelected]=useState(initial??sections[0]?.id??"");
- const active=sections.find(s=>s.id===selected)??sections[0];
+ const active=sections.find(s=>s.id===(value??selected))??sections[0];
  if(!active)return null;
- return <div className="atlas-workspace"><WorkspaceFilters label={label} options={sections} value={active.id} onChange={setSelected}/><div className="atlas-workspace-content" key={active.id} aria-label={typeof active.label==="string"?active.label+" content":undefined}>{active.content}</div></div>;
+ return <div className="atlas-workspace"><WorkspaceFilters label={label} options={sections} value={active.id} onChange={id=>{setSelected(id);onChange?.(id);}}/><div className="atlas-workspace-content" key={active.id} aria-label={typeof active.label==="string"?active.label+" content":undefined}>{active.content}</div></div>;
 }
 let lockCount=0,oldOverflow="";
 function lockPage(){if(lockCount++===0){oldOverflow=document.body.style.overflow;document.body.style.overflow="hidden";}return()=>{if(--lockCount===0)document.body.style.overflow=oldOverflow;};}
