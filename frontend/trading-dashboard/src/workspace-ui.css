@@ -86,3 +86,15 @@
 .dashboard .atlas-mobile-navigation>.atlas-report-trigger{width:100%;justify-content:space-between;text-align:left;gap:8px}
 .dashboard .atlas-mobile-navigation .atlas-report-dialog{max-width:min(480px,calc(100vw - 16px))}
 .dashboard :is(.workspace-sidebar,.market-strip-empty,.appearance-panel){color:var(--ink)}
+
+/* Holdings are separated by category; dense lists scroll inside their own panel. */
+.holdings-category-summary,.mf-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
+.holdings-category-summary article{padding:10px 12px;border:1px solid var(--row-line);border-radius:10px;background:var(--terminal-surface,var(--panel-bg))}
+.holdings-category-summary span{display:block;color:var(--ink-muted);font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.holdings-category-summary strong{display:block;margin-top:4px;font-size:17px;overflow-wrap:anywhere}
+.dashboard .mf-stats article{padding:10px 12px}.dashboard .mf-stats strong{font-size:18px;margin:4px 0 2px}
+.mf-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mf-scroll{max-height:min(460px,55vh);overflow-y:auto;padding-right:4px}
+.dashboard .mf-hero{padding:14px 16px}
+.dashboard .holdings-panel .tablewrap{max-height:min(520px,60vh);overflow:auto}
+@media(max-width:700px){.holdings-category-summary,.mf-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
