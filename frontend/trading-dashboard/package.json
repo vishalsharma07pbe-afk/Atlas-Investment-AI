@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "node scripts/check-module-paths.mjs && tsc && vite build",
+    "build": "node scripts/check-module-paths.mjs && npm run audit:controls && tsc && vite build",
     "test": "vitest run",
-    "build:private": "node scripts/check-module-paths.mjs && vite build --config vite.private.config.ts && node scripts/verify-private-static.mjs"
+    "build:private": "node scripts/check-module-paths.mjs && npm run audit:controls && vite build --config vite.private.config.ts && node scripts/verify-private-static.mjs",
+    "audit:controls": "node scripts/check-workspace-controls.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.3.0",
