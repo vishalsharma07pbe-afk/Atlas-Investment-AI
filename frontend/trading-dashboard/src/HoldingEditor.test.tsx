@@ -16,11 +16,14 @@ describe("HoldingEditor",()=>{
    return new Response(JSON.stringify({status:"FRESH",price:"2500",as_of:"2026-11-17T06:00:00Z",source:"UPSTOX",live:true,notice:"read only"}),{status:200,headers:{"Content-Type":"application/json"}});
   });
   render(<HoldingEditor busy={false} onSave={vi.fn()}/>);
+  const picker=screen.getByRole("button",{name:"Choose stock"});
+  fireEvent.click(picker);
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"r"}});
   expect(await screen.findByText("RELIANCE")).toBeTruthy();
-  expect(screen.getByRole("button",{name:"Close stock suggestions"})).toBeTruthy();
+  expect(screen.getByRole("dialog",{name:"Choose stock"})).toBeTruthy();
   fireEvent.click(screen.getByText("RELIANCE"));
-  expect(screen.queryByRole("button",{name:"Close stock suggestions"})).toBeNull();
+  expect(screen.queryByRole("dialog",{name:"Choose stock"})).toBeNull();
+  expect(document.activeElement).toBe(picker);
   await waitFor(()=>expect((screen.getByLabelText("Last price") as HTMLInputElement).value).toBe("2500"));
   fireEvent.change(screen.getByLabelText("Quantity"),{target:{value:"2"}});
   fireEvent.change(screen.getByLabelText("Average cost"),{target:{value:"2000"}});
@@ -36,6 +39,7 @@ describe("HoldingEditor",()=>{
   const saveHolding=vi.fn(),saveSip=vi.fn().mockResolvedValue(undefined);
   render(<HoldingEditor busy={false} onSave={saveHolding} onSaveSip={saveSip}/>);
   fireEvent.click(screen.getByRole("button",{name:"Mutual fund"}));
+  fireEvent.click(screen.getByRole("button",{name:"Choose mutual fund"}));
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"HDFC"}});
   fireEvent.click(await screen.findByText("HDFC Balanced Advantage Fund - Direct Plan - Growth Option"));
   expect((screen.getByLabelText("Last price") as HTMLInputElement).value).toBe("512.34");

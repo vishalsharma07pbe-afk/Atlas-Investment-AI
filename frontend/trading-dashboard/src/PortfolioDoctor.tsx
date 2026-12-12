@@ -301,17 +301,19 @@ function DiversificationDigest({report,correlation}:{report:Diversification;corr
 }
 
 function OpportunityDigest({report}:{report:OpportunityContext}){
- const [expanded,setExpanded]=useState(false);
  const label=(value:string)=>value.replace(/_/g," ").toLowerCase();
+ function watchLists(limit?:number){return <>
+  {report.equities.length>0&&<><h4>Equity technical watches</h4><ul>{report.equities.slice(0,limit).map(item=><li key={item.isin}><strong>{item.symbol} · {item.exchange}</strong> — {label(item.horizon)} · {item.as_of}. {item.sector||"Sector unknown"} · {label(item.context)}{item.sector_weight_percent!==null?` (${item.sector_weight_percent.toFixed(2)}% of priced direct equities)`:""}. {item.identity_status==="UNRESOLVED_HOLDINGS_EXIST"?"Some held identities are unresolved. ":""}{item.adjustment_status==="RAW_UNADJUSTED"?"Raw prices may be distorted by corporate actions. ":""}<small className="muted">Unverified: {item.blockers.map(label).join(", ")||"full investment thesis"}.</small></li>)}</ul></>}
+  {report.funds.length>0&&<><h4>Mutual fund historical watches</h4><ul>{report.funds.slice(0,limit).map(item=><li key={item.scheme_code}><strong>{item.name}</strong> · {label(item.category)} · {item.as_of}. 3-year CAGR {pct(item.cagr_3y_percent)} · historical drawdown {pct(item.drawdown_3y_percent)}. {label(item.context)}. {item.identity_status==="UNRESOLVED_HOLDINGS_EXIST"?"Some held identities are unresolved.":""}</li>)}</ul></>}
+ </>;}
  return <section className="doctor-item" aria-label="Portfolio opportunity research">
   <h3>Research beyond your recorded holdings</h3>
   <p className="muted">Existing technical and fund historical watches, compared locally with your portfolio. Not buy recommendations.</p>
   <p>{report.equities.length} equity watches · {report.funds.length} fund historical watches · {report.held_excluded_count} exact held identities excluded</p>
   {report.status!=="WATCH_CONTEXT_AVAILABLE"&&<p>{report.status==="NO_NEW_EXACT_IDENTITY_WATCHES"?"No additional exact-identity watches in the current sample.":report.status==="DISABLED"?"Automatic research is disabled.":"Current public watch evidence is unavailable or insufficient."}</p>}
   {report.blocked_sections.length>0&&<p className="muted tiny">Unavailable or stale sections: {report.blocked_sections.map(label).join(", ")}.</p>}
-  {report.equities.length>0&&<><h4>Equity technical watches</h4><ul>{report.equities.slice(0,expanded?undefined:5).map(item=><li key={item.isin}><strong>{item.symbol} · {item.exchange}</strong> — {label(item.horizon)} · {item.as_of}. {item.sector||"Sector unknown"} · {label(item.context)}{item.sector_weight_percent!==null?` (${item.sector_weight_percent.toFixed(2)}% of priced direct equities)`:""}. {item.identity_status==="UNRESOLVED_HOLDINGS_EXIST"?"Some held identities are unresolved. ":""}{item.adjustment_status==="RAW_UNADJUSTED"?"Raw prices may be distorted by corporate actions. ":""}<small className="muted">Unverified: {item.blockers.map(label).join(", ")||"full investment thesis"}.</small></li>)}</ul></>}
-  {report.funds.length>0&&<><h4>Mutual fund historical watches</h4><ul>{report.funds.slice(0,expanded?undefined:5).map(item=><li key={item.scheme_code}><strong>{item.name}</strong> · {label(item.category)} · {item.as_of}. 3-year CAGR {pct(item.cagr_3y_percent)} · historical drawdown {pct(item.drawdown_3y_percent)}. {label(item.context)}. {item.identity_status==="UNRESOLVED_HOLDINGS_EXIST"?"Some held identities are unresolved.":""}</li>)}</ul></>}
-  {(report.equities.length>5||report.funds.length>5)&&<button type="button" className="secondary" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Show fewer watches":"Show all watches"}</button>}
+  {watchLists(3)}
+  {(report.equities.length>3||report.funds.length>3)&&<ReportDialog title="All portfolio research watches" buttonLabel="View all watches">{watchLists()}</ReportDialog>}
   {!!report.matched_comparisons?.length&&<ReportDialog title={<>Matched historical alternative comparisons ({report.matched_comparisons.length})</>}><p className="muted tiny">Higher observed return is not a better investment or a switching recommendation. Costs, valuation, future risk and suitability remain unverified.</p><ul>{report.matched_comparisons.map((c,i)=><li key={i}>{c.holding} → {c.alternative}: {pct(c.holding_return_percent)} vs {pct(c.alternative_return_percent)} · {c.first_date} to {c.last_date} · {label(c.basis)}</li>)}</ul></ReportDialog>}
   <p className="muted tiny">{report.notice}</p>
  </section>;

@@ -43,9 +43,6 @@ def run(screenshots=None):
             def go(title):
                 open_navigation()
                 nav = page.get_by_role("navigation", name="Private workspaces")
-                toggle = nav.get_by_role("button", name="Browse workspaces")
-                if toggle.is_visible():
-                    toggle.click()
                 nav.get_by_role("button", name=title, exact=True).click()
                 expect(page.get_by_role("heading", name=title, exact=True, level=1)).to_be_visible()
             if screenshots:screenshots.mkdir(parents=True,exist_ok=True)

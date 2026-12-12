@@ -15,12 +15,12 @@ export function useOverlayFocus(open:boolean,onClose:()=>void,modal=true):{
   const trigger=triggerRef.current;
   if(!panel)return;
   const focusable=()=>Array.from(panel.querySelectorAll<HTMLElement>(
-   'button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])'
-  )).filter(el=>el.tabIndex>=0&&!el.closest('[hidden],[inert]')&&
-    !Array.from(panel.querySelectorAll("details:not([open])")).some(d=>d.contains(el)&&d.querySelector("summary")!==el));
+   'button:not([disabled]),a[href],input:not([disabled]):not([type="hidden"]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+  )).filter(el=>el.tabIndex>=0&&!el.closest('[hidden],[inert],dialog:not([open])'));
   const first=()=>focusable()[0]||panel;
   first().focus({preventScroll:true});
   const onKey=(event:KeyboardEvent)=>{
+   if(event.target instanceof Element&&event.target.closest("dialog[open]"))return;
    if(event.key==="Escape"){event.preventDefault();closeRef.current();return;}
    if(event.key!=="Tab"||!modal)return;
    const items=focusable(),active=document.activeElement;

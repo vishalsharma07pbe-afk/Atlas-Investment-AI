@@ -1,4 +1,4 @@
-import {financialTone} from "./WorkspaceUI";
+import {CatalogSearchDialog,financialTone} from "./WorkspaceUI";
 import {useEffect,useRef,useState} from "react";
 import type {ReactNode} from "react";
 import ExchangePicker from "./ExchangePicker";
@@ -69,7 +69,11 @@ export default function ResearchHome({holdings,onReviewHoldings,onOpenExplorer,o
  return <section className="research-home" aria-label="Research home">
   <div className="research-hero glass">
    <div><small className="section-kicker">TODAY'S RESEARCH DESK</small><h2>What do you want to decide?</h2><p>Review your portfolio, discover validated candidates, compare evidence, or ask all connected AI models.</p></div>
-   <div className="research-search"><ExchangePicker value={exchange} onChange={value=>{setExchange(value);setSelectedSearch(null);}}/><div className="research-symbol-search"><input aria-label="Research symbol" autoComplete="off" value={symbol} onChange={e=>{setSymbol(e.target.value);setSelectedSearch(null);setSelectedRegistryId(null);}} placeholder="Search symbol or company name"/>{suggestions.length>0&&<div className="research-suggestions" role="listbox">{suggestions.map(item=><button type="button" role="option" key={item.instrument_key} onClick={()=>chooseSearch(item)}><strong>{item.trading_symbol}</strong><span>{item.exchange_code}</span><small>{item.display_name||item.isin||"Listed equity"}</small></button>)}</div>}</div><button className="primary" onClick={()=>{choose("ai");void analyze();}} disabled={loading}>Analyze now <span>→</span></button></div>
+   <div className="research-search"><ExchangePicker value={exchange} onChange={value=>{setExchange(value);setSelectedSearch(null);}}/>
+    <CatalogSearchDialog title="Choose research stock" inputLabel="Research symbol" value={symbol} selection={symbol} onChange={value=>{searchSequence.current++;setSuggestions([]);setSymbol(value);setSelectedSearch(null);setSelectedRegistryId(null);}} placeholder="Search symbol or company name"
+     results={suggestions.map(item=><button type="button" data-atlas-close-report key={item.instrument_key} onClick={()=>chooseSearch(item)}><strong>{item.trading_symbol}</strong><span>{item.exchange_code}</span><small>{item.display_name||item.isin||"Listed equity"}</small></button>)}
+     footer={/^[A-Z0-9._&-]{1,40}$/i.test(symbol.trim())&&<button type="button" className="secondary" data-atlas-close-report>Use symbol {symbol.trim().toUpperCase()}</button>}/>
+    <button className="primary" onClick={()=>{choose("ai");void analyze();}} disabled={loading}>Analyze now <span>→</span></button></div>
   </div>
   <div className="research-actions" role="tablist" aria-label="Research actions">
    <button role="tab" aria-selected={view==="holdings"} className={view==="holdings"?"active":""} onClick={()=>{choose("holdings");onReviewHoldings();}}><i>01</i><strong>Review holdings</strong><span>Risks and recorded performance</span></button>

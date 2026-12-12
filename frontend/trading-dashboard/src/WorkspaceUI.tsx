@@ -62,6 +62,20 @@ export function financialTone(value:number|null|undefined){
  return typeof value==="number"&&Number.isFinite(value)&&value!==0?value>0?"positive":"negative":"";
 }
 
+export function CatalogSearchDialog({title,inputLabel,value,onChange,placeholder,selection,results,pending=false,footer}:{
+ title:string;inputLabel:string;value:string;onChange:(value:string)=>void;placeholder:string;selection?:string;
+ results:ReactNode[];pending?:boolean;footer?:ReactNode;
+}){
+ return <ReportDialog title={title} buttonLabel={selection?<>{title}<strong>{selection}</strong></>:title} className="atlas-catalog-search" focusSearch>
+  <input type="search" autoComplete="off" aria-label={inputLabel} value={value} onFocus={event=>event.currentTarget.select()} onChange={event=>onChange(event.target.value)}
+   placeholder={placeholder} onKeyDown={event=>{if(event.key==="Enter")event.preventDefault();}}/>
+  <div className="atlas-choice-list atlas-catalog-results" aria-label="Search results">
+   {results.length?results:<p role="status">{pending?"Searching…":value.trim()&&!selection?"No matching results.":"Enter a name, symbol or code to search."}</p>}
+  </div>
+  {footer}
+ </ReportDialog>;
+}
+
 /** Small choice sets stay on screen. Large sets open a searchable list in a
  * dialog, never an inline accordion or native dropdown. Selection is explicit
  * and controlled by the caller; no browser storage or network is used. */

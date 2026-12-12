@@ -37,6 +37,11 @@
 .dashboard .terminal-attention-cards>article .atlas-report-entry:last-child{margin-top:auto}
 .dashboard .atlas-report-entry.overview-evidence-group{padding:0;border:0;background:transparent}
 .dashboard .atlas-report-entry.overview-evidence-group .atlas-report-trigger{width:100%}
+.atlas-catalog-search>.atlas-report-trigger{width:100%;display:grid;gap:3px}
+.atlas-catalog-search .atlas-report-dialog{width:min(640px,calc(100vw - 24px))}
+.atlas-catalog-search input[type=search]{min-width:0;width:100%;padding:10px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--field);color:var(--ink)}
+.atlas-catalog-results button{display:grid;gap:3px;white-space:normal;overflow-wrap:anywhere}
+.atlas-catalog-results small,.atlas-catalog-results span{font-weight:400;color:var(--ink-soft)}
 .dashboard .atlas-report-entry .overview-disclosure-label{display:none}
 .dashboard .atlas-report-body .research-action{overflow-wrap:anywhere}
 .dashboard .coach-home .atlas-fund-row button{white-space:normal;text-align:left;line-height:1.5}

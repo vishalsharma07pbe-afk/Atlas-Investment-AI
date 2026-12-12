@@ -46,7 +46,6 @@ function EquityMetrics({report}:{report:Research}){
 }
 
 function StockCapital({current,mandate}:{current?:Data;mandate:Load<MandateSummary>}){
- const [editor,setEditor]=useState(false);
  const eligible=mandate?.active===true&&mandate.availability!=="MANDATE_INVALID_OR_EXPIRED";
  const missing=current?.cash_status==="OWNER_MANDATE_REQUIRED"||mandate?.active===false||mandate?.availability==="MANDATE_INVALID_OR_EXPIRED";
  return <ReportDialog className="stock-coach-capital" title={<><span>Cash and risk limits</span><small>{missing?"Mandate needed":finite(current?.spendable_cash_inr)?"Review available capital":"Funding status unavailable"}</small></>}>
@@ -60,10 +59,7 @@ function StockCapital({current,mandate}:{current?:Data;mandate:Load<MandateSumma
   </dl>
   {missing&&<p>A cash and risk mandate is optional. Set one to make portfolio-wide allocation checks possible.</p>}
   {!missing&&text(current?.cash_status)&&<p>{words(current?.cash_status)}</p>}
-  <button type="button" className="stock-coach-secondary" aria-expanded={editor} onClick={()=>setEditor(!editor)}>
-   {editor?"Close mandate settings":missing?"Configure capital mandate":"Open capital mandate"}
-  </button>
-  {editor&&<OwnerCapitalPlan/>}
+  <ReportDialog title="Funding settings" buttonLabel={missing?"Configure capital mandate":"Open capital mandate"}><OwnerCapitalPlan/></ReportDialog>
  </ReportDialog>;
 }
 

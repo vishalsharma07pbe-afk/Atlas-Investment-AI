@@ -40,6 +40,7 @@ it("opens a dedicated fund editor directly and saves existing units with exact s
   render(<MutualFundHoldings holdings={[]} onSave={save}/>);
   fireEvent.click(screen.getByRole("button",{name:/Add mutual fund holding/}));
   expect(screen.queryByLabelText("Asset type")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Choose mutual fund"}));
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"Example"}});
   fireEvent.click(await screen.findByText("Example Direct Growth"));
   fireEvent.change(screen.getByLabelText("Quantity"),{target:{value:"12.5"}});
@@ -56,6 +57,7 @@ it("shows fund name and opens an existing position for total-unit editing",()=>{
     expect(screen.getAllByText("Example Direct Growth")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button",{name:"Close report"}));
   fireEvent.click(screen.getByRole("button",{name:"Edit holding"}));
+  fireEvent.click(screen.getByRole("button",{name:"Choose mutual fund"}));
   expect((screen.getByLabelText("Symbol") as HTMLInputElement).value).toBe("123456");
   expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("2");
 });
@@ -73,6 +75,7 @@ it("calculates weighted purchase NAV from total cost and allotted units",async()
   const save=vi.fn().mockResolvedValue(undefined);
   render(<MutualFundHoldings holdings={[]} onSave={save}/>);
   fireEvent.click(screen.getByRole("button",{name:/Add mutual fund holding/}));
+  fireEvent.click(screen.getByRole("button",{name:"Choose mutual fund"}));
   fireEvent.change(screen.getByLabelText("Symbol"),{target:{value:"Example"}});
   fireEvent.click(await screen.findByText("Example Growth"));
   fireEvent.change(screen.getByLabelText("Quantity"),{target:{value:"12.5"}});

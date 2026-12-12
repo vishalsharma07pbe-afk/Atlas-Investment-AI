@@ -17,6 +17,7 @@ describe("EquityResearchDashboard",()=>{
    return json({interval:"1D",participants:{fii:{status:"AVAILABLE",data:[{observed_at:"2026-11-18T00:00:00Z",buy_amount:120,sell_amount:100,net_amount:20}]},dii:{status:"AVAILABLE",data:[]}}});
   });
   render(<EquityResearchDashboard/>);
+  fireEvent.click(screen.getByRole("button",{name:"Choose research company"}));
   fireEvent.change(screen.getByLabelText("Company research search"),{target:{value:"rel"}});
   fireEvent.click(await screen.findByText("RELIANCE"));
   expect(await screen.findByText("Reliance Industries")).toBeTruthy();
@@ -35,6 +36,7 @@ it("keeps company research available when optional providers fail",async()=>{
   throw Error("Optional lane unavailable");
  });
  render(<EquityResearchDashboard/>);
+ fireEvent.click(screen.getByRole("button",{name:"Choose research company"}));
  fireEvent.change(screen.getByLabelText("Company research search"),{target:{value:"rel"}});
  fireEvent.click(await screen.findByText("RELIANCE"));
  expect(await screen.findByText("1/8 evidence sections available")).toBeTruthy();

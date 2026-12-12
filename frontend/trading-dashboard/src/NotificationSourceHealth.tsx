@@ -1,15 +1,14 @@
 import {useState} from "react";
+import {ReportDialog} from "./WorkspaceUI";
 import IpoImportHistory from "./IpoImportHistory";
 type Source={source_name:string;enabled:boolean;permission_declared:boolean;alert_count:number;latest_publication_at:string|null;latest_subscription_as_of:string|null;subscription_snapshot_stale:boolean|null;status:string};
 type Health={status:string;configured_sources:number;sources:Source[];live_feed_connected:boolean;notice:string};
 export default function NotificationSourceHealth(){
-  const [open,setOpen]=useState(false);
   const [health,setHealth]=useState<Health|null>(null);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(false);
-  async function toggle(){
-    if(open){setOpen(false);return;}
-    setOpen(true);setError("");setLoading(true);
+  async function load(){
+    setError("");setLoading(true);
     try{
       const response=await fetch("/intelligence/api/v1/intelligence/notifications/sources/health",{cache:"no-store"});
       if(!response.ok)throw Error("Source diagnostics unavailable");
@@ -17,8 +16,7 @@ export default function NotificationSourceHealth(){
     }catch(e){setError(String(e));}finally{setLoading(false);}
   }
   return <div className="atlas-source-health">
-    <button className="secondary" type="button" aria-expanded={open} onClick={toggle}>{open?"Hide source health":"Check source health"}</button>
-    {open&&<div aria-label="Notification source health">
+    <ReportDialog title="Notification source health" buttonLabel="Check source health" onOpenChange={open=>{if(open)void load();}}>
       {loading&&<p role="status">Checking local source health…</p>}
       {error&&<p role="alert">{error}</p>}
       {!loading&&!error&&health&&<>
@@ -32,7 +30,7 @@ export default function NotificationSourceHealth(){
         </div>)}
         <p className="muted tiny">{health.notice}</p>
       </>}
-    </div>}
+    </ReportDialog>
     <IpoImportHistory/>
   </div>;
 }

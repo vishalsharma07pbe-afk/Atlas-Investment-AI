@@ -15,7 +15,8 @@ describe("SavedSipPlans",()=>{
    return new Response("",{status:404});
   });
   render(<SavedSipPlans/>);
-  fireEvent.change(screen.getByPlaceholderText(/Start typing HDFC/),{target:{value:"HDFC"}});
+  fireEvent.click(screen.getByRole("button",{name:"Choose SIP fund"}));
+  fireEvent.change(screen.getByRole("searchbox",{name:"Fund name or scheme code"}),{target:{value:"HDFC"}});
   fireEvent.click(await screen.findByRole("button",{name:/HDFC Balanced Advantage Fund/}));
   fireEvent.click(screen.getByRole("button",{name:"Save SIP"}));
   await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==="POST")).toBe(true));

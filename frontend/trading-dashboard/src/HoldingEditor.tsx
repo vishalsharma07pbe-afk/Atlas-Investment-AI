@@ -1,4 +1,4 @@
-import {financialTone,WorkspaceFilters} from "./WorkspaceUI";
+import {CatalogSearchDialog,financialTone,WorkspaceFilters} from "./WorkspaceUI";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 
 export type HoldingDraft={symbol:string;assetType:string;quantity:number;averageCost:number;lastPrice:number|null;notes?:string|null};
@@ -63,8 +63,8 @@ export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,init
  },[quantity,costInput,lastPrice,assetType,costMode]);
  async function submit(event:React.FormEvent){
    event.preventDefault();setNotice("");
-   if(assetType==="EQUITY"&&!selected){setNotice("Choose a stock from the suggestions so ATLAS maps the correct NSE/BSE instrument.");return;}
-   if(assetType==="MUTUAL_FUND"&&!selectedFund){setNotice("Choose a mutual fund from the suggestions so ATLAS can fill its NAV automatically.");return;}
+   if(assetType==="EQUITY"&&!selected){setNotice("Choose the listed stock to map its NSE or BSE instrument.");return;}
+   if(assetType==="MUTUAL_FUND"&&!selectedFund){setNotice("Choose the exact mutual fund scheme to load its NAV.");return;}
    try{
      if(assetType==="MUTUAL_FUND"&&investmentMode==="SIP"){
        if(!onSaveSip||!selectedFund)return;
@@ -76,14 +76,13 @@ export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,init
      reset();
    }catch{setNotice("This investment could not be saved. Your entries were kept so you can retry.");}
  }
- const open=suggestions.length>0||fundSuggestions.length>0,isSip=assetType==="MUTUAL_FUND"&&investmentMode==="SIP";
- return <form onSubmit={submit} className={`holding-editor${open?" suggestions-open":""}`}>
-  {open&&<button type="button" className="holding-suggestion-scrim" aria-label={assetType==="EQUITY"?"Close stock suggestions":"Close fund suggestions"} onMouseDown={event=>{event.preventDefault();setSuggestions([]);setFundSuggestions([]);}}/>}
+ const isStock=assetType==="EQUITY",isSip=!isStock&&investmentMode==="SIP";
+ return <form onSubmit={submit} className="holding-editor">
   <div className="holding-fields">
-   <label className="holding-symbol-field"><span>{assetType==="EQUITY"?"Stock":"Mutual fund"}</span><input aria-label="Symbol" autoComplete="off" placeholder={assetType==="EQUITY"?"Type R, Reliance, TCS…":"Type HDFC, index, flexi cap…"} required maxLength={100} value={symbol} onChange={e=>changeSymbol(e.target.value)} onKeyDown={event=>{if(event.key==="Escape"){setSuggestions([]);setFundSuggestions([]);}}}/>{searching&&<small>Finding matching {assetType==="EQUITY"?"stocks":"funds"}…</small>}
-    {suggestions.length>0&&<div className="holding-suggestions" role="listbox">{suggestions.map(item=><button type="button" role="option" aria-selected="false" key={item.instrument_key} onClick={()=>chooseStock(item)}><strong>{item.trading_symbol}</strong><span>{item.exchange_code} · {item.instrument_type||"Equity"}</span><small>{item.display_name||item.isin||item.instrument_key}</small></button>)}</div>}
-    {fundSuggestions.length>0&&<div className="holding-suggestions" role="listbox">{fundSuggestions.map(item=><button type="button" role="option" aria-selected="false" key={item.scheme_code} onClick={()=>chooseFund(item)}><strong>{item.scheme_name}</strong><span>Scheme {item.scheme_code}</span><small>{item.nav==null?"NAV unavailable":`NAV ${money(Number(item.nav))}${item.nav_date?` · ${item.nav_date}`:""}`}</small></button>)}</div>}
-   </label>
+   <CatalogSearchDialog title={isStock?"Choose stock":"Choose mutual fund"} inputLabel="Symbol" value={symbol} onChange={value=>changeSymbol(value.slice(0,100))} pending={searching}
+    selection={selected?.trading_symbol??selectedFund?.scheme_name} placeholder={isStock?"Stock name or symbol":"Fund name or scheme code"}
+    results={isStock?suggestions.map(item=><button type="button" data-atlas-close-report key={item.instrument_key} onClick={()=>chooseStock(item)}><strong>{item.trading_symbol}</strong><span>{item.exchange_code} · {item.instrument_type||"Equity"}</span><small>{item.display_name||item.isin||item.instrument_key}</small></button>):
+     fundSuggestions.map(item=><button type="button" data-atlas-close-report key={item.scheme_code} onClick={()=>chooseFund(item)}><strong>{item.scheme_name}</strong><span>Scheme {item.scheme_code}</span><small>{item.nav==null?"NAV unavailable":`NAV ${money(Number(item.nav))}${item.nav_date?` · ${item.nav_date}`:""}`}</small></button>)}/>
    {!fundOnly&&<label><span>Investment type</span><WorkspaceFilters label="Asset type" value={assetType} onChange={v=>{setAssetType(v);setInvestmentMode("ONE_TIME");reset();}} options={[{id:"EQUITY",label:"Stock"},{id:"MUTUAL_FUND",label:"Mutual fund"}]}/></label>}
    {assetType==="MUTUAL_FUND"&&!fundOnly&&onSaveSip&&<label className="holding-mode"><span>How do you invest?</span><WorkspaceFilters label="Mutual fund investment mode" value={investmentMode} onChange={v=>setInvestmentMode(v as "ONE_TIME"|"SIP")} options={[{id:"ONE_TIME",label:"One-time / lump sum"},{id:"SIP",label:"SIP every month"}]}/></label>}
    {isSip?<>

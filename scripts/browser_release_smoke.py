@@ -112,6 +112,14 @@ def run(base, engine="chromium", screenshots=Path("browser-preview")):
                 page.keyboard.press("Escape")
                 page.screenshot(path=screenshots/f"{engine}-overview-{theme}.png",timeout=5000)
             # Verify navigation and overlay controls on narrow and desktop layouts.
+            page.route("**/api/v1/instruments/search?*",lambda route:route.fulfill(json=[{
+                "instrument_key":"NSE_EQ|INE000000001","exchange_code":"NSE","trading_symbol":"UIFIXTURE",
+                "display_name":"Synthetic listing","isin":"INE000000001","instrument_type":"EQ"}]))
+            page.route("**/api/v1/instruments/quote?*",lambda route:route.fulfill(json={
+                "ltp":105.50,"as_of":"2026-01-02T10:00:00Z","source":"CI_FIXTURE"}))
+            page.route("**/api/v1/mutual-funds/search?*",lambda route:route.fulfill(json=[{
+                "scheme_code":987654,"scheme_name":"Synthetic Long Name Balanced Advantage Fund - Direct Plan - Growth",
+                "nav":101.25,"nav_date":"2026-01-02"}]))
             for width in (768,320,1440):
                 page.set_viewport_size({"width":width,"height":900})
                 go("My Portfolio")
@@ -127,6 +135,30 @@ def run(base, engine="chromium", screenshots=Path("browser-preview")):
                 expect(modal).to_be_visible()
                 expect(modal.get_by_role("group",name="Asset type")).to_be_visible()
                 assert modal.evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1 && r.top>=-1 && r.bottom<=innerHeight+1}"),"holding dialog outside viewport"
+                picker=modal.get_by_role("button",name="Choose stock",exact=True)
+                picker.click()
+                stock_search=page.get_by_role("dialog",name="Choose stock",exact=True)
+                expect(stock_search.get_by_role("searchbox",name="Symbol")).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(stock_search).to_have_count(0)
+                expect(modal).to_be_visible()
+                expect(picker).to_be_focused()
+                picker.click()
+                stock_search.get_by_role("searchbox",name="Symbol").fill("uifix")
+                stock_search.get_by_role("button",name=re.compile("UIFIXTURE.*Synthetic listing")).click()
+                expect(stock_search).to_have_count(0)
+                expect(modal.get_by_role("spinbutton",name="Last price")).to_have_value("105.5")
+                modal.get_by_role("group",name="Asset type").get_by_role("button",name="Mutual fund").click()
+                modal.get_by_role("button",name="Choose mutual fund",exact=True).click()
+                fund_search=page.get_by_role("dialog",name="Choose mutual fund",exact=True)
+                fund_search.get_by_role("searchbox",name="Symbol").fill("Synthetic")
+                fund_button=fund_search.get_by_role("button",name=re.compile("Synthetic Long Name Balanced Advantage Fund"))
+                expect(fund_button).to_be_visible()
+                assert fund_button.evaluate("(el)=>el.scrollWidth<=el.clientWidth+1"),"fund name overflows its result"
+                if width==320:page.screenshot(path=screenshots/f"{engine}-fund-search-mobile.png",timeout=5000)
+                fund_button.click()
+                expect(fund_search).to_have_count(0)
+                expect(modal.get_by_role("spinbutton",name="Last price")).to_have_value("101.25")
                 page.keyboard.press("Escape")
                 expect(modal).to_have_count(0)
                 expect(editor).to_be_focused()

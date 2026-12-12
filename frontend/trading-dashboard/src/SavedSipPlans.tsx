@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import {CatalogSearchDialog} from "./WorkspaceUI";
 
 type Fund={scheme_code:number;scheme_name:string;nav:number|null;nav_date:string|null};
 type Sip={id:string;scheme_code:number;scheme_name:string;monthly_amount:number;start_date:string;next_installment_date:string;active:boolean};
@@ -15,7 +16,7 @@ export default function SavedSipPlans(){
  useEffect(()=>{
   const term=query.trim();if(term.length<2||selected?.scheme_name===query){setMatches([]);return;}
   const id=++searchId.current;const timer=window.setTimeout(async()=>{try{const response=await fetch("/api/v1/mutual-funds/search?q="+encodeURIComponent(term));if(!response.ok)throw Error();const rows=await response.json();if(id===searchId.current)setMatches(rows.slice(0,8));}catch{if(id===searchId.current)setMatches([]);}},180);
-  return()=>window.clearTimeout(timer);
+  return()=>{window.clearTimeout(timer);searchId.current++;};
  },[query,selected?.scheme_name]);
  async function save(event:React.FormEvent){event.preventDefault();if(!selected){setNotice("Choose a fund from the suggestions first.");return;}setLoading(true);setNotice("");try{const response=await fetch("/api/v1/research-workspace/sip-plans",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({schemeCode:selected.scheme_code,schemeName:selected.scheme_name,monthlyAmount:Number(amount),startDate:date,nextInstallmentDate:date,active:true})});if(!response.ok)throw Error((await response.json().catch(()=>null))?.message||"SIP could not be saved");await load();setSelected(null);setQuery("");setNotice("SIP plan saved. ATLAS tracks it here; it does not place a broker order.");}catch(e){setNotice(e instanceof Error?e.message:"SIP could not be saved");}finally{setLoading(false);}}
  async function toggle(plan:Sip){await fetch(`/api/v1/research-workspace/sip-plans/${plan.id}/active`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({active:!plan.active})});await load();}
@@ -24,7 +25,9 @@ export default function SavedSipPlans(){
   <div className="mf-card-head"><div><small className="section-kicker">MY MONTHLY INVESTMENTS</small><h2>Saved SIPs</h2></div><span>{plans.filter(x=>x.active).length} active</span></div>
   <p className="muted tiny">Save the SIPs you already run or plan to start. ATLAS tracks the schedule locally; it never places an order.</p>
   <form className="sip-quick-form" onSubmit={save}>
-   <label className="sip-fund-search"><span>Fund name or scheme code</span><input value={query} onChange={e=>{setQuery(e.target.value);setSelected(null);}} placeholder="Start typing HDFC, Parag Parikh…" autoComplete="off" required/>{matches.length>0&&<div className="sip-suggestions" role="listbox">{matches.map(f=><button type="button" key={f.scheme_code} onClick={()=>{setSelected(f);setQuery(f.scheme_name);setMatches([]);}}><strong>{f.scheme_name}</strong><small>Code {f.scheme_code}{f.nav?` · NAV ${f.nav}`:""}</small></button>)}</div>}</label>
+   <CatalogSearchDialog title="Choose SIP fund" inputLabel="Fund name or scheme code" value={query} selection={selected?.scheme_name}
+    onChange={value=>{setQuery(value);setSelected(null);setMatches([]);}} placeholder="Fund name or scheme code"
+    results={matches.map(f=><button type="button" data-atlas-close-report key={f.scheme_code} onClick={()=>{setSelected(f);setQuery(f.scheme_name);setMatches([]);}}><strong>{f.scheme_name}</strong><small>Code {f.scheme_code}{f.nav?` · NAV ${f.nav}`:""}</small></button>)}/>
    <label><span>Monthly amount</span><input type="number" min="1" step="1" value={amount} onChange={e=>setAmount(e.target.value)} required/></label>
    <label><span>Next SIP date</span><input type="date" value={date} onChange={e=>setDate(e.target.value)} required/></label>
    <button className="primary" disabled={loading||!selected}>{loading?"Saving…":"Save SIP"}</button>
