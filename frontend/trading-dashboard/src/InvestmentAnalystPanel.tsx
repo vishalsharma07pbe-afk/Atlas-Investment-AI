@@ -222,6 +222,7 @@ export default function InvestmentAnalystPanel({report,onOpenStock,onFunds,onPor
   <div className="sectionhead"><div><small className="section-kicker">INVESTMENT INTELLIGENCE</small><h3>Investment analyst</h3><small>Conditional research priorities · {report.research_date}</small></div><span className="tag">RESEARCH ONLY</span></div>
   {report.decision_quality?.forecast_allocation_hold&&<p role="alert">New allocations on hold: the earnings persistence baseline underperformed the unchanged seasonal baseline on mature quarters.</p>}
   {report.performance_protection?.held_scopes.length? <p role="alert">Persisted performance holds: {report.performance_protection.held_scopes.join(", ")}. Missing evidence does not release a hold.</p>:null}  {report.decision_quality?.stock_allocation_hold&&<p role="alert">Stock allocation on hold: observed priority cohort warrants reassessment.</p>}  
+<button type="button" className="secondary" onClick={onPortfolio}>Review my holdings</button>
 <WorkspaceSections label="Investment analyst sections" sections={[{id:"stocks",label:"Stocks",content:<>  <h3>Stock research recommendations</h3>
   {report.stock_shadow_study&&<ReportDialog className="research-action" title={<>Stock paper study</>}>
     <p>{report.stock_shadow_study.version} · {report.stock_shadow_study.release.replace(/_/g," ").toLowerCase()}</p>
