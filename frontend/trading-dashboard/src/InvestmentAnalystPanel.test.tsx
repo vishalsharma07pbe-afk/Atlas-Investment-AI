@@ -16,10 +16,13 @@ it("presents supported research, price scenario and navigation without a new sca
  render(<InvestmentAnalystPanel report={report} onOpenStock={open} onFunds={()=>{}} onPortfolio={()=>{}}/>);
  expect(screen.getByText("RELIANCE")).toBeTruthy();
  expect(screen.getByText("Illustrative swing risk plan")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Funds"}));
  expect(screen.getByText(/Test Fund/)).toBeTruthy();
  expect(screen.getByText(/Historical peer evidence only/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"View fund research"}));
  expect(screen.getByText(/Annualized weekly volatility 12.0% fund, 14.0% benchmark/)).toBeTruthy();
  expect(screen.getByText(/Upside capture 80.0% over 60 matched weeks/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);fireEvent.click(screen.getByRole("button",{name:"Stocks"}));
  fireEvent.click(screen.getByRole("button",{name:"Open company research"}));
  expect(open).toHaveBeenCalledWith({id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE"});
 });
@@ -48,10 +51,14 @@ it("shows reported balance dates and official NSE archive leads with valuation s
        latest_interim:{period:"2026-09-30",audit_status:"Unaudited",cash_cr:12,debt_cr:33,net_debt_cr:21},reference_date:"2026-11-27",tail_days:58}}}],
  funds:[],next_steps:[],notice:"Research only",source_discovery:{status:"LEADS_AVAILABLE",links:[archive,"https://nseindia.in.example.org/filing.pdf"],notice:"Official document leads"}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"View research"}));
  expect(screen.getByText("Reported cash and debt checkpoints")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Reported cash and debt checkpoints"}));
  expect(screen.getByText("2026-09-30 · unaudited")).toBeTruthy();
  expect(screen.getByText(/latest reported balance by 58 days/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText(/Valuation awaiting reviewed changes through the reference price date/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:/Official document leads/}));
  expect(screen.getByText(archive).getAttribute("href")).toBe(archive);
  expect(screen.queryByText(/example.org/)).toBeNull();
 });
@@ -65,7 +72,9 @@ it("shows aggregate annual cash scenarios without a stock recommendation",()=>{
        status:"ILLUSTRATIVE_POST_CAPEX_CASH_STREAM",reported_operating_cash_cr:100,reported_gross_capex_cr:20,reported_post_capex_cash_cr:80,
        scenarios:[{case:"BASE",growth_percent:5,discount_percent:12,terminal_growth_percent:3,hypothetical_cash_stream_pv_cr:1000}]}]}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Financials"}));fireEvent.click(screen.getByRole("button",{name:"Official annual cash-flow research"}));
  expect(screen.getByText("2 of 3 authorized annual filings reconciled")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:/INE.*202/}));
  expect(screen.getByText("Cash stream PV (₹ crore)")).toBeTruthy();
  expect(screen.getByText("Reported post-capex cash ₹80 crore")).toBeTruthy();
  expect(screen.getByRole("link",{name:"View official NSE filing"}).getAttribute("href")).toBe(archive);
@@ -80,6 +89,7 @@ it("shows recovered source observations and preserves conflicts",()=>{
        objective:"ANNUAL_AUDITED",scope:"CONSOLIDATED",units:"INR_CRORE",revenue_crore:1234.5,url:archive},
        {identity:"INE009A01021",period:"2026-09-30",qualified:false,status:"CONFLICT_REVIEW"}]}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:/Official document leads/}));
  expect(screen.getByText(/annual audited · leads found/)).toBeTruthy();
  expect(screen.getByText(/Consolidated annual revenue ₹1,234.5 crore/)).toBeTruthy();
  expect(screen.getByText(/Conflicting filing evidence/)).toBeTruthy();
@@ -96,7 +106,9 @@ it("displays research-only financial valuation models and their dated fiscal anc
        scenarios:[{case:"BASE",conditional_value_per_share:80,upside_downside_percent:-20}],notice:"Conditional"}},notice:"Signed scenario research only"}}],
  funds:[],next_steps:[],notice:"Research only"};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"View research"}));
  expect(screen.getByText("Financial-sector valuation scenarios · research only")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Financial-sector valuation scenarios · research only"}));
  expect(screen.getByText("Residual income")).toBeTruthy();
  expect(screen.getByText("Dividend discount")).toBeTruthy();
  expect(screen.getByText(/Fiscal common-equity anchor · 2026-03-31/)).toBeTruthy();
@@ -114,6 +126,7 @@ it("shows shared-capital chronological evaluation without certification",()=>{
  selected_policy:"CASH",qualified:false,notice:"No certification.",summary:[{cost_bps_per_side:60,windows:2,positive_windows:0,
  completed_trades:0,mean_net_return_percent:0,worst_drawdown_percent:0,mean_difference_vs_matched_control_pp:-1}]}}}}};
  render(<InvestmentAnalystPanel report={report} onOpenStock={()=>{}} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Strategies"}));fireEvent.click(screen.getByRole("button",{name:/Multi-strategy discovery/}));fireEvent.click(screen.getByRole("button",{name:"Shared-capital fixed price strategy comparison"}));fireEvent.click(screen.getByRole("button",{name:"Portfolio chronological validation and family comparison"}));
  expect(screen.getByText(/Earlier-window selected policy: cash/)).toBeTruthy();
  expect(screen.getByText("-1.00 pp")).toBeTruthy();
  expect(screen.getByText("No certification.")).toBeTruthy();
@@ -127,7 +140,9 @@ it("distinguishes packet-level candidate coverage and blocked recovery routes",(
  {name:"CONDITIONAL_CAPITAL_RESEARCH",status:"NO_ELIGIBLE_CASES",observed:0}],
  recovery:{scheduled_routes:2,waiting_or_failed_routes:1,manual_review_routes:1,disabled_routes:1}}};
  render(<InvestmentAnalystPanel report={report} onOpenStock={()=>{}} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Data evidence"}));
  expect(screen.getByText("Autonomous evidence-to-decision workflow")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Autonomous evidence-to-decision workflow"}));
  expect(screen.getByText("1 / 5")).toBeTruthy();
  expect(screen.getByText("no eligible cases")).toBeTruthy();
  expect(screen.getByText(/2 scheduled routes.*1 waiting or failed.*1 manual review.*1 disabled or unauthorized/)).toBeTruthy();
@@ -139,8 +154,10 @@ it("distinguishes recorded review coverage and historical stress from future for
  long_history_validation:{status:"OPERATOR_ATTESTED_BASELINE_COMPARISON",momentum_top10:{cagr_percent:12,max_drawdown_percent:-20,annualized_sharpe_rf_zero:1,total_return_percent:100,max_underwater_sessions:20,calmar_ratio:.6,period_profit_factor:1.3},resampled_path_stress:{momentum_top10:{status:"HISTORICAL_BLOCK_STRESS",qualified:false,notice:"Historical only",horizon_sessions:60,block_sessions:5,resamples:512,terminal_return_p05_percent:-10,terminal_return_p50_percent:1,terminal_return_p95_percent:15,drawdown_p05_percent:-12,negative_terminal_resamples_percent:40}}},
  committee:{status:"PARTIAL",reviewed_providers:1,configured_reviewers:4,notice:"Evidence only",coverage:{packet_candidates:5,reviewed_candidates:2,all_configured_review_candidates:0,local_risk_review_candidates:1,disagreement_candidates:1,deferred_candidates:3,provider_candidate_counts:{OLLAMA:2}},provider_diagnostics:{CHATGPT_PLAN:"TOKEN_REQUIRED"}}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Validation"}));fireEvent.click(screen.getByRole("button",{name:"Long-history baseline validation"}));
  expect(screen.getByText(/20 underwater sessions/)).toBeTruthy();
  expect(screen.getByText("Historical block stress · not a forecast")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:"AI evidence review coverage"}));
  expect(screen.getByText(/2\/5 candidates reviewed/)).toBeTruthy();
  expect(screen.getByText("TOKEN_REQUIRED")).toBeTruthy();
 });
@@ -148,8 +165,10 @@ it("distinguishes recorded review coverage and historical stress from future for
 it("shows historical risk and chronological forecast diagnostics without certification",()=>{
  const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",long_history_validation:{status:"OPERATOR_ATTESTED_BASELINE_COMPARISON",historical_diagnostics:{momentum:{status:"OBSERVED_HISTORICAL_DIAGNOSTICS",qualified:false,notice:"Historical only",ulcer_index_percent:4,monthly_returns:[{month:"2025-02",return_percent:2}]}},probabilistic_walk_forward:{momentum:{status:"DESCRIPTIVE_WALK_FORWARD",qualified:false,notice:"Historical experiment",test_windows:20,observed_interval_coverage_percent:75,median_forecast_mae_pp:2,zero_return_baseline_mae_pp:3,loss_event_brier:.2}}}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Validation"}));fireEvent.click(screen.getByRole("button",{name:"Long-history baseline validation"}));
  expect(screen.getByText("Historical risk and monthly returns")).toBeTruthy();
  expect(screen.getByText("Probabilistic walk-forward validation")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Probabilistic walk-forward validation"}));
  expect(screen.getByText(/20 nonoverlapping test windows/)).toBeTruthy();
 });
 
@@ -161,6 +180,7 @@ it("renders descriptive daily adjusted evidence separately from strict technical
  daily_adjusted_history_by_venue:{NSE:{...pending,state:"RESEARCH_SAMPLE_OBSERVED",observations:5,remaining_requirement:"DESCRIPTIVE_DAILY_ONLY_STRICT_TECHNICAL_EVIDENCE_SEPARATE",regular_session_observations:2,official_special_session_observations:3}}
  }}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Data evidence"}));fireEvent.click(screen.getByRole("button",{name:"Evidence readiness by capability"}));
  expect(screen.getByText("daily adjusted history by venue · NSE")).toBeTruthy();
  expect(screen.getByText("adjusted technical by venue · NSE")).toBeTruthy();
  expect(screen.getByText("RESEARCH SAMPLE OBSERVED")).toBeTruthy();
@@ -171,7 +191,9 @@ it("renders descriptive daily adjusted evidence separately from strict technical
 it("shows imported Yahoo daily research without treating it as qualified or exchange OHLCV",()=>{
  const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",supplementary_history:{methodology:"YAHOO-LOCAL-DAILY-RESEARCH-1",status:"REPORTED_HISTORY_AVAILABLE",qualified:false,notice:"Not independently verified exchange OHLCV",items:[{isin:"INE002A01018",instrument_id:1,exchange:"BSE",symbol:"RELIANCE",as_of:"2026-12-09",observations:253,adjusted_return_252_sessions_percent:12.3,annualized_observed_volatility_percent:20,above_200_session_mean:true,qualified:false}]}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Financials"}));
  expect(screen.getByText(/Yahoo Finance · supplementary adjusted-close research/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:/Yahoo Finance · supplementary adjusted-close research/}));
  expect(screen.getByText("12.30%")).toBeTruthy();
  expect(screen.getByText("Not independently verified exchange OHLCV")).toBeTruthy();
 });
@@ -179,11 +201,15 @@ it("shows imported Yahoo daily research without treating it as qualified or exch
 it("shows functional QSA missing weight and matched daily research separately from strict decisions",()=>{
  const report:InvestmentAnalysis={methodology:"INVESTMENT-ANALYST-1",status:"RESEARCH_AVAILABLE",research_date:"2026-12-10",stocks:[],funds:[],next_steps:[],notice:"Research only",qsa_functional:{methodology:"ATLAS-QSA-FUNCTIONAL-1",status:"FUNCTIONAL_RESEARCH_AVAILABLE",qualified:false,notice:"Missing weights are not normalized",items:[{isin:"INE002A01018",instrument_id:1,symbol:"RELIANCE",exchange:"NSE",horizon:"SWING",as_of:"2026-12-09",sector:"Energy",price_basis:"RAW_UNADJUSTED",close:100,status:"PARTIAL_RESEARCH_AVAILABLE",qualified:false,financial_conflict:false,ownership_conflict:false,earned_weight:10,observed_weight:20,comparison_rank:null,comparison_count:0,domains:[{domain:"VALUATION",weight:20,earned_weight:10,observed_weight:20,criteria:[{criterion:"REPORTED_PE",status:"MET",observed:12,basis:"UNDATED_PROVIDER",period:null}]}],annual_metrics:[],quarterly:{status:"UNAVAILABLE",latest_period:null},ownership:{status:"UNAVAILABLE",latest_period:null,categories:[]},detail_rows:[]}],daily_adjusted_samples:[{isin:"INE002A01018",instrument_id:1,symbol:"RELIANCE",exchange:"NSE",as_of:"2026-12-09",calendar_basis:"OFFICIAL_SPECIAL",observations:253,return_252_percent:12.3,annualized_volatility_percent:20,max_drawdown_percent:-10,above_sma200:true,qualified:false}]}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Financials"}));
  expect(screen.getByText("Quant Stock Analyzer · functional research")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Quant Stock Analyzer · functional research"}));
  expect(screen.getByText("10.0 / 100")).toBeTruthy();
  expect(screen.getByText("20.0 / 100")).toBeTruthy();
  expect(screen.getByText("No matched cohort")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText(/Calendar-matched daily adjusted research/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:/Calendar-matched daily adjusted research/}));
  expect(screen.getByText("OFFICIAL SPECIAL")).toBeTruthy();
 });
 
@@ -194,7 +220,9 @@ it("shows dated issuer filings when the current shortlist has no stocks",()=>{
     isin:"INE002A01018",annual:{period:"2026-03-31",retrieved_at:"2026-12-10T12:00:00Z",facts_cr:{REVENUE:120},source_sha256:"a".repeat(64)},
     quarter:null,cash_sensitivity:null,conflicts:["QUARTERLY"],qualified:false}]}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Financials"}));
  expect(screen.getByText("Issuer filings · 1 annual · 0 quarterly")).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:/Issuer filings/}));fireEvent.click(screen.getByRole("button",{name:/^INE/}));
  expect(screen.getByText("Audited annual · 2026-03-31")).toBeTruthy();
  expect(screen.getByText("Conflicting quarterly filings require review.")).toBeTruthy();
  expect(screen.queryByText("Quant Stock Analyzer · functional research")).toBeNull();
