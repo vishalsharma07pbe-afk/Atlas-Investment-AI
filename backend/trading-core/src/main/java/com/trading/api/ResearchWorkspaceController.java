@@ -20,7 +20,7 @@ public class ResearchWorkspaceController {
   public record AlertInput(String name,String alertType,String targetIdentifier,JsonNode condition,Boolean enabled){}
   public record SipPlanInput(Long schemeCode,String schemeName,BigDecimal monthlyAmount,
                              LocalDate startDate,LocalDate nextInstallmentDate,
-                             Boolean active,String notes){}
+                             Boolean active,String notes,Boolean backfill,Boolean replaceExisting){}
 
   @GetMapping("/sip-plans")
   public List<Map<String,Object>> sipPlans(){
@@ -42,7 +42,7 @@ public class ResearchWorkspaceController {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid monthly SIP amount");
     LocalDate start=input.startDate()==null?LocalDate.now():input.startDate();
     LocalDate next=input.nextInstallmentDate()==null?start:input.nextInstallmentDate();
-    if(next.isBefore(start)||start.isBefore(LocalDate.now().minusYears(1))||
+    if(next.isBefore(start)||start.isBefore(LocalDate.now().minusYears(30))||
        start.isAfter(LocalDate.now().plusYears(10)))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid SIP dates");
     String notes=input.notes()==null?null:input.notes().trim();
@@ -60,8 +60,11 @@ public class ResearchWorkspaceController {
       RETURNING id
       """,UUID.class,AuthSecurity.currentUser(),input.schemeCode(),schemeName,
       input.monthlyAmount(),start,next,active,notes);
+    Map<String,Object> out=new LinkedHashMap<>(Map.of("saved",true,"id",id,"scheme_code",input.schemeCode()));
+    if(Boolean.TRUE.equals(input.backfill())&&active&&!start.isAfter(LocalDate.now()))
+      out.put("history",installments.backfill(AuthSecurity.currentUser(),id,Boolean.TRUE.equals(input.replaceExisting())));
     try{installments.applyDue();}catch(RuntimeException ignored){}
-    return Map.of("saved",true,"id",id,"scheme_code",input.schemeCode());
+    return out;
   }
 
   @PatchMapping("/sip-plans/{id}/active")

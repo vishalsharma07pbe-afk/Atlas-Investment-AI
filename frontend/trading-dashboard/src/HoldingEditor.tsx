@@ -87,7 +87,7 @@ export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,init
    {assetType==="MUTUAL_FUND"&&!fundOnly&&onSaveSip&&<label className="holding-mode"><span>How do you invest?</span><WorkspaceFilters label="Mutual fund investment mode" value={investmentMode} onChange={v=>setInvestmentMode(v as "ONE_TIME"|"SIP")} options={[{id:"ONE_TIME",label:"One-time / lump sum"},{id:"SIP",label:"SIP every month"}]}/></label>}
    {isSip?<>
     <label><span>Monthly SIP amount</span><input aria-label="Monthly SIP amount" type="number" min="1" step="1" required value={sipAmount} onChange={e=>setSipAmount(e.target.value)}/></label>
-    <label><span>Next SIP date</span><input aria-label="Next SIP date" type="date" required value={sipDate} onChange={e=>setSipDate(e.target.value)}/></label>
+    <label><span>SIP start date (first installment)</span><input aria-label="SIP start date" type="date" required max={today()} value={sipDate} onChange={e=>setSipDate(e.target.value)}/></label><p className="muted tiny">ATLAS uses the official NAV of each monthly date from this day to calculate your units, average cost and value automatically. You do not need to enter units.</p>
     <div className="holding-price holding-nav-readout"><span>Latest NAV (automatic)</span><strong>{lastPrice?money(Number(lastPrice)):"Choose a fund"}</strong></div>
    </>:<>
     <label><span>{assetType==="EQUITY"?"Quantity":"Units held"}</span><input aria-label="Quantity" type="number" min="0.000001" step="any" required placeholder="e.g. 60" value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>

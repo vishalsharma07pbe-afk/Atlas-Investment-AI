@@ -1353,6 +1353,36 @@ class LiveFeedsDatabaseIntegrationTest {
 
  @Test
  @org.springframework.transaction.annotation.Transactional
+ void sipStartDateBuildsHoldingFromHistoricalNavsAndKeepsExistingUnlessReplaced()throws Exception{
+  UUID owner=UUID.randomUUID();long code=987650481L;
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth) VALUES (?,'SIP History Direct Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)','INF000A01088')",code);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) SELECT ?,d::date,CASE WHEN d::date<current_date-35 THEN 50 ELSE 100 END,'AMFI' FROM generate_series(current_date-100,current_date,interval '1 day') d",code);
+  db.update("INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date) VALUES (?,?,'SIP History',5000,current_date-75,current_date-75)",owner,code);
+  UUID plan=db.queryForObject("SELECT id FROM mutual_fund_sip_plans WHERE user_id=?",UUID.class,owner);
+  var service=new SipInstallmentService(db,new org.springframework.transaction.support.TransactionTemplate(
+    new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost) VALUES (?,?,'MUTUAL_FUND',7,7)",owner,Long.toString(code));
+  var kept=service.backfill(owner,plan,false);
+  assertThat(kept).containsEntry("status","HOLDING_KEPT");
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("7");
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=?",Integer.class,owner)).isZero();
+  var built=service.backfill(owner,plan,true);
+  assertThat(built).containsEntry("status","BUILT");
+  int n=(Integer)built.get("installments");
+  assertThat(n).isBetween(3,4);
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=? AND status='APPLIED'",Integer.class,owner)).isEqualTo(n);
+  BigDecimal units=db.queryForObject("SELECT sum(units) FROM mutual_fund_sip_installments WHERE user_id=?",BigDecimal.class,owner);
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo(units);
+  BigDecimal invested=db.queryForObject("SELECT sum(amount) FROM mutual_fund_sip_installments WHERE user_id=?",BigDecimal.class,owner);
+  assertThat(db.queryForObject("SELECT average_cost*quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isBetween(invested.subtract(new BigDecimal("1")),invested.add(new BigDecimal("1")));
+  assertThat(db.queryForObject("SELECT next_installment_date>current_date FROM mutual_fund_sip_plans WHERE id=?",Boolean.class,plan)).isTrue();
+  assertThat(service.applyDue()).isZero();
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo(units);
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
  void publicCatalogJobsDeduplicateRecoverAndIsolateProviders()throws Exception{
   db.update("UPDATE public_feed_schedule SET status='IDLE',attempts=0,claim_id=NULL,lease_until=NULL,next_attempt_at=now(),error_code=NULL");
   var stockMock=mock(UpstoxFeedService.class);

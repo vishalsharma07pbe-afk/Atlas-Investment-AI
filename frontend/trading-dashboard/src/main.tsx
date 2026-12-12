@@ -49,6 +49,7 @@ import IngestionQualityGate from "./IngestionQualityGate";
 import EntitlementRegistry from "./EntitlementRegistry";
 import ProviderReconciliation from "./ProviderReconciliation";
 import NotificationCenter from "./NotificationCenter";
+import {saveSipWithHistory} from "./sipBackfill";
 import HoldingEditor,{type HoldingDraft,type SipDraft} from "./HoldingEditor";
 import MarketIndexStrip from "./MarketIndexStrip";
 import PortfolioIntelligence from "./PortfolioIntelligence";
@@ -139,6 +140,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   const [loading, setLoading] = useState(false);
   const [health, setHealth] = useState<DataHealth|null>(null);
   const [portfolioRevision, setPortfolioRevision] = useState(0);
+  const [sipNotice,setSipNotice]=useState("");
   const [feedState,setFeedState] = useState<FeedState|null>(null);
   const [providerActionRequired,setProviderActionRequired]=useState(false);
   const initialRefreshStarted=useRef(false);
@@ -243,9 +245,8 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   async function submitSip(draft:SipDraft){
     setLoading(true);
     try{
-      const response=await fetch("/api/v1/research-workspace/sip-plans",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...draft,active:true})});
-      if(!response.ok)throw Error((await response.json().catch(()=>null))?.message||"SIP could not be saved");
-      setError("");setTab(1);
+      const message=await saveSipWithHistory(draft);
+      await load();setError("");setSipNotice(message);setTab(1);
     }catch(error){setError(String(error));throw error;}finally{setLoading(false);}
   }
 
@@ -306,6 +307,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         {providerActionRequired&&!feedState?.transport_connected&&holdings.some(h=>h.asset_type==="EQUITY")&&<div className="provider-action-banner" role="status"><div><strong>Market-data access needs attention</strong><span>Check the existing Analytics Token configuration and data permissions. Account synchronization is optional.</span></div><button className="secondary" onClick={()=>setTab(6)}>Review connection</button></div>}
         <OnboardingGuide onNavigate={navigate}/>
         {loading&&<div className="global-loading" role="status" aria-live="polite"><span/>Saving your changes…</div>}
+        {sipNotice && <div className="glass holding-notice" role="status">{sipNotice} <button type="button" onClick={()=>setSipNotice("")}>Dismiss</button></div>}
         {error && <div className="error glass" role="alert">{error} <button type="button" onClick={()=>setError("")}>Dismiss</button></div>}
         {(tab===6?healthLoadError:portfolioLoadError)&&<div className="error glass" role="status">{tab===6?healthLoadError:portfolioLoadError} <button type="button" onClick={()=>void (tab===6?loadHealth():load())}>Retry now</button></div>}
 

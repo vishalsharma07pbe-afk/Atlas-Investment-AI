@@ -155,6 +155,63 @@ public class SipInstallmentService {
     }));
   }
 
+  /**
+   * Builds the holding from the SIP's own history: one installment per month from the start date, each at the
+   * official NAV of its due date (or the next published NAV). An existing holding is only replaced on request.
+   */
+  public Map<String,Object> backfill(UUID user,UUID planId,boolean replace){
+    return tx.execute(s->{
+      LocalDate today=LocalDate.now(MarketCalendarService.IST);
+      List<Map<String,Object>> rows=jdbc.queryForList("SELECT scheme_code,monthly_amount,start_date FROM mutual_fund_sip_plans WHERE id=? AND user_id=? FOR UPDATE",planId,user);
+      if(rows.isEmpty())return Map.<String,Object>of("status","PLAN_NOT_FOUND");
+      long code=((Number)rows.getFirst().get("scheme_code")).longValue();
+      BigDecimal amount=(BigDecimal)rows.getFirst().get("monthly_amount");
+      LocalDate start=((java.sql.Date)rows.getFirst().get("start_date")).toLocalDate();
+      if(start.isAfter(today))return Map.<String,Object>of("status","NOT_STARTED");
+      TreeMap<LocalDate,BigDecimal> navs=new TreeMap<>();
+      for(Map<String,Object> n:jdbc.queryForList("SELECT nav_date,nav FROM mutual_fund_nav WHERE scheme_code=? AND source_code='AMFI' AND nav>0 AND nav_date>=? AND nav_date<=? ORDER BY nav_date",code,start,today))
+        navs.put(((java.sql.Date)n.get("nav_date")).toLocalDate(),(BigDecimal)n.get("nav"));
+      List<Object[]> built=new ArrayList<>();
+      BigDecimal units=BigDecimal.ZERO,invested=BigDecimal.ZERO;
+      LocalDate due=start;int guard=0;
+      while(!due.isAfter(today)&&guard++<400){
+        Map.Entry<LocalDate,BigDecimal> e=navs.ceilingEntry(due);
+        if(e==null)break; // official NAV not published yet: the scheduler completes it later
+        BigDecimal u=amount.divide(e.getValue(),3,RoundingMode.DOWN);
+        if(u.signum()>0){BigDecimal cost=u.multiply(e.getValue());units=units.add(u);invested=invested.add(cost);
+          built.add(new Object[]{due,e.getKey(),e.getValue(),cost.setScale(2,RoundingMode.HALF_UP),u});}
+        due=nextDue(due,start.getDayOfMonth());
+      }
+      if(built.isEmpty())return Map.<String,Object>of("status","NO_NAV");
+      BigDecimal average=invested.divide(units,6,RoundingMode.HALF_UP);
+      Map<String,Object> result=new LinkedHashMap<>();
+      result.put("installments",built.size());result.put("units",units);result.put("average_cost",average);
+      result.put("invested",invested.setScale(2,RoundingMode.HALF_UP));result.put("first_due_date",start);
+      boolean holds=jdbc.queryForObject("SELECT count(*) FROM personal_holdings WHERE user_id=? AND symbol=? AND asset_type='MUTUAL_FUND'",Integer.class,user,Long.toString(code))>0;
+      if(holds&&!replace){result.put("status","HOLDING_KEPT");return result;}
+      jdbc.update("DELETE FROM mutual_fund_sip_installments WHERE user_id=? AND scheme_code=?",user,code);
+      for(Object[] b:built)jdbc.update("""
+        INSERT INTO mutual_fund_sip_installments(user_id,plan_id,scheme_code,due_date,nav_date,nav,amount,units,status)
+        VALUES (?,?,?,?,?,?,?,?,'APPLIED')""",user,planId,code,b[0],b[1],b[2],b[3],b[4]);
+      jdbc.update("""
+        INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost,last_price,previous_close,price_as_of,notes,price_source)
+        SELECT ?,?,'MUTUAL_FUND',?,?,n.nav,n.previous_nav,n.nav_date::timestamp AT TIME ZONE 'Asia/Kolkata',left(s.scheme_name,500),'AMFI_NAV'
+        FROM mutual_fund_schemes s JOIN LATERAL (
+          SELECT nav,nav_date,lead(nav) OVER (ORDER BY nav_date DESC) previous_nav FROM mutual_fund_nav
+          WHERE scheme_code=s.scheme_code AND source_code='AMFI' AND nav>0 AND nav_date<=? ORDER BY nav_date DESC LIMIT 1) n ON true
+        WHERE s.scheme_code=?
+        ON CONFLICT(user_id,symbol,asset_type) DO UPDATE SET quantity=EXCLUDED.quantity,average_cost=EXCLUDED.average_cost,
+          last_price=EXCLUDED.last_price,previous_close=EXCLUDED.previous_close,price_as_of=EXCLUDED.price_as_of,
+          price_source=EXCLUDED.price_source,updated_at=now(),units_changed_at=now()""",
+        user,Long.toString(code),units,average,today,code);
+      // Next installment is the first due date after the last one recorded; keep the plan's saved date at its start so a
+      // still-unpublished NAV is recorded later instead of being skipped as pre-existing.
+      jdbc.update("UPDATE mutual_fund_sip_plans SET next_installment_date=?,updated_at=?::date::timestamptz WHERE id=?",due,start,planId);
+      result.put("status","BUILT");result.put("next_installment_date",due);
+      return result;
+    });
+  }
+
   static LocalDate nextDue(LocalDate due,int anchorDay){
     YearMonth m=YearMonth.from(due).plusMonths(1);
     return m.atDay(Math.min(anchorDay,m.lengthOfMonth()));

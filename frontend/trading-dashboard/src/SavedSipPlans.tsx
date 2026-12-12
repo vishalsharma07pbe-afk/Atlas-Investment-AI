@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {CatalogSearchDialog} from "./WorkspaceUI";
+import {saveSipWithHistory} from "./sipBackfill";
 
 type Fund={scheme_code:number;scheme_name:string;nav:number|null;nav_date:string|null};
 type Sip={id:string;scheme_code:number;scheme_name:string;monthly_amount:number;start_date:string;next_installment_date:string;active:boolean};
@@ -29,18 +30,18 @@ export default function SavedSipPlans(){
   const id=++searchId.current;const timer=window.setTimeout(async()=>{try{const response=await fetch("/api/v1/mutual-funds/search?q="+encodeURIComponent(term));if(!response.ok)throw Error();const rows=await response.json();if(id===searchId.current)setMatches(rows.slice(0,8));}catch{if(id===searchId.current)setMatches([]);}},180);
   return()=>{window.clearTimeout(timer);searchId.current++;};
  },[query,selected?.scheme_name]);
- async function save(event:React.FormEvent){event.preventDefault();if(!selected){setNotice("Choose a fund from the suggestions first.");return;}setLoading(true);setNotice("");try{const response=await fetch("/api/v1/research-workspace/sip-plans",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({schemeCode:selected.scheme_code,schemeName:selected.scheme_name,monthlyAmount:Number(amount),startDate:date,nextInstallmentDate:date,active:true})});if(!response.ok)throw Error((await response.json().catch(()=>null))?.message||"SIP could not be saved");await load();await loadInstallments();setSelected(null);setQuery("");setNotice("SIP plan saved. ATLAS tracks it here; it does not place a broker order.");}catch(e){setNotice(e instanceof Error?e.message:"SIP could not be saved");}finally{setLoading(false);}}
+ async function save(event:React.FormEvent){event.preventDefault();if(!selected){setNotice("Choose a fund from the suggestions first.");return;}setLoading(true);setNotice("");try{const message=await saveSipWithHistory({schemeCode:selected.scheme_code,schemeName:selected.scheme_name,monthlyAmount:Number(amount),startDate:date});await load();await loadInstallments();setSelected(null);setQuery("");setNotice(message);}catch(e){setNotice(e instanceof Error?e.message:"SIP could not be saved");}finally{setLoading(false);}}
  async function toggle(plan:Sip){await fetch(`/api/v1/research-workspace/sip-plans/${plan.id}/active`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({active:!plan.active})});await load();}
  async function remove(plan:Sip){if(!confirm(`Delete the saved SIP for ${plan.scheme_name}?`))return;await fetch(`/api/v1/research-workspace/sip-plans/${plan.id}`,{method:"DELETE"});await load();}
  return <section className="mf-card glass sip-manager" aria-label="Saved mutual fund SIPs">
   <div className="mf-card-head"><div><small className="section-kicker">MY MONTHLY INVESTMENTS</small><h2>Saved SIPs</h2></div><span>{plans.filter(x=>x.active).length} active</span></div>
-  <p className="muted tiny">Save the SIPs you already run or plan to start. ATLAS tracks the schedule locally; it never places an order.</p>
+  <p className="muted tiny">Enter the fund, the monthly amount and the date your SIP started. ATLAS calculates every past installment at the official NAV and adds future ones automatically; it never places an order.</p>
   <form className="sip-quick-form" onSubmit={save}>
    <CatalogSearchDialog title="Choose SIP fund" inputLabel="Fund name or scheme code" value={query} selection={selected?.scheme_name}
     onChange={value=>{setQuery(value);setSelected(null);setMatches([]);}} placeholder="Fund name or scheme code"
     results={matches.map(f=><button type="button" data-atlas-close-report key={f.scheme_code} onClick={()=>{setSelected(f);setQuery(f.scheme_name);setMatches([]);}}><strong>{f.scheme_name}</strong><small>Code {f.scheme_code}{f.nav?` · NAV ${f.nav}`:""}</small></button>)}/>
    <label><span>Monthly amount</span><input type="number" min="1" step="1" value={amount} onChange={e=>setAmount(e.target.value)} required/></label>
-   <label><span>Next SIP date</span><input type="date" value={date} onChange={e=>setDate(e.target.value)} required/></label>
+   <label><span>SIP start date</span><input type="date" max={today()} value={date} onChange={e=>setDate(e.target.value)} required/></label>
    <button className="primary" disabled={loading||!selected}>{loading?"Saving…":"Save SIP"}</button>
   </form>
   {notice&&<p className="holding-notice" role="status">{notice}</p>}
