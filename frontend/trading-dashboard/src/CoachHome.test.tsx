@@ -25,9 +25,10 @@ describe("CO-23 home summary",()=>{
   const m=measureHome(container);expect(homeOverLimit(m),JSON.stringify(m)).toEqual([]);
   expect(m).toMatchObject({sentences:1,pictures:1,attentionItems:3});
   expect(container.querySelector("p.coach-home-sentence")!.textContent).toBe("Of your 10 funds: 2 doing well, 4 steady, 2 worth watching, 1 closer look, 1 too early.");
-  const fold=container.querySelector("details")!;
-  expect(fold.querySelector("summary")!.textContent).toBe("See all 10 funds");
-  expect(fold.querySelectorAll("li").length).toBe(10);
+  expect(container.querySelector("details")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"See all 10 funds"}));
+  expect(screen.getByRole("dialog").querySelectorAll(".atlas-fund-row").length).toBe(10);
   expect(withoutDetails(container).textContent).not.toContain("Kappa");
  });
  it("orders FADING, then WATCH with an event, then WATCH, then a fund with only a step",()=>{
@@ -43,18 +44,19 @@ describe("CO-23 home summary",()=>{
   expect(texts).toEqual(["Eta is worth watching after a reported change.","Eps has a step worth a look."]);
   for(const t of texts)expect(t).toMatch(/^[^.!?]+\.$/);
  });
- it("with no attention items it says everything is steady and shows nothing else above the fold",()=>{
+ it("distinguishes too-early funds even without attention items",()=>{
   n=0;const b=build([h("Alpha","STRONG"),h("Beta","STEADY"),h("Gamma","TOO_EARLY")]);
   const {container}=render(<CoachHome holdings={b.holdings} summary={b.summary} onOpen={()=>{}}/>);
   const m=measureHome(container);
-  expect(m).toMatchObject({sentences:1,pictures:0,attentionItems:0});expect(homeOverLimit(m)).toEqual([]);
-  expect(container.querySelector("p.coach-home-sentence")!.textContent).toBe("Everything looks steady across your 3 funds.");
-  expect(withoutDetails(container).textContent).toBe("Everything looks steady across your 3 funds.");
+  expect(m).toMatchObject({sentences:1,pictures:1,attentionItems:0});expect(homeOverLimit(m)).toEqual([]);
+  expect(container.querySelector("p.coach-home-sentence")!.textContent).toBe("Of your 3 funds: 1 doing well, 1 steady, 1 too early.");
+  expect(screen.queryByRole("dialog")).toBeNull();
  });
  it("opens the fund's card when an item or a fold entry is pressed",()=>{
   n=0;const b=build([h("Theta","FADING"),h("Alpha","STRONG")]);const open=vi.fn();
   render(<CoachHome holdings={b.holdings} summary={b.summary} onOpen={open}/>);
   fireEvent.click(screen.getByRole("button",{name:"Theta needs a closer look."}));expect(open).toHaveBeenLastCalledWith(1);
+  fireEvent.click(screen.getByRole("button",{name:"See all 2 funds"}));
   fireEvent.click(screen.getByRole("button",{name:/Alpha, Doing well/}));expect(open).toHaveBeenLastCalledWith(2);
  });
  it("shows a symbol and a word for every segment of the bar and counts add up",()=>{
@@ -64,14 +66,15 @@ describe("CO-23 home summary",()=>{
   expect(Object.values(counts(homeFunds(b.holdings as never,b.summary))).reduce((a,x)=>a+x,0)).toBe(10);
   expect(HOME_TEXT.words.WATCH).toBe("Worth watching");
  });
- it("ignores stocks, funds without a card, and names a fund with no known name by its code",()=>{
+ it("ignores stocks, funds without a card, and does not expose a numeric scheme code as a fund name",()=>{
   const rows=[{id:1,asset_type:"EQUITY",weight_percent:5,coach_card:card("WATCH")},{id:2,asset_type:"MUTUAL_FUND",weight_percent:5},{id:3,asset_type:"MUTUAL_FUND",exact_scheme_code:123456,weight_percent:5,coach_card:card("WATCH")}];
-  const f=homeFunds(rows as never);expect(f.length).toBe(1);expect(f[0].name).toBe("scheme 123456");
+  const f=homeFunds(rows as never);expect(f.length).toBe(1);expect(f[0].name).toBe("Fund name unavailable");
   expect(render(<CoachHome holdings={[]} onOpen={()=>{}}/>).container.textContent).toBe("");
  });
  it("is sensitive: an unfolded list breaks the limits",()=>{
   const b=build(TEN());const {container}=render(<CoachHome holdings={b.holdings} summary={b.summary} onOpen={()=>{}}/>);
-  const loose=container.cloneNode(true) as HTMLElement;const d=loose.querySelector("details")!;d.replaceWith(...Array.from(d.childNodes));
+  fireEvent.click(screen.getByRole("button",{name:"See all 10 funds"}));
+  const loose=container.cloneNode(true) as HTMLElement;const d=loose.querySelector(".atlas-report-entry")!;const rows=d.querySelector(".atlas-fund-list")!;d.replaceWith(rows);
   const m={...measureHome(loose),textLines:measureHome(loose).textLines};expect(homeOverLimit(m).length).toBeGreaterThan(0);
  });
 });
