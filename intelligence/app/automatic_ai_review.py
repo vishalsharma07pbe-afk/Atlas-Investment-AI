@@ -204,7 +204,7 @@ def _finish(connect, key, claimed_at, status, result):
             WHERE evidence_hash=? AND status='RUNNING' AND attempted_at=?""",
             (status,json.dumps(result,allow_nan=False),key,claimed_at.isoformat()))
         db.execute("DELETE FROM automatic_ai_reviews WHERE attempted_at<?",
-                   ((datetime.now(timezone.utc)-timedelta(days=14)).isoformat(),))
+                   ((claimed_at-timedelta(days=14)).isoformat(),))
 
 
 def _review(pack, provider, runner, role="TECHNICAL_EVIDENCE"):

@@ -44,3 +44,7 @@
 .dashboard .atlas-report-entry .overview-disclosure-label{display:none}
 .dashboard .atlas-report-body .research-action{overflow-wrap:anywhere}
 .dashboard .coach-home .atlas-fund-row button{white-space:normal;text-align:left;line-height:1.5}
+
+.dashboard .atlas-session-indicator{min-width:28px;max-width:32px;padding:8px;display:grid;place-items:center}
+.atlas-session-dot{display:block;width:10px;height:10px;border-radius:50%;flex:none}
+.atlas-session-open{background:#22c55e}.atlas-session-closed{background:#eab308}.atlas-session-holiday{background:#ef4444}.atlas-session-unknown{background:#94a3b8}
