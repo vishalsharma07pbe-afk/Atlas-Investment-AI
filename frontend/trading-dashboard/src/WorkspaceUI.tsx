@@ -1,9 +1,9 @@
 import {useEffect,useId,useRef,useState,type ReactNode} from "react";
 import "./workspace-ui.css";
 
-type Option={id:string;label:ReactNode};
+type Option={id:string;label:ReactNode;disabled?:boolean};
 export function WorkspaceFilters({label,options,value,onChange}:{label:string;options:Option[];value:string;onChange:(id:string)=>void}){
- return <div className="atlas-workspace-filters" role="group" aria-label={label}>{options.map(o=><button type="button" key={o.id} aria-pressed={value===o.id} onClick={()=>onChange(o.id)}>{o.label}</button>)}</div>;
+ return <div className="atlas-workspace-filters" role="group" aria-label={label}>{options.map(o=><button type="button" key={o.id} aria-pressed={value===o.id} disabled={o.disabled} onClick={()=>onChange(o.id)}>{o.label}</button>)}</div>;
 }
 export function WorkspaceSections({label,sections,initial,value,onChange}:{label:string;sections:(Option&{content:ReactNode})[];initial?:string;value?:string;onChange?:(id:string)=>void}){
  const [selected,setSelected]=useState(initial??sections[0]?.id??"");
@@ -22,4 +22,21 @@ export function ReportDialog({title,children,className="",buttonLabel,openReques
 }
 export function FinancialChange({value,suffix="%",digits=1}:{value:number|null|undefined;suffix?:string;digits?:number}){
  return <strong className={value!=null&&value>0?"atlas-gain":value!=null&&value<0?"atlas-loss":""}>{value==null||!Number.isFinite(value)?"—":(value>0?"+":"")+value.toFixed(digits)+suffix}</strong>;
+}
+
+/** Small choice sets stay on screen. Large sets open a searchable list in a
+ * dialog, never an inline accordion or native dropdown. Selection is explicit
+ * and controlled by the caller; no browser storage or network is used. */
+export function WorkspaceChoicePicker({label,options,value,onChange,placeholder="Choose",forceDialog=false}:{label:string;options:{id:string;label:string;disabled?:boolean}[];value:string;onChange:(id:string)=>void;placeholder?:string;forceDialog?:boolean}){
+ const [query,setQuery]=useState("");
+ const selected=options.find(o=>o.id===value);
+ if(!forceDialog&&options.length<=4)return <WorkspaceFilters label={label} options={options} value={value} onChange={onChange}/>;
+ const results=options.filter(o=>o.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+ return <ReportDialog title={label} buttonLabel={label+": "+(selected?.label??placeholder)} className="atlas-choice-picker">
+  {options.length>8&&<input type="search" aria-label={"Search "+label.toLocaleLowerCase()} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search options"/>}
+  <div role="group" aria-label={label+" options"} className="atlas-choice-list">
+   {results.map(o=><button key={o.id} type="button" disabled={o.disabled} aria-pressed={o.id===value} data-atlas-close-report onClick={()=>{onChange(o.id);setQuery("");}}>{o.label}</button>)}
+   {!results.length&&<p>No matching options.</p>}
+  </div>
+ </ReportDialog>;
 }

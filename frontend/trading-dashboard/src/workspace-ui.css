@@ -51,3 +51,9 @@
 
 .atlas-stress-summary{display:grid;gap:6px;padding:16px;border:1px solid var(--row-line,#77839955);border-radius:12px}.atlas-stress-summary strong{font-size:22px}.atlas-stress-summary small{color:var(--muted,inherit)}
 .atlas-workspace-filters button:disabled{opacity:.5;cursor:not-allowed}
+
+.atlas-choice-picker>.atlas-report-trigger{width:100%;justify-content:space-between;text-align:left}
+.atlas-choice-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px}
+.atlas-choice-list>button{font:inherit;font-size:14px;line-height:1.4;min-height:44px;text-align:left;padding:12px 16px;border-radius:10px;border:1px solid var(--row-line,#77839966);background:transparent;color:inherit;overflow-wrap:anywhere;cursor:pointer}
+.atlas-choice-list>button[aria-pressed=true]{background:color-mix(in srgb,var(--accent,#7489bf) 16%,transparent);border-color:var(--accent,#7489bf)}
+.atlas-choice-list>button:disabled{opacity:.5;cursor:not-allowed}.atlas-choice-list>button:focus-visible{outline:2px solid var(--accent,#7489bf);outline-offset:2px}

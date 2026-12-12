@@ -137,7 +137,8 @@ with sync_playwright() as p:
         # Minimize is a presentation change, not a vault reload or new browser tab.
         launch.click()
         expect(private.get_by_text("Payments to review · 1",exact=True)).to_be_visible()
-        private.get_by_label("Confirm category").select_option("Food")
+        private.get_by_role("button",name="Confirm category: Review",exact=True).click()
+        private.get_by_role("dialog",name="Confirm category",exact=True).get_by_role("button",name="Food",exact=True).click()
         expect(private.get_by_text("Payments to review · 0",exact=True)).to_be_visible()
         private.get_by_role("heading",name="Transactions & spending",exact=True,level=1).press("Escape")
         expect(dialog).not_to_be_visible()

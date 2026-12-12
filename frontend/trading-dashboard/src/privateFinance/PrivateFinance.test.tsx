@@ -17,7 +17,8 @@ it("requires explicit preview acknowledgment, records an unknown cash expense an
  fireEvent.change(screen.getByLabelText("Amount (₹)",{exact:true}),{target:{value:"150.25"}});
  fireEvent.click(screen.getByRole("button",{name:"Save activity"}));
  expect(screen.getByText("Payments to review · 1")).toBeTruthy();
- fireEvent.change(screen.getByLabelText("Confirm category"),{target:{value:"Food"}});
+ fireEvent.click(screen.getByRole("button",{name:"Confirm category: Review"}));
+ fireEvent.click(screen.getByRole("button",{name:"Food",exact:true}));
  expect(screen.getByText("Payments to review · 0")).toBeTruthy();
  back();
  fireEvent.click(expand(".pf-agent-records").getByRole("button",{name:/Your private file/}));
