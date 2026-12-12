@@ -13,8 +13,9 @@ export function WorkspaceSections({label,sections,initial,value,onChange}:{label
 }
 let lockCount=0,oldOverflow="";
 function lockPage(){if(lockCount++===0){oldOverflow=document.body.style.overflow;document.body.style.overflow="hidden";}return()=>{if(--lockCount===0)document.body.style.overflow=oldOverflow;};}
-export function ReportDialog({title,children,className="",buttonLabel}:{title:ReactNode;children:ReactNode;className?:string;buttonLabel?:ReactNode}){
+export function ReportDialog({title,children,className="",buttonLabel,openRequest}:{title:ReactNode;children:ReactNode;className?:string;buttonLabel?:ReactNode;openRequest?:object|string}){
  const [open,setOpen]=useState(false),dialog=useRef<HTMLDialogElement>(null),trigger=useRef<HTMLButtonElement>(null),id=useId();
+ useEffect(()=>{if(openRequest!==undefined)setOpen(true);},[openRequest]);
  useEffect(()=>{if(!open)return;const el=dialog.current;if(!el)return;const release=lockPage();if(typeof el.showModal==="function")el.showModal();else el.setAttribute("open","");
  return()=>{if(el.open&&typeof el.close==="function")el.close();release();trigger.current?.focus();};},[open]);
  return <div className={"atlas-report-entry "+className}><button ref={trigger} type="button" className="atlas-report-trigger" aria-haspopup="dialog" onClick={()=>setOpen(true)}>{buttonLabel??title}</button>{open&&<dialog ref={dialog} className="atlas-report-dialog" aria-labelledby={id} aria-modal="true" onCancel={e=>{e.preventDefault();setOpen(false);}} onClick={e=>{if(e.target===e.currentTarget||(e.target instanceof Element&&e.target.closest("[data-atlas-close-report]")?.closest("dialog")===e.currentTarget))setOpen(false);}}><div className="atlas-report-frame"><header className="atlas-report-header"><h2 id={id}>{title}</h2><button type="button" className="atlas-report-close" aria-label="Close report" onClick={()=>setOpen(false)}>×</button></header><div className="atlas-report-body">{children}</div></div></dialog>}</div>;

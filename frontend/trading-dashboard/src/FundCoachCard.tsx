@@ -1,3 +1,4 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {finite,signed} from "./ResearchVisuals";
 import CoachTerms from "./CoachTerms";
 import GrowthLine,{type GrowthLineData} from "./GrowthLine";
@@ -85,7 +86,7 @@ export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:stri
   </ol>
   <div className="coach-move"><strong>Next step</strong><p>{capped??card.next_move.text}</p><small>Next check: {card.next_move.review_on}</small></div>
   <p className="coach-confidence">Facts behind this: <b>{card.confidence.facts.level.toLowerCase()}</b> confidence.</p>
-  <details><summary>See the numbers</summary>
+  <ReportDialog title={<>See the numbers</>}>
    {card.ladder&&<CoachLadder rungs={card.ladder.rungs} current={card.ladder.current}/>}
    <GrowthLine line={card.growth_line}/>
    <table><thead><tr><th>Period</th><th>This fund (yearly)</th><th>Similar funds, middle</th></tr></thead>
@@ -113,7 +114,7 @@ export default function FundCoachCard({card,capped}:{card:CoachCard;capped?:stri
    </>:<p className="muted tiny">{card.root_cause.text}</p>}
    <p className="muted tiny">{card.confidence.outcome}</p>
    {card.comparison_note&&<p className="muted tiny">{card.comparison_note}</p>}
-  </details>
+  </ReportDialog>
   <CoachTerms strings={[card.health.headline,card.health.why,capped??card.next_move.text,...card.periods.map(periodNote),...(card.periods.length?["How this fund compares with similar funds"]:[])]}/>
   <p className="muted tiny">{card.notice}</p>
  </section>;
