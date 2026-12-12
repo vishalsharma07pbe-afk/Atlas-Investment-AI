@@ -53,7 +53,7 @@ export function companyMomentum(rows:Candidate[]){
 export default function AutonomousOverview({children,onPortfolio,onFunds,onSettings,onHorizon,onOpenStock}:{children:ReactNode;onOpenStock?:(target:EliteTarget)=>void;onPortfolio:()=>void;onFunds:()=>void;onSettings:()=>void;onHorizon?:(horizon:Horizon,target?:WatchReportTarget)=>void}){
  const [data,setData]=useState<Snapshot|null>(null);
  const [error,setError]=useState(false);
- const [manual,setManual]=useState(false);
+ 
  useEffect(()=>recoveringPolling(async signal=>{
   try{
    const response=await fetch("/intelligence/api/v1/intelligence/research/overview",{cache:"no-store",signal});
@@ -130,8 +130,8 @@ export default function AutonomousOverview({children,onPortfolio,onFunds,onSetti
       </ReportDialog>}
     </article>)}</div>
    </section>}   {current&&data?.forward_earnings_validation?.status==="PROSPECTIVE_EXPERIMENT"&&<EarningsValidationView report={data.forward_earnings_validation}/>}{current&&briefing&&<ResearchCoverage market={market} funds={funds} data={data!} onSettings={onSettings}/>}</>}]} />
-   <div className="autonomous-footer"><button type="button" className="primary" onClick={onPortfolio}>Review my portfolio</button><button type="button" className="secondary" onClick={onSettings}>Data and connections</button><button type="button" className="secondary" aria-expanded={manual} onClick={()=>setManual(!manual)}>{manual?"Hide research tools":"Open research tools"}</button></div>
-   {manual&&children}
+   <div className="autonomous-footer"><button type="button" className="primary" onClick={onPortfolio}>Review my portfolio</button><button type="button" className="secondary" onClick={onSettings}>Data and connections</button><ReportDialog title="Research tools" buttonLabel="Open research tools">{children}</ReportDialog></div>
+
  </section>;
 }
 
@@ -139,7 +139,7 @@ function OverviewGroup({compact,title,description,children}:{compact:boolean;tit
  // Older snapshots without the briefing keep their existing expanded evidence.
  // Native disclosure state remains intact across ordinary polling updates.
  if(!compact)return <>{children}</>;
- return <ReportDialog className="overview-evidence-group" title={<><span><strong>{title}</strong><small>{description}</small></span><span className="overview-disclosure-label" aria-hidden="true"/></>}><div className="overview-evidence-body">{children}</div></ReportDialog>;
+ return <ReportDialog className="overview-evidence-group" title={<><span><strong>{title}</strong><small>{description}</small></span></>}><div className="overview-evidence-body">{children}</div></ReportDialog>;
 }
 
 function DailyBriefing({report,onFunds,onSettings,onPortfolio,onHorizon}:{report:Briefing;onFunds:()=>void;onSettings:()=>void;onPortfolio:()=>void;onHorizon?:(horizon:Horizon,target?:WatchReportTarget)=>void}){
