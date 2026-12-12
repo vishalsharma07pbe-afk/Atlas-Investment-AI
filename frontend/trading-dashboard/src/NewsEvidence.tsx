@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import React,{useState} from "react";
 
 type Event={headline:string;source_name:string;source_url:string;published_at:string;geography:string;event_type:string;sentiment:string;freshness:string;age_hours:number};
@@ -38,9 +39,9 @@ export default function NewsEvidence(){
       <input aria-label="Publisher" placeholder="Publisher" required minLength={3} value={source} onChange={e=>setSource(e.target.value)}/>
       <input aria-label="Article URL" type="url" placeholder="https://publisher.example/article" required value={url} onChange={e=>setUrl(e.target.value)}/>
       <label className="muted tiny">Publication date and time <input aria-label="Publication date and time" type="datetime-local" required value={published} onChange={e=>setPublished(e.target.value)}/></label>
-      <select aria-label="News geography" value={geography} onChange={e=>setGeography(e.target.value)}>{["GLOBAL","INDIA","US","EUROPE","ASIA_OTHER","OTHER"].map(v=><option key={v}>{v}</option>)}</select>
-      <select aria-label="News event type" value={eventType} onChange={e=>setEventType(e.target.value)}>{["MACRO","EARNINGS","REGULATORY","MERGER","MANAGEMENT","PRODUCT","MARKET_STRUCTURE","OTHER"].map(v=><option key={v}>{v}</option>)}</select>
-      <select aria-label="User sentiment label" value={sentiment} onChange={e=>setSentiment(e.target.value)}>{["UNKNOWN","POSITIVE","NEGATIVE","MIXED","NEUTRAL"].map(v=><option key={v}>{v}</option>)}</select>
+      <ChoiceField label="News geography" value={geography} onChange={choice=>setGeography(choice)}>{["GLOBAL","INDIA","US","EUROPE","ASIA_OTHER","OTHER"].map(v=><ChoiceOption key={v}>{v}</ChoiceOption>)}</ChoiceField>
+      <ChoiceField label="News event type" value={eventType} onChange={choice=>setEventType(choice)}>{["MACRO","EARNINGS","REGULATORY","MERGER","MANAGEMENT","PRODUCT","MARKET_STRUCTURE","OTHER"].map(v=><ChoiceOption key={v}>{v}</ChoiceOption>)}</ChoiceField>
+      <ChoiceField label="User sentiment label" value={sentiment} onChange={choice=>setSentiment(choice)}>{["UNKNOWN","POSITIVE","NEGATIVE","MIXED","NEUTRAL"].map(v=><ChoiceOption key={v}>{v}</ChoiceOption>)}</ChoiceField>
       <button className="primary" disabled={loading}>{loading?"Analyzing…":"Check news evidence"}</button>
     </form>
     {error&&<p role="alert" className="error">{error}</p>}

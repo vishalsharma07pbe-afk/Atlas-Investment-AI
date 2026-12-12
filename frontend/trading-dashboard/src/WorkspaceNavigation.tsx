@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {ReportDialog} from "./WorkspaceUI";
 
 // Keep previously persisted route IDs stable across the redesign.
 export const pages:Record<number,{title:string;description:string;icon:string}>={
@@ -20,14 +20,13 @@ export function validPage(value:unknown):number {
  return Number.isInteger(id)&&Object.prototype.hasOwnProperty.call(pages,id)?id:0;
 }
 export default function WorkspaceNavigation({page,onNavigate,account,onLogout,onHelp}:{page:number;onNavigate:(id:number)=>void;account?:string;onLogout?:()=>void;onHelp?:()=>void}){
- const [expanded,setExpanded]=useState(false);
- function select(id:number){onNavigate(id);setExpanded(false);}
+ const links=groups.map(group=><div key={group.label} className="workspace-nav-group"><div className="navlabel">{group.label}</div><nav aria-label={group.label}>{group.ids.map(id=><button type="button" key={id} aria-current={page===id?"page":undefined} className={page===id?"active":""} data-atlas-close-report onClick={()=>onNavigate(id)}><span className="navdot" aria-hidden="true"><NavIcon id={id}/></span><span>{pages[id].title}</span><span className="navarrow" aria-hidden="true">›</span></button>)}</nav></div>);
  return <aside className="sidebar glass workspace-sidebar">
   <div className="brand"><span className="brandicon" aria-hidden="true">◆</span><div><strong>ATLAS</strong><small>INVESTMENT INTELLIGENCE</small></div></div>
-  <button type="button" className="workspace-menu-toggle" aria-expanded={expanded} aria-controls="atlas-workspace-nav" onClick={()=>setExpanded(v=>!v)}><span>{pages[page]?.title||pages[0].title}</span><span aria-hidden="true">{expanded?"−":"☰"}</span></button>
-  <div className={"workspace-nav-groups"+(expanded?" is-expanded":"")} id="atlas-workspace-nav">
-   {groups.map(group=><div key={group.label} className="workspace-nav-group"><div className="navlabel">{group.label}</div><nav aria-label={group.label}>{group.ids.map(id=><button type="button" key={id} aria-current={page===id?"page":undefined} className={page===id?"active":""} onClick={()=>select(id)}><span className="navdot" aria-hidden="true"><NavIcon id={id}/></span><span>{pages[id].title}</span><span className="navarrow" aria-hidden="true">›</span></button>)}</nav></div>)}
-  </div>
+  <ReportDialog className="atlas-mobile-navigation" title="Navigate ATLAS" buttonLabel={<><span>{pages[page]?.title||pages[0].title}</span><span aria-hidden="true">☰</span></>}>
+   <div id="atlas-mobile-workspace-nav">{links}</div>
+  </ReportDialog>
+  <div className="workspace-nav-groups" id="atlas-workspace-nav">{links}</div>
   {account&&<div className="terminal-sidebar-account"><span className="terminal-account-avatar" aria-hidden="true">{account.slice(0,1).toUpperCase()}</span><div><strong title={account}>{account.split("@")[0]}</strong><small>Private account</small></div></div>}
   {onLogout&&<div className="terminal-sidebar-actions"><button type="button" onClick={onHelp}>Help</button><button type="button" onClick={onLogout}>Logout</button></div>}
   <div className="sidebottom"><span className="statusdot"/> PRIVATE · LOCAL MODE<br/><small>Research only · No order execution</small></div>

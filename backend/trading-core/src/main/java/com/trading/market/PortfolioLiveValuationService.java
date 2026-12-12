@@ -75,11 +75,13 @@ public class PortfolioLiveValuationService {
         ORDER BY CASE WHEN e.code='NSE' THEN 0 ELSE 1 END,m.instrument_key LIMIT 1
       ) m WHERE h.user_id=? AND h.asset_type='EQUITY'
     )
-    UPDATE personal_holdings h SET last_price=t.price,previous_close=t.previous_close,price_as_of=t.observed_at,updated_at=now()
+    UPDATE personal_holdings h SET last_price=t.price,previous_close=t.previous_close,price_as_of=t.observed_at,price_source='UPSTOX_LTP',updated_at=now()
     FROM matched m JOIN ticks t ON t.instrument_key=m.instrument_key
     WHERE h.id=m.id AND h.user_id=m.user_id AND h.symbol=m.symbol AND h.asset_type='EQUITY'
       AND t.observed_at<=now() AND t.observed_at>=now()-interval '15 seconds'
       AND (h.price_as_of IS NULL OR h.price_as_of<t.observed_at)
+      AND (h.price_source NOT IN ('NSE_BHAVCOPY','BSE_BHAVCOPY','UPSTOX_DAILY_CLOSE') OR h.price_source IS NULL
+        OR (h.price_as_of AT TIME ZONE 'Asia/Kolkata')::date<(t.observed_at AT TIME ZONE 'Asia/Kolkata')::date)
     """,json.writeValueAsString(ticks),owner);
   return Map.of("updated",updated,"status","AVAILABLE");
  }

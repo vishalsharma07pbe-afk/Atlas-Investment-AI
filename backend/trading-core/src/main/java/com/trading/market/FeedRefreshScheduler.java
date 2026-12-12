@@ -44,7 +44,9 @@ import org.springframework.transaction.support.TransactionTemplate;
     """,Boolean.class);
   return Boolean.TRUE.equals(needed);
  }
- @Scheduled(cron="0 0 22 * * MON-FRI",zone="Asia/Kolkata")
+ // Run after the ordinary 23:00 IST NAV disclosure deadline. Plans with
+ // a different publication time retain their actual observation date.
+ @Scheduled(cron="0 20 23 * * MON-FRI",zone="Asia/Kolkata")
  public void amfi(){if(enabled)attempt("AMFI","NAV",false);}
  @Scheduled(initialDelayString="${atlas.market.feeds.nav-initial-delay-ms:10000}",fixedDelayString="${atlas.market.feeds.nav-check-ms:3600000}")
  public void ensureNav(){

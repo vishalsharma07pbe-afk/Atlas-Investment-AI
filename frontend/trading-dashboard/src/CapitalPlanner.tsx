@@ -1,3 +1,4 @@
+import {ReportDialog,ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useEffect,useState} from "react";
 import type {InvestmentAnalysis} from "./InvestmentAnalystPanel";
 import OwnerCapitalPlan from "./OwnerCapitalPlan";
@@ -147,23 +148,23 @@ export default function CapitalPlanner({report}:{report:InvestmentAnalysis}){
   }catch{if(!signal.aborted){setReview(null);setError(true);}}
  },60000);},[open]);
  const plan=makeCapitalPlan(report,review,Number(budget),risk,Number(months));
- return <details className="research-action" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
-  <summary>Plan my next investment · compare holdings and opportunities</summary>
+ return <ReportDialog title="Plan my next investment · compare holdings and opportunities" className="research-action" onOpenChange={setOpen} retainContent>
+
   <p>Owner-local conditional research budget. Enter only surplus investable cash after essential expenses and emergency savings. No data is sent to an external AI.</p>
   {open&&<OwnerCapitalPlan/>}
   <div className="autonomous-grid">
    <label>New capital (₹)<input type="number" min="0" max="100000000" step="1" value={budget} onChange={e=>setBudget(e.target.value)}/></label>
-   <label>Risk tolerance<select value={risk} onChange={e=>setRisk(e.target.value as Risk)}><option value="LOW">Low</option><option value="MODERATE">Moderate</option><option value="HIGH">High</option></select></label>
+   <div className="atlas-choice-wrapper"><ChoiceField label="Risk tolerance" value={risk} onChange={choice=>setRisk(choice as Risk)}><ChoiceOption value="LOW">Low</ChoiceOption><ChoiceOption value="MODERATE">Moderate</ChoiceOption><ChoiceOption value="HIGH">High</ChoiceOption></ChoiceField></div>
    <label>Investment horizon (months)<input type="number" min="12" max="360" value={months} onChange={e=>setMonths(e.target.value)}/></label>
   </div>
   {error?<p role="alert">Owner portfolio evidence unavailable.</p>:!review?<p>Loading your portfolio evidence…</p>:<>
    <p>{plan.status==="AWAITING_OWNER_EVIDENCE"?"Fresh resolved portfolio values are needed.":plan.status==="RESERVE_FOR_HORIZON_OR_RISK"?"Keep this capital outside the equity research allocation under the selected horizon/risk limits.":plan.status==="NO_SUPPORTED_ALLOCATION"?"No supported allocation under the current evidence and policy.":"Conditional research allocations, not buy orders."}</p>
    {!!plan.comparisons.length&&<><h4>Matched historical alternatives to current holdings</h4><ul>{plan.comparisons.slice(0,5).map(c=><li key={c.holding_identity+":"+c.alternative_identity}>{c.holding} → {c.alternative}: {c.holding_return_percent.toFixed(1)}% vs {c.alternative_return_percent.toFixed(1)}% · {c.first_date} to {c.last_date}. Historical comparison only.</li>)}</ul></>}
    {plan.allocations.length>0&&<ul>{plan.allocations.map(a=><li key={a.identity}><strong>{a.label} · {money(a.amount)}</strong><p>{a.reason}</p>{a.wholeShares!=null&&<small>{a.wholeShares} illustrative whole shares · stop risk {money(a.stopRisk??0)}</small>}</li>)}</ul>}
-   {!!review.portfolio_level_risk?.attention?.length&&<details><summary>Portfolio-level risk observations</summary><ul>{review.portfolio_level_risk.attention.map((v,i)=><li key={i}>{v.label}: {v.value.toFixed(1)} {v.unit}</li>)}</ul><small>Look-through status: {review.portfolio_level_risk.look_through_status}. Existing partial exposures are not complete live fund weights.</small></details>}
-    {!!review.rebalancing_funding?.comparisons?.length&&<details><summary>Existing rebalancing cost and funding comparisons</summary>{review.rebalancing_funding.comparisons.slice(0,5).map((v,i)=><div key={i}><strong>{v.kind}</strong>{v.estimates.filter(e=>e.basisPointsPerSide===30).map(e=><p key={e.basisPointsPerSide}>Additional cash with illustrative charges: {money(e.additionalCashIncludingTransactionCost)}. {e.conditionalCashIfThresholdUsed!=null?`Conditional with reference tax: ${money(e.conditionalCashIfThresholdUsed)}`:"Combined tax/exit costs not established."}</p>)}{!!v.evidenceGaps.length&&<small>{v.evidenceGaps.join(" ")}</small>}</div>)}<small>{review.rebalancing_funding.notice}</small></details>}
+   {!!review.portfolio_level_risk?.attention?.length&&<ReportDialog title="Portfolio-level risk observations" retainContent><ul>{review.portfolio_level_risk.attention.map((v,i)=><li key={i}>{v.label}: {v.value.toFixed(1)} {v.unit}</li>)}</ul><small>Look-through status: {review.portfolio_level_risk.look_through_status}. Existing partial exposures are not complete live fund weights.</small></ReportDialog>}
+    {!!review.rebalancing_funding?.comparisons?.length&&<ReportDialog title="Existing rebalancing cost and funding comparisons" retainContent>{review.rebalancing_funding.comparisons.slice(0,5).map((v,i)=><div key={i}><strong>{v.kind}</strong>{v.estimates.filter(e=>e.basisPointsPerSide===30).map(e=><p key={e.basisPointsPerSide}>Additional cash with illustrative charges: {money(e.additionalCashIncludingTransactionCost)}. {e.conditionalCashIfThresholdUsed!=null?`Conditional with reference tax: ${money(e.conditionalCashIfThresholdUsed)}`:"Combined tax/exit costs not established."}</p>)}{!!v.evidenceGaps.length&&<small>{v.evidenceGaps.join(" ")}</small>}</div>)}<small>{review.rebalancing_funding.notice}</small></ReportDialog>}
     <p><strong>Conditional research budget {money(plan.planned)}</strong> · Keep unallocated {money(plan.reserved)}</p>{plan.planned>0&&<small>Unallocated amount includes {money(plan.illustrativeBuyCharges)} illustrative purchase-charge reserve; total modeled stock stop risk {money(plan.estimatedStockStopRisk)}; double-stop loss sensitivity {money(plan.estimatedDoubleStopRisk)} before costs. Gaps can exceed both. No sale or realized tax is assumed.</small>}
    <small>Policy limits are illustrative: at least 25–40% unallocated (60% when current holdings need risk review), no equity allocations under five years, no duplicate exact held identities, and capped new positions. New stocks require a supported stop scenario, with 0.5% fresh-capital risk per position and 0.75% aggregate stock risk before gaps and costs. Fund look-through and tax impact still require review. No automated execution.</small>
   </>}
- </details>;
+ </ReportDialog>;
 }

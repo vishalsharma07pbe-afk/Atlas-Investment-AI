@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Chromium smoke on the disposable CI development stack only."""
+"""Real browser smoke on a disposable development stack."""
 import argparse
 import uuid
 from urllib.parse import urlsplit
@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 PAGES=("Overview","My Portfolio","Intraday","Swing Trading","Short-Term Equity",
        "Long-Term Investments","Mutual Funds","Market Intelligence","Stock Explorer","AI Research","Settings")
 
-def run(base, engine="chromium"):
+def run(base, engine="chromium", screenshots=Path("browser-preview")):
     email=f"browser-{uuid.uuid4().hex}@example.test"
     password="disposable-browser-password-123"
     with sync_playwright() as p:
@@ -38,33 +38,48 @@ def run(base, engine="chromium"):
             assert page.evaluate("localStorage.getItem('atlas:onboarding-complete:v1')")=="true","onboarding dismissal was not persisted"
             navigation=page.locator("#atlas-workspace-nav")
             def go(title):
-                button=navigation.get_by_role("button",name=title,exact=True)
-                if not navigation.is_visible():
-                    page.locator(".workspace-menu-toggle").click()
+                menu=navigation
+                mobile=page.viewport_size["width"]<=780
+                page.wait_for_function("""mobile => {
+                    const selector=mobile ? '.atlas-mobile-navigation' : '#atlas-workspace-nav';
+                    return getComputedStyle(document.querySelector(selector)).display!=="none";
+                }""",arg=mobile)
+                if mobile:
+                    page.locator(".atlas-mobile-navigation > button").click()
+                    menu=page.get_by_role("dialog",name="Navigate ATLAS")
+                button=menu.get_by_role("button",name=title,exact=True)
                 expect(button).to_be_visible()
                 button.click()
                 expect(page.get_by_role("heading",name=title,exact=True,level=1)).to_be_visible()
-            Path("browser-preview").mkdir(exist_ok=True)
+            screenshots.mkdir(parents=True,exist_ok=True)
             for title in PAGES:
                 go(title)
                 expect(navigation.get_by_role("button",name=title,exact=True)).to_have_attribute("aria-current","page")
-                page.screenshot(path=f"browser-preview/{engine}-desktop-"+title.lower().replace(" ","-")+".png",timeout=5000)
+                page.screenshot(path=screenshots/f"{engine}-desktop-{title.lower().replace(' ','-')}.png",timeout=5000)
             page.set_viewport_size({"width":375,"height":900})
             for title in PAGES:
                 go(title)
                 expect(page.locator("main.content")).to_be_visible()
                 assert page.locator("main.content").evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1}"),f"workspace overflows viewport: {title}"
-                if title in ("Overview","Mutual Funds","Swing Trading","AI Research","Settings"):
-                    page.screenshot(path="browser-preview/mobile-"+title.lower().replace(" ","-")+".png",timeout=5000)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),f"document overflows viewport: {title}"
+                expect(page.locator("select, details, summary")).to_have_count(0)
+                page.screenshot(path=screenshots/f"{engine}-mobile-{title.lower().replace(' ','-')}.png",timeout=5000)
             page.set_viewport_size({"width":1440,"height":900})
             go("Overview")
             expect(page.get_by_role("region",name="Portfolio attention summary")).to_be_visible()
+            overview=page.get_by_role("group",name="Overview sections")
+            expect(overview.get_by_role("button")).to_have_count(6)
+            for section in ("Market snapshot","Daily intelligence","Stock opportunities","Mutual fund opportunities","Events & alerts"):
+                overview.get_by_role("button",name=section,exact=True).click()
+                expect(page.get_by_label(section+" content",exact=True)).to_be_visible()
+                expect(page.get_by_role("region",name="Recorded portfolio charts")).to_have_count(0)
+            overview.get_by_role("button",name="Portfolio",exact=True).click()
             expect(page.get_by_role("region",name="Automatic research overview")).to_be_visible()
             expect(page.get_by_role("region",name="Recorded portfolio charts")).to_be_visible()
             expect(page.get_by_text("No recorded valuations",exact=True)).to_be_visible()
             assert page.locator(".dashboard").evaluate("(el)=>getComputedStyle(el).getPropertyValue('--terminal-surface').trim().length > 0"),"terminal stylesheet not applied"
-            Path("browser-preview").mkdir(exist_ok=True)
-            page.screenshot(path="browser-preview/overview-desktop.png",timeout=5000)
+            screenshots.mkdir(parents=True,exist_ok=True)
+            page.screenshot(path=screenshots/f"{engine}-overview-desktop.png",timeout=5000)
             # Verify both saved theme variants on the actual application.
             for theme in ("dark","light"):
                 page.get_by_role("button",name="Open appearance settings").click()
@@ -91,7 +106,7 @@ def run(base, engine="chromium"):
                 panel.locator("#panel-opacity").fill("72")
                 panel.locator("#panel-blur").fill("20")
                 page.keyboard.press("Escape")
-                page.screenshot(path=f"browser-preview/{engine}-overview-{theme}.png",timeout=5000)
+                page.screenshot(path=screenshots/f"{engine}-overview-{theme}.png",timeout=5000)
             # Verify navigation and overlay controls on narrow and desktop layouts.
             for width in (768,320,1440):
                 page.set_viewport_size({"width":width,"height":900})
@@ -116,7 +131,7 @@ def run(base, engine="chromium"):
                 expect(page.get_by_role("region",name="Recorded valuation history")).to_be_visible()
                 assert page.locator(".terminal-portfolio-visuals").evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1}"),f"portfolio charts overflow viewport {width}"
                 if width in (320,1440):
-                    page.screenshot(path=f"browser-preview/{engine}-portfolio-{width}.png",timeout=5000)
+                    page.screenshot(path=screenshots/f"{engine}-portfolio-{width}.png",timeout=5000)
                 page.get_by_role("button",name="Open appearance settings").click()
                 panel=page.get_by_role("dialog",name="Appearance settings")
                 expect(panel).to_be_visible()
@@ -149,6 +164,9 @@ def run(base, engine="chromium"):
                        lambda route:route.fulfill(json={"subscription_ready":False,"blocker":"CI_FIXTURE"}))
             page.get_by_role("textbox",name="Instrument search").fill("UIFIXTURE")
             page.get_by_role("button",name=re.compile("NSE:UIFIXTURE")).click()
+            stock_sections=page.get_by_role("group",name="Stock research sections")
+            expect(stock_sections.get_by_role("button")).to_have_count(9)
+            stock_sections.get_by_role("button",name="Price & technicals").click()
             chart=page.get_by_role("region",name="Stock price and volume chart")
             expect(chart.locator("canvas").first).to_be_visible(timeout=10000)
             expect(chart.get_by_text("Chart rendering is unavailable.",exact=False)).to_have_count(0)
@@ -158,12 +176,16 @@ def run(base, engine="chromium"):
             expect(chart.get_by_text("Chart rendering is unavailable.",exact=False)).to_have_count(0)
             page.get_by_role("button",name="Candles",exact=True).click()
             chart.scroll_into_view_if_needed()
-            page.screenshot(path="browser-preview/stock-chart-CI-fixture-desktop.png",timeout=5000)
+            page.screenshot(path=screenshots/f"{engine}-stock-chart-fixture-desktop.png",timeout=5000)
             page.set_viewport_size({"width":375,"height":900})
             assert chart.evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1}"),"stock chart overflows mobile viewport"
             chart.scroll_into_view_if_needed()
-            page.screenshot(path="browser-preview/stock-chart-CI-fixture-mobile.png",timeout=5000)
+            page.screenshot(path=screenshots/f"{engine}-stock-chart-fixture-mobile.png",timeout=5000)
             page.set_viewport_size({"width":1440,"height":900})
+            for section in ("Financials","Valuation","Shareholding","Sector & peers","News & announcements","Investment thesis","Risk & outlook"):
+                stock_sections.get_by_role("button",name=section,exact=True).click()
+                expect(page.get_by_role("region",name=section,exact=True)).to_be_visible()
+                expect(chart).to_have_count(0)
             page.unroute_all(behavior="wait")
             go("My Portfolio")
             page.reload(wait_until="domcontentloaded")
@@ -173,8 +195,8 @@ def run(base, engine="chromium"):
             assert not errors,"Unhandled browser errors: "+"; ".join(errors[:5])
         except Exception:
             # Only disposable CI accounts are used here. Never capture real holdings.
-            Path("browser-failure").mkdir(exist_ok=True)
-            page.screenshot(path="browser-failure/page.png",full_page=True,timeout=5000)
+            screenshots.mkdir(parents=True,exist_ok=True)
+            page.screenshot(path=screenshots/f"{engine}-failure.png",full_page=True,timeout=5000)
             print("Browser failure location:",page.url)
             print("Browser errors:",errors[:5])
             raise
@@ -186,9 +208,10 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disposable-ci-stack",action="store_true",required=True)
     parser.add_argument("--engine",choices=("chromium","webkit"),default="chromium")
+    parser.add_argument("--screenshots",type=Path,default=Path("browser-preview"))
     parser.add_argument("--base",default="http://127.0.0.1:5173")
     args=parser.parse_args()
     local=urlsplit(args.base)
     if local.scheme!="http" or local.hostname not in ("127.0.0.1","localhost") or local.username or local.password:
         parser.error("--base must be a local HTTP address")
-    run(args.base,args.engine)
+    run(args.base,args.engine,args.screenshots)

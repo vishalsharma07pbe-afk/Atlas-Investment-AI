@@ -1,3 +1,4 @@
+import {ReportDialog} from "../WorkspaceUI";
 import type {Workspace} from "./workspace";
 export const financeSections=[
  {id:"home",label:"Overview",icon:"M3 10 12 3l9 7v10H3z M9 20v-7h6v7"},
@@ -19,6 +20,6 @@ export function FinanceIcon({path}:{path:string}){return <svg viewBox="0 0 24 24
 const primary=[{id:"home",label:"Overview"},{id:"pf-money",label:"Transactions"},{id:"pf-wealth",label:"Assets & goals"},{id:"pf-journeys",label:"Planning"},{id:"pf-capture",label:"Connections"},{id:"pf-ask",label:"Assistant"}] as const;
 export default function FinanceSidebar({workspace,onOpen,locked=false}:{workspace:Workspace;onOpen:(id:string)=>void;locked?:boolean}){
  const mainIds=new Set<string>(primary.map(s=>s.id));
- const row=(id:Workspace,label:string)=>{const item=financeSections.find(s=>s.id===id)!;return <button key={id} data-workspace={id} type="button" aria-current={workspace===id?"page":undefined} onClick={()=>onOpen(id)}><span className="pf-sidebar-icon"><FinanceIcon path={item.icon}/></span><span>{label}</span><span className="pf-nav-arrow" aria-hidden="true">›</span></button>;};
- return <nav className="pf-finance-sidebar" aria-label="Financial navigation">{primary.map(s=>row(s.id,s.label))}<details open={!mainIds.has(workspace)||undefined}><summary>More tools</summary>{financeSections.filter(s=>!mainIds.has(s.id)).map(s=>row(s.id,s.label))}</details><div className="pf-sidebar-vault"><strong><FinanceIcon path={financeSections.find(s=>s.id==="pf-vault")!.icon}/>Vault</strong><small>{locked?"Locked":"Unlocked · test mode"}</small></div></nav>;
+ const row=(id:Workspace,label:string)=>{const item=financeSections.find(s=>s.id===id)!;return <button key={id} data-workspace={id} data-atlas-close-report type="button" aria-current={workspace===id?"page":undefined} onClick={()=>onOpen(id)}><span className="pf-sidebar-icon"><FinanceIcon path={item.icon}/></span><span>{label}</span><span className="pf-nav-arrow" aria-hidden="true">›</span></button>;};
+ return <nav className="pf-finance-sidebar" aria-label="Financial navigation">{primary.map(s=>row(s.id,s.label))}<ReportDialog title="More tools" retainContent>{financeSections.filter(s=>!mainIds.has(s.id)).map(s=>row(s.id,s.label))}</ReportDialog><div className="pf-sidebar-vault"><strong><FinanceIcon path={financeSections.find(s=>s.id==="pf-vault")!.icon}/>Vault</strong><small>{locked?"Locked":"Unlocked · test mode"}</small></div></nav>;
 }

@@ -1,5 +1,21 @@
 # ATLAS acceptance matrix
 
+## Application-wide overhaul on PR #385 — 12 December 2026 IST
+
+| Requirement | Evidence and remaining verification |
+| --- | --- |
+| All primary pages and controls | Production React source audit returns zero native `select`, `details` or `summary` elements. Portfolio management, stock and fund research, the Personal AI workspace, notifications and existing request routes are retained. |
+| Mutually exclusive research views | Six Overview sections, nine Stock Explorer sections, portfolio and fund task views, and Settings connections and diagnostics. Report dialogs keep detailed inputs and sources accessible. |
+| Visual reports and financial values | Existing stock candles/line and volume, portfolio allocation and performance, source-supported trend tables and bars, and fund return/risk and detailed disclosure views. Three-card summary limits and reporting freshness apply to the reworked views. No chart imputes unavailable evidence. |
+| Market data accuracy | Published archive previous close is distinct from last trade. Ingestion retains price basis and date. Six 11 December provider index marks matched dated secondary readings. Independent official exchange verification remains open. NSE and BSE archive authorization is disabled in the local stack. |
+| Scheme and NAV validation | 15 of 17 sample scheme/NAV rows match the downloaded official file. The other two exposed a schedule and an exact option parsing defect. Source recheck remains open. Three local authorized TRI series loaded at 744 observations per series. |
+| Issuer and fund completeness | Running public audit measured 43 annual, 6 quarterly, 0 shareholding receipts, 25 TER mappings and 9 current official TER observations. Three of 30 active fee targets have current matched evidence. The current decisions have no matched mandate TRI or integrated valuation output. Coverage before and after is not assumed from differing historical audits. |
+| Runtime and privacy | The owner stack was backed up and rebuilt with the additive V57 migration. Synthetic account checks exercise the real HTTP boundary and a separately built production gateway. No private portfolio screenshots or records are in the evidence. |
+| Source and full engine gates | Isolated source acceptance reported `CAPABILITY_AUDIT_COMPLETED`. Isolated full acceptance reported operating workflow pass with stored-provider and investment evidence blocked. The owner's signed-in source and full gates require an authorized owner session. No live trading flag was used on Saturday. |
+| Actual Safari | SafariDriver was available but rejected session creation because Allow Remote Automation is off. Playwright WebKit and actual Safari are separate. |
+| Merge and fragment sequencing | Acceptance remains open for official stock and index closes, owner-signed-in review, mandated fund history and financial evidence coverage. Do not merge or start the third project fragment on the strength of UI or synthetic passes. |
+
+
 ## Fragment 1 Batch 5 final consolidated acceptance, 12 December 2026 IST
 
 | Gate | Verified result |

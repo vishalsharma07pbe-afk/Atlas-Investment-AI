@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {FormEvent,useCallback,useEffect,useState} from "react";
 type Rule={id:string;name:string;alert_type:string;target_identifier:string;enabled:boolean};
 type Notice={id:string;title:string;message:string;source_code:string|null;occurred_at:string;read_at:string|null;delivery_status:string};
@@ -32,9 +33,9 @@ export default function PersonalAlerts(){
     <p className="muted tiny">Alerts are evaluated against stored, source-attributed observations. They are not trading instructions and cannot place orders.</p>
     <form className="personal-alert-form" onSubmit={event=>void save(event)}>
       <label>Name<input value={name} maxLength={100} onChange={event=>setName(event.target.value)} required/></label>
-      <label>Data<select value={type} onChange={event=>setType(event.target.value)}><option value="PRICE">Stock price</option><option value="NAV">Mutual fund NAV</option></select></label>
+      <div className="atlas-choice-wrapper"><ChoiceField label="Data" value={type} onChange={choice=>setType(choice)}><ChoiceOption value="PRICE">Stock price</ChoiceOption><ChoiceOption value="NAV">Mutual fund NAV</ChoiceOption></ChoiceField></div>
       <label>{type==="PRICE"?"Symbol / instrument key":"AMFI scheme code"}<input value={target} maxLength={120} onChange={event=>setTarget(event.target.value)} required/></label>
-      <label>Rule<select value={operator} onChange={event=>setOperator(event.target.value)}><option value="AT_OR_ABOVE">At or above</option><option value="ABOVE">Above</option><option value="AT_OR_BELOW">At or below</option><option value="BELOW">Below</option></select></label>
+      <div className="atlas-choice-wrapper"><ChoiceField label="Rule" value={operator} onChange={choice=>setOperator(choice)}><ChoiceOption value="AT_OR_ABOVE">At or above</ChoiceOption><ChoiceOption value="ABOVE">Above</ChoiceOption><ChoiceOption value="AT_OR_BELOW">At or below</ChoiceOption><ChoiceOption value="BELOW">Below</ChoiceOption></ChoiceField></div>
       <label>Threshold<input type="number" min="0" step="0.0001" value={value} onChange={event=>setValue(event.target.value)} required/></label>
       <button type="submit" disabled={busy}>{busy?"Saving…":"Save alert"}</button>
     </form>

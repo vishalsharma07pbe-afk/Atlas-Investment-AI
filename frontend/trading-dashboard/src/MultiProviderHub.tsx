@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import React,{useEffect,useState} from "react";
 type Source={code:string;datasets:string[];transport:string;authorized:boolean;state:string;live:boolean};
 type Health={checked_at:string;sources:Source[];live_feed_verified:boolean;notice:string};
@@ -22,7 +23,7 @@ export default function MultiProviderHub(){
   return <section className="panel glass" aria-label="Multi-provider market data hub">
     <div className="sectionhead"><div><h2>Market data hub</h2><p>Research-only provider routing. Every observation identifies its source and freshness; no unverified live prices.</p></div></div>
     <form onSubmit={search} className="control-grid control-grid-3">
-      <label className="field">Asset type<select value={type} onChange={e=>setType(e.target.value)}><option value="MUTUAL_FUND">Mutual fund</option><option value="EQUITY">Equity</option></select></label>
+      <div className="atlas-choice-wrapper"><ChoiceField label="Asset type" value={type} onChange={choice=>setType(choice)}><ChoiceOption value="MUTUAL_FUND">Mutual fund</ChoiceOption><ChoiceOption value="EQUITY">Equity</ChoiceOption></ChoiceField></div>
       <label className="field">Scheme code, name or ticker<input value={query} maxLength={100} onChange={e=>setQuery(e.target.value)} placeholder="Search validated local data" required/></label>
       <div className="form-actions"><button type="submit" className="primary" disabled={loading||!query.trim()}>{loading?"Searching…":"Search data"}</button></div>
     </form>

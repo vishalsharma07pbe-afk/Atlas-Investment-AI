@@ -1,3 +1,4 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {useState} from "react";
 
 type Scenario="careful"|"middle"|"hopeful";
@@ -21,10 +22,10 @@ export function WhatIfView({result}:{result:WhatIfResult}){
   </ul>
   <p>{result.summary.raise}</p>
   <p>{result.summary.lower}</p>
-  <details><summary>See all three cases</summary>
+  <ReportDialog title="See all three cases" retainContent>
    <div className="tablewrap"><table><thead><tr><th>Monthly SIP</th>{(["careful","middle","hopeful"] as const).map(s=><th key={s}>{s[0].toUpperCase()+s.slice(1)} ({result.assumed_annual_returns_pct[s]}% a year)</th>)}</tr></thead>
     <tbody>{result.variants.map(v=><tr key={v.variant}><td>{rupees(v.monthly)}</td>{(["careful","middle","hopeful"] as const).map(s=><td key={s}>{rupees(v.projected_value[s])}</td>)}</tr>)}</tbody></table></div>
-  </details>
+  </ReportDialog>
   <p className="muted tiny">{result.notice}</p>
  </div>;
 }

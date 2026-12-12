@@ -17,7 +17,7 @@ const card=(over:Partial<CoachCard>={}):CoachCard=>({
  notice:"Research and education, not personalised investment advice.",
  ...over});
 
-function numbers(container:HTMLElement){const active=container.querySelector("dialog");if(active)return active;fireEvent.click(within(container).getByRole("button",{name:"See the numbers"}));return within(container).getByRole("dialog");}
+function numbers(container:HTMLElement){const active=container.querySelector("dialog[open]");if(active)return active;fireEvent.click(within(container).getByRole("button",{name:"See the numbers"}));return within(container).getByRole("dialog");}
 describe("fund coach card",()=>{
  it("shows the tag, a plain next step and honest gaps without leading with numbers",()=>{
   render(<FundCoachCard card={card()}/>);
@@ -30,7 +30,7 @@ describe("fund coach card",()=>{
  });
  it("keeps the numbers in a modal opened on demand",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
-  expect(container.querySelector("dialog")).toBeNull();
+  expect(container.querySelector("dialog[open]")).toBeNull();
   expect(container.textContent).not.toContain("+4.20%");
   const details=numbers(container);
   expect(details.getAttribute("open")).not.toBeNull();

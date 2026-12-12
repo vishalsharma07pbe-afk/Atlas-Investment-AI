@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import React,{useState} from "react";
 type Allocation={asset_type:string;recorded_value:string;current_weight_percent:string;target_weight_percent:string;target_value_after_contribution:string;hypothetical_contribution:string;remaining_target_gap:string};
 type Plan={status:string;recorded_value:string;contribution:string;unallocated_contribution:string;unpriced_holdings:{symbol:string}[];allocations:Allocation[];notice:string};
@@ -32,7 +33,7 @@ export default function PortfolioAllocation({revision}:{revision:number}){
     <form onSubmit={calculate} className="atlas-compact-form">
       <div className="atlas-form-row"><label>Additional contribution (INR) <input aria-label="Additional contribution" type="number" min="0" max="100000000" step="0.01" value={contribution} onChange={e=>setContribution(e.target.value)}/></label></div>
       {targets.map((target,i)=><div className="atlas-target-row" key={i}>
-        <label>Asset type <select aria-label={`Asset type ${i+1}`} value={target.asset_type} onChange={e=>setTargets(old=>old.map((t,j)=>i===j?{...t,asset_type:e.target.value}:t))}><option value="">Select type</option><option value="EQUITY">Equity</option><option value="MUTUAL_FUND">Mutual fund</option></select></label>
+        <div className="atlas-choice-wrapper"><span className="atlas-choice-label">Asset type</span><ChoiceField label={`Asset type ${i+1}`} value={target.asset_type} showLabel={false} onChange={choice=>setTargets(old=>old.map((t,j)=>i===j?{...t,asset_type:choice}:t))}><ChoiceOption value="">Select type</ChoiceOption><ChoiceOption value="EQUITY">Equity</ChoiceOption><ChoiceOption value="MUTUAL_FUND">Mutual fund</ChoiceOption></ChoiceField></div>
         <label>Target % <input aria-label={`Target percent ${i+1}`} type="number" min="0" max="100" step="0.01" value={target.weight_percent} onChange={e=>setTargets(old=>old.map((t,j)=>i===j?{...t,weight_percent:e.target.value}:t))}/></label>
         <button type="button" className="secondary" aria-label={`Remove asset type ${i+1}`} onClick={()=>setTargets(old=>old.filter((_,j)=>j!==i))}>Remove</button>
       </div>)}

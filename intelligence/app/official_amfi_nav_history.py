@@ -39,7 +39,7 @@ def parse(raw, day):
         if code in seen:
             conflicts.add(code)
         seen.add(code)
-        if plan.upper() not in ("DIRECT", "DIRECT PLAN") or option.upper() not in ("GROWTH", "GROWTH OPTION"):
+        if plan.upper() not in ("DIRECT", "DIRECT PLAN") or option.upper() not in ("GROWTH", "GROWTH OPTION", "DIRECT GROWTH", "DIRECT GROWTH OPTION"):
             continue
         if (reinvestment not in ("", "-") or not re.fullmatch(r"INF[A-Z0-9]{9}", isin)
                 or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,8})?", nav) or Decimal(nav) <= 0):

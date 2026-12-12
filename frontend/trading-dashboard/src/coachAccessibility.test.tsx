@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import FundCoachCard,{TAGS} from "./FundCoachCard";
@@ -170,6 +171,7 @@ describe("CO-24 names and keyboard",()=>{
  it("the What if panel: form fields, the button and the notes, before and after an answer",async()=>{
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/v1/portfolio/capital-plan")?{ok:true,json:async()=>({active:false})}:{ok:true,json:async()=>ANSWERS["two moves and a crowded-out one"]}));
   const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   expect(container.querySelectorAll("input").length).toBeGreaterThan(3);
   expect(problems(container,"panel before")).toEqual([]);
   fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));
@@ -178,7 +180,10 @@ describe("CO-24 names and keyboard",()=>{
  });
  it("the notes and the growth line need no mouse",()=>{
   const {container}=render(<><CoachTerms strings={["SIP in a category with similar funds, exit load, benchmark, Riskometer, no longer listed"]}/><GrowthLine line={{status:"NOT_ENOUGH_HISTORY",label:"Past results only",text:"Not enough history yet"}}/></>);
-  expect(container.querySelectorAll("summary").length).toBe(1);expect(container.querySelectorAll("dt").length).toBe(7);
+  const trigger=screen.getByRole("button",{name:"What these words mean"});
+  trigger.focus();expect(document.activeElement).toBe(trigger);
+  openReport("What these words mean");
+  expect(screen.getByRole("dialog").querySelectorAll("dt").length).toBe(7);
   expect(problems(container,"notes")).toEqual([]);
  });
  it("is sensitive: a button with no name, a removed-from-tab-order control and a clickable div are caught",()=>{

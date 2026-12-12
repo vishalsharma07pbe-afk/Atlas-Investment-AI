@@ -366,6 +366,16 @@ import org.springframework.transaction.annotation.Transactional;
   var result=json.createObjectNode().put("instrument_key",key).put("ltp",ltp).put("as_of",timestamp.toString())
     .put("received_at",received.toString()).put("source","UPSTOX").put("timestamp_basis","LAST_TRADE_TIME");
   if(previousClose!=null)result.put("previous_close",previousClose);
+  var daily=quote.path("ohlc");
+  if(daily.path("ts").isIntegralNumber()&&daily.path("close").isNumber()
+      &&daily.path("low").isNumber()&&daily.path("high").isNumber()){
+    Instant candle=Instant.ofEpochMilli(daily.path("ts").asLong());
+    LocalDate date=candle.atZone(MarketCalendarService.IST).toLocalDate();
+    BigDecimal close=daily.path("close").decimalValue(),low=daily.path("low").decimalValue(),high=daily.path("high").decimalValue();
+    if(!candle.isAfter(timestamp)&&date.equals(timestamp.atZone(MarketCalendarService.IST).toLocalDate())
+        &&low.signum()>0&&low.compareTo(close)<=0&&close.compareTo(high)<=0)
+      result.putObject("daily_close").put("date",date.toString()).put("price",close);
+  }
   return result;
  }
  public int intradayCandles(UUID user,String key,String timeframe,LocalDate from,LocalDate to)throws Exception{

@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useState} from "react";
 
 type Alert={metric:string;threshold:number;observed:number;triggered:boolean;as_of:string};
@@ -26,9 +27,9 @@ export default function ResearchAlerts({instrumentId}:{instrumentId:number}){
   return <section className="panel glass">
     <div className="sectionhead"><div><small className="section-kicker">ON-DEMAND RESEARCH ALERTS</small><h2>Daily threshold checks</h2></div><span className="tag">NO PUSH DELIVERY</span></div>
     <p className="muted tiny">Evaluate a threshold against the latest validated daily candle and indicators. Checks run only when clicked; they do not watch markets or send notifications.</p>
-    <div className="searchbar"><select aria-label="Alert metric" value={metric} onChange={e=>setMetric(e.target.value)}>
-      {metrics.map(m=><option key={m} value={m}>{m.replace(/_/g," ")}</option>)}
-    </select><input aria-label="Alert threshold" type="number" min="0.01" step="any" value={threshold} onChange={e=>setThreshold(e.target.value)}/>
+    <div className="searchbar"><ChoiceField label="Alert metric" value={metric} onChange={choice=>setMetric(choice)}>
+      {metrics.map(m=><ChoiceOption key={m} value={m}>{m.replace(/_/g," ")}</ChoiceOption>)}
+    </ChoiceField><input aria-label="Alert threshold" type="number" min="0.01" step="any" value={threshold} onChange={e=>setThreshold(e.target.value)}/>
       <button className="primary" disabled={loading} onClick={evaluate}>{loading?"Evaluating…":"Evaluate alert"}</button>
     </div>
     {error&&<p role="alert" className="error">{error}</p>}

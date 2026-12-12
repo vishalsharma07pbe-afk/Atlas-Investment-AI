@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,expect,it} from "vitest";
 import {cleanup,render,screen} from "@testing-library/react";
 import CompanyEvidenceCard,{type CompanyEvidence} from "./CompanyEvidenceCard";
@@ -39,6 +40,7 @@ it("renders bounded peer comparisons without implying sector leadership",()=>{
  notice:"Sample only; not market share."}};
  render(<CompanyEvidenceCard evidence={evidence}/>);
  expect(screen.getByText("2 above · 1 below · 3 peers")).toBeTruthy();
+ openReport(/Company fundamentals & valuation evidence/);
  expect(screen.getByRole("meter",{name:"Position in comparable sample"}).getAttribute("aria-valuenow")).toBe("33.3333");
  expect(screen.getByText(/Sample percentile: 33.3%/)).toBeTruthy();
  expect(screen.getByText("120 Cr")).toBeTruthy();

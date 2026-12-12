@@ -27,7 +27,11 @@ public class PortfolioController {
   @GetMapping("/holdings")
   public List<Map<String,Object>> holdings() {
     return jdbc.queryForList("""
-      SELECT id,symbol,asset_type,quantity,average_cost,last_price,previous_close,price_as_of,notes,
+      SELECT id,symbol,asset_type,quantity,average_cost,last_price,previous_close,price_as_of,price_source,notes,
+      (SELECT s.scheme_name FROM mutual_fund_schemes s
+        WHERE asset_type='MUTUAL_FUND' AND symbol ~ '^[0-9]{1,18}$'
+          AND s.scheme_code=CASE WHEN symbol ~ '^[0-9]{1,18}$' THEN CAST(symbol AS bigint) END
+      ) AS scheme_name,
       quantity*average_cost AS invested,
       CASE WHEN last_price IS NULL THEN 'UNPRICED'
         WHEN price_as_of IS NULL THEN 'UNDATED'
@@ -63,9 +67,10 @@ public class PortfolioController {
       // client-supplied NAV with now() or confuse a search capture with a NAV date.
       String canonical=Long.toString(code);
       int saved=jdbc.update("""
-        INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost,last_price,previous_close,price_as_of,notes)
+        INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost,last_price,previous_close,price_as_of,notes,price_source)
         SELECT ?,?,'MUTUAL_FUND',?,?,n.nav,n.previous_nav,
-          n.nav_date::timestamp AT TIME ZONE 'Asia/Kolkata',left(s.scheme_name,500)
+          n.nav_date::timestamp AT TIME ZONE 'Asia/Kolkata',left(s.scheme_name,500),
+          CASE WHEN n.nav IS NOT NULL THEN 'AMFI_NAV' END
         FROM mutual_fund_schemes s
         LEFT JOIN LATERAL (
           SELECT nav,nav_date,lead(nav) OVER (ORDER BY nav_date DESC) previous_nav
@@ -75,7 +80,7 @@ public class PortfolioController {
         ) n ON true WHERE s.scheme_code=?
         ON CONFLICT(user_id,symbol,asset_type) DO UPDATE SET quantity=EXCLUDED.quantity,
           average_cost=EXCLUDED.average_cost,last_price=EXCLUDED.last_price,
-          previous_close=EXCLUDED.previous_close,price_as_of=EXCLUDED.price_as_of,
+          previous_close=EXCLUDED.previous_close,price_as_of=EXCLUDED.price_as_of,price_source=EXCLUDED.price_source,
           notes=EXCLUDED.notes,updated_at=now()
         """,owner,canonical,input.quantity(),input.averageCost(),code);
       if(saved==1)return Map.of("saved",true,"symbol",canonical);
@@ -87,7 +92,7 @@ public class PortfolioController {
       VALUES (?,?,?,?,?,?,CASE WHEN ? THEN now() ELSE NULL END,?)
       ON CONFLICT(user_id,symbol,asset_type) DO UPDATE SET quantity=EXCLUDED.quantity,
       average_cost=EXCLUDED.average_cost,last_price=EXCLUDED.last_price,
-      price_as_of=EXCLUDED.price_as_of,previous_close=NULL,notes=EXCLUDED.notes,updated_at=now()
+      price_as_of=EXCLUDED.price_as_of,price_source=NULL,previous_close=NULL,notes=EXCLUDED.notes,updated_at=now()
       """,owner,symbol,input.assetType(),input.quantity(),input.averageCost(),input.lastPrice(),input.lastPrice()!=null&&"EQUITY".equals(input.assetType()),input.notes());
     return Map.of("saved",true,"symbol",symbol);
   }

@@ -26,6 +26,7 @@ describe("chart-first stock terminal",()=>{
   render(<StockExplorer/>);
   fireEvent.change(screen.getByRole("textbox",{name:"Instrument search"}),{target:{value:"TEST"}});
   fireEvent.click(await screen.findByRole("button",{name:/NSE:TEST/}));
+  fireEvent.click(screen.getByRole("button",{name:"Price & technicals"}));
   const chart=await screen.findByRole("region",{name:"Stock price and volume chart"});
   await waitFor(()=>expect(chartOptions).toHaveBeenCalledWith(expect.any(HTMLElement),expect.objectContaining({localization:expect.objectContaining({locale:"en-IN"})})));
   expect(screen.getByText(/10.00%.*previous recorded close/)).toBeTruthy();
@@ -34,9 +35,10 @@ describe("chart-first stock terminal",()=>{
   expect(screen.getByRole("button",{name:"Line"}).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByRole("button",{name:"1M"}));
   expect(screen.getByRole("button",{name:"1M"}).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button",{name:"Price & technicals"}));
   fireEvent.click(screen.getByRole("button",{name:"Expand chart"}));
   expect(screen.getByRole("button",{name:"Reduce chart"})).toBeTruthy();
-  fireEvent.click(screen.getByRole("button",{name:"Open company research"}));
+  fireEvent.click(screen.getByRole("button",{name:"Financials"}));
   fireEvent.click(await screen.findByRole("button",{name:"Additional provider research"}));
   await waitFor(()=>expect(screen.getByText("Company lookup: TEST")).toBeTruthy());
  });

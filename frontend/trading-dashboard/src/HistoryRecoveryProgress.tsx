@@ -1,3 +1,4 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {useEffect,useState} from "react";
 import {CoverageMeter,fmt} from "./ResearchVisuals";
 
@@ -70,12 +71,12 @@ export function RecoveryDetails(){
      <dl className="research-status-line"><div><dt>Latest-session backlog eligible for recovery</dt><dd>{amount(v.recoverable_missing)}</dd></div><div><dt>Due missing listings (ledger)</dt><dd>{amount(v.due_missing)}</dd></div></dl>
      <p>{amount(v.deep_listings)} with at least {data.depth_target} validated dates · {amount(v.adjusted_depth_listings)} with at least {data.depth_target} adjusted dates</p>
      {v.adjusted_acquisition_enabled!==undefined&&<p>Adjusted acquisition: {v.adjusted_acquisition_enabled?"enabled":"not enabled"} · {amount(v.raw_current_without_managed_adjustment??null)} current raw-only listings without protected adjustment.</p>}
-     {((v.adjusted_failure_counts?.length??0)+(v.raw_failure_counts?.length??0)>0)&&<details><summary>Observed recovery failure reasons</summary><dl>{[...(v.raw_failure_counts??[]).map(x=>({...x,lane:"Raw"})),...(v.adjusted_failure_counts??[]).map(x=>({...x,lane:"Adjusted"}))].filter(x=>typeof x.reason==="string"&&/^[A-Z0-9_]{1,100}$/.test(x.reason)&&Number.isSafeInteger(x.listings)&&x.listings>0).map(x=><div key={x.lane+":"+x.reason}><dt>{x.lane} · {x.reason.replace(/_/g," ")}</dt><dd>{amount(x.listings)} listings</dd></div>)}</dl></details>}
-     <details><summary>Attempt ledger &amp; exclusions</summary>
+     {((v.adjusted_failure_counts?.length??0)+(v.raw_failure_counts?.length??0)>0)&&<ReportDialog title="Observed recovery failure reasons" retainContent><dl>{[...(v.raw_failure_counts??[]).map(x=>({...x,lane:"Raw"})),...(v.adjusted_failure_counts??[]).map(x=>({...x,lane:"Adjusted"}))].filter(x=>typeof x.reason==="string"&&/^[A-Z0-9_]{1,100}$/.test(x.reason)&&Number.isSafeInteger(x.listings)&&x.listings>0).map(x=><div key={x.lane+":"+x.reason}><dt>{x.lane} · {x.reason.replace(/_/g," ")}</dt><dd>{amount(x.listings)} listings</dd></div>)}</dl></ReportDialog>}
+     <ReportDialog title="Attempt ledger &amp; exclusions" retainContent>
       <p>{amount(v.active_claims)} unexpired claims · {amount(v.expired_claims)} expired claims · {amount(v.failed_last_attempts)} failed last attempts · {amount(v.never_attempted)} never attempted</p>
       <p>{amount(v.suspended_listings)} reported suspended · {amount(v.protected_adjusted_listings)} adjusted-series protected (may overlap)</p>
       <p>Last attempt: {date(v.last_attempt_at)} · Latest retained successful attempt started: {date(v.last_successful_attempt_started_at)} · Next deferred missing attempt: {date(v.next_deferred_missing_attempt_at)} (IST)</p>
-     </details>
+     </ReportDialog>
     </article>;
    })}
    </div>
@@ -85,8 +86,8 @@ export function RecoveryDetails(){
 }
 export default function HistoryRecoveryProgress(){
  const [open,setOpen]=useState(false);
- return <details className="overview-evidence-group" onToggle={e=>setOpen(e.currentTarget.open)}>
-  <summary>Automatic historical data recovery</summary>
+ return <ReportDialog title="Automatic historical data recovery" className="overview-evidence-group" onOpenChange={setOpen} retainContent>
+
   {open&&<RecoveryDetails/>}
- </details>;
+ </ReportDialog>;
 }

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import WorkspaceNavigation,{validPage} from "./WorkspaceNavigation";
 import AdvancedSection from "./AdvancedSection";
 import PortfolioSummary from "./PortfolioSummary";
@@ -22,7 +22,7 @@ describe("results-first workspace",()=>{
   const menu=screen.getByRole("button",{name:"Overview",expanded:false});
   fireEvent.click(menu);
   expect(menu.getAttribute("aria-expanded")).toBe("true");
-  fireEvent.click(screen.getByRole("button",{name:"Settings"}));
+  fireEvent.click(within(screen.getByRole("dialog",{name:"Navigate ATLAS"})).getByRole("button",{name:"Settings"}));
   expect(menu.getAttribute("aria-expanded")).toBe("false");
  });
  it("does not mount advanced tools until opened",()=>{

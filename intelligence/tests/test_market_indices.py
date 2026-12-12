@@ -27,7 +27,7 @@ class MarketIndexTests(unittest.TestCase):
                 "instrument_token": "NSE_INDEX|Nifty 50",
                 "last_price": 25050,
                 "prev_close_price": 25000,
-                "net_change": 50,
+                "net_change": 49,
                 "last_trade_time": str(timestamp),
             }
         }}
@@ -36,6 +36,7 @@ class MarketIndexTests(unittest.TestCase):
             result = market_indices.snapshots()
         self.assertEqual(result["status"], "AVAILABLE")
         self.assertEqual(result["items"][0]["label"], "NIFTY 50")
+        self.assertEqual(result["items"][0]["change"], 50)
         self.assertEqual(result["items"][0]["change_percent"], 0.2)
         self.assertEqual(result["items"][0]["freshness"], "LIVE")
 

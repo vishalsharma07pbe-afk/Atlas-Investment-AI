@@ -2,7 +2,9 @@
 """Synthetic-only Chromium checks on the disposable isolated CI compartment.
 Never open an existing vault, use credentials, or upload screenshots."""
 import argparse
+import re
 from time import perf_counter
+from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:5181"
@@ -13,7 +15,7 @@ PAGES = (HOME_TITLE, "Transactions & spending", "Connections",
          "Financial journeys", "Family finance & documents", "Personal assistant",
          "Notifications", "Privacy & files")
 
-def run():
+def run(screenshots=None):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width":1440,"height":900}, reduced_motion="reduce")
@@ -35,9 +37,9 @@ def run():
             expect(page.get_by_role("heading", name=HOME_TITLE, exact=True, level=1)).to_be_visible()
             print(f"Private preview launch to unlocked synthetic workspace: {perf_counter()-started:.3f}s (CI only)")
             def open_navigation():
-                menu=page.locator("details.pf-agent-navigation")
-                if not menu.evaluate("el => el.open"):
-                    menu.locator("summary").click()
+                menu=page.locator(".pf-agent-navigation")
+                if not menu.locator("dialog[open]").count():
+                    menu.get_by_role("button",name="Financial tools & settings",exact=True).click()
             def go(title):
                 open_navigation()
                 nav = page.get_by_role("navigation", name="Private workspaces")
@@ -46,13 +48,19 @@ def run():
                     toggle.click()
                 nav.get_by_role("button", name=title, exact=True).click()
                 expect(page.get_by_role("heading", name=title, exact=True, level=1)).to_be_visible()
+            if screenshots:screenshots.mkdir(parents=True,exist_ok=True)
             for width in (1440, 375):
                 page.set_viewport_size({"width":width,"height":900})
                 for theme in ("light","dark"):
-                    page.get_by_label("Appearance").select_option(theme)
+                    page.get_by_role("button",name=re.compile(r"^Appearance:")).click()
+                    page.get_by_role("dialog",name="Appearance").locator(f'button[value="{theme}"]').click()
                     expect(page.locator("main.private-finance")).to_have_attribute("data-theme",theme)
                     for title in PAGES:
                         go(title)
+                        expect(page.locator("select, details, summary")).to_have_count(0)
+                        if screenshots:
+                            slug=re.sub(r"[^a-z0-9]+","-",title.casefold()).strip("-")
+                            page.screenshot(path=screenshots/f"private-{width}-{theme}-{slug}.png",timeout=5000)
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), f"private viewport overflow: {title}/{width}/{theme}"
             go("Transactions & spending")
             page.get_by_label("Amount (₹)", exact=True).fill("150.25")
@@ -62,8 +70,10 @@ def run():
             page.get_by_role("dialog",name="Confirm category",exact=True).get_by_role("button",name="Food",exact=True).click()
             expect(page.get_by_text("Payments to review · 0",exact=True)).to_be_visible()
             go(HOME_TITLE)
-            page.locator("details.pf-agent-records > summary").click()
-            expect(page.get_by_role("img",name="1 recorded observations",exact=False)).to_be_visible()
+            page.get_by_role("button",name="Additional records & automation",exact=True).click()
+            overview_report=page.get_by_role("dialog",name="Additional records & automation")
+            expect(overview_report.get_by_role("img",name="1 recorded observations",exact=False)).to_be_visible()
+            overview_report.get_by_role("button",name="Close report").click()
             open_navigation()
             search=page.get_by_role("searchbox",name="Find a workspace")
             search.fill("calendar reports")
@@ -80,6 +90,7 @@ def run():
             page.get_by_role("button",name="Show amounts").click()
             open_navigation()
             expect(page.get_by_role("searchbox")).to_be_visible()
+            page.get_by_role("dialog",name="Financial tools & settings").get_by_role("button",name="Close report").click()
             page.emulate_media(media="print")
             assert page.locator("main.private-finance").evaluate("el=>getComputedStyle(el).display")== "none"
             page.emulate_media(media="screen")
@@ -93,5 +104,5 @@ def run():
 if __name__ == "__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--disposable-ci-stack",action="store_true",required=True)
-    parser.parse_args()
-    run()
+    parser.add_argument("--screenshots",type=Path)
+    run(parser.parse_args().screenshots)

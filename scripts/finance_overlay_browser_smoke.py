@@ -124,8 +124,8 @@ with sync_playwright() as p:
             })""", {"action": action, "method": method})
             assert blocked, "Native form navigation must be blocked by CSP"
         assert not unexpected, "Unexpected request during form isolation probe"
-        private.locator("details.pf-agent-records > summary").click()
-        private.get_by_role("button",name="Money activity",exact=False).first.click()
+        private.get_by_role("button",name="Additional records & automation",exact=True).click()
+        private.get_by_role("dialog",name="Additional records & automation").get_by_role("button",name="Money activity",exact=False).first.click()
         private.get_by_label("Amount (₹)",exact=True).fill("150.25")
         private.get_by_role("button",name="Save activity").click()
         expect(private.get_by_text("Payments to review · 1",exact=True)).to_be_visible()

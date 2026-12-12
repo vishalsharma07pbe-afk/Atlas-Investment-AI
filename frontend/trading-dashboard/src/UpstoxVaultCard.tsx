@@ -1,3 +1,4 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {useEffect,useState} from "react";
 
 function defaultExpiry(){return "";}
@@ -23,16 +24,16 @@ export default function UpstoxVaultCard({onConnected}:{onConnected?:()=>void|Pro
   {capability==="LOADING"&&<p role="status">Checking optional broker credential storage…</p>}
   {capability==="UNAVAILABLE_MASTER_KEY"&&<p role="status">Broker credential storage is unavailable because the ATLAS vault master key is not configured. Manually entered holdings and market-data research continue normally.</p>}
   {capability==="UNAVAILABLE"&&<p role="alert">Broker credential-storage status is unavailable. Manually entered holdings and market-data research continue normally.</p>}
-  {capability==="AVAILABLE"&&<details className="terminal-broker-credentials"><summary>Optional broker account integration</summary>
+  {capability==="AVAILABLE"&&<ReportDialog title="Optional broker account integration" className="terminal-broker-credentials" retainContent>
   <p className="muted tiny">Open this only if you choose to connect an account later. Account imports require separate authorized portfolio access.</p>
-  <details className="terminal-broker-credentials"><summary>Manage optional account credential</summary><form onSubmit={save}><label><span>Access token</span><input aria-label="Upstox access token" type="password" autoComplete="off" value={token} onChange={event=>setToken(event.target.value)} placeholder="Paste locally—not in chat" required/></label><label><span>Token expiry</span><input aria-label="Upstox token expiry" type="datetime-local" value={expiresAt} onChange={event=>setExpiresAt(event.target.value)} required/></label><button className="primary" disabled={busy||!token}>{busy?"Connecting…":"Save and connect"}</button></form></details>
+  <ReportDialog title="Manage optional account credential" className="terminal-broker-credentials" retainContent><form onSubmit={save}><label><span>Access token</span><input aria-label="Upstox access token" type="password" autoComplete="off" value={token} onChange={event=>setToken(event.target.value)} placeholder="Paste locally—not in chat" required/></label><label><span>Token expiry</span><input aria-label="Upstox token expiry" type="datetime-local" value={expiresAt} onChange={event=>setExpiresAt(event.target.value)} required/></label><button className="primary" disabled={busy||!token}>{busy?"Connecting…":"Save and connect"}</button></form></ReportDialog>
   {notice&&<p className="holding-notice" role="status">{notice}</p>}
   <AutomaticHoldingsSync key={`holdings-${credentialRevision}`}/>
   <EquityFillComparison/>
   <AutomaticExecutionSync key={`executions-${credentialRevision}`}/>
   <BrokerAccountEvidence/>
   <small className="muted">Enter the actual expiry shown by Upstox. This credential is encrypted and is only necessary for account-specific access; market pricing uses the configured read-only market-data connection.</small>
-  </details>}
+  </ReportDialog>}
  </section>;
 }
 
@@ -82,7 +83,7 @@ function EquityFillComparison(){
    }catch{setMessage("Comparison unavailable. Check the trading date and account access.");}
    finally{setBusy(false);}
  }
- return <details className="terminal-broker-credentials"><summary>Compare equity executions with your journal</summary>
+ return <ReportDialog title="Compare equity executions with your journal" className="terminal-broker-credentials" retainContent>
    <p>Compare one day of completed equity fills with your journal, or save the broker’s gross executions to verify eligible journal links. Settlement and fees require separate evidence.</p>
    <form onSubmit={e=>{e.preventDefault();void compare("fills");}}><label>Completed trading date<input type="date" value={day} required disabled={busy} onChange={e=>{setDay(e.target.value);setMessage("");}}/></label>
      <button disabled={!day||busy}>Read and compare fills</button>
@@ -90,7 +91,7 @@ function EquityFillComparison(){
      <button type="button" disabled={!day||busy} onClick={()=>void compare("charges")}>Read reported charges</button>
      <button type="button" disabled={!day||busy} onClick={()=>void compare("realised")}>Check realised equity gains</button></form>
    {message&&<p role="status">{message}</p>}
- </details>;
+ </ReportDialog>;
 }
 
 function BrokerAccountEvidence(){
@@ -129,13 +130,13 @@ function BrokerAccountEvidence(){
    }catch{setMessage("Account evidence unavailable. Check broker account access and try again.");}
    finally{setBusy(false);}
  }
- return <details className="terminal-broker-credentials"><summary>Check cash and fund folios</summary>
+ return <ReportDialog title="Check cash and fund folios" className="terminal-broker-credentials" retainContent>
    <div className="form-actions">
      <button type="button" disabled={busy} onClick={()=>void read("broker-cash")}>Read broker cash</button>
      <button type="button" disabled={busy} onClick={()=>void read("fund-folios")}>Reconcile fund folios</button>
    </div>
    {message&&<p role="status">{message}</p>}
- </details>;
+ </ReportDialog>;
 }
 
 const EXECUTION_SYNC_URL="/api/v1/broker/upstox/equity-execution-sync";
@@ -175,13 +176,13 @@ export function AutomaticExecutionSync(){
   }catch{setError("Could not update automatic execution verification.");}
   finally{setBusy(false);}
  }
- return <details className="terminal-broker-credentials" onToggle={event=>setExpanded(event.currentTarget.open)}>
-  <summary>Automatic verification of linked equity fills</summary>
+ return <ReportDialog title="Automatic verification of linked equity fills" className="terminal-broker-credentials" onOpenChange={setExpanded} retainContent>
+
   <p>Allow read-only Upstox queries for completed dates in the last 30 days when you have linked an equity journal entry to a research decision. Results verify gross fills. Cash and settlement require separate evidence.</p>
   {state&&<><p role="status">{executionStatuses[state.status]??"Execution verification status unavailable"}</p>
    <button type="button" disabled={busy||(!state.enabled&&state.status==="SCHEDULER_DISABLED")} onClick={()=>void update()}>{state.enabled?"Disable automatic fill verification":"Enable automatic fill verification"}</button></>}
   {error&&<p role="alert">{error}</p>}
- </details>;
+ </ReportDialog>;
 }
 
 type SyncStatus={enabled:boolean;status:string;token_expires_at:string|null;last_attempt_at:string|null;last_success_at:string|null;next_attempt_at:string|null;error_code:string|null};

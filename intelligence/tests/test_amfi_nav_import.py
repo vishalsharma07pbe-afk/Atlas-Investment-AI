@@ -4,6 +4,13 @@ from app.amfi_nav_import import parse_amfi
 
 ROW="12345;INF000000001;INF000000002;Sample Direct Growth;123.4567;12-Nov-2026"
 class AmfiTests(unittest.TestCase):
+    def test_reads_plan_and_option_columns_in_current_amfi_export(self):
+        row="12345;INF000000001;-;Sample Fund;Direct Plan;Direct Growth;123.4567;12-Nov-2026"
+        result=parse_amfi(row,["12345"],date(2026,11,13))
+        self.assertEqual(result["schemes"][0]["scheme_name"],"Sample Fund - Direct Plan - Direct Growth")
+        self.assertEqual(result["schemes"][0]["nav"],123.4567)
+        self.assertEqual(result["schemes"][0]["as_of"],"2026-11-12")
+
     def test_parses_selected_scheme(self):
         result=parse_amfi("Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date\n"+ROW,["12345"],date(2026,11,13))
         self.assertEqual(result["schemes"][0]["nav"],123.4567)

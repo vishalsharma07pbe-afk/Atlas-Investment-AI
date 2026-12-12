@@ -1,5 +1,18 @@
 # ATLAS implementation checkpoint
 
+## Application-wide overhaul on PR #385 — 12 December 2026 IST
+
+The continuation is based on `7f8a0eec` on `fix/atlas-visual-workspaces`, with main initially at `15a445e8`. The running local stack was backed up before V57 in `backups/20261212T104359Z`. V57 adds the exchange's published previous close and the holding mark's source. Calendar display accepts a single validated special-session record. Regular-session research eligibility still uses its existing calendar rules.
+
+The dashboard and Personal Finance use segmented short choices, searchable long choices and keyboard-accessible report dialogs. Overview has six mutually exclusive views. Stock Explorer has nine. Settings separates connections from research diagnostics. Exact fund names replace code-only labels where the catalog has a name. The UI shows signed changes, observation dates, source basis, and unavailable values. Portfolio refresh prefers an authorized, exact exchange archive close after the session and a dated provider OHLC close when it can verify the completed session. Later last-trade updates cannot replace a same-session close. The AMFI paths accept the current eight-field source, including an explicit Direct Growth option that agrees with its plan. The scheduled collection is now 23:20 IST, after the ordinary 23:00 IST disclosure deadline. [SEBI Master Circular for Mutual Funds](https://www.sebi.gov.in/sebi_data/attachdocs/mar-2026/1774024028162.pdf#page=162)
+
+The 11 December reconciliation is in `data/filing-reports/market-reconciliation-2026-12-11-local.json`. All six provider index observations matched dated secondary sources. These observations lacked a separate dated OHLC field. Official NSE and BSE archive permissions are off. Ten sampled NSE histories use adjusted prices and nine BSE histories use raw prices. The archive gate remains open for those listings and the owner portfolio. Fifteen of seventeen AMFI sample rows matched the downloaded official NAVAll report exactly by scheme, ISIN, plan, option, date and value. One stale date and one missing normalized option are documented in the report. They require remeasurement after the next permitted AMFI import.
+
+The running public audit in `data/filing-reports/live-source-coverage-2026-12-12-local.json` reports 43 fresh annual filing receipts, six quarterly, zero shareholding, 25 mapped TER schemes, nine current TER rows and three current TER matches among thirty watch targets. Three authorized local TRI files validated at 744 observations each. There were zero mandate-effective TRI matches and no integrated FCFF/FCFE output. The audit is a snapshot of public coverage. There is no same-definition pre-change acquisition baseline for a measured improvement claim.
+
+**Next executable task.** Recheck the two AMFI exceptions after an authorized refresh, repeat exact stock closes once both archive routes have permission, and rerun the owner-local full acceptance with an authenticated owner session. Track the authorized filing, ownership, scheme-mandate and valuation queues while keeping their existing gates. The third project fragment remains deferred while these acceptance requirements are open.
+
+
 ## Fragment 1 Batch 5 final consolidated acceptance, 12 December 2026 IST
 
 Branch `batch5-final-acceptance` from main `c2f5644c`. No new feature; closes defects found by reading the merged Batch 4 code and by live data.

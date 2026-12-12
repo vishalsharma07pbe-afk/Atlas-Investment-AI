@@ -1,4 +1,4 @@
-import {WorkspaceFilters} from "./WorkspaceUI";
+import {financialTone,WorkspaceFilters} from "./WorkspaceUI";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 
 export type HoldingDraft={symbol:string;assetType:string;quantity:number;averageCost:number;lastPrice:number|null;notes?:string|null};
@@ -101,7 +101,7 @@ export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,init
   {fundOnly&&<p className="muted tiny">Record units already allotted, including completed SIP installments. Saving a holding does not place an order or create a future SIP.</p>}
   {notice&&<p className="holding-notice" role="status">{notice}</p>}
   {quote&&<p className="holding-quote-meta">{quote.source} · Latest authorized quote · {new Date(quote.as_of).toLocaleString("en-IN")}</p>}
-  {!isSip&&<div className="holding-preview" aria-label="Automatic holding calculations"><div><span>Invested amount</span><strong>{money(preview.invested)}</strong></div><div><span>Current value</span><strong>{money(preview.value)}</strong></div><div><span>Gain / loss</span><strong className={(preview.pnl||0)>=0?"positive":"negative"}>{money(preview.pnl)}</strong></div></div>}
+  {!isSip&&<div className="holding-preview" aria-label="Automatic holding calculations"><div><span>Invested amount</span><strong>{money(preview.invested)}</strong></div><div><span>Current value</span><strong>{money(preview.value)}</strong></div><div><span>Gain / loss</span><strong className={financialTone(preview.pnl)}>{money(preview.pnl)}</strong></div></div>}
   {isSip&&<p className="sip-safety-note">This saves your SIP schedule in ATLAS. It does not debit your bank or place an order.</p>}
   <button className="primary holding-save" disabled={busy||!symbol.trim()||(isSip?(!sipAmount||!selectedFund):(!quantity||costInput===""||preview.cost===null))}>{busy?"Saving…":isSip?"Save SIP":"Save holding"} <span>→</span></button>
  </form>;

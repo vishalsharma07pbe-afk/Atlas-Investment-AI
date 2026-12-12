@@ -1,3 +1,4 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {useEffect,useRef,useState} from "react";
 type Item={id:number;isin:string|null;symbol:string;exchange:string;security_name:string|null;series:string|null;listing_status:string};
 type Report={status:string;qualified:false;items:{id:number;symbol?:string;exchange?:string;status:string}[];pairs:{first_id:number;second_id:number;status:string;correlation:number|null;observations?:number;first_date?:string;last_date?:string}[];notice:string};
@@ -25,12 +26,12 @@ export default function StockComparison({anchor}:{anchor:Item}){
   finally{if(!controller.signal.aborted)setBusy(false)}
  }
  const label=(id:number)=>[anchor,...items].find(v=>v.id===id)?.symbol??String(id);
- return <details className="panel glass"><summary>Compare historical stock returns</summary><p>Compare {anchor.symbol} with up to four other companies on matched adjusted sessions.</p>
+ return <ReportDialog title="Compare historical stock returns" className="panel glass" retainContent><p>Compare {anchor.symbol} with up to four other companies on matched adjusted sessions.</p>
  <div className="searchbar"><input aria-label="Comparison stock search" value={query} onChange={e=>{searchRequest.current?.abort();setResults([]);setQuery(e.target.value)}} onKeyDown={e=>e.key==="Enter"&&void search()} placeholder="Find another stock"/><button type="button" onClick={()=>void search()}>Find</button></div>
  {results.map(v=><button type="button" key={v.id} disabled={items.length>=4||items.some(x=>x.isin===v.isin)} onClick={()=>{reset();setItems(prev=>[...prev,v])}}>Add {v.exchange}:{v.symbol}</button>)}
  <p>{anchor.exchange}:{anchor.symbol}</p>{items.map(v=><button key={v.id} type="button" onClick={()=>{reset();setItems(prev=>prev.filter(x=>x.id!==v.id))}}>Remove {v.exchange}:{v.symbol}</button>)}
  <button type="button" className="secondary" disabled={!items.length||busy} onClick={()=>void run()}>{busy?"Comparing…":"Compare stocks"}</button>
  {error&&<p role="alert">{error}</p>}
  {report&&<><p role="status">{words(report.status)}</p><div className="tablewrap"><table><thead><tr><th>Pair</th><th>Correlation</th><th>Sessions</th><th>Evidence</th></tr></thead><tbody>{report.pairs.map(v=><tr key={v.first_id+":"+v.second_id}><td>{label(v.first_id)} / {label(v.second_id)}</td><td>{v.correlation??"—"}</td><td>{v.observations??"—"}</td><td>{words(v.status)}</td></tr>)}</tbody></table></div><p className="muted tiny">{report.notice}</p></>}
- </details>
+ </ReportDialog>
 }

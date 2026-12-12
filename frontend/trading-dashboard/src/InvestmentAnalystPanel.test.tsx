@@ -60,7 +60,8 @@ it("shows reported balance dates and official NSE archive leads with valuation s
  expect(screen.getByText(/latest reported balance by 58 days/)).toBeTruthy();
  fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText(/Valuation awaiting reviewed changes through the reference price date/)).toBeTruthy();
- fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:/Official document leads/}));
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:"Validation"}));
+ fireEvent.click(screen.getByRole("button",{name:/Official document leads/}));
  expect(screen.getByText(archive).getAttribute("href")).toBe(archive);
  expect(screen.queryByText(/example.org/)).toBeNull();
 });
@@ -91,7 +92,8 @@ it("shows recovered source observations and preserves conflicts",()=>{
        objective:"ANNUAL_AUDITED",scope:"CONSOLIDATED",units:"INR_CRORE",revenue_crore:1234.5,url:archive},
        {identity:"INE009A01021",period:"2026-09-30",qualified:false,status:"CONFLICT_REVIEW"}]}};
  render(<InvestmentAnalystPanel report={report} onFunds={()=>{}} onPortfolio={()=>{}}/>);
- fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:/Official document leads/}));
+ fireEvent.click(screen.getByRole("button",{name:"AI reviews"}));fireEvent.click(screen.getByRole("button",{name:"Validation"}));
+ fireEvent.click(screen.getByRole("button",{name:/Official document leads/}));
  expect(screen.getByText(/annual audited · leads found/)).toBeTruthy();
  expect(screen.getByText(/Consolidated annual revenue ₹1,234.5 crore/)).toBeTruthy();
  expect(screen.getByText(/Conflicting filing evidence/)).toBeTruthy();

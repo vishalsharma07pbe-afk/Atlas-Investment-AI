@@ -15,7 +15,7 @@ final class ExchangeDailyArchive {
  static final LocalDate FIRST_DAY=LocalDate.of(2024,7,8);
  private static final List<String> REQUIRED=List.of("TradDt","BizDt","Sgmt","Src","FinInstrmTp","ISIN","TckrSymb",
    "SctySrs","OpnPric","HghPric","LwPric","ClsPric","TtlTradgVol");
- record Bar(String isin,String symbol,BigDecimal open,BigDecimal high,BigDecimal low,BigDecimal close,long volume){}
+ record Bar(String isin,String symbol,BigDecimal open,BigDecimal high,BigDecimal low,BigDecimal close,long volume,BigDecimal previousClose){}
  static String filename(String venue,LocalDate day){
   if(!Set.of("NSE","BSE").contains(venue)||day.isBefore(FIRST_DAY))throw invalid();
   return "BhavCopy_"+venue+"_CM_0_0_0_"+day.format(DateTimeFormatter.BASIC_ISO_DATE)+"_F_0000"+
@@ -76,7 +76,11 @@ final class ExchangeDailyArchive {
    BigDecimal op=price(get.apply("OpnPric")),hi=price(get.apply("HghPric")),
      lo=price(get.apply("LwPric")),cl=price(get.apply("ClsPric"));
    if(hi.compareTo(op.max(cl).max(lo))<0||lo.compareTo(op.min(cl))>0)throw invalid();
-   bars.add(new Bar(isin,symbol,op,hi,lo,cl,volume));
+   String prior=index.containsKey("PrvsClsgPric")?get.apply("PrvsClsgPric"):"";
+   BigDecimal previous=null;
+   if(!prior.isBlank()&&prior.matches("[0-9]{1,12}(\\.[0-9]{1,6})?")&&new BigDecimal(prior).signum()>0)
+    previous=price(prior);
+   bars.add(new Bar(isin,symbol,op,hi,lo,cl,volume,previous));
   }
   if(bars.isEmpty())throw invalid();
   return List.copyOf(bars);

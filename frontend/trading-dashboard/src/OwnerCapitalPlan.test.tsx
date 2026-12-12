@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {chooseValue} from "./workspaceTestActions";
 import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
 import {afterEach, expect, it, vi} from "vitest";
 import OwnerCapitalPlan from "./OwnerCapitalPlan";
@@ -122,7 +123,8 @@ it("acknowledges a current item and links an existing owner journal entry", asyn
   const history = await screen.findByText("Reviewed research items");
   fireEvent.click(history);
   fireEvent.click(screen.getByRole("button",{name:"Find journal entries for Example fund"}));
-  fireEvent.change(await screen.findByLabelText("Recorded purchase for Example fund"),{target:{value:"journal-id"}});
+  await screen.findByRole("group",{name:"Recorded purchase for Example fund"});
+  chooseValue("Recorded purchase for Example fund","journal-id");
   fireEvent.click(screen.getByRole("button",{name:"Link journal entry"}));
   await waitFor(()=>expect(screen.getByText(/Journal entry linked/)).toBeTruthy());
   const path = "/api/v1/portfolio/capital-plan/15/actions/F%3A123456";

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {chooseValue} from "./workspaceTestActions";
 import {afterEach,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import NotificationCenter from "./NotificationCenter";
@@ -21,7 +22,7 @@ it("filters loaded IPO alerts and warns about stale subscription rates",async()=
   fireEvent.click(screen.getByRole("button",{name:"Notifications, 1 unread"}));
   await waitFor(()=>expect(screen.getByText("Example IPO rate")).toBeTruthy());
   expect(screen.getByText(/STALE SNAPSHOT/)).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Filter"),{target:{value:"MARKET_EVENT"}});
+  chooseValue("Filter","MARKET_EVENT");
   expect(screen.getByText("Example event")).toBeTruthy();
   expect(screen.queryByText("Example IPO rate")).toBeNull();
   expect(fetchMock).toHaveBeenCalledTimes(2);

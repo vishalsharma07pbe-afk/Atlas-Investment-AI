@@ -99,12 +99,12 @@ def snapshots() -> dict:
             continue
         try:
             price = _number(item.get("last_price"), positive=True)
-            change = _number(item.get("net_change", 0))
             previous_value = item.get("prev_close_price")
-            previous = (_number(previous_value, positive=True)
-                        if previous_value is not None else price - change)
+            previous = (_number(previous_value, positive=True) if previous_value is not None
+                        else price - _number(item.get("net_change")))
             if previous <= 0:
                 raise ProviderFailure("PROVIDER_SCHEMA_INVALID")
+            change = price - previous
             observed = _timestamp(item.get("last_trade_time"))
         except ProviderFailure:
             continue

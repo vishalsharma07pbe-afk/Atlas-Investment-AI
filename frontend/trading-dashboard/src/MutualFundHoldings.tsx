@@ -1,4 +1,4 @@
-import {ReportDialog} from "./WorkspaceUI";
+import {financialTone,ReportDialog} from "./WorkspaceUI";
 import {useState} from "react";
 import PortfolioVisuals from "./PortfolioVisuals";
 import HoldingEditor,{type HoldingDraft,type ExistingFund} from "./HoldingEditor";
@@ -22,7 +22,7 @@ import SavedSipPlans from "./SavedSipPlans";
 
 export type FundHolding = {
   id:number;symbol:string;asset_type:string;quantity:number;average_cost:number;
-  last_price:number|null;invested:number;market_value:number|null;unrealized_pnl:number|null;price_as_of:string|null;notes?:string|null;valuation_status?:string;
+  last_price:number|null;invested:number;market_value:number|null;unrealized_pnl:number|null;price_as_of:string|null;notes?:string|null;scheme_name?:string|null;valuation_status?:string;
 };
 
 const fmt=(value:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(value);
@@ -52,7 +52,7 @@ export default function MutualFundHoldings({holdings,busy=false,onSave,onRemove,
   const pricedCost=priced.reduce((sum,h)=>sum+Number(h.invested),0);
   const unpriced=funds.length-priced.length;
   const aged=priced.filter(f=>f.valuation_status?f.valuation_status!=="RECENT_RECORDED":!f.price_as_of).length;
-  const fundName=(f:FundHolding)=>f.notes||f.symbol;
+  const fundName=(f:FundHolding)=>f.scheme_name||(!/^\d+$/.test(f.notes??"")&&f.notes)||(!/^\d+$/.test(f.symbol)&&f.symbol)||"Fund name unavailable";
   const navDate=(f:FundHolding)=>f.price_as_of?new Date(f.price_as_of).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"}):"Date unavailable";
   const gain=priced.length?pricedValue-pricedCost:null;
   const gainPct=gain===null||pricedCost===0?null:100*gain/pricedCost;
@@ -79,14 +79,14 @@ export default function MutualFundHoldings({holdings,busy=false,onSave,onRemove,
       <div className="mf-stats">
         <article><span>Amount invested</span><strong>{fmt(invested)}</strong><small>What you originally paid</small></article>
         <article><span>Current value</span><strong>{priced.length?fmt(pricedValue):"—"}</strong><small>{aged?`${aged} aged or undated · recorded total`:"Using your saved NAVs"}</small></article>
-        <article><span>Gain / loss</span><strong className={(gain||0)>=0?"positive":"negative"}>{gain===null?"—":fmt(gain)}</strong><small>{gainPct===null?"Add NAVs to calculate":`${gainPct>=0?"+":""}${gainPct.toFixed(2)}% overall`}</small></article>
+        <article><span>Gain / loss</span><strong className={Number(gain)>0?"positive":Number(gain)<0?"negative":""}>{gain===null?"—":fmt(gain)}</strong><small>{gainPct===null?"Add NAVs to calculate":`${gainPct>=0?"+":""}${gainPct.toFixed(2)}% overall`}</small></article>
         <article><span>Funds owned</span><strong>{funds.length}</strong><small>{unpriced?`${unpriced} needs attention`:aged?`${aged} needs date review`:"Valuation complete"}</small></article>
       </div>
       <PortfolioVisuals holdings={funds}/>
       {unpriced>0&&<div role="status" className="mf-attention"><span>!</span><div><strong>Some values are missing</strong><p>Published NAV is missing for {unpriced} fund position{unpriced===1?"":"s"}. Refresh saved NAVs after the daily AMFI collection, or check the exact scheme code.</p></div></div>}
       <section className="mf-card glass">
         <div className="mf-card-head"><div><small className="section-kicker">YOUR INVESTMENTS</small><h2>Your fund holdings</h2></div><span>Saved NAVs · not live</span></div>
-        <div className="mf-holding-list">{funds.map(f=>{const performance=f.last_price===null||Number(f.average_cost)===0?null:100*(Number(f.last_price)/Number(f.average_cost)-1);return <article key={f.id}><div className="mf-fund-name"><i>{f.symbol.slice(0,2)}</i><div><strong>{fundName(f)}</strong><small>{f.quantity} units{f.notes?` · Scheme ${f.symbol}`:""}</small><small>{f.last_price===null?"NAV unavailable":`NAV ${navDate(f)}${f.valuation_status&&f.valuation_status!=="RECENT_RECORDED"?" · "+f.valuation_status.toLowerCase().replace(/_/g," "):""}`}</small></div></div><div><span>Invested</span><strong>{fmt(Number(f.invested))}</strong></div><div><span>Current value</span><strong>{f.market_value===null?"—":fmt(Number(f.market_value))}</strong></div><div><span>Gain / loss</span><strong className={(performance||0)>=0?"positive":"negative"}>{performance===null?"NAV needed":`${performance>=0?"+":""}${performance.toFixed(2)}%`}</strong>{onSave&&<button type="button" className="secondary" disabled={busy} onClick={()=>openEditor(f)}>Edit holding</button>}{onRemove&&<button type="button" className="danger" disabled={busy} onClick={()=>void onRemove(f.id)}>Delete</button>}</div></article>})}{!funds.length&&<div className="mf-empty"><strong>No mutual fund holdings saved</strong><p>Record your existing units using the add holding button above.</p>{onSave&&<button type="button" className="primary" disabled={busy} onClick={()=>openEditor()}>Add your first fund</button>}</div>}</div>
+        <div className="mf-holding-list">{funds.map(f=>{const performance=f.last_price===null||Number(f.average_cost)===0?null:100*(Number(f.last_price)/Number(f.average_cost)-1);return <article key={f.id}><div className="mf-fund-name"><i>{f.symbol.slice(0,2)}</i><div><strong>{fundName(f)}</strong><small>{f.quantity} units{f.notes?` · Scheme ${f.symbol}`:""}</small><small>{f.last_price===null?"NAV unavailable":`NAV ${navDate(f)}${f.valuation_status&&f.valuation_status!=="RECENT_RECORDED"?" · "+f.valuation_status.toLowerCase().replace(/_/g," "):""}`}</small></div></div><div><span>Invested</span><strong>{fmt(Number(f.invested))}</strong></div><div><span>Current value</span><strong>{f.market_value===null?"—":fmt(Number(f.market_value))}</strong></div><div><span>Gain / loss</span><strong className={financialTone(performance)}>{performance===null?"NAV needed":`${performance>=0?"+":""}${performance.toFixed(2)}%`}</strong>{onSave&&<button type="button" className="secondary" disabled={busy} onClick={()=>openEditor(f)}>Edit holding</button>}{onRemove&&<button type="button" className="danger" disabled={busy} onClick={()=>void onRemove(f.id)}>Delete</button>}</div></article>})}{!funds.length&&<div className="mf-empty"><strong>No mutual fund holdings saved</strong><p>Record your existing units using the add holding button above.</p>{onSave&&<button type="button" className="primary" disabled={busy} onClick={()=>openEditor()}>Add your first fund</button>}</div>}</div>
         <ReportDialog className="mf-table-details" title={<>View detailed numbers</>}><div className="tablewrap"><table><thead><tr><th>FUND</th><th>UNITS</th><th>AVG. BUY NAV</th><th>CURRENT NAV</th><th>INVESTED</th><th>CURRENT VALUE</th><th>GAIN / LOSS</th></tr></thead><tbody>{funds.map(f=><tr key={f.id}><td className="symbol">{fundName(f)}{f.notes&&<small>Scheme {f.symbol}</small>}</td><td>{f.quantity}</td><td>{fmt(Number(f.average_cost))}</td><td>{f.last_price===null?"—":fmt(Number(f.last_price))}</td><td>{fmt(Number(f.invested))}</td><td>{f.market_value===null?"—":fmt(Number(f.market_value))}</td><td>{f.unrealized_pnl===null?"—":fmt(Number(f.unrealized_pnl))}</td></tr>)}{!funds.length&&<tr><td colSpan={7} className="empty">No mutual fund holdings saved. Use Add mutual fund holding.</td></tr>}</tbody></table></div></ReportDialog>
         <p className="muted tiny">Benchmark returns, expense ratios, fund overlap and forward NAV predictions are unavailable until verified fund reference and historical data are connected. No estimates are fabricated.</p>
       </section>

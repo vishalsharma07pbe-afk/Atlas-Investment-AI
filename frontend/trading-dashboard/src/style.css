@@ -1358,7 +1358,6 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
 .workspace-sidebar .workspace-nav-group .navlabel { text-transform:uppercase; margin:10px 10px 7px; }
 .workspace-sidebar nav button { padding:7px 9px; min-height:42px; }
 .workspace-sidebar .sidebottom { flex-shrink:0; }
-.workspace-menu-toggle { display:none; }
 .overview-portfolio .sectionhead { flex-wrap:wrap; gap:12px; }
 .overview-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:16px; }
 .overview-metrics article { min-width:0; display:flex; flex-direction:column; gap:6px; padding:14px; border:1px solid var(--glass-border); border-radius:12px; }
@@ -1374,10 +1373,7 @@ html:has(.atlas-notification-panel),body:has(.atlas-notification-panel){overflow
  .dashboard .workspace-sidebar { overflow:visible; padding:10px 12px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:8px; }
  .workspace-sidebar .brand { padding:0; gap:7px; }
  .workspace-sidebar .brand small { display:none; }
- .workspace-menu-toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px; border:1px solid var(--glass-border); border-radius:10px; background:transparent; color:var(--ink); min-width:0; text-align:left; }
- .workspace-menu-toggle span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
  .workspace-sidebar .workspace-nav-groups { grid-column:1/-1; display:none; max-height:60vh; overflow:auto; }
- .workspace-sidebar .workspace-nav-groups.is-expanded { display:block; }
  .workspace-sidebar .workspace-nav-group .navlabel { display:block; }
  .workspace-sidebar .workspace-nav-group nav { display:grid; gap:3px; margin:0 0 8px; }
  .workspace-sidebar nav button { width:100%; white-space:normal; min-width:0; }

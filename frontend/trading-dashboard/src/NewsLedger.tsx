@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import React,{useEffect,useState} from "react";
 type Item={headline:string;source_name:string;source_url:string;published_at:string;geography:string;event_type:string;sentiment:string;freshness:string};
 type Response={events:Item[];event_count:number;fresh_count:number;notice:string};
@@ -44,9 +45,9 @@ export default function NewsLedger(){
      <button className="primary" disabled={busy}>{busy?"Saving…":"Save evidence"}</button>
    </form>
    {error&&<p role="alert" className="error">{error}</p>}
-   <label>Geography <select aria-label="Ledger geography filter" value={region} onChange={e=>setRegion(e.target.value)}>
-     {["ALL","GLOBAL","INDIA","US","EUROPE","ASIA_OTHER","OTHER"].map(v=><option key={v}>{v}</option>)}
-   </select></label>
+   <div className="atlas-choice-wrapper"><span className="atlas-choice-label">Geography</span><ChoiceField label="Ledger geography filter" value={region} showLabel={false} onChange={choice=>setRegion(choice)}>
+     {["ALL","GLOBAL","INDIA","US","EUROPE","ASIA_OTHER","OTHER"].map(v=><ChoiceOption key={v}>{v}</ChoiceOption>)}
+   </ChoiceField></div>
    <p role="status">Records: {rows?.event_count??"—"} · Fresh (72 hours): {rows?.fresh_count??"—"}</p>
    <div className="tablewrap"><table><thead><tr><th>Headline</th><th>Source</th><th>Published</th><th>Region</th><th>Sentiment</th><th>Freshness</th></tr></thead>
    <tbody>{rows?.events.map((x,i)=><tr key={x.source_url+x.published_at+i}><td><a href={x.source_url} target="_blank" rel="noopener noreferrer">{x.headline}</a></td><td>{x.source_name}</td><td>{x.published_at}</td><td>{x.geography}</td><td>{x.sentiment}</td><td>{x.freshness}</td></tr>)}

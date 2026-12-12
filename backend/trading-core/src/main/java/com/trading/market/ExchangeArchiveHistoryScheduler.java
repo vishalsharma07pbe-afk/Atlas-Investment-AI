@@ -83,7 +83,7 @@ public class ExchangeArchiveHistoryScheduler {
         OR (status='RUNNING' AND next_attempt_at>now())
         OR (venue_blocked AND next_attempt_at>now())))
     """,Boolean.class,venue)))return null;
-  LocalDate end=LocalDate.now(MarketCalendarService.IST).minusDays(1);
+  LocalDate end=LocalDate.now(MarketCalendarService.IST);
   LocalDate floor=end.minusMonths(15).isAfter(ExchangeDailyArchive.FIRST_DAY)?
       end.minusMonths(15):ExchangeDailyArchive.FIRST_DAY;
   String fingerprint=registryFingerprint(jdbc,venue);
@@ -93,7 +93,7 @@ public class ExchangeArchiveHistoryScheduler {
     LEFT JOIN exchange_archive_attempts a ON a.exchange_code=e.code AND a.session_date=ms.session_date
     WHERE e.code=? AND ms.session_date BETWEEN ? AND ? AND ms.is_trading_day
       AND ms.session_type='REGULAR' AND ms.open_time IS NOT NULL AND ms.close_time IS NOT NULL
-      AND ms.open_time<ms.close_time AND ms.close_time<now()
+      AND ms.open_time<ms.close_time AND ms.close_time<=now()-interval '90 minutes'
       AND (ms.open_time AT TIME ZONE 'Asia/Kolkata')::date=ms.session_date
       AND (ms.close_time AT TIME ZONE 'Asia/Kolkata')::date=ms.session_date
       AND NOT EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=ms.session_date)
@@ -247,20 +247,23 @@ public class ExchangeArchiveHistoryScheduler {
    if(work.venue().equals("NSE")&&!bar.symbol().equals(identity.get("symbol")))continue;
    matched++;
    long id=((Number)identity.get("id")).longValue();
-   evidence.add(new Object[]{id,work.day(),source,run,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),bar.symbol(),bar.isin()});
+   evidence.add(new Object[]{id,work.day(),source,run,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),bar.symbol(),bar.isin(),bar.previousClose()});
    args.add(new Object[]{id,java.sql.Timestamp.from(stamp),source,retainedRuns.getOrDefault(id,run),revision,bar.open(),bar.high(),bar.low(),bar.close(),bar.volume(),
      id,id,work.day(),work.day()});
   }
   if(matched==0)throw new IllegalStateException("ARCHIVE_NO_EXACT_REGISTRY_MATCH");
   int[] retained=jdbc.batchUpdate("""
-    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume,observed_symbol,observed_isin)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    INSERT INTO exchange_archive_observations(instrument_id,session_date,source_id,ingestion_run_id,open,high,low,close,volume,observed_symbol,observed_isin,previous_close)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(instrument_id,session_date,source_id) DO UPDATE
       SET ingestion_run_id=exchange_archive_observations.ingestion_run_id,
         observed_symbol=coalesce(exchange_archive_observations.observed_symbol,EXCLUDED.observed_symbol),
-        observed_isin=coalesce(exchange_archive_observations.observed_isin,EXCLUDED.observed_isin)
+        observed_isin=coalesce(exchange_archive_observations.observed_isin,EXCLUDED.observed_isin),
+        previous_close=coalesce(exchange_archive_observations.previous_close,EXCLUDED.previous_close)
       WHERE (exchange_archive_observations.observed_symbol IS NULL OR exchange_archive_observations.observed_symbol=EXCLUDED.observed_symbol)
         AND (exchange_archive_observations.observed_isin IS NULL OR exchange_archive_observations.observed_isin=EXCLUDED.observed_isin)
+        AND (exchange_archive_observations.previous_close IS NULL OR EXCLUDED.previous_close IS NULL
+          OR exchange_archive_observations.previous_close=EXCLUDED.previous_close)
         AND (exchange_archive_observations.open,exchange_archive_observations.high,
         exchange_archive_observations.low,exchange_archive_observations.close,exchange_archive_observations.volume)
         =(EXCLUDED.open,EXCLUDED.high,EXCLUDED.low,EXCLUDED.close,EXCLUDED.volume)

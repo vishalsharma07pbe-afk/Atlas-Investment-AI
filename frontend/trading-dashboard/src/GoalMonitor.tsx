@@ -1,3 +1,4 @@
+import {ReportDialog,ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useEffect,useState,type FormEvent} from "react";
 import {visiblePolling} from "./visiblePolling";
 
@@ -13,7 +14,7 @@ const blank=(date:string):Input=>({name:"",targetAmount:"",reservedAmount:"0",ba
 const labels:Record<string,string>={RECORDED_TARGET_FUNDED:"Recorded target funded",FUNDED_UNDER_ZERO_GROWTH:"Funded under zero-growth assumptions",FUNDING_SHORTFALL:"Funding shortfall",NO_REMAINING_MONTH_ENDS:"No remaining contribution dates",STALE_RECORDED_BALANCE:"Update recorded balance",INCOMPLETE_LINKED_VALUATION:"Linked valuation unavailable"};
 function GoalRiskDigest({risk}:{risk:GoalRisk}){
  const labels:Record<string,string>={NEAR_DEADLINE_FUNDING_REVIEW:"Review funding before deadline",DOWNSIDE_FUNDING_REVIEW:"Review downside funding risk",BASELINE_FUNDING_REVIEW:"Review baseline funding",MONITOR:"Monitor",REVIEW_EVIDENCE:"Review missing evidence"};
- return <details className="thesis-digest"><summary>Goal stress & withdrawal readiness · {labels[risk.reviewPriority]??risk.reviewPriority}</summary>
+ return <ReportDialog title={<>Goal stress & withdrawal readiness · {labels[risk.reviewPriority]??risk.reviewPriority}</>} className="thesis-digest" retainContent>
   <p>{risk.daysToDeadline<0?"Deadline passed":risk.daysToDeadline===0?"Deadline today":risk.daysToDeadline+" days to deadline"}</p>
   {risk.status==="INSUFFICIENT_FUNDING_EVIDENCE"?<p>Stress and withdrawal research withheld until assigned valuations and reserved balance are current.</p>:<>
    <p>Recorded direct equity: {money(risk.equityValue)} · Recorded funds: {money(risk.fundValue)}</p>
@@ -24,7 +25,7 @@ function GoalRiskDigest({risk}:{risk:GoalRisk}){
    </tbody></table></div>}
   </>}
   <p className="muted tiny">{risk.notice}</p>
- </details>;
+ </ReportDialog>;
 }
 export default function GoalMonitor(){
  const [report,setReport]=useState<Report|null>(null);
@@ -89,7 +90,7 @@ export default function GoalMonitor(){
        <p>Projected balance: {money(g.progress.zeroGrowthProjectedBalance)} · Additional monthly amount: {money(g.progress.additionalMonthlyContribution)}</p>
        {g.funding&&<div className="thesis-digest"><p>Linked investments: {money(g.funding.linkedValue)} · Combined recorded funding: {money(g.funding.totalRecordedFunding)}</p>
        {g.funding.holdings.length>0&&<div className="tablewrap"><table><thead><tr><th>Assigned investment</th><th>Recorded value</th><th>Status</th><th>Action</th></tr></thead><tbody>{g.funding.holdings.map(h=><tr key={h.holdingId}><td>{h.symbol} · {h.assetType}</td><td>{money(h.recordedValue)}</td><td>{h.status.replace(/_/g," ").toLowerCase()}</td><td><button type="button" className="secondary" disabled={busy} onClick={()=>link(g.id,String(h.holdingId),true)}>Unassign {h.symbol}</button></td></tr>)}</tbody></table></div>}
-       {assignment?.goal===g.id?<div className="atlas-compact-form"><label>Unassigned investment <select value={assignment.holding} onChange={e=>setAssignment({...assignment,holding:e.target.value})}><option value="">Choose holding</option>{(report.availableHoldings??[]).map(h=><option key={h.holdingId} value={h.holdingId}>{h.symbol} · {h.assetType}</option>)}</select></label>
+       {assignment?.goal===g.id?<div className="atlas-compact-form"><div className="atlas-choice-wrapper"><ChoiceField label="Unassigned investment" value={assignment.holding} onChange={choice=>setAssignment({...assignment,holding:choice})}><ChoiceOption value="">Choose holding</ChoiceOption>{(report.availableHoldings??[]).map(h=><ChoiceOption key={h.holdingId} value={h.holdingId}>{h.symbol} · {h.assetType}</ChoiceOption>)}</ChoiceField></div>
        <label><input type="checkbox" checked={assignment.confirmed} onChange={e=>setAssignment({...assignment,confirmed:e.target.checked})}/> Reserved savings exclude assigned holdings and other goals.</label>
        <div className="atlas-form-actions"><button type="button" className="primary" disabled={busy||!assignment.confirmed||!assignment.holding} onClick={()=>link(g.id,assignment.holding,false)}>Confirm whole-holding assignment</button><button type="button" className="secondary" disabled={busy} onClick={()=>setAssignment(null)}>Cancel assignment</button></div></div>:<button type="button" className="secondary" disabled={busy||!report.availableHoldings?.length} onClick={()=>setAssignment({goal:g.id,holding:"",confirmed:false})}>Assign holding</button>}</div>}
        {report.goalRisk?.[g.id]&&<GoalRiskDigest risk={report.goalRisk[g.id]}/>}

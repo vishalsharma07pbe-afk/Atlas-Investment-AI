@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useEffect,useRef,useState} from "react";
 import {visiblePolling} from "./visiblePolling";
 import {useOverlayFocus} from "./useOverlayFocus";
@@ -111,7 +112,7 @@ export default function NotificationCenter({includePersonal=false}:{includePerso
         <div className="atlas-notification-heading"><div><strong>Notifications</strong><small>IPOs · subscription · market events</small></div><button type="button" aria-label="Close notifications" onClick={()=>setOpen(false)}>×</button></div>
         {includePersonal&&<PersonalNotificationInbox onRead={()=>setReadRevision(v=>v+1)} onNavigate={()=>setOpen(false)}/>}
         {!loading&&!error&&alerts&&<div className="atlas-notification-filters"><button type="button" aria-pressed={view==="ALL"} onClick={()=>setView("ALL")}>All alerts</button><button type="button" aria-pressed={view==="IPO_CALENDAR"} onClick={()=>setView("IPO_CALENDAR")}>IPO calendar (30 days)</button></div>}
-        {!loading&&!error&&alerts&&view==="ALL"&&<div className="atlas-notification-filters"><label htmlFor="notification-filter">Filter</label><select id="notification-filter" value={category} onChange={e=>setCategory(e.target.value)}><option value="ALL">All notifications</option><option value="IPO_UPCOMING">Upcoming IPOs</option><option value="IPO_SUBSCRIPTION">IPO subscriptions</option><option value="IPO_ALLOTMENT">IPO allotments</option><option value="MARKET_EVENT">Market events</option><option value="CORPORATE_ACTION">Corporate actions</option><option value="RESEARCH_UPDATE">Research updates</option><option value="RISK_WARNING">Risk warnings</option></select></div>}
+        {!loading&&!error&&alerts&&view==="ALL"&&<div className="atlas-notification-filters"><ChoiceField label="Filter" id="notification-filter" value={category} onChange={choice=>setCategory(choice)}><ChoiceOption value="ALL">All notifications</ChoiceOption><ChoiceOption value="IPO_UPCOMING">Upcoming IPOs</ChoiceOption><ChoiceOption value="IPO_SUBSCRIPTION">IPO subscriptions</ChoiceOption><ChoiceOption value="IPO_ALLOTMENT">IPO allotments</ChoiceOption><ChoiceOption value="MARKET_EVENT">Market events</ChoiceOption><ChoiceOption value="CORPORATE_ACTION">Corporate actions</ChoiceOption><ChoiceOption value="RESEARCH_UPDATE">Research updates</ChoiceOption><ChoiceOption value="RISK_WARNING">Risk warnings</ChoiceOption></ChoiceField></div>}
         {loading&&<p role="status">Loading notifications…</p>}
         {error&&<p role="alert">{error} {alerts&&"Previously loaded alerts are hidden until a successful refresh."}</p>}
         {historyUnavailable&&<p role="status">Saved research alert history unavailable. Other available alerts are shown.</p>}

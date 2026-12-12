@@ -43,6 +43,8 @@ def login(page, base, email, password):
 
 def open_holdings(page):
     coach = page.get_by_role("region", name="Stock Coach")
+    if not coach.is_visible():
+        page.get_by_role("group", name="Portfolio sections").get_by_role("button", name="Stock coach", exact=True).click()
     coach.locator(".stock-coach-holdings button").first.wait_for()
     return coach
 
@@ -80,6 +82,8 @@ def calculate(page, coach, entry, adverse):
 def history(coach, required=False):
     coach.get_by_role("button", name="Previous decisions", exact=True).click()
     picker = coach.get_by_role("button", name="Saved decision: Choose a revision")
+    if required:
+        picker.wait_for(state="visible")
     if picker.count():
         picker.click()
         modal = coach.get_by_role("dialog", name="Saved decision")

@@ -14,8 +14,7 @@ public class MarketDataController {
   private final JdbcTemplate jdbc;
   public MarketDataController(JdbcTemplate jdbc){this.jdbc=jdbc;}
 
-  /** Calendar phase and most recent completed regular session, without guessing
-   * through missing or unsupported special-session evidence. */
+  /** Calendar phase and most recent completed verified session for display. */
   @GetMapping("/session-status")
   public Map<String,Object> sessionStatus(){
     AuthSecurity.currentUser();
@@ -23,7 +22,7 @@ public class MarketDataController {
     Instant now=Instant.now();
     Map<String,Object> result=new LinkedHashMap<>();
     for(String exchange:List.of("NSE","BSE"))
-      result.put(exchange,calendar.completedSessionContext(exchange,now));
+      result.put(exchange,calendar.displaySessionContext(exchange,now));
     result.put("observed_at",now.toString());
     return result;
   }

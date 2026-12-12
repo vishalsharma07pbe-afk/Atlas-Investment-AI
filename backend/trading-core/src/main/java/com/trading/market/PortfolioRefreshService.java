@@ -14,9 +14,10 @@ import org.springframework.stereotype.Service;
 public class PortfolioRefreshService {
   private final JdbcTemplate jdbc;
   private final UpstoxFeedService upstox;
+  private final ExchangeCloseEvidence exchangeCloses;
 
-  public PortfolioRefreshService(JdbcTemplate jdbc,UpstoxFeedService upstox){
-    this.jdbc=jdbc;this.upstox=upstox;
+  public PortfolioRefreshService(JdbcTemplate jdbc,UpstoxFeedService upstox,ExchangeCloseEvidence exchangeCloses){
+    this.jdbc=jdbc;this.upstox=upstox;this.exchangeCloses=exchangeCloses;
   }
 
   public Map<String,Object> refreshUser(UUID user,boolean includeHistory){
@@ -41,6 +42,7 @@ public class PortfolioRefreshService {
    */
   public Map<String,Object> refreshDue(int requestedLimit){
     int limit=Math.max(1,Math.min(10,requestedLimit));
+    Instant now=Instant.now();
     List<Map<String,Object>> rows=jdbc.queryForList("""
       WITH due AS (
         SELECT h.id FROM personal_holdings h
@@ -52,7 +54,7 @@ public class PortfolioRefreshService {
       )
       UPDATE personal_holdings h SET last_auto_refresh_attempt_at=now()
       FROM due WHERE h.id=due.id RETURNING h.id,h.user_id,h.symbol,h.asset_type
-      """,upstox.hasConfiguredMarketToken(),limit);
+      """,upstox.hasConfiguredMarketToken()||exchangeCloses.authorized("NSE",now)||exchangeCloses.authorized("BSE",now),limit);
     return refresh(rows,true);
   }
 
@@ -60,37 +62,50 @@ public class PortfolioRefreshService {
     int updated=0,historySynced=0;
     List<Map<String,String>> skipped=new ArrayList<>();
     Map<UUID,String> rejectedOwners=new HashMap<>();
+    Map<String,Map<String,Object>> sessions=new HashMap<>();
+    Instant now=Instant.now();
     for(Map<String,Object> row:rows){
       long id=((Number)row.get("id")).longValue();
       UUID user=(UUID)row.get("user_id");
       String symbol=String.valueOf(row.get("symbol"));
       try{
         if("EQUITY".equals(row.get("asset_type"))){
-          if(rejectedOwners.containsKey(user)){skipped.add(issue(symbol,rejectedOwners.get(user)));continue;}
+          boolean providerRejected=rejectedOwners.containsKey(user);
+          if(providerRejected&&!exchangeCloses.authorized("NSE",now)&&!exchangeCloses.authorized("BSE",now)){
+            skipped.add(issue(symbol,rejectedOwners.get(user)));continue;
+          }
           var mappings=jdbc.queryForList("""
             SELECT i.id,i.exchange,m.instrument_key FROM (SELECT CAST(? AS text) AS symbol) p
             """+PortfolioEquityIdentity.JOIN+"""
-            JOIN upstox_instrument_map m ON m.exchange_code=i.exchange AND m.trading_symbol=i.symbol
+            LEFT JOIN upstox_instrument_map m ON m.exchange_code=i.exchange AND m.trading_symbol=i.symbol
               AND m.isin=i.isin AND m.instrument_key=i.exchange||'_EQ|'||i.isin
               AND m.instrument_type IN ('EQ','EQUITY')
+            WHERE i.id IS NOT NULL
             """,symbol);
           if(mappings.size()!=1){skipped.add(issue(symbol,"INSTRUMENT_NOT_MAPPED"));continue;}
           var mapping=mappings.get(0);
           String key=(String)mapping.get("instrument_key");
-          JsonNode quote=upstox.quote(user,key);
-          if(!quote.path("ltp").isNumber()||quote.path("ltp").decimalValue().signum()<=0)
-            throw new IllegalStateException("INVALID_QUOTE");
-          BigDecimal price=quote.path("ltp").decimalValue();
-          BigDecimal previous=quote.path("previous_close").isNumber()?quote.path("previous_close").decimalValue():null;
-          if(previous!=null&&previous.signum()<=0)previous=null;
-          Instant observed=Instant.parse(quote.path("as_of").asText());
-          if(observed.isAfter(Instant.now()))throw new IllegalStateException("INVALID_QUOTE_TIME");
-          var stamp=java.sql.Timestamp.from(observed);
-          updated+=jdbc.update("""
-            UPDATE personal_holdings SET last_price=?,previous_close=?,price_as_of=?,updated_at=now()
-            WHERE id=? AND user_id=? AND symbol=? AND asset_type='EQUITY'
-            AND (price_as_of IS NULL OR price_as_of<=?)
-            """,price,previous,stamp,id,user,symbol,stamp);
+          String venue=(String)mapping.get("exchange");
+          boolean closedMark=false;
+          if(exchangeCloses.authorized(venue,now)){
+            var close=exchangeCloses.inspect(((Number)mapping.get("id")).longValue(),now);
+            if("SOURCE_CONFLICT".equals(close.get("status"))&&!"MARKET_HOURS".equals(close.get("market_phase"))){
+              skipped.add(issue(symbol,"EXCHANGE_CLOSE_CONFLICT"));continue;
+            }
+            if(isCompletedClose(close)){
+              updated+=storeExchangeClose(close,id,user,symbol);
+              closedMark=true;
+            }
+          }
+          if(!closedMark){
+            if(providerRejected){skipped.add(issue(symbol,rejectedOwners.get(user)));continue;}
+            if(key==null){skipped.add(issue(symbol,"INSTRUMENT_NOT_MAPPED"));continue;}
+            var quote=upstox.quote(user,key);
+            var context=sessions.computeIfAbsent(venue,v->new MarketCalendarService(jdbc).completedSessionContext(v,now));
+            var close=providerClose(quote,context,now);
+            updated+=close.isEmpty()?storeQuote(quote,id,user,symbol):storeExchangeClose(close,id,user,symbol);
+          }
+          if(key==null||providerRejected)continue;
           if(includeHistory){
             try{
               LocalDate today=LocalDate.now(MarketCalendarService.IST);
@@ -130,7 +145,7 @@ public class PortfolioRefreshService {
           Object previous=nav.size()>1?nav.get(1).get("nav"):null;
           if(!(previous instanceof BigDecimal amountPrevious)||amountPrevious.signum()<=0)previous=null;
           updated+=jdbc.update("""
-            UPDATE personal_holdings SET last_price=?,previous_close=?,price_as_of=?::date::timestamp AT TIME ZONE 'Asia/Kolkata',updated_at=now()
+            UPDATE personal_holdings SET last_price=?,previous_close=?,price_as_of=?::date::timestamp AT TIME ZONE 'Asia/Kolkata',price_source='AMFI_NAV',updated_at=now()
             WHERE id=? AND user_id=? AND symbol=? AND asset_type='MUTUAL_FUND'
             AND (price_as_of IS NULL OR (price_as_of AT TIME ZONE 'Asia/Kolkata')::date<=?::date)
             AND NOT EXISTS(SELECT 1 FROM mutual_fund_nav n
@@ -155,6 +170,59 @@ public class PortfolioRefreshService {
     result.put("total",rows.size());result.put("skipped",skipped);
     result.put("refreshed_at",Instant.now());
     return result;
+  }
+
+  private static boolean isCompletedClose(Map<String,Object> close){
+    return Set.of("OFFICIAL_CLOSE_ONLY","INDEPENDENT_CLOSE_MATCH").contains(close.get("status"))
+      && !"MARKET_HOURS".equals(close.get("market_phase"))
+      && close.get("completed_at") instanceof String && close.get("official_close") instanceof BigDecimal;
+  }
+
+  static Map<String,Object> providerClose(JsonNode quote,Map<String,Object> session,Instant now){
+    if(!Set.of("PRE_MARKET","BEFORE_PRE_MARKET","POST_MARKET","CLOSED").contains(session.get("phase"))
+      ||!(session.get("latest_completed_date") instanceof String day)
+      ||!(session.get("latest_completed_close_at") instanceof String completed))return Map.of();
+    var daily=quote.path("daily_close");
+    if(!day.equals(daily.path("date").asText())||!daily.path("price").isNumber()
+      ||daily.path("price").decimalValue().signum()<=0
+      ||now.isBefore(Instant.parse(completed).plusSeconds(1800)))return Map.of();
+    var result=new LinkedHashMap<String,Object>();
+    result.put("official_close",daily.path("price").decimalValue());
+    result.put("official_previous_close",quote.path("previous_close").isNumber()?quote.path("previous_close").decimalValue():null);
+    result.put("completed_at",completed);
+    result.put("expected_session",day);
+    result.put("source","UPSTOX_DAILY_CLOSE");
+    return result;
+  }
+
+  private int storeExchangeClose(Map<String,Object> close,long id,UUID owner,String symbol){
+    Instant completed=Instant.parse((String)close.get("completed_at"));
+    return jdbc.update("""
+      UPDATE personal_holdings SET last_price=?,previous_close=?,price_as_of=?,price_source=?,updated_at=now()
+      WHERE id=? AND user_id=? AND symbol=? AND asset_type='EQUITY'
+      AND (price_as_of IS NULL OR (price_as_of AT TIME ZONE 'Asia/Kolkata')::date<=CAST(? AS date))
+      AND (price_source NOT IN ('NSE_BHAVCOPY','BSE_BHAVCOPY') OR price_source IS NULL
+        OR CAST(? AS text)<>'UPSTOX_DAILY_CLOSE'
+        OR (price_as_of AT TIME ZONE 'Asia/Kolkata')::date<CAST(? AS date))
+      """,close.get("official_close"),close.get("official_previous_close"),java.sql.Timestamp.from(completed),
+      close.get("source"),id,owner,symbol,close.get("expected_session"),close.get("source"),close.get("expected_session"));
+  }
+
+  private int storeQuote(JsonNode quote,long id,UUID owner,String symbol){
+    if(!quote.path("ltp").isNumber()||quote.path("ltp").decimalValue().signum()<=0)
+      throw new IllegalStateException("INVALID_QUOTE");
+    BigDecimal previous=quote.path("previous_close").isNumber()?quote.path("previous_close").decimalValue():null;
+    if(previous!=null&&previous.signum()<=0)previous=null;
+    Instant observed=Instant.parse(quote.path("as_of").asText());
+    if(observed.isAfter(Instant.now()))throw new IllegalStateException("INVALID_QUOTE_TIME");
+    var stamp=java.sql.Timestamp.from(observed);
+    return jdbc.update("""
+      UPDATE personal_holdings SET last_price=?,previous_close=?,price_as_of=?,price_source='UPSTOX_LTP',updated_at=now()
+      WHERE id=? AND user_id=? AND symbol=? AND asset_type='EQUITY'
+      AND (price_as_of IS NULL OR price_as_of<?)
+      AND (price_source NOT IN ('NSE_BHAVCOPY','BSE_BHAVCOPY','UPSTOX_DAILY_CLOSE') OR price_source IS NULL
+        OR (price_as_of AT TIME ZONE 'Asia/Kolkata')::date<(CAST(? AS timestamptz) AT TIME ZONE 'Asia/Kolkata')::date)
+      """,quote.path("ltp").decimalValue(),previous,stamp,id,owner,symbol,stamp,stamp);
   }
 
   private static Map<String,String> issue(String symbol,String reason){

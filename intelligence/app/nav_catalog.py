@@ -7,6 +7,7 @@ import os
 import sqlite3
 import threading
 import json
+from zoneinfo import ZoneInfo
 
 DB_PATH = Path(os.getenv("ATLAS_NAV_DB_PATH", "/app/nav-data/catalog.sqlite3"))
 _LOCK = threading.RLock()
@@ -26,14 +27,14 @@ def parse_nav(text: str):
             code = int(parts[0])
             if code <= 0 or code > 999999999:
                 raise ValueError("invalid code")
-            name = parts[3]
+            name = " - ".join(part for part in parts[3:-2] if part)
             if not name or len(name) > 300:
                 raise ValueError("invalid name")
             nav = Decimal(parts[-2])
             if not nav.is_finite() or nav <= 0 or nav > Decimal("1000000000"):
                 raise ValueError("invalid NAV")
             observed = datetime.strptime(parts[-1], "%d-%b-%Y").date()
-            if observed > datetime.now(timezone.utc).date():
+            if observed > datetime.now(ZoneInfo("Asia/Kolkata")).date():
                 raise ValueError("future NAV")
             if code in records:
                 raise ValueError("duplicate scheme")

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {openReport} from "./workspaceTestActions";
 import {afterEach,describe,expect,it} from "vitest";
 import {cleanup,render,screen,fireEvent} from "@testing-library/react";
 import PortfolioMixMap from "./PortfolioMixMap";
@@ -19,6 +20,7 @@ describe("PortfolioMixMap",()=>{
   it("states missing industry data instead of inventing it, and shows redirect before and after",()=>{
     render(<PortfolioMixMap diversification={data}/>);
     expect(screen.getByText(/no industry picture is shown/)).toBeTruthy();
+  openReport("What if I send future SIP money somewhere else?");
     fireEvent.change(screen.getByLabelText(/Monthly SIP amount/),{target:{value:"1000"}});
     expect(screen.getByText(/add ₹12,000/)).toBeTruthy();
     expect(screen.getByRole("img",{name:"Mix if SIP is redirected: Large Cap 53.6%, Debt 46.4%"})).toBeTruthy();

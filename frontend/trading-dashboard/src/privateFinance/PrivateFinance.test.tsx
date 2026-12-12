@@ -1,9 +1,13 @@
 /** @vitest-environment jsdom */
+import {chooseValue} from "../workspaceTestActions";
 import {afterEach,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import PrivateFinance from "./PrivateFinance";
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
-function expand(selector:string){const details=document.querySelector<HTMLDetailsElement>(selector)!;if(!details.open)fireEvent.click(details.querySelector("summary")!);return within(details);}
+function expand(selector:string){const entry=document.querySelector<HTMLElement>(selector)!;
+ const trigger=within(entry).getAllByRole("button")[0];
+ if(trigger.getAttribute("aria-expanded")!=="true")fireEvent.click(trigger);
+ return within(entry.querySelector("dialog[open]")!);}
 function back(){fireEvent.click(screen.getByRole("button",{name:"← Financial agent"}));}
 it("requires explicit preview acknowledgment, records an unknown cash expense and reviews the category",()=>{
  vi.stubGlobal("isSecureContext",true);
@@ -61,7 +65,7 @@ it("searches only workspace names, preserves report filters and masks navigation
  render(<PrivateFinance/>);
  fireEvent.click(screen.getByRole("button",{name:"Open test workspace"}));
  fireEvent.click(screen.getByRole("button",{name:"Start a new vault"}));
- fireEvent.change(screen.getByLabelText("Appearance"),{target:{value:"dark"}});
+ chooseValue("Appearance","dark");
  expect(document.querySelector("main")?.getAttribute("data-theme")).toBe("dark");
  const search=expand(".pf-agent-navigation").getByRole("searchbox",{name:"Find a workspace"});
  fireEvent.change(search,{target:{value:"calendar reports"}});
@@ -75,5 +79,5 @@ it("searches only workspace names, preserves report filters and masks navigation
  expect(screen.queryByRole("button",{name:"Notifications"})).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:"Show amounts"}));
  expect(expand(".pf-agent-navigation").getByRole("searchbox")).toBeTruthy();
- fireEvent.change(screen.getByLabelText("Appearance"),{target:{value:"system"}});
+ chooseValue("Appearance","system");
 });
