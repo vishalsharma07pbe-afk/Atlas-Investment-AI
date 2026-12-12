@@ -29,7 +29,8 @@ describe("horizon research",()=>{
   const enriched={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[reviewed]}}}};
   vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,automatic_ai_status:"ENABLED",sections:[enriched]})})));
   render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
-  fireEvent.click(await screen.findByText("Automatic AI evidence review (2 providers)"));
+  fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
+ fireEvent.click(await screen.findByText("Automatic AI evidence review (2 providers)"));
   expect(screen.getByText("OLLAMA")).toBeTruthy();
   expect(screen.getByText("GEMINI")).toBeTruthy();
   expect(screen.getByText(/event risk not verified/)).toBeTruthy();
@@ -72,8 +73,11 @@ it("shows prospective evidence gaps and candidate conflicts without implying cal
  expect(screen.getByText(/50% coverage/)).toBeTruthy();
  fireEvent.click(screen.getByText("Observed closing downside · 1 matched paths"));
  expect(screen.getByText(/Worst closing drawdown: -25%/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  fireEvent.click(screen.getByText("Matched Nifty 50 price-index comparison · 1 observations"));
  expect(screen.getByText(/Mean net difference 4.34 pp/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(screen.getByText("Conflicting evidence · review needed"));
  expect(screen.getByText("net profit deterioration review")).toBeTruthy();
  expect(screen.getByText(/strategy backtest not verified/)).toBeTruthy();
@@ -85,6 +89,7 @@ it("shows the integrated stock conclusion and exact replay without manual analys
  const market={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[enriched]}}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  expect(await screen.findByText("Technical watch requires review.")).toBeTruthy();
  expect(screen.getByText("Supporting reported evidence")).toBeTruthy();
  expect(screen.getByText("revenue three annual increases")).toBeTruthy();
@@ -128,6 +133,7 @@ it("shows historical liquidity diagnostics separately from executable recommenda
  const market={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[enriched]}}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(await screen.findByText(/Same-stock historical replay/));
  fireEvent.click(screen.getByText("Historical liquidity and execution stress"));
  expect(screen.getByText(/1 with zero-volume entry or exit/)).toBeTruthy();
@@ -142,6 +148,7 @@ it("shows full history provenance without claiming point-in-time certification",
  const market={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[enriched]}}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(await screen.findByText(/Same-stock historical replay/));
  fireEvent.click(screen.getByText("Historical evidence provenance"));
  expect(screen.getByText(/500 observations/)).toBeTruthy();
@@ -177,6 +184,7 @@ it("shows reported deal sides without promoting a watch",async()=>{
  const market={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[item]}}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(await screen.findByText("Reported bulk / block deal observations"));
  expect(screen.getByText("Example Client")).toBeTruthy();
  expect(screen.getByText(/sell quantity 1000/)).toBeTruthy();
@@ -200,6 +208,7 @@ it("shows sector research questions separately from qualification",async()=>{
  const market={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[item]}}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(await screen.findByText("Global sector exposure research"));
  expect(screen.getByText("Check actual export revenue and currency hedges.")).toBeTruthy();
  expect(screen.getByText(/Missing relevant evidence: nasdaqcom/)).toBeTruthy();
@@ -211,6 +220,7 @@ it("shows current matching regime cohort without upgrading qualification",async(
  const market={...section,result:{...section.result,horizons:{...section.result.horizons,SWING:{...section.result.horizons.SWING,candidates:[item]}}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({enabled:true,sections:[market]})})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(await screen.findByText("Current regime historical comparison"));
  expect(screen.getByText(/small historical sample/)).toBeTruthy();
  expect(screen.getByText("-6%")).toBeTruthy();
@@ -239,6 +249,7 @@ it("separates strict investment qualification from technical watches",async()=>{
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
  expect(await screen.findByRole("region",{name:"Investment qualification results"})).toBeTruthy();
  expect(screen.getByText(/0 qualified · 1 technical watches assessed/)).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(await screen.findByText("Investment qualification · withheld evidence gaps"));
  expect(screen.getByText("partial context")).toBeTruthy();
  expect(screen.getByText("Technical watch candidates")).toBeTruthy();
@@ -254,6 +265,7 @@ it("uses server-selected distinct watch references and retains company-level con
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}}>{null}</HorizonResearch>);
  expect(await screen.findByText("TEST")).toBeTruthy();
  expect(screen.queryByText("DUPLICATE")).toBeNull();
+ fireEvent.click(await screen.findByRole("button",{name:"Open complete stock research report"}));
  fireEvent.click(screen.getByText("Company-level selection · company review required"));
  expect(screen.getByText("reported revenue decline")).toBeTruthy();
 });
@@ -319,18 +331,16 @@ it("opens only the exact selected report and labels a refreshed observation",asy
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>reportNavigationSnapshot()})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}} reportTarget={{exchange:"NSE",id:2,isin:"INE009A01021",as_of:"2026-11-22"}}>{null}</HorizonResearch>);
  expect(await screen.findByText(/The selected stock has a refreshed observation/)).toBeTruthy();
- const summaries=screen.getAllByText("Open complete stock research report");
- expect(summaries).toHaveLength(2);
- expect(summaries[0].closest("details")!.open).toBe(false);
- expect(summaries[1].closest("details")!.open).toBe(true);
- expect(document.activeElement).toBe(summaries[1]);
+ expect(screen.getAllByRole("button",{name:"Open complete stock research report"})).toHaveLength(2);
+ expect(await screen.findByRole("dialog")).toBeTruthy();
+ expect(screen.getByRole("dialog").closest("article")?.textContent).toContain("SECOND");
  expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("withholds a mismatched report reference rather than opening another listing",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>reportNavigationSnapshot()})));
  render(<HorizonResearch horizon="SWING" onSettings={()=>{}} reportTarget={{exchange:"BSE",id:2,isin:"INE009A01021",as_of:"2026-11-23"}}>{null}</HorizonResearch>);
  expect(await screen.findByText(/No substitute report was opened/)).toBeTruthy();
- expect(screen.getAllByText("Open complete stock research report").every(node=>!node.closest("details")!.open)).toBe(true);
+ expect(screen.queryByRole("dialog")).toBeNull();
 });
 it("does not reopen a report from stale market evidence",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>reportNavigationSnapshot("STALE")})));
