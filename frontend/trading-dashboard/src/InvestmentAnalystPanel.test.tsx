@@ -20,8 +20,10 @@ it("presents supported research, price scenario and navigation without a new sca
  expect(screen.getByText(/Test Fund/)).toBeTruthy();
  expect(screen.getByText(/Historical peer evidence only/)).toBeTruthy();
  fireEvent.click(screen.getByRole("button",{name:"View fund research"}));
+ fireEvent.click(screen.getByRole("button",{name:"Matched benchmark performance"}));
  expect(screen.getByText(/Annualized weekly volatility 12.0% fund, 14.0% benchmark/)).toBeTruthy();
  expect(screen.getByText(/Upside capture 80.0% over 60 matched weeks/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);fireEvent.click(screen.getByRole("button",{name:"Stocks"}));
  fireEvent.click(screen.getByRole("button",{name:"Open company research"}));
  expect(open).toHaveBeenCalledWith({id:1,isin:"INE002A01018",symbol:"RELIANCE",exchange:"NSE"});

@@ -28,8 +28,8 @@ describe("results-first workspace",()=>{
  it("does not mount advanced tools until opened",()=>{
   render(<AdvancedSection title="Advanced diagnostics" description="Optional"><p>Expensive tool</p></AdvancedSection>);
   expect(screen.queryByText("Expensive tool")).toBeNull();
-  const details=screen.getByText("Advanced diagnostics").closest("details")!;
-  details.open=true;fireEvent(details,new Event("toggle"));
+  fireEvent.click(screen.getByRole("button",{name:"Advanced diagnostics"}));
+  expect(screen.getByRole("dialog",{name:"Advanced diagnostics"})).toBeTruthy();
   expect(screen.getByText("Expensive tool")).toBeTruthy();
  });
  it("labels recorded rather than live portfolio values",()=>{

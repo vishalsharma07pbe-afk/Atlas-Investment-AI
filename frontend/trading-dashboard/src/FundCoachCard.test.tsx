@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import {afterEach,describe,expect,it} from "vitest";
-import {cleanup,render,screen} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import FundCoachCard,{type CoachCard} from "./FundCoachCard";
 
 afterEach(cleanup);
@@ -17,6 +17,7 @@ const card=(over:Partial<CoachCard>={}):CoachCard=>({
  notice:"Research and education, not personalised investment advice.",
  ...over});
 
+function numbers(container:HTMLElement){const active=container.querySelector("dialog");if(active)return active;fireEvent.click(within(container).getByRole("button",{name:"See the numbers"}));return within(container).getByRole("dialog");}
 describe("fund coach card",()=>{
  it("shows the tag, a plain next step and honest gaps without leading with numbers",()=>{
   render(<FundCoachCard card={card()}/>);
@@ -27,10 +28,12 @@ describe("fund coach card",()=>{
   expect(screen.getByText("Next check: 2027-03-11")).toBeTruthy();
   expect(screen.queryByText(/sell/i)).toBeNull();
  });
- it("keeps the numbers inside a collapsed details element",()=>{
+ it("keeps the numbers in a modal opened on demand",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
-  const details=container.querySelector("details")!;
-  expect(details.open).toBe(false);
+  expect(container.querySelector("dialog")).toBeNull();
+  expect(container.textContent).not.toContain("+4.20%");
+  const details=numbers(container);
+  expect(details.getAttribute("open")).not.toBeNull();
   expect(details.textContent).toContain("+4.20%");
  });
  it("falls back to a neutral tag for an unknown tag instead of crashing",()=>{
@@ -41,7 +44,7 @@ describe("fund coach card",()=>{
   const base=card();
   const withCounts=card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,no_longer_listed_count:3}:p)});
   const {container}=render(<FundCoachCard card={withCounts}/>);
-  const details=container.querySelector("details")!;
+  const details=numbers(container);
   expect(details.textContent).not.toMatch(/closed or merged/);
   expect(details.textContent).toContain("3 years ago: 13 similar funds existed. At least 3 are no longer listed. They are not ranked.");
   expect(container.querySelector("section > ul[aria-label]")).toBeNull();   // not on the first screen
@@ -50,13 +53,13 @@ describe("fund coach card",()=>{
   const base=card();
   const c=card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,no_longer_listed_count:3,confirmed_closed_or_merged_count:1}:p)});
   const {container}=render(<FundCoachCard card={c}/>);
-  expect(container.querySelector("details")!.textContent).toContain("At least 3 are no longer listed. 1 of them is confirmed closed or merged. They are not ranked.");
+  expect(numbers(container).textContent).toContain("At least 3 are no longer listed. 1 of them is confirmed closed or merged. They are not ranked.");
  });
  it("adds the unknown-plan count only inside the numbers fold and only when above zero",()=>{
   const base=card();
   const mk=(n:number)=>card({periods:base.periods.map(p=>p.years===3?{...p,existed_at_start_count:13,no_longer_listed_count:3,unplaced_no_longer_listed_count:n}:p)});
   const {container,unmount}=render(<FundCoachCard card={mk(40)}/>);
-  expect(container.querySelector("details")!.textContent).toContain("Another 40 schemes in this category are also no longer listed. AMFI did not say whether they were Direct or Regular, so we can't tell if they're comparable.");
+  expect(numbers(container).textContent).toContain("Another 40 schemes in this category are also no longer listed. AMFI did not say whether they were Direct or Regular, so we can't tell if they're comparable.");
   expect(container.querySelector("p.coach-why")!.textContent).not.toMatch(/Another/);
   unmount();
   expect(render(<FundCoachCard card={mk(0)}/>).container.textContent).not.toMatch(/Another/);
@@ -67,7 +70,7 @@ describe("fund coach card",()=>{
   const c=card({health:{tag:"WATCH",headline:"Worth watching",why:event.text+" Look again at your next review."},events:[event],
    root_cause:{status:"SOURCED_EVENTS",text:event.text+" caveat",caveat:"These are changes we can see in documents. We cannot say they explain the fund's results."}});
   const {container}=render(<FundCoachCard card={c}/>);
-  const fold=container.querySelector("details")!;
+  const fold=numbers(container);
   expect(fold.textContent).toContain("document dated 2026-11-25");
   expect(fold.textContent).toContain("We noticed it on 2026-11-25");
   expect(fold.textContent).toContain("Before: Manager A. Now: Manager B.");
@@ -83,7 +86,7 @@ describe("fund coach card",()=>{
   const c=card({health:{tag:"WATCH",headline:"Worth watching",why:event.text+" Look again at your next review."},events:[event],
    root_cause:{status:"SOURCED_EVENTS",text:event.text,caveat:"We cannot say they explain the fund's results."}});
   const {container}=render(<FundCoachCard card={c}/>);
-  const fold=container.querySelector("details")!;
+  const fold=numbers(container);
   expect(fold.textContent).toContain("dated 2026-11-18. It took effect on 2026-11-20. You recorded it on 2026-12-01.");
   expect(fold.textContent).not.toContain("Before:");
   expect(container.textContent!.replace(fold.textContent!,"")).not.toContain("sell everything");
@@ -93,7 +96,7 @@ describe("fund coach card",()=>{
    source:{name:"AMFI scheme information document",url:"https://example.org/x",document_date:"2026-12-04",previous_document_date:"2026-11-04"}};
   const c=card({health:{tag:"STEADY",headline:"Steady",why:"In line with similar funds, with no clear concern."},events:[event],root_cause:{status:"FACTS_ONLY",text:"Changes we found are listed below.",caveat:"Changes we found at the fund are listed below for reference."}});
   const {container}=render(<FundCoachCard card={c}/>);
-  const fold=container.querySelector("details")!;
+  const fold=numbers(container);
   expect(fold.textContent).toContain("Before: 1% within one year. Now: Nil. Shown for reference. It does not change the tag or the next step.");
   expect(container.querySelector(".coach-tag")!.textContent).toContain("Steady");
  });
@@ -102,12 +105,12 @@ describe("fund coach card",()=>{
    source:{name:"Monthly portfolio disclosure of the fund (as reported by a secondary AMC-derived dataset, not independently verified)",url:"https://example.org/p.csv",document_date:"2026-11-30",previous_document_date:"2026-10-31"}};
   const c=card({health:{tag:"WATCH",headline:"Worth watching",why:event.text+" Look again at your next review."},events:[event],root_cause:{status:"SOURCED_EVENTS",text:event.text,caveat:"We cannot say they explain the fund's results."}});
   const {container}=render(<FundCoachCard card={c}/>);
-  expect(container.querySelector("details")!.textContent).toContain("document dated 2026-11-30 (the one before was dated 2026-10-31)");
-  expect(container.querySelector("details")!.textContent).toContain("Before: 3%. Now: 14%.");
+  expect(numbers(container).textContent).toContain("document dated 2026-11-30 (the one before was dated 2026-10-31)");
+  expect(numbers(container).textContent).toContain("Before: 3%. Now: 14%.");
  });
  it("keeps the we-have-not-checked wording when there is no event source",()=>{
   const {container}=render(<FundCoachCard card={card()}/>);
-  expect(container.querySelector("details")!.textContent).toContain("We have not checked");
+  expect(numbers(container).textContent).toContain("We have not checked");
   expect(container.querySelector("ul[aria-label='Changes found at the fund']")).toBeNull();
  });
  it("shows no survivorship line and invents nothing without counts",()=>{
@@ -136,7 +139,7 @@ describe("fund coach card",()=>{
  it("keeps costs, do-nothing, what would change and dated sources inside the numbers fold",()=>{
   const c=card({next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"The fund catching up."},ladder:{current:5,head:"x",rungs:rungs(5)},move});
   const {container}=render(<FundCoachCard card={c}/>);
-  const fold=container.querySelector("details")!;
+  const fold=numbers(container);
   for(const t of ["0.005 percent","no exit load and no tax","If you change nothing","The fund catching up with similar funds","dated 2026-11-11","dated 2026-12-11","Up to Rs 2500 a month","Step 7, Worth reviewing a move: off. tax cannot be estimated for funds yet"])
    expect(fold.textContent).toContain(t);
   const outside=container.textContent!.replace(fold.textContent!,"");
@@ -147,8 +150,8 @@ describe("fund coach card",()=>{
  it("says why there is no change yet inside the fold and shows no move",()=>{
   const c=card({ladder:{current:1,head:"x",rungs:rungs(1)},why_no_change:"We would need a second review, at least 75 days after the first, before suggesting a change."});
   const {container}=render(<FundCoachCard card={c}/>);
-  expect(container.querySelector("details")!.textContent).toContain("Why no change yet: We would need a second review");
-  expect(container.querySelector("details")!.textContent).not.toContain("Stamp duty");
+  expect(numbers(container).textContent).toContain("Why no change yet: We would need a second review");
+  expect(numbers(container).textContent).not.toContain("Stamp duty");
   expect(container.querySelector("ol.coach-ladder li.on b")!.textContent).toBe("1");
  });
  it("shows no ladder and no move for an older card without them",()=>{
