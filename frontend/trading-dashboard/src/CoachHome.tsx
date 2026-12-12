@@ -43,7 +43,7 @@ export default function CoachHome({holdings,summary,onOpen}:{holdings:Holding[];
    </ul>
   </>}
   <ReportDialog title={<>{HOME_TEXT.seeAll(funds.length)}</>}>
-   <ul>{funds.map(f=><li key={f.id}><button type="button" className="secondary" onClick={()=>onOpen(f.id)}><b aria-hidden="true">{TAGS[f.tag].mark}</b> {f.name}, {HOME_TEXT.words[f.tag]}</button></li>)}</ul>
+   <div className="atlas-fund-list">{funds.map(f=><div className="atlas-fund-row" key={f.id}><button type="button" className="atlas-report-trigger" data-atlas-close-report onClick={()=>onOpen(f.id)}><b aria-hidden="true">{TAGS[f.tag].mark}</b> {f.name}, {HOME_TEXT.words[f.tag]}</button></div>)}</div>
   </ReportDialog>
  </section>;
 }
