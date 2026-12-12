@@ -12,6 +12,7 @@ import UnifiedCompanyReport from "./UnifiedCompanyReport";
 import {CandlestickSeries,HistogramSeries,LineSeries,createChart,createSeriesMarkers,ColorType} from "lightweight-charts";
 
 type Instrument={id:number;exchange:string;symbol:string;series:string|null;isin:string|null;security_name:string|null;listing_status:string;source:string;source_revision:string|null};
+type CloseCheck={instrument_id:number;exchange?:string;isin?:string;expected_session:string|null;status:string;official_close:number|null;provider_close:number|null;source?:string};
 type Candle={trade_date:string;open:number;high:number;low:number;close:number;volume:number;adjustment_status:string;source_code:string;received_at:string};
 type Pattern={pattern_type:string;detection_timestamp:string;explanation:string;confirmation_status:string;invalidation_conditions:string};
 type Technical={instrument:Instrument;status:string;as_of?:string;candle_count?:number;candles:Candle[];indicators:Record<string,{time:string;value:number}[]>;latest_indicators?:Record<string,number|null>;levels?:{support:number[];resistance:number[]};patterns:Pattern[];missing_data?:string[];notice?:string};
@@ -69,6 +70,7 @@ export default function StockExplorer({initialTarget}:{initialTarget?:EliteTarge
   const pendingTarget=useRef(initialTarget);const [results,setResults]=useState<Instrument[]>([]);const [selected,setSelected]=useState<Instrument|null>(null);
   const [technical,setTechnical]=useState<Technical|null>(null);const [summary,setSummary]=useState<Summary|null>(null);const [loading,setLoading]=useState(false);const [error,setError]=useState("");
   const [toggles,setToggles]=useState(new Set(["sma_20","sma_50","ema_20"]));
+  const [closeCheck,setCloseCheck]=useState<CloseCheck|null>(null);
   const [liveQuote,setLiveQuote]=useState<{status:string;quote:{last_traded_price:number;traded_at:string;age_ms:number}|null;reason:string|null}|null>(null);
   const [providerResolution,setProviderResolution]=useState<{subscription_ready:boolean;instrument_key:string|null;blocker:string|null}|null>(null);
   const searchSeq=useRef(0);const detailSeq=useRef(0);
@@ -95,7 +97,7 @@ export default function StockExplorer({initialTarget}:{initialTarget?:EliteTarge
     return()=>clearTimeout(handle);
   },[query,exchange]);
   async function choose(item:Instrument){
-   const request=++detailSeq.current;setSelected(item);setTechnical(null);setSummary(null);setLiveQuote(null);setProviderResolution(null);setDetailLoading(true);setDetailError("");setCompanyOpen(false);setExpanded(false);
+   const request=++detailSeq.current;setSelected(item);setCloseCheck(null);setTechnical(null);setSummary(null);setLiveQuote(null);setProviderResolution(null);setDetailLoading(true);setDetailError("");setCompanyOpen(false);setExpanded(false);
    try{
     const [t,s]=await Promise.all([fetch(`/intelligence/api/v1/intelligence/technical/${item.id}`),fetch(`/intelligence/api/v1/intelligence/technical/${item.id}/summary`)]);
     if(!t.ok||!s.ok)throw Error("Technical research API is unavailable");
@@ -119,14 +121,31 @@ export default function StockExplorer({initialTarget}:{initialTarget?:EliteTarge
     source.onerror=()=>{streamRevision++;if(!cancelled)setLiveQuote(previous=>({status:previous?.quote?"LAST_OBSERVED":"UNAVAILABLE",quote:previous?.quote??null,reason:"LIVE_STREAM_RECONNECTING"}));};
     return()=>{cancelled=true;source.removeEventListener("quote",receive);source.close();};
   },[selected?.id,providerResolution?.subscription_ready]);
+  useEffect(()=>{
+    if(!selected)return;
+    const controller=new AbortController();
+    const refresh=async()=>{
+      try{
+        const r=await fetch(`/api/v1/data-health/instrument-close/${selected.id}`,{cache:"no-store",signal:controller.signal});
+        if(!r.ok)throw Error();
+        const next=await r.json() as CloseCheck;
+        if(!controller.signal.aborted)setCloseCheck(next.instrument_id===selected.id&&next.exchange===selected.exchange&&next.isin===selected.isin?next:null);
+      }catch{if(!controller.signal.aborted)setCloseCheck(null);}
+    };
+    void refresh();
+    const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void refresh();},120000);
+    return()=>{controller.abort();window.clearInterval(timer);};
+  },[selected?.id,selected?.exchange,selected?.isin]);
   function toggle(key:string){const next=new Set(toggles);next.has(key)?next.delete(key):next.add(key);setToggles(next);}
   const latest=technical?.candles?.[technical.candles.length-1];const change=technical?dailyPriceChange(technical.candles):null;
+  const official=closeCheck&&["OFFICIAL_CLOSE_ONLY","INDEPENDENT_CLOSE_MATCH"].includes(closeCheck.status)&&closeCheck.official_close!=null&&Number.isFinite(Number(closeCheck.official_close));
+  const stale=!!latest&&!!closeCheck?.expected_session&&latest.trade_date<closeCheck.expected_session;
   return <div className="explorer terminal-stock-explorer">
     <section className="panel glass explorer-search"><div className="sectionhead"><div><small className="section-kicker">VALIDATED DAILY DATA</small><h2>Stock Explorer</h2></div><span className="tag">RESEARCH ONLY</span></div><div className="searchbar exchange-searchbar"><ExchangePicker value={exchange} onChange={v=>{pendingTarget.current=undefined;setExchange(v);}}/><input aria-label="Instrument search" value={query} onChange={e=>{pendingTarget.current=undefined;setQuery(e.target.value);}} onKeyDown={e=>e.key==="Enter"&&search()} placeholder="Type stock name, ticker or ISIN — searches automatically"/><button className="primary" onClick={search} disabled={loading}>Search</button></div>
       {loading&&<p className="muted tiny" role="status">Loading validated market records…</p>}{error&&<div className="error">{error}</div>}<div className="instrument-results">{results.map(x=><button key={x.id} onClick={()=>choose(x)} className={selected?.id===x.id?"selected":""}><strong>{x.exchange}:{x.symbol}</strong><span>{x.security_name||x.isin||"Name unavailable"}</span><small>{x.listing_status} · {x.source}</small></button>)}{!results.length&&!loading&&<p className="muted tiny">The production registry is empty until a lawfully sourced instrument file is imported.</p>}</div></section>
     {selected&&<section className="panel glass terminal-stock-header" aria-label="Selected stock overview">
       <div className="terminal-stock-identity"><small className="section-kicker">{selected.exchange} · {selected.series||"Listed equity"}</small><h2>{selected.symbol}</h2><p>{selected.security_name||selected.isin||"Company name unavailable"}</p></div>
-      <div className="terminal-stock-price"><span>Latest verified daily close</span><strong>{price(latest?.close)}</strong>{change&&<span className={change.amount>=0?"positive":"negative"}>{change.amount>=0?"+":""}{price(change.amount)} ({change.percent>=0?"+":""}{change.percent.toFixed(2)}%) vs previous recorded close</span>}<small>{latest?latest.trade_date+" · "+latest.source_code:"Awaiting daily evidence"}</small></div>
+      <div className="terminal-stock-price"><span>{official?"Latest exchange close":stale?"Older recorded close":"Recorded daily close"}</span><strong>{price(official?closeCheck!.official_close:latest?.close)}</strong>{change&&(!official||latest?.trade_date===closeCheck?.expected_session&&latest?.adjustment_status==="RAW_UNADJUSTED"&&Number(latest.close)===Number(closeCheck?.official_close))&&<span className={change.amount>=0?"positive":"negative"}>{change.amount>=0?"+":""}{price(change.amount)} ({change.percent>=0?"+":""}{change.percent.toFixed(2)}%) vs previous recorded close</span>}<small>{official?closeCheck!.expected_session+" · "+closeCheck!.source:latest?latest.trade_date+" · "+latest.source_code:"Awaiting daily evidence"}</small><small>{closeCheck?.status==="INDEPENDENT_CLOSE_MATCH"?"Exchange and raw provider close match":closeCheck?.status==="SOURCE_CONFLICT"?"Closing-price conflict · review required":official?"Official archive; independent provider comparison unavailable":stale?"Expected "+closeCheck!.expected_session+" · refresh pending":"Independent close not verified"}</small></div>
       <div className="terminal-stock-quote"><span>{liveQuote?.status==="LIVE"?"Live provider quote":liveQuote?.quote?"Last observed provider quote":"Live quote"}</span><strong>{price(liveQuote?.quote?.last_traded_price)}</strong><small>{liveQuote?.quote?.traded_at||liveQuote?.reason?.replace(/_/g," ")||"Not available yet"}</small><small>{providerResolution?.subscription_ready?"Provider instrument resolved":providerResolution?.blocker?.replace(/_/g," ")||"Provider mapping pending"}</small></div>
     </section>}
     {!selected?<section className="panel glass emptyfeature compact-empty"><div className="featureicon">⌁</div><h2>Select a validated instrument</h2><p>Charts and calculations appear only when registry and daily candle records exist. No demonstration prices are shown in production.</p></section>:

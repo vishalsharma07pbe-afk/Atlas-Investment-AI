@@ -52,6 +52,31 @@ import org.springframework.stereotype.Service;
      instant.isBefore(open)?"PRE_MARKET":instant.isBefore(close)?"MARKET_HOURS":"POST_MARKET");
   return result;
  }
+ /** Completed regular-session context without guessing through a missing or special session. */
+ public Map<String,Object> completedSessionContext(String exchange,Instant now){
+  LocalDate today=now.atZone(IST).toLocalDate();
+  Map<String,Object> context=new LinkedHashMap<>(sessionContext(exchange,now));
+  String phase=String.valueOf(context.get("phase"));
+  context.put("latest_completed_date",null);
+  context.put("latest_completed_close_at",null);
+  if("POST_MARKET".equals(phase)){
+   context.put("latest_completed_date",today.toString());
+   context.put("latest_completed_close_at",context.get("close_at"));
+  }else if(Set.of("CLOSED","MARKET_HOURS","PRE_MARKET","BEFORE_PRE_MARKET").contains(phase)){
+   for(int day=1;day<=14;day++){
+    LocalDate prior=today.minusDays(day);
+    var previous=sessionContext(exchange,prior.atTime(23,59).atZone(IST).toInstant());
+    String previousPhase=String.valueOf(previous.get("phase"));
+    if("CLOSED".equals(previousPhase))continue;
+    if("POST_MARKET".equals(previousPhase)){
+     context.put("latest_completed_date",prior.toString());
+     context.put("latest_completed_close_at",previous.get("close_at"));
+    }
+    break;
+   }
+  }
+  return context;
+ }
  /** Bounded retrospective view of local calendar evidence, not an official calendar certificate.
   * Weekends and stored holidays follow the existing closure policy; explicitly recorded
   * special sessions and malformed regular sessions remain unresolved.

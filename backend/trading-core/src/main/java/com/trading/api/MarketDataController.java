@@ -21,31 +21,9 @@ public class MarketDataController {
     AuthSecurity.currentUser();
     var calendar=new MarketCalendarService(jdbc);
     Instant now=Instant.now();
-    LocalDate today=now.atZone(MarketCalendarService.IST).toLocalDate();
     Map<String,Object> result=new LinkedHashMap<>();
-    for(String exchange:List.of("NSE","BSE")){
-      Map<String,Object> context=new LinkedHashMap<>(calendar.sessionContext(exchange,now));
-      String phase=String.valueOf(context.get("phase"));
-      context.put("latest_completed_date",null);
-      context.put("latest_completed_close_at",null);
-      if("POST_MARKET".equals(phase)){
-        context.put("latest_completed_date",today.toString());
-        context.put("latest_completed_close_at",context.get("close_at"));
-      }else if(Set.of("CLOSED","MARKET_HOURS","PRE_MARKET","BEFORE_PRE_MARKET").contains(phase)){
-        for(int day=1;day<=14;day++){
-          LocalDate prior=today.minusDays(day);
-          var previous=calendar.sessionContext(exchange,prior.atTime(23,59).atZone(MarketCalendarService.IST).toInstant());
-          String previousPhase=String.valueOf(previous.get("phase"));
-          if("CLOSED".equals(previousPhase))continue;
-          if("POST_MARKET".equals(previousPhase)){
-            context.put("latest_completed_date",prior.toString());
-            context.put("latest_completed_close_at",previous.get("close_at"));
-          }
-          break;
-        }
-      }
-      result.put(exchange,context);
-    }
+    for(String exchange:List.of("NSE","BSE"))
+      result.put(exchange,calendar.completedSessionContext(exchange,now));
     result.put("observed_at",now.toString());
     return result;
   }
