@@ -37,6 +37,7 @@ describe("chart-first stock terminal",()=>{
   fireEvent.click(screen.getByRole("button",{name:"Expand chart"}));
   expect(screen.getByRole("button",{name:"Reduce chart"})).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Open company research"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Additional provider research"}));
   await waitFor(()=>expect(screen.getByText("Company lookup: TEST")).toBeTruthy());
  });
 });

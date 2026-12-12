@@ -30,15 +30,18 @@ describe("CO-20: fund card first view",()=>{
  });
  it("the numbers, tables and the ladder are behind the fold",()=>{
   const {container}=render(<FundCoachCard card={card("WATCH",{move:true,events:true})}/>);
-  expect(container.querySelector("details table")).not.toBeNull();
-  expect(container.querySelector("details ol.coach-ladder")).not.toBeNull();
-  expect(container.querySelector("details")!.textContent).toContain("%");
+  expect(container.querySelector("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
+  expect(screen.getByRole("dialog").querySelector("table")).not.toBeNull();
+  expect(screen.getByRole("dialog").querySelector("ol.coach-ladder")).not.toBeNull();
+  expect(screen.getByRole("dialog").textContent).toContain("%");
   expect(withoutDetails(container).textContent).not.toMatch(/[%₹]/);
  });
  it("is sensitive: a card that lets the table out of the fold is caught",()=>{
   const {container}=render(<FundCoachCard card={card("WATCH")}/>);
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
   const loose=container.cloneNode(true) as HTMLElement;
-  const d=loose.querySelector("details")!;d.replaceWith(...Array.from(d.childNodes));        // remove the <details>
+  const d=loose.querySelector(".atlas-report-entry")!;d.replaceWith(...Array.from(d.querySelector(".atlas-report-body")!.childNodes));
   expect(overLimit(measure(loose)).length).toBeGreaterThan(0);
  });
 });

@@ -131,6 +131,7 @@ describe("fund coach card",()=>{
    next_move:{move:"REDIRECT_FUTURE_SIP",text:move.headline,review_on:"2027-03-11",what_would_change_our_view:"The fund catching up."},ladder:{current:5,head:"Gentlest step first.",rungs:rungs(5)},move});
   const {container}=render(<FundCoachCard card={c}/>);
   expect(container.querySelector(".coach-tag")!.textContent).toContain("Closer look");
+  numbers(container);
   const on=container.querySelectorAll("ol.coach-ladder li.on");
   expect(on.length).toBe(1);expect(on[0].querySelector("b")!.textContent).toBe("5");expect(on[0].getAttribute("aria-current")).toBe("step");
   expect(container.querySelectorAll("ol.coach-ladder li").length).toBe(7);

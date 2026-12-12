@@ -98,6 +98,7 @@ describe("CO-24 symbol and word: state never depends on colour alone",()=>{
  });
  it("each ladder step carries a number, a symbol and the words for its state",()=>{
   const {container}=render(<FundCoachCard card={card("WATCH",{move:true,ladder:true})}/>);
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
   const steps=[...container.querySelectorAll("ol.coach-ladder li")];
   expect(steps.length).toBe(7);
   const seen=new Map<string,string>();
