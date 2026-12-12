@@ -55,8 +55,26 @@ import org.springframework.transaction.support.TransactionTemplate;
     SELECT max(nav_date) latest FROM mutual_fund_nav WHERE source_code='AMFI'
       AND nav_date<=(now() AT TIME ZONE 'Asia/Kolkata')::date
     """,rs->{if(!rs.next())return null;java.sql.Date value=rs.getDate("latest");return value==null?null:value.toLocalDate();});
-  if(latest==null||latest.isBefore(LocalDate.now(MarketCalendarService.IST).minusDays(3))||navMetadataNeedsRefresh())
+  if(latest==null||latest.isBefore(LocalDate.now(MarketCalendarService.IST).minusDays(3))||navMetadataNeedsRefresh()||navLaggardsNeedCatchUp())
     attempt("AMFI","NAV_AUTO",false);
+ }
+ /** Bounded reconciliation for publishers that post after the whole-file refresh.
+  * Only exact Direct Growth schemes that had the previous NAV date but lack the newest
+  * date trigger it; it ends two days after the newest date and is throttled to two hours
+  * after the last successful import. A single missing publisher never blocks other funds. */
+ boolean navLaggardsNeedCatchUp(){
+  LocalDate floor=LocalDate.now(MarketCalendarService.IST).minusDays(2);
+  return Boolean.TRUE.equals(jdbc.queryForObject("""
+    WITH g AS (SELECT max(nav_date) d FROM mutual_fund_nav WHERE source_code='AMFI'
+                 AND nav_date<=(now() AT TIME ZONE 'Asia/Kolkata')::date),
+         l AS (SELECT n.scheme_code,max(n.nav_date) d FROM mutual_fund_nav n,g
+                 WHERE n.source_code='AMFI' AND n.nav_date BETWEEN g.d-3 AND g.d GROUP BY n.scheme_code)
+    SELECT EXISTS(SELECT 1 FROM l,g,mutual_fund_schemes s
+      WHERE s.scheme_code=l.scheme_code AND s.amfi_plan='DIRECT' AND s.amfi_option='GROWTH'
+        AND l.d<g.d AND g.d>=?
+        AND EXISTS(SELECT 1 FROM public_feed_schedule f WHERE f.provider='AMFI'
+          AND (f.last_success_at IS NULL OR f.last_success_at<now()-interval '2 hours')))
+    """,Boolean.class,floor));
  }
  boolean navMetadataNeedsRefresh(){
   // Fresh NAV values alone do not establish current explicit scheme metadata.

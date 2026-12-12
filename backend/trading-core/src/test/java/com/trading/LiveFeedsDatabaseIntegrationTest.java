@@ -1295,6 +1295,26 @@ class LiveFeedsDatabaseIntegrationTest {
 
  @Test
  @org.springframework.transaction.annotation.Transactional
+ void latePublisherTriggersBoundedNavCatchUpWithoutBlockingOthers()throws Exception{
+  long early=987650461L,late=987650462L;
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  db.update("UPDATE public_feed_schedule SET status='SUCCESS',attempts=0,claim_id=NULL,lease_until=NULL,next_attempt_at=now(),last_success_at=now()-interval '3 hours' WHERE provider='AMFI'");
+  for(long code:new long[]{early,late})
+   db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth,amfi_plan,amfi_option,amfi_metadata_date) VALUES (?,'Example Direct Plan Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)',?,'DIRECT','GROWTH',?)",code,"INF000A0"+code%10000,today);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,100,'AMFI'),(?,?,100,'AMFI'),(?,?,101,'AMFI')",early,today,late,today.minusDays(1),early,today.minusDays(1));
+  var scheduler=new FeedRefreshScheduler(db,mock(UpstoxFeedService.class),mock(AmfiFeedService.class),mock(MarketCalendarService.class),
+    new org.springframework.transaction.support.TransactionTemplate(
+      new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(scheduler,"navLaggardsNeedCatchUp")).isTrue();
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,102,'AMFI')",late,today);
+  assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(scheduler,"navLaggardsNeedCatchUp")).isFalse();
+  db.update("DELETE FROM mutual_fund_nav WHERE scheme_code=? AND nav_date=?",late,today);
+  db.update("UPDATE public_feed_schedule SET last_success_at=now()-interval '10 minutes' WHERE provider='AMFI'");
+  assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(scheduler,"navLaggardsNeedCatchUp")).isFalse();
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
  void publicCatalogJobsDeduplicateRecoverAndIsolateProviders()throws Exception{
   db.update("UPDATE public_feed_schedule SET status='IDLE',attempts=0,claim_id=NULL,lease_until=NULL,next_attempt_at=now(),error_code=NULL");
   var stockMock=mock(UpstoxFeedService.class);
