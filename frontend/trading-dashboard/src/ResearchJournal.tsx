@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import React,{useEffect,useState} from "react";
 type Status="IDEA"|"RESEARCHING"|"MONITORING"|"CLOSED";
 type Entry={id:string;symbol:string;thesis:string;evidence:string;risks:string;source_url:string;status:Status;updated_at:string};
@@ -44,7 +45,7 @@ export default function ResearchJournal(){
     <p className="muted tiny">Track ideas, evidence and risks. Notes are your own research, not verified market facts or investment recommendations.</p>
     <form onSubmit={save} className="research-journal-form">
       <label>Symbol<input aria-label="Journal symbol" required maxLength={40} pattern="[A-Za-z0-9._&-]+" value={form.symbol} onChange={e=>setForm({...form,symbol:e.target.value.toUpperCase()})}/></label>
-      <label>Research status<select aria-label="Journal status" value={form.status} onChange={e=>setForm({...form,status:e.target.value as Status})}>{statuses.map(s=><option key={s}>{s}</option>)}</select></label>
+      <div className="atlas-choice-wrapper"><span className="atlas-choice-label">Research status</span><ChoiceField label="Journal status" value={form.status} showLabel={false} onChange={choice=>setForm({...form,status:choice as Status})}>{statuses.map(s=><ChoiceOption key={s}>{s}</ChoiceOption>)}</ChoiceField></div>
       <label className="journal-wide">Thesis<textarea aria-label="Journal thesis" required minLength={3} maxLength={2000} value={form.thesis} onChange={e=>setForm({...form,thesis:e.target.value})}/></label>
       <label>Evidence / source notes<textarea aria-label="Journal evidence" maxLength={3000} value={form.evidence} onChange={e=>setForm({...form,evidence:e.target.value})}/></label>
       <label>Risks<textarea aria-label="Journal risks" maxLength={2000} value={form.risks} onChange={e=>setForm({...form,risks:e.target.value})}/></label>
@@ -55,7 +56,7 @@ export default function ResearchJournal(){
     {error&&<p role="alert">{error}</p>}
     <div className="research-visual-grid" aria-label="Journal status totals">{statuses.map(s=><div className="research-kpi" key={s}><small>{s.toLowerCase()}</small><strong>{entries.filter(e=>e.status===s).length}</strong></div>)}</div>
     <label className="journal-filter">Search research notes<input type="search" aria-label="Search research notes" value={query} maxLength={120} onChange={e=>setQuery(e.target.value)}/></label>
-    <label className="journal-filter">Filter research notes<select aria-label="Filter journal status" value={filter} onChange={e=>setFilter(e.target.value)}><option>ALL</option>{statuses.map(s=><option key={s}>{s}</option>)}</select></label>
+    <div className="atlas-choice-wrapper"><span className="atlas-choice-label">Filter research notes</span><ChoiceField label="Filter journal status" value={filter} showLabel={false} onChange={choice=>setFilter(choice)}><ChoiceOption>ALL</ChoiceOption>{statuses.map(s=><ChoiceOption key={s}>{s}</ChoiceOption>)}</ChoiceField></div>
     <div className="tablewrap"><table><thead><tr><th>SYMBOL</th><th>THESIS / EVIDENCE / RISKS</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
       {!visible.length&&<tr><td colSpan={4}>No notes match the current filters.</td></tr>}
       {visible.map(entry=><tr key={entry.id}><td>{entry.symbol}</td>

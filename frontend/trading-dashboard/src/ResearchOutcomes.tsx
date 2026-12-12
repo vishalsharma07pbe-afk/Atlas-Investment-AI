@@ -1,3 +1,4 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {useState} from "react";
 type Outcome={source_name:string;report_id:string;rating:string;published_on:string;horizon_end:string;observed_price_return_pct_unverified:string|null;blockers:string[]};
 type Result={status:string;reports_reviewed:number;horizon_days:number;outcomes:Outcome[];notice:string};
@@ -34,11 +35,11 @@ export default function ResearchOutcomes(){
         <label className="field" htmlFor="outcome-instrument"><span>Instrument identifier</span><input id="outcome-instrument" aria-label="Outcome instrument identifier" value={instrument} onChange={e=>setInstrument(e.target.value)} placeholder="ISIN or stable identifier"/></label>
         <label className="field" htmlFor="outcome-horizon"><span>Evaluation horizon <small>Calendar days</small></span><input id="outcome-horizon" aria-label="Outcome horizon days" type="number" min={5} max={730} value={days} onChange={e=>setDays(Number(e.target.value))}/></label>
       </div>
-      <details className="atlas-advanced"><summary>Advanced · Supply research reports and historical prices JSON</summary><div className="control-grid control-grid-2">
+      <ReportDialog title="Advanced · Supply research reports and historical prices JSON" className="atlas-advanced" retainContent><div className="control-grid control-grid-2">
         <label className="field" htmlFor="outcome-reports"><span>Research reports JSON</span><textarea className="editor editor-compact" id="outcome-reports" aria-label="Outcome reports JSON" rows={4} value={reports} onChange={e=>setReports(e.target.value)}/></label>
         <label className="field" htmlFor="outcome-prices"><span>Daily prices JSON</span><textarea className="editor editor-compact" id="outcome-prices" aria-label="Outcome prices JSON" rows={4} value={prices} onChange={e=>setPrices(e.target.value)}/></label>
       </div>
-      </details><div className="form-actions"><button className="primary" disabled={loading} onClick={run}>{loading?"Reviewing…":"Review historical outcomes"}</button></div>
+      </ReportDialog><div className="form-actions"><button className="primary" disabled={loading} onClick={run}>{loading?"Reviewing…":"Review historical outcomes"}</button></div>
     </div>
     {error&&<p role="alert" className="error">{error}</p>}
     {result&&<div role="status"><p className="muted tiny">Reports reviewed: {result.reports_reviewed} · Horizon: {result.horizon_days} calendar days</p>

@@ -1,3 +1,4 @@
+import {ReportDialog,ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useEffect, useRef, useState} from "react";
 import {visiblePolling} from "./visiblePolling";
 
@@ -197,7 +198,7 @@ export default function OwnerCapitalPlan() {
       <small>{currentPlan.remainingCashAfterCharges===undefined?"Unallocated":"Cash after modeled charges"} {amount(currentPlan.remainingCashAfterCharges??currentPlan.reserved)} · Refresh by {new Date(expiresAt!).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata"})} IST</small>
     </>}
     {current&&currentPlan?.portfolio_decision_review?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
-      <details><summary>Integrated portfolio review</summary>
+      <ReportDialog title="Integrated portfolio review" retainContent>
         <p>{currentPlan.portfolio_decision_review.notice}</p>
         <ol>{currentPlan.portfolio_decision_review.queue.map(row=><li key={row.rank}>
           <strong>{row.label}</strong> · {row.state.replace(/_/g," ").toLowerCase()}
@@ -209,9 +210,9 @@ export default function OwnerCapitalPlan() {
         {currentPlan.portfolio_decision_review.rebalancing.holdoutAfterConditionalCostsPercent!=null&&
           <p>Illustrative later-sample return after current conditional costs: {currentPlan.portfolio_decision_review.rebalancing.holdoutAfterConditionalCostsPercent.toFixed(2)}% · Current weights {currentPlan.portfolio_decision_review.rebalancing.baselineHoldoutGrossReturnPercent?.toFixed(2)}%. Not a forecast or statutory tax calculation.</p>}
         {currentPlan.portfolio_decision_review.rebalancing.blockers?.map(reason=><p key={reason}>{reason}</p>)}
-      </details>}
-    {current&&!!currentPlan?.afterCostComparisons?.length&&<details>
-      <summary>Compare costs, reserves and downside</summary>
+      </ReportDialog>}
+    {current&&!!currentPlan?.afterCostComparisons?.length&&<ReportDialog title="Compare costs, reserves and downside" retainContent>
+
       <p>Purchase costs are modeled at 30 and 100 basis points. The downside assumes a 20% decline in direct equities and a 10% decline in mutual fund NAVs. Existing positions are retained in each scenario.</p>
       <ul>{currentPlan.afterCostComparisons.map(row=><li key={row.kind}>
         <strong>{comparisonTitles[row.kind]??"Research alternative"}</strong>
@@ -220,9 +221,9 @@ export default function OwnerCapitalPlan() {
         {row.newEquityStopRisk>0&&<p>Modeled stop risk on new equities {amount(row.newEquityStopRisk)}.</p>}
         {row.allocations.length>0&&<ul>{row.allocations.map(item=><li key={item.identity}>{item.label} · {amount(item.amount)}{item.wholeShares>0&&<> · {item.wholeShares} shares</>}</li>)}</ul>}
       </li>)}</ul>
-    </details>}
+    </ReportDialog>}
     {current&&currentPlan?.contribution_funding?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
-      <details><summary>Monthly contribution funding</summary>
+      <ReportDialog title="Monthly contribution funding" retainContent>
         <p>{currentPlan.contribution_funding.notice}</p>
         {currentPlan.contribution_funding.status==="CONDITIONAL_CASH_RUNWAY_AVAILABLE"?<>
           <p>Recorded cash after reserve: {amount(currentPlan.contribution_funding.cashAfterReserve??0)}.
@@ -236,9 +237,9 @@ export default function OwnerCapitalPlan() {
           {currentPlan.contribution_funding.contributionCoverage!=="MONTHLY_ILLUSTRATIONS_AVAILABLE"&&
             <p>No additional concentration contribution alternatives are available from current evidence.</p>}
         </>:<p>Current cash and SIP schedule evidence required.</p>}
-      </details>}
+      </ReportDialog>}
     {current&&currentPlan?.manual_choices?.scope==="OWNER_LOCAL_RESEARCH_ONLY"&&
-      <details><summary>Manual portfolio alternatives</summary>
+      <ReportDialog title="Manual portfolio alternatives" retainContent>
         <p>{currentPlan.manual_choices.notice}</p>
         {currentPlan.manual_choices.nextInstallmentBudget&&
           <p>{currentPlan.manual_choices.nextInstallmentBudget.installmentTotal==null?
@@ -271,9 +272,9 @@ export default function OwnerCapitalPlan() {
               {choice.historicalReplay&&<p>Historical values: continue {amount(choice.historicalReplay.continuingValue)}, redirect {amount(choice.historicalReplay.redirectingValue)}, cash {amount(choice.historicalReplay.cashValue)}. This replay does not predict future returns.</p>}
             </>:null}
         </li>)}</ul>
-      </details>}
-    {!!reviewed.length && <details>
-      <summary>Reviewed research items</summary>
+      </ReportDialog>}
+    {!!reviewed.length && <ReportDialog title="Reviewed research items" retainContent>
+
       <ul>{reviewed.map(item=><li key={`${item.plan_id}:${item.identity}`}>
         {item.label} · {item.status==="OWNER_JOURNAL_LINKED" && item.transaction_date && typeof item.cash_amount==="number"
           ? `${(item.fill_count??1)>1 ? `${item.fill_count} journal entries linked through ${item.transaction_date}`
@@ -290,27 +291,26 @@ export default function OwnerCapitalPlan() {
       </li>)}</ul>
       {journal && <div>
         {!!journal.options.length ? <>
-          <label>Recorded purchase for {journal.action.label}<select value={journal.selected}
-            onChange={event=>setJournal({...journal,selected:event.target.value})}>
-            <option value="">Select an entry</option>
-            {journal.options.map(option=><option key={option.id} value={option.id}>
+          <div className="atlas-choice-wrapper"><ChoiceField label={"Recorded purchase for "+String(journal.action.label)} value={journal.selected} onChange={choice=>setJournal({...journal,selected:choice})}>
+            <ChoiceOption value="">Select an entry</ChoiceOption>
+            {journal.options.map(option=><ChoiceOption key={option.id} value={option.id}>
               {option.transaction_date} · {option.quantity} units · {amount(option.cash_amount)}
-            </option>)}
-          </select></label>
+            </ChoiceOption>)}
+          </ChoiceField></div>
           <button type="button" disabled={!journal.selected||busy}
             onClick={()=>void saveAction(journal.action.plan_id,journal.action.identity,journal.selected)}>Link journal entry</button>
         </> : <p>No matching recorded purchase for {journal.action.label}.</p>}
         <button type="button" onClick={()=>setJournal(null)}>Close journal matches</button>
       </div>}
-    </details>}
+    </ReportDialog>}
     {saved && !edit && <button type="button" onClick={startEdit}>{saved.active?"Edit research mandate":"Set research mandate"}</button>}
     {saved?.active && !edit && <button type="button" disabled={busy} onClick={()=>void update(true)}>Stop background planning</button>}
     {edit && <form onSubmit={event=>{event.preventDefault();void update(false);}}>
       <div className="autonomous-grid">
         <label>Goal<input required maxLength={120} value={edit.mandate.goal} onChange={e=>change("goal",e.target.value)}/></label>
-        <label>Risk tolerance<select value={edit.mandate.risk} onChange={e=>change("risk",e.target.value)}>
-          <option value="LOW">Low</option><option value="MODERATE">Moderate</option><option value="HIGH">High</option>
-        </select></label>
+        <div className="atlas-choice-wrapper"><ChoiceField label="Risk tolerance" value={edit.mandate.risk} onChange={choice=>change("risk",choice)}>
+          <ChoiceOption value="LOW">Low</ChoiceOption><ChoiceOption value="MODERATE">Moderate</ChoiceOption><ChoiceOption value="HIGH">High</ChoiceOption>
+        </ChoiceField></div>
         {([
           ["horizonMonths","Horizon (months)",1,600],["cash","Available cash (₹)",0,100000000],
           ["reserve","Cash reserve (₹)",0,100000000],["maxPositionPercent","Maximum position (%)",1,100],

@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen} from "@testing-library/react";
 import FundCoachCard from "./FundCoachCard";
@@ -68,6 +69,7 @@ describe("CO-21 and CO-22: Layers 1 and 2",()=>{
    cleanup();
    vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/v1/portfolio/capital-plan")?{ok:true,json:async()=>({active:false})}:{ok:true,json:async()=>answer}));
    const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+   openReport("Type your numbers");
    fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));
    if(answer.moves.length)await screen.findByText(answer.moves[0].headline);else await screen.findByText("Nothing to change with these numbers.");
    checkLayers("what if "+name,container);
@@ -85,10 +87,11 @@ describe("CO-21 and CO-22: Layers 1 and 2",()=>{
 });
 
 describe("tap-to-read notes",()=>{
- it("renders one note per term used, as a native details block, and nothing when none is used",()=>{
-  const {container}=render(<CoachTerms strings={["Your SIP is in a category with similar funds.","Nothing else."]}/>);
-  const d=container.querySelector("details")!;
-  expect(d.querySelector("summary")!.textContent).toBe("What these words mean");expect(d.hasAttribute("open")).toBe(false);
+ it("renders one note per term used, in a report dialog, and nothing when none is used",()=>{
+  render(<CoachTerms strings={["Your SIP is in a category with similar funds.","Nothing else."]}/>);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  openReport("What these words mean");
+  const d=screen.getByRole("dialog");
   expect([...d.querySelectorAll("dt")].map(e=>e.textContent)).toEqual(["similar funds","SIP","category"]);
   cleanup();expect(render(<CoachTerms strings={["Nothing special here."]}/>).container.innerHTML).toBe("");
  });

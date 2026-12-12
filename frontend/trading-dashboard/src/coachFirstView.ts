@@ -1,4 +1,4 @@
-/** CO-20: what the first view of a coach card or panel may hold. "First view" is everything outside <details>.
+/** CO-20: what the first view of a coach card or panel may hold. "First view" is everything outside optional reports.
  * One named constant so the limits live in one place. Raising a number here makes `coachFirstView.test.tsx` fail on purpose:
  * the test pins these values, so a relaxed limit cannot pass unnoticed. */
 export const FIRST_VIEW_LIMITS={
@@ -17,7 +17,7 @@ const BLOCK=new Set(["P","LI","UL","OL","DIV","HEADER","SECTION","ARTICLE","H1",
 
 export function withoutDetails(root:HTMLElement):HTMLElement{
  const clone=root.cloneNode(true) as HTMLElement;
- clone.querySelectorAll("details").forEach(d=>d.remove());
+ clone.querySelectorAll("details, .atlas-report-entry").forEach(d=>d.remove());
  return clone;
 }
 const insidePicture=(el:Element)=>!!el.parentElement?.closest(PICTURES);

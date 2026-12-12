@@ -1,3 +1,4 @@
+import {financialTone,ReportDialog,ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {FormEvent,useCallback,useEffect,useRef,useState} from "react";
 
 type Instrument={instrument_key:string;exchange_code:string;trading_symbol:string;display_name?:string|null};
@@ -38,13 +39,13 @@ export default function HistoricalInvestments({activeHoldings=[]}:{activeHolding
  return <section className="panel glass historical-investments" aria-label="Past investments">
   <div className="sectionhead"><div><small className="section-kicker">SEPARATE HISTORY</small><h2>Past investments (closed)</h2><p>Stocks and funds you have completely sold. These records never change your active holdings.</p></div></div>
   <div className="profit-summary" aria-label="Overall profit and loss summary">
-   <div><small>CURRENT P&amp;L</small><strong className={currentPnl>=0?"positive":"negative"}>{money(currentPnl)}</strong><span>Unrealised active holdings</span></div>
-   <div><small>ONE-DAY CHANGE</small><strong className={dayChange>=0?"positive":"negative"}>{money(dayChange)}</strong><span>Where previous close exists</span></div>
-   <div><small>HISTORY P&amp;L</small><strong className={total>=0?"positive":"negative"}>{money(total)}</strong><span>Realised closed investments</span></div>
-   <div><small>OVERALL P&amp;L</small><strong className={overallPnl>=0?"positive":"negative"}>{money(overallPnl)}</strong><span>Current plus realised</span></div>
+   <div><small>CURRENT P&amp;L</small><strong className={financialTone(currentPnl)}>{money(currentPnl)}</strong><span>Unrealised active holdings</span></div>
+   <div><small>ONE-DAY CHANGE</small><strong className={financialTone(dayChange)}>{money(dayChange)}</strong><span>Where previous close exists</span></div>
+   <div><small>HISTORY P&amp;L</small><strong className={financialTone(total)}>{money(total)}</strong><span>Realised closed investments</span></div>
+   <div><small>OVERALL P&amp;L</small><strong className={financialTone(overallPnl)}>{money(overallPnl)}</strong><span>Current plus realised</span></div>
   </div>
-  <details><summary>Add an older closed investment</summary><form className="history-investment-form" onSubmit={save}>
-   <label><span>Type</span><select value={assetType} onChange={event=>{setAssetType(event.target.value);setQuery("");setSelected(null);setMatches([]);}}><option value="EQUITY">Stock</option><option value="MUTUAL_FUND">Mutual fund</option></select></label>
+  <ReportDialog title="Add an older closed investment" retainContent><form className="history-investment-form" onSubmit={save}>
+   <div className="atlas-choice-wrapper"><ChoiceField label="Type" value={assetType} onChange={choice=>{setAssetType(choice);setQuery("");setSelected(null);setMatches([]);}}><ChoiceOption value="EQUITY">Stock</ChoiceOption><ChoiceOption value="MUTUAL_FUND">Mutual fund</ChoiceOption></ChoiceField></div>
    <label className="history-search"><span>{assetType==="EQUITY"?"Company or symbol":"Fund name or code"}</span><input value={query} onChange={event=>{setQuery(event.target.value);setSelected(null);}} placeholder={assetType==="EQUITY"?"Reliance, TCS…":"HDFC, index fund…"} autoComplete="off" required/>{matches.length>0&&<div className="history-suggestions">{matches.map(item=>{const fund="scheme_code" in item;const key=fund?item.scheme_code:item.instrument_key;return <button key={key} type="button" onClick={()=>choose(item)}><strong>{fund?item.scheme_name:item.trading_symbol}</strong><small>{fund?`Scheme ${item.scheme_code}`:`${item.exchange_code} · ${item.display_name||"Listed stock"}`}</small></button>})}</div>}</label>
    <label><span>Quantity / units</span><input type="number" min="0.000001" step="any" value={quantity} onChange={event=>setQuantity(event.target.value)} required/></label>
    <label><span>Average buy price</span><input type="number" min="0" step="any" value={buyPrice} onChange={event=>setBuyPrice(event.target.value)} required/></label>
@@ -52,10 +53,10 @@ export default function HistoricalInvestments({activeHoldings=[]}:{activeHolding
    <label><span>Purchase date (optional)</span><input type="date" max={closedOn} value={openedOn} onChange={event=>setOpenedOn(event.target.value)}/></label>
    <label><span>Sold / closed date</span><input type="date" max={today()} value={closedOn} onChange={event=>setClosedOn(event.target.value)} required/></label>
    <button className="primary" disabled={busy||!selected}>{busy?"Saving…":"Save to history"}</button>
-  </form></details>
+  </form></ReportDialog>
   {message&&<p className="holding-notice" role="status">{message}</p>}
   <div className="tablewrap"><table><thead><tr><th>INVESTMENT</th><th>TYPE</th><th>CLOSED</th><th>INVESTED</th><th>EXIT VALUE</th><th>REALISED P&amp;L</th><th/></tr></thead><tbody>
-   {rows.map(row=><tr key={row.id}><td className="symbol">{row.display_name||row.symbol}<small>{row.quantity} units · {row.symbol}</small></td><td><span className="asset-pill">{row.asset_type==="EQUITY"?"STOCK":"MUTUAL FUND"}</span></td><td>{new Date(row.closed_on+"T00:00:00").toLocaleDateString("en-IN")}</td><td>{money(row.invested)}</td><td>{money(row.exit_value)}</td><td className={Number(row.realized_pnl)>=0?"positive":"negative"}>{money(row.realized_pnl)}</td><td><button className="danger" onClick={()=>void remove(row)}>Delete</button></td></tr>)}
+   {rows.map(row=><tr key={row.id}><td className="symbol">{row.display_name||row.symbol}<small>{row.quantity} units · {row.symbol}</small></td><td><span className="asset-pill">{row.asset_type==="EQUITY"?"STOCK":"MUTUAL FUND"}</span></td><td>{new Date(row.closed_on+"T00:00:00").toLocaleDateString("en-IN")}</td><td>{money(row.invested)}</td><td>{money(row.exit_value)}</td><td className={financialTone(Number(row.realized_pnl))}>{money(row.realized_pnl)}</td><td><button className="danger" onClick={()=>void remove(row)}>Delete</button></td></tr>)}
    {!rows.length&&<tr><td colSpan={7} className="empty">No closed investments saved. Your current holdings remain separate above.</td></tr>}
   </tbody></table></div>
  </section>;

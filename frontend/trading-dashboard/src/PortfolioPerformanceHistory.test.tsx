@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {openReport} from "./workspaceTestActions";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import PortfolioPerformanceHistory from "./PortfolioPerformanceHistory";
@@ -16,6 +17,7 @@ it("shows measured performance and records an external cash flow",async()=>{
   render(<PortfolioPerformanceHistory/>);
   expect(await screen.findByText("10.00%")).toBeTruthy();
   expect(screen.getByText("-4.25%")).toBeTruthy();
+  openReport("Detailed returns, benchmark, risk and cash-flow tools");
   fireEvent.change(screen.getByLabelText("Amount (₹)"),{target:{value:"5000"}});
   fireEvent.click(screen.getByRole("button",{name:"Save cash flow"}));
   await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith("/api/v1/portfolio/history/transactions",expect.objectContaining({method:"POST"})));

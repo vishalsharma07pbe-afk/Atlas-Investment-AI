@@ -140,7 +140,8 @@ describe("Stock Coach",()=>{
   fireEvent.change(screen.getByLabelText("Purchase price (₹)"),{target:{value:"62"}});
   expect(screen.queryByText("₹121.2")).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:"Previous decisions"}));
-  fireEvent.change(screen.getByLabelText("Saved decision"),{target:{value:"41"}});
+  fireEvent.click(screen.getByRole("button",{name:"Saved decision: Choose a revision"}));
+  fireEvent.click(screen.getByRole("button",{name:/revision 41/}));
   expect(await screen.findByRole("heading",{name:"Historical decision"})).toBeTruthy();
  });
  it("renders reviewed ranges and explicitly reported zero-value scenarios",async()=>{

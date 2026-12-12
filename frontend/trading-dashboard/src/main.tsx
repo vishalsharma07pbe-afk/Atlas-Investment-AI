@@ -1,3 +1,4 @@
+import {WorkspaceSections,WorkspaceFilters} from "./WorkspaceUI";
 import React, {useEffect, useRef, useState} from "react";
 import {createRoot} from "react-dom/client";
 import "./style.css";
@@ -48,6 +49,8 @@ import IngestionQualityGate from "./IngestionQualityGate";
 import EntitlementRegistry from "./EntitlementRegistry";
 import ProviderReconciliation from "./ProviderReconciliation";
 import NotificationCenter from "./NotificationCenter";
+import HoldingQuickEdit from "./HoldingQuickEdit";
+import {saveSipWithHistory} from "./sipBackfill";
 import HoldingEditor,{type HoldingDraft,type SipDraft} from "./HoldingEditor";
 import MarketIndexStrip from "./MarketIndexStrip";
 import PortfolioIntelligence from "./PortfolioIntelligence";
@@ -65,7 +68,7 @@ import "./atlas-themes.css";
 import AtlasThemePicker from "./AtlasThemePicker";
 import {readAtlasTheme,baseTheme,themeVariables,type AtlasTheme} from "./atlasThemes";
 
-type Holding = {id:number;symbol:string;asset_type:string;quantity:number;average_cost:number;last_price:number|null;previous_close:number|null;invested:number;market_value:number|null;unrealized_pnl:number|null;one_day_change:number|null;price_as_of:string|null;valuation_status?:string;notes:string|null};
+type Holding = {id:number;symbol:string;asset_type:string;quantity:number;average_cost:number;last_price:number|null;previous_close:number|null;invested:number;market_value:number|null;unrealized_pnl:number|null;one_day_change:number|null;price_as_of:string|null;valuation_status?:string;price_source?:string|null;scheme_name?:string|null;notes:string|null};
 type Analysis = {holdingCount:number;invested:number;pricedMarketValue:number;pricedCostBasis:number;pricedUnrealizedPnl:number;unpricedHoldings:number;valuationComplete:boolean;recentRecordedHoldings?:number;stalePriceHoldings?:number;undatedPriceHoldings?:number;futureDatedPriceHoldings?:number;recordedReturnPercent?:number|null;valuationFreshnessStatus?:string;valuationFreshnessNotice?:string;riskFlags:string[]};
 type Theme = AtlasTheme;
 type Appearance = {theme:Theme;opacity:number;blur:number;border:boolean};
@@ -115,13 +118,22 @@ export function AppearanceControls({value, onChange, open, onOpenChange}:{value:
 
 export function App({identity={id:"preview",email:"Local preview",role:"USER"},onLogout=async()=>{}}:{identity?:AuthIdentity;onLogout?:()=>Promise<void>}) {
   const [tab, setTab] = useState(getSavedTab);
+  const [compactNavigation,setCompactNavigation]=useState(()=>window.innerWidth<=780);
+  useEffect(()=>{
+    const update=()=>setCompactNavigation(window.innerWidth<=780);
+    update();
+    window.addEventListener("resize",update);
+    return ()=>window.removeEventListener("resize",update);
+  },[]);
+  const [portfolioSection,setPortfolioSection]=useState("summary");
+  const [settingsSection,setSettingsSection]=useState("connections");
   const [reportTarget,setReportTarget]=useState<WatchReportTarget|undefined>(undefined);
   const [eliteTarget,setEliteTarget]=useState<EliteTarget|undefined>(undefined);
   const [appearance, setAppearance] = useState(getSavedAppearance);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [holdings, setHoldings] = useState<Holding[]>([]);
-  const [holdingFilter,setHoldingFilter]=useState("ALL");const [holdingSearch,setHoldingSearch]=useState("");const [holdingSort,setHoldingSort]=useState("VALUE");
-  const visibleHoldings=holdings.filter(h=>(holdingFilter==="ALL"||h.asset_type===holdingFilter)&&(!holdingSearch.trim()||(h.symbol+" "+(h.notes??"")).toLowerCase().includes(holdingSearch.trim().toLowerCase()))).sort((a,b)=>{if(holdingSort==="NAME")return a.symbol.localeCompare(b.symbol);const av=holdingSort==="PNL"?a.unrealized_pnl:a.market_value,bv=holdingSort==="PNL"?b.unrealized_pnl:b.market_value;return av==null?(bv==null?a.symbol.localeCompare(b.symbol):1):bv==null?-1:Number(bv)-Number(av)||a.symbol.localeCompare(b.symbol);});
+  const [holdingFilter,setHoldingFilter]=useState("EQUITY");const [holdingSearch,setHoldingSearch]=useState("");const [holdingSort,setHoldingSort]=useState("VALUE");
+  const visibleHoldings=holdings.filter(h=>((holdingFilter==="MUTUAL_FUND")===(h.asset_type==="MUTUAL_FUND"))&&(!holdingSearch.trim()||(h.symbol+" "+(h.notes??"")+" "+(h.scheme_name??"")).toLowerCase().includes(holdingSearch.trim().toLowerCase()))).sort((a,b)=>{if(holdingSort==="NAME")return a.symbol.localeCompare(b.symbol);const av=holdingSort==="PNL"?a.unrealized_pnl:a.market_value,bv=holdingSort==="PNL"?b.unrealized_pnl:b.market_value;return av==null?(bv==null?a.symbol.localeCompare(b.symbol):1):bv==null?-1:Number(bv)-Number(av)||a.symbol.localeCompare(b.symbol);});
   const [analysis, setAnalysis] = useState<Analysis|null>(null);
   const [error, setError] = useState("");
   const [portfolioLoadError,setPortfolioLoadError]=useState("");
@@ -129,6 +141,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   const [loading, setLoading] = useState(false);
   const [health, setHealth] = useState<DataHealth|null>(null);
   const [portfolioRevision, setPortfolioRevision] = useState(0);
+  const [sipNotice,setSipNotice]=useState("");
   const [feedState,setFeedState] = useState<FeedState|null>(null);
   const [providerActionRequired,setProviderActionRequired]=useState(false);
   const initialRefreshStarted=useRef(false);
@@ -211,6 +224,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
     }
     return ready;
   },60_000),[]);
+  useEffect(()=>{const wake=()=>{if(document.visibilityState==='visible')void load(true);};document.addEventListener('visibilitychange',wake);return()=>document.removeEventListener('visibilitychange',wake);},[]);
   useEffect(()=>{if(!feedState?.transport_connected)return;void refreshLiveValuations();const timer=window.setInterval(()=>void refreshLiveValuations(),5000);return()=>window.clearInterval(timer);},[feedState?.transport_connected]);
   useEffect(()=>{const poll=()=>{if(document.visibilityState==="visible")void refreshFeedState();};poll();const timer=window.setInterval(poll,10000);document.addEventListener("visibilitychange",poll);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};},[]);
   useEffect(() => { if(tab === 6)return recoveringPolling(loadHealth,60_000); }, [tab]);
@@ -232,9 +246,8 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   async function submitSip(draft:SipDraft){
     setLoading(true);
     try{
-      const response=await fetch("/api/v1/research-workspace/sip-plans",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...draft,active:true})});
-      if(!response.ok)throw Error((await response.json().catch(()=>null))?.message||"SIP could not be saved");
-      setError("");setTab(1);
+      const message=await saveSipWithHistory(draft);
+      await load();setError("");setSipNotice(message);setTab(1);
     }catch(error){setError(String(error));throw error;}finally{setLoading(false);}
   }
 
@@ -275,15 +288,17 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
   const style = {...themeVariables(appearance.theme),"--panel-alpha":(appearance.opacity / 100).toFixed(2), "--canvas-blur":`${appearance.blur}px`, "--panel-blur":`${appearance.opacity === 0 ? 0 : appearance.blur}px`, "--panel-border-color":appearance.border ? "var(--glass-border)" : "transparent"} as React.CSSProperties;
   const activePage = pages[tab] || pages[0];
   function navigate(id:number){setEliteTarget(undefined);setReportTarget(undefined);setTab(validPage(id));window.scrollTo({top:0,behavior:"auto"});}
+  function openDiagnostics(){setSettingsSection("diagnostics");navigate(6);}
   function navigateElite(target:EliteTarget){navigate(7);setEliteTarget(target);}
   function navigateHorizon(horizon:Exclude<Horizon,"INTRADAY">,target?:WatchReportTarget){
     navigate(horizon==="SWING"?3:horizon==="SHORT_TERM"?4:5);
     setReportTarget(target);
   }
 
-  return <div className="dashboard" data-theme={baseTheme(appearance.theme)} data-palette={appearance.theme} data-custom-palette="true" data-panel-clear={appearance.opacity === 0 ? "true" : undefined} data-blur-zero={appearance.opacity === 0 || appearance.blur === 0 ? "true" : undefined} data-appearance-open={appearanceOpen ? "true" : undefined} style={style}>
+  return <div className="dashboard" data-navigation={compactNavigation?"compact":"wide"} data-theme={baseTheme(appearance.theme)} data-palette={appearance.theme} data-custom-palette="true" data-panel-clear={appearance.opacity === 0 ? "true" : undefined} data-blur-zero={appearance.opacity === 0 || appearance.blur === 0 ? "true" : undefined} data-appearance-open={appearanceOpen ? "true" : undefined} style={style}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
-    <div className="canvas" aria-hidden="true"><i/><i/><i/><i/></div><div className="canvas-texture" aria-hidden="true"/>
+    {/* WebKit can retain the previous filter on a fixed layer. Recreate only the decorative background when its blur changes. */}
+    <div key={appearance.blur} className="canvas" aria-hidden="true"><i/><i/><i/><i/></div><div className="canvas-texture" aria-hidden="true"/>
     <div className="layout">
       <WorkspaceNavigation page={tab} onNavigate={navigate} account={identity.email} onLogout={()=>void onLogout()} onHelp={()=>window.dispatchEvent(new Event("atlas:open-onboarding"))}/>
 
@@ -293,20 +308,20 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
         {providerActionRequired&&!feedState?.transport_connected&&holdings.some(h=>h.asset_type==="EQUITY")&&<div className="provider-action-banner" role="status"><div><strong>Market-data access needs attention</strong><span>Check the existing Analytics Token configuration and data permissions. Account synchronization is optional.</span></div><button className="secondary" onClick={()=>setTab(6)}>Review connection</button></div>}
         <OnboardingGuide onNavigate={navigate}/>
         {loading&&<div className="global-loading" role="status" aria-live="polite"><span/>Saving your changes…</div>}
+        {sipNotice && <div className="glass holding-notice" role="status">{sipNotice} <button type="button" onClick={()=>setSipNotice("")}>Dismiss</button></div>}
         {error && <div className="error glass" role="alert">{error} <button type="button" onClick={()=>setError("")}>Dismiss</button></div>}
         {(tab===6?healthLoadError:portfolioLoadError)&&<div className="error glass" role="status">{tab===6?healthLoadError:portfolioLoadError} <button type="button" onClick={()=>void (tab===6?loadHealth():load())}>Retry now</button></div>}
 
-        {tab === 0 ? <>
-          <div className="terminal-overview-grid"><PortfolioSummary analysis={analysis} holdings={holdings} feedConnected={feedState?.transport_connected===true} onOpen={()=>navigate(9)}/><PortfolioVisuals holdings={holdings}/></div>
-          <PortfolioDoctor compact revision={portfolioRevision} onOpenPortfolio={()=>navigate(9)} onSettings={()=>navigate(6)}/>
-          <AutonomousOverview onPortfolio={()=>navigate(9)} onFunds={()=>navigate(1)} onSettings={()=>navigate(6)} onHorizon={navigateHorizon} onOpenStock={navigateElite}><ResearchHome holdings={holdings} revision={portfolioRevision} onReviewHoldings={()=>navigate(9)} onOpenExplorer={()=>navigate(7)} onOpenDataHealth={()=>navigate(6)}/></AutonomousOverview>
-        </> : tab === 9 ? <>
-          <StockCoach key={identity.id} revision={portfolioRevision}/>
-          <AdvancedSection title="Manage investments and Fund Coach" description="Edit holdings, review funds and open portfolio tools">
-          <div className="terminal-overview-grid"><PortfolioSummary analysis={analysis} holdings={holdings} feedConnected={feedState?.transport_connected===true} onOpen={()=>document.getElementById("active-holdings")?.scrollIntoView({block:"start"})}/><PortfolioVisuals holdings={holdings}/></div>
-          <section className="panel glass terminal-performance-panel"><PortfolioPerformanceHistory revision={portfolioRevision}/></section>
-          <AdvancedSection title="Add or update an investment" description="Search a stock or fund, save a holding or set up an SIP"><HoldingEditor busy={loading} onSave={submitHolding} onSaveSip={submitSip}/></AdvancedSection>
-          <AdvancedSection title="Advanced portfolio tools" description="Stress tests, allocation, goals, journal, fees and concentration">
+        {tab === 0 ? <AutonomousOverview portfolio={<> <div className="terminal-overview-grid"><PortfolioSummary analysis={analysis} holdings={holdings} feedConnected={feedState?.transport_connected===true} onOpen={()=>navigate(9)}/><PortfolioVisuals holdings={holdings}/></div>          <PortfolioDoctor compact revision={portfolioRevision} onOpenPortfolio={()=>navigate(9)} onSettings={openDiagnostics}/> </>} onPortfolio={()=>navigate(9)} onFunds={()=>navigate(1)} onSettings={openDiagnostics} onHorizon={navigateHorizon} onOpenStock={navigateElite}><ResearchHome holdings={holdings} revision={portfolioRevision} onReviewHoldings={()=>navigate(9)} onOpenExplorer={()=>navigate(7)} onOpenDataHealth={openDiagnostics}/></AutonomousOverview> : tab === 9 ? <WorkspaceSections label="Portfolio sections" value={portfolioSection} onChange={setPortfolioSection} sections={[
+{id:"summary",label:"Summary",content:<><div className="terminal-overview-grid"><PortfolioSummary analysis={analysis} holdings={holdings} feedConnected={feedState?.transport_connected===true} onOpen={()=>setPortfolioSection("holdings")}/><PortfolioVisuals holdings={holdings}/></div>
+          <section className="panel glass terminal-performance-panel"><PortfolioPerformanceHistory revision={portfolioRevision}/></section></>},
+{id:"stocks",label:"Stock coach",content:<><StockCoach key={identity.id} revision={portfolioRevision}/></>},
+{id:"holdings",label:"Holdings",content:<><AdvancedSection title="Add or update an investment" description="Search a stock or fund, save a holding or set up an SIP"><HoldingEditor busy={loading} onSave={submitHolding} onSaveSip={submitSip} onSipSaved={async message=>{await load();setSipNotice(message);setTab(1);}}/></AdvancedSection><section id="active-holdings" className="panel glass holdings-panel"><div className="sectionhead"><div><small className="section-kicker">CURRENT INVESTMENTS</small><h2>Active holdings</h2></div><label className="upload">Import CSV <input type="file" accept=".csv,text/csv" hidden disabled={loading} onChange={e => { const file = e.target.files?.[0]; if (file) importCsv(file); e.target.value = ""; }}/></label></div><p className="muted tiny">Only investments you still own appear here. One-day change uses the previous provider close or previous published NAV when available.</p><div className="terminal-holdings-toolbar"><div role="group" aria-label="Holdings asset type">{[["EQUITY","Stocks / equity"],["MUTUAL_FUND","Mutual funds"]].map(([id,label])=><button type="button" key={id} className={"secondary"+(holdingFilter===id?" selected":"")} aria-pressed={holdingFilter===id} onClick={()=>setHoldingFilter(id)}>{label} ({holdings.filter(h=>(id==="MUTUAL_FUND")===(h.asset_type==="MUTUAL_FUND")).length})</button>)}</div><input aria-label="Search active holdings" placeholder="Search holdings" value={holdingSearch} onChange={e=>setHoldingSearch(e.target.value)}/><WorkspaceFilters label="Sort holdings" options={[{id:"VALUE",label:"Value"},{id:"PNL",label:"P&L"},{id:"NAME",label:"Name A–Z"}]} value={holdingSort} onChange={setHoldingSort}/></div>{(()=>{const isFund=holdingFilter==="MUTUAL_FUND",group=holdings.filter(h=>(h.asset_type==="MUTUAL_FUND")===isFund),inv=group.reduce((a,h)=>a+Number(h.invested||0),0),priced=group.filter(h=>h.market_value!=null),val=priced.reduce((a,h)=>a+Number(h.market_value),0),pnl=priced.length?val-priced.reduce((a,h)=>a+Number(h.invested||0),0):null,day=group.reduce((a,h)=>a+Number(h.one_day_change||0),0);return <div className="holdings-category-summary" aria-label={isFund?"Mutual fund totals":"Stock totals"}><article><span>Invested</span><strong>{fmt(inv)}</strong></article><article><span>Current value*</span><strong>{priced.length?fmt(val):"—"}</strong></article><article><span>Overall P&amp;L*</span><strong className={pnl==null?"":pnl>0?"positive":pnl<0?"negative":""}>{pnl==null?"—":fmt(pnl)}</strong></article><article><span>1 day*</span><strong className={day>0?"positive":day<0?"negative":""}>{group.some(h=>h.one_day_change!=null)?fmt(day):"—"}</strong></article></div>;})()}<p className="muted tiny">{visibleHoldings.length} of {holdings.filter(h=>(h.asset_type==="MUTUAL_FUND")===(holdingFilter==="MUTUAL_FUND")).length} {holdingFilter==="MUTUAL_FUND"?"mutual funds":"stocks"} shown</p><div className="tablewrap"><table><thead><tr><th>{holdingFilter==="MUTUAL_FUND"?"MUTUAL FUND":"STOCK"}</th><th>{holdingFilter==="MUTUAL_FUND"?"UNITS":"QTY"}</th><th>{holdingFilter==="MUTUAL_FUND"?"AVG NAV":"AVG COST"}</th><th>{holdingFilter==="MUTUAL_FUND"?"NAV*":"PRICE*"}</th><th>VALUE*</th><th>OVERALL P&amp;L*</th><th>1 DAY*</th><th/></tr></thead><tbody>
+            {visibleHoldings.map(holding => <tr key={holding.id}><td className="symbol">{holding.asset_type==="MUTUAL_FUND"?<>{holding.scheme_name||(!/^\d+$/.test(holding.notes??"")&&holding.notes)||"Fund name unavailable"}<small>Scheme {holding.symbol}</small></>:holding.symbol}</td><td>{holding.quantity}</td><td>{fmt(holding.average_cost)}</td><td>{fmt(holding.last_price)}{holding.price_as_of&&<small className="muted tiny atlas-price-date">{new Date(holding.price_as_of).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"})}{holding.price_source==="AMFI_NAV"?" · AMFI NAV":holding.price_source?.endsWith("_BHAVCOPY")?" · Exchange close":holding.price_source==="UPSTOX_DAILY_CLOSE"?" · Provider close":holding.price_source==="UPSTOX_LTP"?" · Last trade":""}</small>}{holding.valuation_status&&<small className="muted tiny" style={{display:"block"}}>{holding.valuation_status.toLowerCase().replace(/_/g," ")}</small>}</td><td>{fmt(holding.market_value)}</td><td className={Number(holding.unrealized_pnl)>0?"positive":Number(holding.unrealized_pnl)<0?"negative":""}>{fmt(holding.unrealized_pnl)}</td><td className={Number(holding.one_day_change)>0?"positive":Number(holding.one_day_change)<0?"negative":""}>{fmt(holding.one_day_change)}</td><td className="row-actions"><HoldingQuickEdit holding={holding} onSave={submitHolding}/><button className="danger" onClick={() => remove(holding.id)}>Delete</button></td></tr>)}
+            {!visibleHoldings.length && <tr><td colSpan={8} className="empty">{holdings.length?"No holdings match this category or search.":"No active holdings yet. Open Add or update an investment above."}</td></tr>}
+          </tbody></table></div></section></>},
+{id:"review",label:"Fund coach & review",content:<><PortfolioDoctor revision={portfolioRevision} onSettings={openDiagnostics}/></>},
+{id:"tools",label:"Planning & risk",content:<><PortfolioIntelligence holdings={holdings} analysis={analysis}/><GoalMonitor/><AdvancedSection title="Advanced portfolio tools" description="Stress tests, allocation, goals, journal, fees and concentration">
             <PortfolioStress revision={portfolioRevision}/>
             <PortfolioAllocation revision={portfolioRevision}/>
             <GoalPlanner/>
@@ -315,25 +330,19 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
             <FeeImpact/>
             <PortfolioConcentration revision={portfolioRevision}/>
             <PersonalAlerts/>
-          </AdvancedSection>
-          <section id="active-holdings" className="panel glass holdings-panel"><div className="sectionhead"><div><small className="section-kicker">CURRENT INVESTMENTS</small><h2>Active holdings</h2></div><label className="upload">Import CSV <input type="file" accept=".csv,text/csv" hidden disabled={loading} onChange={e => { const file = e.target.files?.[0]; if (file) importCsv(file); e.target.value = ""; }}/></label></div><p className="muted tiny">Only investments you still own appear here. One-day change uses the previous provider close or previous published NAV when available.</p><div className="terminal-holdings-toolbar"><div role="group" aria-label="Holdings asset type">{[["ALL","All"],["EQUITY","Stocks"],["MUTUAL_FUND","Mutual funds"]].map(([id,label])=><button type="button" key={id} className={"secondary"+(holdingFilter===id?" selected":"")} aria-pressed={holdingFilter===id} onClick={()=>setHoldingFilter(id)}>{label}</button>)}</div><input aria-label="Search active holdings" placeholder="Search holdings" value={holdingSearch} onChange={e=>setHoldingSearch(e.target.value)}/><select aria-label="Sort holdings" value={holdingSort} onChange={e=>setHoldingSort(e.target.value)}><option value="VALUE">Value: high to low</option><option value="PNL">P&amp;L: high to low</option><option value="NAME">Name: A–Z</option></select></div><p className="muted tiny">{visibleHoldings.length} of {holdings.length} holdings shown</p><div className="tablewrap"><table><thead><tr><th>INVESTMENT</th><th>TYPE</th><th>QTY</th><th>AVG COST</th><th>CURRENT*</th><th>VALUE*</th><th>OVERALL P&amp;L*</th><th>1 DAY*</th><th/></tr></thead><tbody>
-            {visibleHoldings.map(holding => <tr key={holding.id}><td className="symbol">{holding.asset_type==="MUTUAL_FUND"&&holding.notes?<>{holding.notes}<small>Scheme {holding.symbol}</small></>:holding.symbol}</td><td><span className="asset-pill">{holding.asset_type}</span></td><td>{holding.quantity}</td><td>{fmt(holding.average_cost)}</td><td>{fmt(holding.last_price)}{holding.valuation_status&&<small className="muted tiny" style={{display:"block"}}>{holding.valuation_status.toLowerCase().replace(/_/g," ")}</small>}</td><td>{fmt(holding.market_value)}</td><td className={(holding.unrealized_pnl || 0) >= 0 ? "positive" : "negative"}>{fmt(holding.unrealized_pnl)}</td><td className={(holding.one_day_change||0)>=0?"positive":"negative"}>{fmt(holding.one_day_change)}</td><td><button className="danger" onClick={() => remove(holding.id)}>Delete</button></td></tr>)}
-            {!visibleHoldings.length && <tr><td colSpan={9} className="empty">{holdings.length?"No holdings match the selected filters.":"No active holdings yet. Open Add or update an investment above."}</td></tr>}
-          </tbody></table></div></section>
-          <PortfolioIntelligence holdings={holdings} analysis={analysis}/>
-          <PortfolioDoctor revision={portfolioRevision} onSettings={()=>navigate(6)}/>
-          <GoalMonitor/>
-          <AdvancedSection title="Past investments" description="Review closed holdings and realized performance"><HistoricalInvestments activeHoldings={holdings}/></AdvancedSection>
-          </AdvancedSection>
-        </> : tab === 1 ? <MutualFundHoldings holdings={holdings} busy={loading} onSave={submitHolding} onRemove={remove} onRefresh={refreshFundPrices}/> : (tab === 2 || tab === 3 || tab === 4 || tab === 5) ? <HorizonResearch key={tab} horizon={tab===2?"INTRADAY":tab===3?"SWING":tab===4?"SHORT_TERM":"LONG_TERM"} reportTarget={tab===2?undefined:reportTarget} onSettings={()=>navigate(6)}>{tab===5?<EquityResearchDashboard/>:<><MarketIntelligence/><BrokerResearch/><ResearchOutcomes/><ResearchSourceAudit/></>}</HorizonResearch> : tab === 8 ? <P2ResearchWorkspace/> : tab === 7 ? <StockExplorer initialTarget={eliteTarget}/> : tab === 10 ? <>
-          <AutonomousOverview onPortfolio={()=>navigate(9)} onFunds={()=>navigate(1)} onSettings={()=>navigate(6)} onHorizon={navigateHorizon} onOpenStock={navigateElite}><MarketIntelligence/></AutonomousOverview>
+          </AdvancedSection></>},
+{id:"past",label:"Past investments",content:<><HistoricalInvestments activeHoldings={holdings}/></>}
+]}/> : tab === 1 ? <MutualFundHoldings holdings={holdings} busy={loading} onSave={submitHolding} onRemove={remove} onRefresh={refreshFundPrices}/> : (tab === 2 || tab === 3 || tab === 4 || tab === 5) ? <HorizonResearch key={tab} horizon={tab===2?"INTRADAY":tab===3?"SWING":tab===4?"SHORT_TERM":"LONG_TERM"} reportTarget={tab===2?undefined:reportTarget} onSettings={openDiagnostics}>{tab===5?<EquityResearchDashboard/>:<><MarketIntelligence/><BrokerResearch/><ResearchOutcomes/><ResearchSourceAudit/></>}</HorizonResearch> : tab === 8 ? <P2ResearchWorkspace/> : tab === 7 ? <StockExplorer initialTarget={eliteTarget}/> : tab === 10 ? <>
+          <AutonomousOverview onPortfolio={()=>navigate(9)} onFunds={()=>navigate(1)} onSettings={openDiagnostics} onHorizon={navigateHorizon} onOpenStock={navigateElite}><MarketIntelligence/></AutonomousOverview>
           <AdvancedSection title="Company and institutional research" description="Company reports, news and institutional activity"><EquityResearchDashboard/><InstitutionalFlows/></AdvancedSection>
           <AdvancedSection title="Research evidence and history" description="Broker research, source audit, outcome review and evidence ledgers"><BrokerResearch/><ResearchOutcomes/><ResearchSourceAudit/><FlowLedger/><NewsEvidence/><NewsLedger/></AdvancedSection>
-        </> : tab === 6 ? <>
+        </> : tab === 6 ? <WorkspaceSections label="Settings sections" value={settingsSection} onChange={setSettingsSection} sections={[{id:"connections",label:"Connections",content:<>
           <UpstoxVaultCard onConnected={()=>refreshPortfolioPrices(true)}/>
+          <AdvancedSection title="Data and AI provider connections" description="Provider setup, authorization and capabilities"><MultiProviderHub/><UpstoxAuthorization/><EntitlementRegistry/><MarketReadiness/></AdvancedSection>
+          </>},{id:"diagnostics",label:"Data and Diagnostics",content:<>
           <section className="panel glass terminal-settings-summary" aria-label="Workspace settings summary"><div className="sectionhead"><div><small className="section-kicker">LOCAL WORKSPACE</small><h2>Connections &amp; system status</h2><p>Manage read-only authorization and investigate data availability without changing your holdings.</p></div></div><div className="terminal-research-metrics"><article><span>Registry instruments</span><strong>{health?.instrumentCount??"—"}</strong></article><article><span>Daily observations</span><strong>{health?.candleCount??"—"}</strong></article><article><span>Unresolved quality events</span><strong>{health?.unresolvedIssueCount??"—"}</strong></article><article><span>Provider mode</span><strong>{health?.providerMode?.replace(/_/g," ")||"—"}</strong></article></div></section>
           <DataReadiness/>
-          <AdvancedSection title="Data and AI provider connections" description="Provider setup, authorization and capabilities"><MultiProviderHub/><UpstoxAuthorization/><EntitlementRegistry/><MarketReadiness/></AdvancedSection>
+          <AutonomousOverview diagnostics onSettings={openDiagnostics} onFunds={()=>navigate(1)} onPortfolio={()=>navigate(9)}/>
           <AdvancedSection title="Advanced system diagnostics" description="Feed health, ingestion, reliability, data quality and audit records">
           <FeedHealth/>
           <ReliabilityIncidents/>
@@ -359,7 +368,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
           <section className="panel glass"><div className="sectionhead"><div><small className="section-kicker">AUDIT TRAIL</small><h2>Recent ingestion runs</h2></div><button className="secondary" onClick={()=>void loadHealth()}>Refresh</button></div><div className="tablewrap"><table><thead><tr><th>STARTED</th><th>JOB</th><th>FILE</th><th>STATUS</th><th>SEEN</th><th>WRITTEN</th><th>ERROR</th></tr></thead><tbody>{health?.recentRuns.map(row=><tr key={row.id}><td>{new Date(row.started_at).toLocaleString("en-IN")}</td><td>{row.job_name}</td><td>{row.artifact_name}</td><td><span className={`status-pill status-${row.status.toLowerCase()}`}>{row.status}</span></td><td>{row.records_seen}</td><td>{row.records_written}</td><td className="failure-cell">{row.error_message || "—"}</td></tr>)}{!health?.recentRuns.length&&<tr><td colSpan={7} className="empty">No ingestion has run. No market data is claimed.</td></tr>}</tbody></table></div></section>
           <section className="panel glass"><div className="sectionhead"><div><small className="section-kicker">DATA QUALITY</small><h2>Unresolved quality events</h2></div></div><div className="tablewrap"><table><thead><tr><th>OBSERVED</th><th>SEVERITY</th><th>EVENT</th><th>INSTRUMENT</th><th>DETAILS</th></tr></thead><tbody>{health?.issues.map(row=><tr key={row.id}><td>{new Date(row.observed_at).toLocaleString("en-IN")}</td><td><span className={`severity severity-${row.severity.toLowerCase()}`}>{row.severity}</span></td><td>{row.event_type.replace(/_/g," ")}</td><td>{row.exchange&&row.symbol?`${row.exchange}:${row.symbol}`:"—"}</td><td className="details-cell">{JSON.stringify(row.details)}</td></tr>)}{!health?.issues.length&&<tr><td colSpan={5} className="empty">No unresolved quality events.</td></tr>}</tbody></table></div></section>
           </AdvancedSection>
-        </> : null}
+        </>}]} /> : null}
         <footer>ATLAS · Local-first investment research · Not financial advice · No automated trading</footer>
       </main>
     </div>

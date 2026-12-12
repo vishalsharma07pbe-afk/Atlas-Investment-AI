@@ -21,10 +21,13 @@ import org.springframework.stereotype.Service;
   * Special sessions need a separate validated policy; do not label them open.
   */
  public Map<String,Object> sessionContext(String exchange,Instant instant){
+  return sessionContext(exchange,instant,false);
+ }
+ private Map<String,Object> sessionContext(String exchange,Instant instant,boolean displaySpecial){
   if(!Set.of("NSE","BSE").contains(exchange))throw new IllegalArgumentException("exchange");
   LocalDate day=instant.atZone(IST).toLocalDate();
   var rows=jdbc.queryForList("""
-    SELECT s.session_type,s.is_trading_day,extract(epoch FROM s.open_time) AS open_epoch,
+    SELECT s.session_type,s.is_trading_day,s.source_revision,extract(epoch FROM s.open_time) AS open_epoch,
            extract(epoch FROM s.close_time) AS close_epoch,
            EXISTS(SELECT 1 FROM exchange_holidays h WHERE h.exchange_code=e.code AND h.holiday_date=?) AS holiday
     FROM exchanges e LEFT JOIN market_sessions s ON s.exchange_id=e.id AND s.session_date=?
@@ -34,7 +37,14 @@ import org.springframework.stereotype.Service;
   result.put("exchange",exchange);result.put("session_date",day.toString());
   result.put("phase","CALENDAR_UNVERIFIED");result.put("open_at",null);result.put("close_at",null);
   if(rows.isEmpty())return result;
-  if(rows.stream().anyMatch(r->Boolean.TRUE.equals(r.get("is_trading_day"))&&!"REGULAR".equals(r.get("session_type")))){
+  var special=rows.stream().filter(r->Boolean.TRUE.equals(r.get("is_trading_day"))&&!"REGULAR".equals(r.get("session_type"))).toList();
+  if(!special.isEmpty()){
+   if(displaySpecial&&rows.size()==1&&"SPECIAL".equals(rows.getFirst().get("session_type"))
+     &&"UPSTOX_MARKET_TIMINGS_HOLIDAYS_V2".equals(rows.getFirst().get("source_revision"))){
+    applySessionTime(result,rows.getFirst(),day,instant);
+    if(!"CALENDAR_UNVERIFIED".equals(result.get("phase")))result.put("session_type","SPECIAL");
+    return result;
+   }
    result.put("phase","SPECIAL_SESSION_UNSUPPORTED");return result;
   }
   if(day.getDayOfWeek()==DayOfWeek.SATURDAY||day.getDayOfWeek()==DayOfWeek.SUNDAY||Boolean.TRUE.equals(rows.getFirst().get("holiday"))){
@@ -44,13 +54,47 @@ import org.springframework.stereotype.Service;
   if(regular.size()!=1)return result;
   var row=regular.getFirst();
   if(Boolean.FALSE.equals(row.get("is_trading_day"))){result.put("phase","CLOSED");return result;}
-  if(!Boolean.TRUE.equals(row.get("is_trading_day"))||!(row.get("open_epoch") instanceof Number o)||!(row.get("close_epoch") instanceof Number c))return result;
+  if(Boolean.TRUE.equals(row.get("is_trading_day")))applySessionTime(result,row,day,instant);
+  return result;
+ }
+ private static void applySessionTime(Map<String,Object> result,Map<String,Object> row,LocalDate day,Instant instant){
+  if(!(row.get("open_epoch") instanceof Number o)||!(row.get("close_epoch") instanceof Number c))return;
   Instant open=Instant.ofEpochSecond(o.longValue()),close=Instant.ofEpochSecond(c.longValue());
-  if(!open.atZone(IST).toLocalDate().equals(day)||!close.atZone(IST).toLocalDate().equals(day)||!open.isBefore(close))return result;
+  if(!open.atZone(IST).toLocalDate().equals(day)||!close.atZone(IST).toLocalDate().equals(day)||!open.isBefore(close))return;
   result.put("open_at",open.toString());result.put("close_at",close.toString());
   result.put("phase",instant.isBefore(open.minusSeconds(5400))?"BEFORE_PRE_MARKET":
      instant.isBefore(open)?"PRE_MARKET":instant.isBefore(close)?"MARKET_HOURS":"POST_MARKET");
-  return result;
+ }
+ /** Completed regular-session context without guessing through a missing or special session. */
+ public Map<String,Object> completedSessionContext(String exchange,Instant now){
+  return completedSessionContext(exchange,now,false);
+ }
+ public Map<String,Object> displaySessionContext(String exchange,Instant now){
+  return completedSessionContext(exchange,now,true);
+ }
+ private Map<String,Object> completedSessionContext(String exchange,Instant now,boolean displaySpecial){
+  LocalDate today=now.atZone(IST).toLocalDate();
+  Map<String,Object> context=new LinkedHashMap<>(sessionContext(exchange,now,displaySpecial));
+  String phase=String.valueOf(context.get("phase"));
+  context.put("latest_completed_date",null);
+  context.put("latest_completed_close_at",null);
+  if("POST_MARKET".equals(phase)){
+   context.put("latest_completed_date",today.toString());
+   context.put("latest_completed_close_at",context.get("close_at"));
+  }else if(Set.of("CLOSED","MARKET_HOURS","PRE_MARKET","BEFORE_PRE_MARKET").contains(phase)){
+   for(int day=1;day<=14;day++){
+    LocalDate prior=today.minusDays(day);
+    var previous=sessionContext(exchange,prior.atTime(LocalTime.MAX).atZone(IST).toInstant(),displaySpecial);
+    String previousPhase=String.valueOf(previous.get("phase"));
+    if("CLOSED".equals(previousPhase))continue;
+    if("POST_MARKET".equals(previousPhase)){
+     context.put("latest_completed_date",prior.toString());
+     context.put("latest_completed_close_at",previous.get("close_at"));
+    }
+    break;
+   }
+  }
+  return context;
  }
  /** Bounded retrospective view of local calendar evidence, not an official calendar certificate.
   * Weekends and stored holidays follow the existing closure policy; explicitly recorded

@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {chooseValue} from "./workspaceTestActions";
 import {afterEach,expect,it,vi} from "vitest";
 import {cleanup,render,screen,fireEvent,waitFor} from "@testing-library/react";
 import GoalMonitor from "./GoalMonitor";
@@ -54,7 +55,7 @@ it("requires confirmation before assigning a whole holding and refreshes funding
  vi.stubGlobal("fetch",fetchMock);
  render(<GoalMonitor/>);
  fireEvent.click(await screen.findByRole("button",{name:"Assign holding"}));
- fireEvent.change(screen.getByLabelText("Unassigned investment"),{target:{value:"7"}});
+ chooseValue("Unassigned investment","7");
  const confirm=screen.getByRole("button",{name:"Confirm whole-holding assignment"}) as HTMLButtonElement;
  expect(confirm.disabled).toBe(true);
  fireEvent.click(screen.getByLabelText("Reserved savings exclude assigned holdings and other goals."));

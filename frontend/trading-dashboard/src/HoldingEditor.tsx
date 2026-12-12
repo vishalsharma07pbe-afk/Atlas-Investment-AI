@@ -1,3 +1,5 @@
+import SipSetup from "./SipSetup";
+import {CatalogSearchDialog,financialTone,WorkspaceFilters} from "./WorkspaceUI";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 
 export type HoldingDraft={symbol:string;assetType:string;quantity:number;averageCost:number;lastPrice:number|null;notes?:string|null};
@@ -6,14 +8,12 @@ type Instrument={instrument_key:string;exchange_code:string;isin:string|null;tra
 type Fund={scheme_code:number;scheme_name:string;nav:number|null;nav_date:string|null};
 type Quote={status?:string;price?:string;ltp?:number;as_of:string;source:string;live?:boolean;notice?:string};
 const money=(value:number|null)=>value===null?"—":new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(value);
-const today=()=>new Date().toISOString().slice(0,10);
 
 export type ExistingFund={symbol:string;quantity:number;average_cost:number};
-export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,initialFund,initialSchemeCode,existingFunds=[]}:{busy:boolean;onSave:(draft:HoldingDraft)=>Promise<void>;onSaveSip?:(draft:SipDraft)=>Promise<void>;fundOnly?:boolean;initialFund?:ExistingFund|null;initialSchemeCode?:string;existingFunds?:ExistingFund[]}){
+export default function HoldingEditor({busy,onSave,onSaveSip,onSipSaved,fundOnly=false,initialFund,initialSchemeCode,existingFunds=[]}:{busy:boolean;onSave:(draft:HoldingDraft)=>Promise<void>;onSaveSip?:(draft:SipDraft)=>Promise<void>;onSipSaved?:(message:string)=>void|Promise<void>;fundOnly?:boolean;initialFund?:ExistingFund|null;initialSchemeCode?:string;existingFunds?:ExistingFund[]}){
  const [assetType,setAssetType]=useState(fundOnly?"MUTUAL_FUND":"EQUITY"),[investmentMode,setInvestmentMode]=useState<"ONE_TIME"|"SIP">("ONE_TIME");
  const [symbol,setSymbol]=useState(initialFund?.symbol??initialSchemeCode??""),[quantity,setQuantity]=useState(initialFund?String(initialFund.quantity):""),[averageCost,setAverageCost]=useState(initialFund?String(initialFund.average_cost):""),[lastPrice,setLastPrice]=useState("");
  const [costMode,setCostMode]=useState<"NAV"|"TOTAL">("NAV"),[investedAmount,setInvestedAmount]=useState("");
- const [sipAmount,setSipAmount]=useState("5000"),[sipDate,setSipDate]=useState(today());
  const [selected,setSelected]=useState<Instrument|null>(null),[selectedFund,setSelectedFund]=useState<Fund|null>(null);
  const [suggestions,setSuggestions]=useState<Instrument[]>([]),[fundSuggestions,setFundSuggestions]=useState<Fund[]>([]);
  const [searching,setSearching]=useState(false),[quote,setQuote]=useState<Quote|null>(null),[notice,setNotice]=useState("");
@@ -62,12 +62,11 @@ export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,init
  },[quantity,costInput,lastPrice,assetType,costMode]);
  async function submit(event:React.FormEvent){
    event.preventDefault();setNotice("");
-   if(assetType==="EQUITY"&&!selected){setNotice("Choose a stock from the suggestions so ATLAS maps the correct NSE/BSE instrument.");return;}
-   if(assetType==="MUTUAL_FUND"&&!selectedFund){setNotice("Choose a mutual fund from the suggestions so ATLAS can fill its NAV automatically.");return;}
+   if(assetType==="EQUITY"&&!selected){setNotice("Choose the listed stock to map its NSE or BSE instrument.");return;}
+   if(assetType==="MUTUAL_FUND"&&!selectedFund){setNotice("Choose the exact mutual fund scheme to load its NAV.");return;}
    try{
      if(assetType==="MUTUAL_FUND"&&investmentMode==="SIP"){
-       if(!onSaveSip||!selectedFund)return;
-       await onSaveSip({schemeCode:selectedFund.scheme_code,schemeName:selectedFund.scheme_name,monthlyAmount:Number(sipAmount),startDate:sipDate,nextInstallmentDate:sipDate});
+       return; // SIPs are calculated, reviewed and approved in the SIP setup above.
      }else {
        if(preview.cost===null||!Number.isFinite(preview.cost)){setNotice("Enter valid units and purchase cost.");return;}
        await onSave({symbol:assetType==="MUTUAL_FUND"?String(selectedFund!.scheme_code):symbol.trim(),assetType,quantity:Number(quantity),averageCost:preview.cost,lastPrice:lastPrice===""?null:Number(lastPrice),notes:selectedFund?.scheme_name||null});
@@ -75,33 +74,28 @@ export default function HoldingEditor({busy,onSave,onSaveSip,fundOnly=false,init
      reset();
    }catch{setNotice("This investment could not be saved. Your entries were kept so you can retry.");}
  }
- const open=suggestions.length>0||fundSuggestions.length>0,isSip=assetType==="MUTUAL_FUND"&&investmentMode==="SIP";
- return <form onSubmit={submit} className={`holding-editor${open?" suggestions-open":""}`}>
-  {open&&<button type="button" className="holding-suggestion-scrim" aria-label={assetType==="EQUITY"?"Close stock suggestions":"Close fund suggestions"} onMouseDown={event=>{event.preventDefault();setSuggestions([]);setFundSuggestions([]);}}/>}
+ const isStock=assetType==="EQUITY",isSip=!isStock&&investmentMode==="SIP";
+ return <form onSubmit={submit} className="holding-editor">
   <div className="holding-fields">
-   <label className="holding-symbol-field"><span>{assetType==="EQUITY"?"Stock":"Mutual fund"}</span><input aria-label="Symbol" autoComplete="off" placeholder={assetType==="EQUITY"?"Type R, Reliance, TCS…":"Type HDFC, index, flexi cap…"} required maxLength={100} value={symbol} onChange={e=>changeSymbol(e.target.value)} onKeyDown={event=>{if(event.key==="Escape"){setSuggestions([]);setFundSuggestions([]);}}}/>{searching&&<small>Finding matching {assetType==="EQUITY"?"stocks":"funds"}…</small>}
-    {suggestions.length>0&&<div className="holding-suggestions" role="listbox">{suggestions.map(item=><button type="button" role="option" aria-selected="false" key={item.instrument_key} onClick={()=>chooseStock(item)}><strong>{item.trading_symbol}</strong><span>{item.exchange_code} · {item.instrument_type||"Equity"}</span><small>{item.display_name||item.isin||item.instrument_key}</small></button>)}</div>}
-    {fundSuggestions.length>0&&<div className="holding-suggestions" role="listbox">{fundSuggestions.map(item=><button type="button" role="option" aria-selected="false" key={item.scheme_code} onClick={()=>chooseFund(item)}><strong>{item.scheme_name}</strong><span>Scheme {item.scheme_code}</span><small>{item.nav==null?"NAV unavailable":`NAV ${money(Number(item.nav))}${item.nav_date?` · ${item.nav_date}`:""}`}</small></button>)}</div>}
-   </label>
-   {!fundOnly&&<label><span>Investment type</span><select aria-label="Asset type" value={assetType} onChange={e=>{setAssetType(e.target.value);setInvestmentMode("ONE_TIME");reset();}}><option value="EQUITY">Stock</option><option value="MUTUAL_FUND">Mutual fund</option></select></label>}
-   {assetType==="MUTUAL_FUND"&&!fundOnly&&onSaveSip&&<label className="holding-mode"><span>How do you invest?</span><select aria-label="Mutual fund investment mode" value={investmentMode} onChange={e=>setInvestmentMode(e.target.value as "ONE_TIME"|"SIP")}><option value="ONE_TIME">One-time / lump sum</option><option value="SIP">SIP every month</option></select></label>}
-   {isSip?<>
-    <label><span>Monthly SIP amount</span><input aria-label="Monthly SIP amount" type="number" min="1" step="1" required value={sipAmount} onChange={e=>setSipAmount(e.target.value)}/></label>
-    <label><span>Next SIP date</span><input aria-label="Next SIP date" type="date" required value={sipDate} onChange={e=>setSipDate(e.target.value)}/></label>
-    <div className="holding-price holding-nav-readout"><span>Latest NAV (automatic)</span><strong>{lastPrice?money(Number(lastPrice)):"Choose a fund"}</strong></div>
-   </>:<>
+   <CatalogSearchDialog title={isStock?"Choose stock":"Choose mutual fund"} inputLabel="Symbol" value={symbol} onChange={value=>changeSymbol(value.slice(0,100))} pending={searching}
+    selection={selected?.trading_symbol??selectedFund?.scheme_name} placeholder={isStock?"Stock name or symbol":"Fund name or scheme code"}
+    results={isStock?suggestions.map(item=><button type="button" data-atlas-close-report key={item.instrument_key} onClick={()=>chooseStock(item)}><strong>{item.trading_symbol}</strong><span>{item.exchange_code} · {item.instrument_type||"Equity"}</span><small>{item.display_name||item.isin||item.instrument_key}</small></button>):
+     fundSuggestions.map(item=><button type="button" data-atlas-close-report key={item.scheme_code} onClick={()=>chooseFund(item)}><strong>{item.scheme_name}</strong><span>Scheme {item.scheme_code}</span><small>{item.nav==null?"NAV unavailable":`NAV ${money(Number(item.nav))}${item.nav_date?` · ${item.nav_date}`:""}`}</small></button>)}/>
+   {!fundOnly&&<label><span>Investment type</span><WorkspaceFilters label="Asset type" value={assetType} onChange={v=>{setAssetType(v);setInvestmentMode("ONE_TIME");reset();}} options={[{id:"EQUITY",label:"Stock"},{id:"MUTUAL_FUND",label:"Mutual fund"}]}/></label>}
+   {assetType==="MUTUAL_FUND"&&!fundOnly&&onSaveSip&&<label className="holding-mode"><span>How do you invest?</span><WorkspaceFilters label="Mutual fund investment mode" value={investmentMode} onChange={v=>setInvestmentMode(v as "ONE_TIME"|"SIP")} options={[{id:"ONE_TIME",label:"One-time / lump sum"},{id:"SIP",label:"SIP every month"}]}/></label>}
+   {isSip?<SipSetup fund={selectedFund} busy={busy} onSaved={async m=>{await onSipSaved?.(m);reset();}}/>:<>
     <label><span>{assetType==="EQUITY"?"Quantity":"Units held"}</span><input aria-label="Quantity" type="number" min="0.000001" step="any" required placeholder="e.g. 60" value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
-    {fundOnly&&<label><span>Purchase cost entry</span><select aria-label="Purchase cost entry" value={costMode} onChange={e=>setCostMode(e.target.value as "NAV"|"TOTAL")}><option value="NAV">Average purchase NAV</option><option value="TOTAL">Total cost of units held</option></select></label>}
+    {fundOnly&&<label><span>Purchase cost entry</span><WorkspaceFilters label="Purchase cost entry" value={costMode} onChange={v=>setCostMode(v as "NAV"|"TOTAL")} options={[{id:"NAV",label:"Average purchase NAV"},{id:"TOTAL",label:"Total cost of units held"}]}/></label>}
     {fundOnly&&costMode==="TOTAL"?<label><span>Total invested (remaining units)</span><input aria-label="Total invested" type="number" min="0" step="any" required placeholder="₹ total purchase cost" value={investedAmount} onChange={e=>setInvestedAmount(e.target.value)}/><small>Average buy NAV: {preview.cost===null?"—":preview.cost.toFixed(6)}</small></label>:<label><span>{assetType==="EQUITY"?"Average buy price":"Average buy NAV"}</span><input aria-label="Average cost" type="number" min="0" step="any" required placeholder="₹ per share / unit" value={averageCost} onChange={e=>setAverageCost(e.target.value)}/></label>}
-    <label className="holding-price"><span>{assetType==="EQUITY"?"Current price (automatic)":"Latest NAV (automatic)"}</span><input aria-label="Last price" type="number" min="0" step="any" placeholder={assetType==="EQUITY"?(selected?"Price unavailable":"Select a stock first"):"Select a fund first"} value={lastPrice} readOnly/>{selected&&<button className="quote-refresh" type="button" onClick={()=>void loadQuote(selected)}>Refresh price</button>}</label>
+    <label className="holding-price"><span>{assetType==="EQUITY"?"Current price (automatic)":"Latest NAV (automatic)"}</span><input aria-label="Last price" type="number" min="0" step="any" placeholder={assetType==="EQUITY"?(selected?"Price unavailable":"Select a stock first"):"Select a fund first"} value={lastPrice} readOnly={assetType!=="EQUITY"||Boolean(quote)} onChange={e=>setLastPrice(e.target.value)}/>{selected&&<button className="quote-refresh" type="button" onClick={()=>void loadQuote(selected)}>Refresh price</button>}</label>
    </>}
   </div>
   {fundOnly&&selectedFund&&existingFunds.some(f=>f.symbol===String(selectedFund.scheme_code))&&<p className="holding-notice">Existing holding selected. Save the total units currently owned and weighted average buy NAV; this replaces the saved position, not adds another purchase.</p>}
   {fundOnly&&<p className="muted tiny">Record units already allotted, including completed SIP installments. Saving a holding does not place an order or create a future SIP.</p>}
   {notice&&<p className="holding-notice" role="status">{notice}</p>}
   {quote&&<p className="holding-quote-meta">{quote.source} · Latest authorized quote · {new Date(quote.as_of).toLocaleString("en-IN")}</p>}
-  {!isSip&&<div className="holding-preview" aria-label="Automatic holding calculations"><div><span>Invested amount</span><strong>{money(preview.invested)}</strong></div><div><span>Current value</span><strong>{money(preview.value)}</strong></div><div><span>Gain / loss</span><strong className={(preview.pnl||0)>=0?"positive":"negative"}>{money(preview.pnl)}</strong></div></div>}
-  {isSip&&<p className="sip-safety-note">This saves your SIP schedule in ATLAS. It does not debit your bank or place an order.</p>}
-  <button className="primary holding-save" disabled={busy||!symbol.trim()||(isSip?(!sipAmount||!selectedFund):(!quantity||costInput===""||preview.cost===null))}>{busy?"Saving…":isSip?"Save SIP":"Save holding"} <span>→</span></button>
+  {!isSip&&<div className="holding-preview" aria-label="Automatic holding calculations"><div><span>Invested amount</span><strong>{money(preview.invested)}</strong></div><div><span>Current value</span><strong>{money(preview.value)}</strong></div><div><span>Gain / loss</span><strong className={financialTone(preview.pnl)}>{money(preview.pnl)}</strong></div></div>}
+  {isSip&&<p className="sip-safety-note">ATLAS records your SIP and calculates holdings; it does not debit your bank or place an order.</p>}
+  {!isSip&&<button className="primary holding-save" disabled={busy||!symbol.trim()||!quantity||costInput===""||preview.cost===null}>{busy?"Saving…":"Save holding"} <span>→</span></button>}
  </form>;
 }

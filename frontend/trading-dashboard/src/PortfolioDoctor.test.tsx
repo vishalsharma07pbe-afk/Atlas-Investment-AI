@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {cleanup,render,screen} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen} from "@testing-library/react";
 import PortfolioDoctor from "./PortfolioDoctor";
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
@@ -9,7 +9,7 @@ describe("portfolio doctor",()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({generated_at:"2026-11-24T10:00:00Z",holding_count:1,attention_count:1,data_gap_count:1,notice:"Research only",holdings:[{id:1,symbol:"TEST",asset_type:"EQUITY",exchange:"NSE",status:"REVIEW_REQUIRED",weight_percent:100,recorded_return_percent:-20,evidence_date:null,history_count:0,change_20_observations_percent:null,recent_peak_change_percent:null,findings:["Review concentration."],missing_evidence:["No history"]}]})})));
   render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
   expect(await screen.findByText("Review concentration.")).toBeTruthy();
-  expect(screen.getByText("TEST")).toBeTruthy();
+  expect(screen.getByText("TEST",{selector:"strong"})).toBeTruthy();
   expect(screen.getByText("Needs review")).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith("/api/v1/portfolio/review",expect.objectContaining({cache:"no-store"}));
  });
@@ -27,9 +27,14 @@ it("renders exact-scheme history and local-only company review without a manual 
  {...base,id:2,symbol:"123456",asset_type:"MUTUAL_FUND",exchange:null,fund_history_evidence:{scheme_name:"Example exact scheme",nav:100,nav_date:"2026-11-23",cagr_3y_percent:12,drawdown_3y_percent:-10,sources:["AMFI","MFAPI"],notice:"Historical only"}}
  ]})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"TEST"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Company thesis & local AI review"}));
  expect(await screen.findByText("Local AI · OLLAMA")).toBeTruthy();
  expect(screen.getByText(/Sector comparison needs further evidence/)).toBeTruthy();
- expect(screen.getByText(/Example exact scheme/)).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
+ fireEvent.click(await screen.findByRole("button",{name:"Example exact scheme"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Exact scheme historical evidence"}));
+ expect(screen.getByText(/Example exact scheme · NAV/)).toBeTruthy();
  expect(screen.getByText("+12.00%")).toBeTruthy();
  expect(fetch).toHaveBeenCalledTimes(1);
 });
@@ -44,6 +49,7 @@ it("shows the recorded SIP cash comparison when the owner has no holdings",async
   ]}})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
  expect(await screen.findByText("Compare recorded SIP installments")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"Compare recorded SIP installments"}));
  expect(screen.getByText(/Redirect future installments to Comparison fund/)).toBeTruthy();
  expect(screen.getByText(/switch or redemption requires separate lot, tax and exit-load evidence/)).toBeTruthy();
 });
@@ -56,8 +62,10 @@ it("prioritizes thesis review prompts and explains evidence gaps automatically",
  {...base,id:2,symbol:"REVIEW",thesis_summary:summary}
  ]})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"Investment research summary"}));
  expect(await screen.findByText(/P\/E 25.00 vs sector 15.00/)).toBeTruthy();
  expect(screen.getByText("Upstox provider ratios",{exact:false})).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name: /Unverified or missing evidence/}));
  expect(screen.getByText("Official filings unverified.")).toBeTruthy();
  expect(screen.getAllByRole("article")[0].textContent).toContain("REVIEW");
  expect(fetch).toHaveBeenCalledTimes(1);
@@ -70,6 +78,7 @@ it("automatically displays partial diversification coverage and missing adjusted
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
  expect(await screen.findByRole("heading",{name:"Diversification & concentration"})).toBeTruthy();
  expect(screen.getByText("Complete missing classification.")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"Historical equity correlation"}));
  expect(screen.getByText("Comparable adjusted return history unavailable.")).toBeTruthy();
  expect(screen.getByText("Partial classification or pricing coverage.")).toBeTruthy();
  expect(fetch).toHaveBeenCalledTimes(1);
@@ -119,6 +128,7 @@ it("shows exact held fund secondary disclosures and composition without a recomm
  status:"SECONDARY_REPORTED_EVIDENCE",notice:"Not independently verified.",disclosure:{scheme_name:"Held Example Fund",source:"TIGZIG_AMFI_DERIVED",plan:"REGULAR",ter_percent:1.4,riskometer:"VERY_HIGH"},portfolio:{portfolio_date:"2026-10-31",source:"TIGZIG_AMC_DERIVED",exact_listed_equity_weight_percent:90,top_10_exact_equity_weight_percent:40,top_holdings:[{isin:"INE002A01018",name:"Example Company",weight_percent:10}],underlying_research:{status:"REPORTED_HISTORICAL_DRIVERS_ONLY",annual_statement_weight_percent:60,deterioration_review_weight_percent:25,notice:"Historical only."},notice:"Reported composition."}}};
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({generated_at:"2026-11-25T10:00:00Z",holding_count:1,attention_count:0,data_gap_count:0,notice:"Research only",holdings:[holding]})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"Fund disclosures and portfolio quality"}));
  expect(await screen.findByText("Held Example Fund · REGULAR")).toBeTruthy();
  expect(screen.getByText(/1.40%/)).toBeTruthy();
  expect(screen.getByText(/Underlying deterioration observations: 25.00%/)).toBeTruthy();
@@ -134,10 +144,13 @@ it("prioritizes dated fund disclosure changes and does not treat lower fees as r
  {...base,id:2,symbol:"HIGHERFEE",fund_thesis_changes:[change]}
  ]})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
- expect(await screen.findByText("HIGHERFEE")).toBeTruthy();
+ expect(await screen.findByText("HIGHERFEE",{selector:"strong"})).toBeTruthy();
  expect(screen.getAllByRole("article")[0].textContent).toContain("HIGHERFEE");
  expect(screen.getByText(/0.7% \(2026-11-24\) → 0.9% \(2026-11-25\)/)).toBeTruthy();
+ expect(screen.getByText(/Review required. Secondary reported evidence/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"LOWERFEE"}));
  expect(screen.getByText(/Observation only. Secondary reported evidence/)).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"HIGHERFEE"}));
  expect(screen.getByText("Needs review")).toBeTruthy();
 });
 
@@ -199,11 +212,17 @@ it("shows mapped combined equity exposure and same-date overlap without extra AP
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({generated_at:"2026-11-25T10:00:00Z",holding_count:1,attention_count:0,data_gap_count:0,notice:"Research only",holdings:[holding],diversification})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
  expect(await screen.findByRole("heading",{name:"Combined equity exposure and fund overlap"})).toBeTruthy();
- expect(screen.getAllByText("₹590")).toHaveLength(2);
- expect(screen.getAllByText("59.00%")).toHaveLength(2);
+ fireEvent.click(await screen.findByRole("button",{name:/Largest combined equity exposures/}));
+ expect(screen.getByText("₹590")).toBeTruthy();
+ expect(screen.getByText("59.00%")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
+ fireEvent.click(await screen.findByRole("button",{name:/Same-date fund overlap/}));
+ 
  expect(screen.getByText("50.00%")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Dated secondary disclosures.")).toBeTruthy();
  expect(screen.getByText("3 hidden concentration or high overlap review observations.")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:/Combined sector exposure/}));
  expect(screen.getByText("energy · Review")).toBeTruthy();
  expect(screen.getByText("1 sectors exceed the illustrative 40% portfolio review threshold.")).toBeTruthy();
  expect(screen.getByText("Whole recorded portfolio denominator.")).toBeTruthy();
@@ -221,10 +240,13 @@ it("shows historical fixed-weight alternatives and observed variability automati
  expect(screen.getByText("30.00%")).toBeTruthy();
  expect(screen.getByText("In-sample only.")).toBeTruthy();
  expect(screen.getByText("One-time transaction cost sensitivity")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"One-time transaction cost sensitivity"}));
  expect(screen.getByText("₹600")).toBeTruthy();
  expect(screen.getByText("0.3000%")).toBeTruthy();
  expect(screen.getByText("Hypothetical transaction charges.")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Chronological allocation validation")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"Chronological allocation validation"}));
  expect(screen.getByText(/higher observed holdout variability/)).toBeTruthy();
  expect(screen.getByText("Conditional on current holdings, not a point-in-time backtest.")).toBeTruthy();
  expect(fetch).toHaveBeenCalledTimes(1);
@@ -257,14 +279,22 @@ it("shows provisional recorded acquisition dates and reconciliation gaps",async(
  expect(await screen.findByRole("heading",{name:"Recorded acquisition history"})).toBeTruthy();
  expect(screen.getByText("Provisionally reconciled")).toBeTruthy();
  expect(screen.getByText("No recorded trades")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:/LOTTEST · .*provisional open lots/}));
  expect(screen.getByText("2025-10-21")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Provisional journal evidence, not verified tax lots.")).toBeTruthy();
  expect(screen.getByRole("heading",{name:"Hypothetical sale gain and loss research"})).toBeTruthy();
+ expect(screen.getAllByText("₹120")).toHaveLength(1);
+ fireEvent.click(await screen.findByRole("button",{name:/direct equity allocation.*equal weights.*evidence/i}));
  expect(screen.getAllByText("₹120")).toHaveLength(2);
- expect(screen.getAllByText("Withheld")).toHaveLength(3);
- expect(screen.getByText("MISSING: reconciled journal acquisition lots required")).toBeTruthy();
  expect(screen.getByText("100–400")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
+ expect(screen.getAllByText("Withheld")).toHaveLength(3);
+ fireEvent.click(await screen.findByRole("button",{name:/concentration redistribution.*evidence/i}));
+ expect(screen.getByText("MISSING: reconciled journal acquisition lots required")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Conditional listed-equity tax reference")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"Conditional listed-equity tax reference"}));
  expect(screen.getByText("₹16.5")).toBeTruthy();
  expect(screen.getByText(/Missing tax evidence/)).toBeTruthy();
  expect(fetch).toHaveBeenCalledTimes(1);
@@ -276,6 +306,7 @@ it("shows conditional current fund exit loads and withholds unsupported scenario
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({generated_at:"2026-11-25T10:00:00Z",holding_count:1,attention_count:0,data_gap_count:0,notice:"Research only",holdings:[holding],fund_exit_load_research})})));
  render(<PortfolioDoctor revision={0} onSettings={()=>{}}/>);
  expect(await screen.findByRole("heading",{name:"Conditional fund exit-load research"})).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:/concentration redistribution · 5 new identities · Withheld/}));
  expect(screen.getByText("₹796")).toBeTruthy();
  expect(screen.getByText("Complex or incomplete terms require official scheme review.")).toBeTruthy();
  expect(screen.getAllByText("Withheld")).toHaveLength(2);
@@ -305,6 +336,7 @@ it("shows automatic no-sale monthly contribution research without asking for a b
  expect(await screen.findByRole("heading",{name:"Automatic monthly contribution research"})).toBeTruthy();
  expect(screen.getByText("₹251.25")).toBeTruthy();
  expect(screen.getByText(/25.0000% \/ 55.0000% · Within illustrative limits/)).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"5 hypothetical new identities · monthly breakdown"}));
  expect(screen.getByText("New identity 1: ₹50")).toBeTruthy();
  expect(screen.getByText("No assumed budget.")).toBeTruthy();
  expect(fetch).toHaveBeenCalledTimes(1);
@@ -315,10 +347,15 @@ it("prioritizes non-price business evidence in the compact summary",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({holding_count:1,attention_count:1,data_gap_count:1,generated_at:"2026-11-24T10:00:00Z",holdings:[holding]})})));
  render(<PortfolioDoctor compact revision={0} onSettings={()=>{}}/>);
  expect(await screen.findByText("Reported operating cash flow fell between matched annual periods.")).toBeTruthy();
- expect(screen.getByText("Dated company statements")).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:"Review holding"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Evidence"}));
+ expect(screen.getByText(/Dated company statements/)).toBeTruthy();
+ fireEvent.click(await screen.findByRole("button",{name:/Unverified or missing evidence/}));
  expect(screen.getByText("Official filing unverified")).toBeTruthy();
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
+ fireEvent.click(screen.getAllByRole("button",{name:"Close report"}).slice(-1)[0]);
  expect(screen.getByText("Business evidence review")).toBeTruthy();
- expect(screen.getByText("Next research step")).toBeTruthy();
+ expect(screen.queryByText("Next research step")).toBeNull();
  expect(screen.queryByText("Recorded loss")).toBeNull();
 });
 

@@ -1,7 +1,8 @@
+import {ReportDialog} from "./WorkspaceUI";
 import {termsIn,type Term} from "./coachLanguage";
 
 /** CO-22: a short tap-to-read note for each specialist term used on Layers 1 and 2.
- * Plain beginner language, no advice. Native <details>, so it opens with a tap or the keyboard. */
+ * Plain beginner language, no advice. Opens from an accessible report button. */
 export const TERM_NOTES:Record<Term,string>={
  "similar funds":"Other funds in the same category, plan and option, so the comparison is fair.",
  "Riskometer":"A coloured dial shown on every fund. It rates how much the fund's value can swing, from low to very high.",
@@ -17,7 +18,7 @@ export const TERMS_TITLE="What these words mean";
 export default function CoachTerms({strings}:{strings:string[]}){
  const used=termsIn(strings);
  if(!used.length)return null;
- return <details className="coach-terms"><summary>{TERMS_TITLE}</summary>
+ return <ReportDialog title={TERMS_TITLE} className="coach-terms" retainContent>
   <dl>{used.map(t=><div key={t}><dt>{t}</dt><dd>{TERM_NOTES[t]}</dd></div>)}</dl>
- </details>;
+ </ReportDialog>;
 }

@@ -6,6 +6,7 @@ No persistence, scheduled network fetch or independently verified feed entitleme
 from datetime import datetime,date
 from decimal import Decimal,InvalidOperation
 from math import isfinite
+from zoneinfo import ZoneInfo
 from pydantic import BaseModel,Field
 
 MAX_TEXT_BYTES=2_000_000
@@ -17,7 +18,7 @@ class AmfiImportRequest(BaseModel):
     source_name:str="AMFI NAV text supplied by user"
 
 def parse_amfi(text:str,scheme_codes:list[str],today:date|None=None)->dict:
-    today=today or date.today()
+    today=today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
     if len(text.encode("utf-8"))>MAX_TEXT_BYTES:raise ValueError("NAV file exceeds size limit")
     if len(scheme_codes)>200 or not scheme_codes or any(not code.isascii() or not code.isdecimal() or len(code)>12 for code in scheme_codes):
         raise ValueError("Invalid scheme code selection")
@@ -43,15 +44,15 @@ def parse_amfi(text:str,scheme_codes:list[str],today:date|None=None)->dict:
             found.pop(code,None)
             continue
         seen.add(code)
-        if len(parts)<6:
+        if len(parts) not in (6,8):
             rejected+=1
             continue
         try:
-            value=Decimal(parts[4].strip())
+            value=Decimal(parts[-2].strip())
             if not value.is_finite() or value<=0:raise ValueError("Invalid NAV")
-            nav_date=datetime.strptime(parts[5].strip(),"%d-%b-%Y").date()
+            nav_date=datetime.strptime(parts[-1].strip(),"%d-%b-%Y").date()
             if nav_date>today:raise ValueError("Future NAV")
-            name=parts[3].strip()
+            name=" - ".join(part.strip() for part in parts[3:-2] if part.strip())
             if not name or len(name)>240:raise ValueError("Invalid scheme name")
             nav=float(value)
             if not isfinite(nav) or nav<=0:raise ValueError("NAV exceeds supported numeric range")

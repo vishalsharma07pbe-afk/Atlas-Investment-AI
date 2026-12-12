@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {chooseValue} from "./workspaceTestActions";
 import {afterEach,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import ResearchJournal from "./ResearchJournal";
@@ -10,7 +11,7 @@ it("loads notes and filters by status",async()=>{
   vi.stubGlobal("fetch",mock);
   render(<ResearchJournal/>);
   await waitFor(()=>expect(screen.getByText("Synthetic test thesis")).toBeTruthy());
-  fireEvent.change(screen.getByLabelText("Filter journal status"),{target:{value:"CLOSED"}});
+  chooseValue("Filter journal status","CLOSED");
   expect(screen.queryByText("Synthetic test thesis")).toBeNull();
   expect(screen.getByText("Other synthetic thesis")).toBeTruthy();
 });
@@ -33,7 +34,7 @@ it("searches note fields together with the status filter without another API cal
   render(<ResearchJournal/>);
   await screen.findByText("First thesis");
   fireEvent.change(screen.getByLabelText("Search research notes"),{target:{value:"BALANCE SHEET"}});
-  fireEvent.change(screen.getByLabelText("Filter journal status"),{target:{value:"CLOSED"}});
+  chooseValue("Filter journal status","CLOSED");
   expect(screen.queryByText("First thesis")).toBeNull();
   expect(screen.getByText("Second thesis")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Search research notes"),{target:{value:"missing"}});

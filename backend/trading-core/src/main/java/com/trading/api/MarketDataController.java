@@ -1,6 +1,8 @@
 package com.trading.api;
 
 import java.util.*;
+import java.time.*;
+import com.trading.market.MarketCalendarService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -11,6 +13,19 @@ import org.springframework.web.server.ResponseStatusException;
 public class MarketDataController {
   private final JdbcTemplate jdbc;
   public MarketDataController(JdbcTemplate jdbc){this.jdbc=jdbc;}
+
+  /** Calendar phase and most recent completed verified session for display. */
+  @GetMapping("/session-status")
+  public Map<String,Object> sessionStatus(){
+    AuthSecurity.currentUser();
+    var calendar=new MarketCalendarService(jdbc);
+    Instant now=Instant.now();
+    Map<String,Object> result=new LinkedHashMap<>();
+    for(String exchange:List.of("NSE","BSE"))
+      result.put(exchange,calendar.displaySessionContext(exchange,now));
+    result.put("observed_at",now.toString());
+    return result;
+  }
 
   @GetMapping("/instruments/{id}/candles")
   @org.springframework.transaction.annotation.Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)

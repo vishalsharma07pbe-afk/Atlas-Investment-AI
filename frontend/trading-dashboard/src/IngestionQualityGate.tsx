@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useState} from "react";
 
 type Dataset="EQUITY_QUOTES"|"EQUITY_DAILY"|"MF_NAV";
@@ -35,14 +36,14 @@ export default function IngestionQualityGate(){
   return <section className="panel glass quality-gate-card" aria-label="Ingestion quality preflight">
     <div className="sectionhead"><div className="section-copy"><small className="section-kicker">PRE-INGESTION VALIDATION</small><h2>Ingestion batch quality gate</h2>
       <p>Inspect candidate observations for freshness and duplicates before any provider integration. This does not authorize, store or publish market data.</p></div></div>
-    <div className="control-grid control-grid-2 quality-controls"><label><span>Dataset</span><select value={dataset} onChange={e=>setDataset(e.target.value as Dataset)}>
-      <option value="EQUITY_QUOTES">Equity quotes (120s SLA)</option>
-      <option value="EQUITY_DAILY">Equity daily (48h SLA)</option>
-      <option value="MF_NAV">Mutual fund NAV (7d SLA)</option>
-    </select></label>
-    <label><span>Collection mode</span><select value={mode} onChange={e=>setMode(e.target.value as Mode)}>
-      <option value="MANUAL_IMPORT">Manual import</option><option value="AUTOMATED_FETCH">Automated fetch</option><option value="STREAM">Stream</option>
-    </select></label></div>
+    <div className="control-grid control-grid-2 quality-controls"><div className="atlas-choice-wrapper"><ChoiceField label="Dataset" value={dataset} onChange={choice=>setDataset(choice as Dataset)}>
+      <ChoiceOption value="EQUITY_QUOTES">Equity quotes (120s SLA)</ChoiceOption>
+      <ChoiceOption value="EQUITY_DAILY">Equity daily (48h SLA)</ChoiceOption>
+      <ChoiceOption value="MF_NAV">Mutual fund NAV (7d SLA)</ChoiceOption>
+    </ChoiceField></div>
+    <div className="atlas-choice-wrapper"><ChoiceField label="Collection mode" value={mode} onChange={choice=>setMode(choice as Mode)}>
+      <ChoiceOption value="MANUAL_IMPORT">Manual import</ChoiceOption><ChoiceOption value="AUTOMATED_FETCH">Automated fetch</ChoiceOption><ChoiceOption value="STREAM">Stream</ChoiceOption>
+    </ChoiceField></div></div>
     <p>Paste a JSON array of observations. Each requires <code>instrument</code>, timezone-aware <code>observed_at</code>, positive <code>value</code> and <code>source_id</code>. Do not paste credentials.</p>
     <label className="field field-full"><span>Candidate observations</span><textarea className="editor quality-editor" aria-label="Candidate observation JSON" rows={5} value={payload} onChange={e=>setPayload(e.target.value)} maxLength={100000} spellCheck={false}/></label>
     <div className="compact-form-actions"><button className="primary" type="button" onClick={()=>void inspect()} disabled={busy}>{busy?"Checking…":"Validate batch"}</button></div>

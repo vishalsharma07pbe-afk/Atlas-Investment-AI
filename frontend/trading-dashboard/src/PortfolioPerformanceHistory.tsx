@@ -1,3 +1,4 @@
+import {financialTone,ReportDialog,ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import CasStatementReview from "./CasStatementReview";
 import {ValueHistory,type ValuePoint} from "./TerminalCharts";
 import PortfolioBenchmarkRisk,{type BenchmarkRisk} from "./PortfolioBenchmarkRisk";
@@ -94,7 +95,7 @@ export default function PortfolioPerformanceHistory({revision=0}:{revision?:numb
       <div><small>MAX DRAWDOWN</small><strong>{percent(performance.maximum_drawdown_percent)}</strong><span>{performance.snapshot_count} dated valuations</span>{performance.maximum_drawdown_percent==null&&<span>{statusText(performance.drawdown_status)}</span>}</div>
     </div>
     <CasStatementReview onRecorded={()=>void load()}/>
-    <details className="terminal-performance-details"><summary>Detailed returns, benchmark, risk and cash-flow tools</summary>
+    <ReportDialog title="Detailed returns, benchmark, risk and cash-flow tools" className="terminal-performance-details" retainContent>
     {performance.flow_adjusted_status&&<section aria-label="Cash-flow-adjusted performance">
       <h3>Cash-flow-adjusted performance estimate</h3>
       <div className="portfolio-history-metrics">
@@ -109,7 +110,7 @@ export default function PortfolioPerformanceHistory({revision=0}:{revision?:numb
       <h3>Trailing portfolio returns and benchmark reference</h3>
       <p className="muted tiny">{performance.benchmark_reference} · Price reference only, not total return or a personalized benchmark.</p>
       {performance.benchmark_history_status&&<p className="muted tiny">{performance.benchmark_history_status==="STORED_OBSERVATIONS_AVAILABLE"?`${performance.benchmark_eligible_observation_count??0} eligible stored index dates in the portfolio history window · latest ${performance.benchmark_latest_eligible_date??"unknown"}. Coverage does not guarantee matched benchmark endpoints.`:"No eligible index history for this portfolio window. Automatic collection requires authorized data access and a stored exchange calendar."}</p>}
-      <div className="terminal-period-chart" aria-label="Recorded trailing return comparison">{performance.rolling_performance.map(window=>{const value=window.returnPercent;const max=Math.max(1,...(performance.rolling_performance??[]).map(w=>w.returnPercent==null?0:Math.abs(w.returnPercent)).filter(Number.isFinite));const valid=value!==null&&Number.isFinite(value)&&window.status==="AVAILABLE_ESTIMATE";return <div className="terminal-period-row" key={window.days}><span>{window.days} days</span><div className="terminal-period-track" aria-hidden="true">{valid&&<i className={value!>=0?"gain":"loss"} style={{width:(Math.abs(value!)/max*50)+"%",left:value!>=0?"50%":(50-Math.abs(value!)/max*50)+"%"}}/>}</div><strong className={valid?(value!>=0?"positive":"negative"):""}>{valid?`${value!>=0?"+":""}${value!.toFixed(2)}%`:"Unavailable"}</strong></div>;})}</div>
+      <div className="terminal-period-chart" aria-label="Recorded trailing return comparison">{performance.rolling_performance.map(window=>{const value=window.returnPercent;const max=Math.max(1,...(performance.rolling_performance??[]).map(w=>w.returnPercent==null?0:Math.abs(w.returnPercent)).filter(Number.isFinite));const valid=value!==null&&Number.isFinite(value)&&window.status==="AVAILABLE_ESTIMATE";return <div className="terminal-period-row" key={window.days}><span>{window.days} days</span><div className="terminal-period-track" aria-hidden="true">{valid&&<i className={value!>=0?"gain":"loss"} style={{width:(Math.abs(value!)/max*50)+"%",left:value!>=0?"50%":(50-Math.abs(value!)/max*50)+"%"}}/>}</div><strong className={valid?financialTone(value):""}>{valid?`${value!>=0?"+":""}${value!.toFixed(2)}%`:"Unavailable"}</strong></div>;})}</div>
       <div className="portfolio-history-metrics">
       {performance.rolling_performance.map(window=><div key={window.days}><small>{window.days} DAYS</small><strong>{percent(window.returnPercent)}</strong>
         <span>Adjusted drawdown: {percent(window.drawdownPercent)}</span>
@@ -130,12 +131,12 @@ export default function PortfolioPerformanceHistory({revision=0}:{revision?:numb
     {performance.valuation_through&&<p className="muted tiny">Performance through {performance.valuation_through} · {performance.external_flows_after_valuation??0} later external flows excluded · {performance.incomplete_snapshot_count??0} incomplete historical valuations · {performance.future_snapshot_count??0} future valuations excluded.</p>}
     {performance.automatic_snapshot_count!==undefined&&<div className="muted tiny"><p>Automatic evening valuation records: {performance.automatic_snapshot_count}. Automatic capture runs while the local backend is enabled and has sufficient recorded prices; missing days are not reconstructed.</p>{performance.latest_capture_source&&<p>Latest capture: {performance.latest_capture_source==="AUTO_RECORDED"?"Automatic":performance.latest_capture_source==="MANUAL_RECORDED"?"Manual":"Legacy recorded"}{performance.latest_oldest_price_at&&performance.latest_newest_price_at?` · Price observations: ${performance.latest_oldest_price_at} to ${performance.latest_newest_price_at}`:" · Price observation timestamps unavailable"}. Recorded values are not certified market closes.</p>}</div>}
     <form className="portfolio-cashflow-form" onSubmit={event=>void saveFlow(event)}>
-      <label>Cash-flow type<select value={type} onChange={event=>setType(event.target.value)}><option value="DEPOSIT">Money added</option><option value="WITHDRAWAL">Money withdrawn</option><option value="DIVIDEND">Dividend paid out to you</option><option value="FEE">Fee paid from outside portfolio</option></select></label>
+      <div className="atlas-choice-wrapper"><ChoiceField label="Cash-flow type" value={type} onChange={choice=>setType(choice)}><ChoiceOption value="DEPOSIT">Money added</ChoiceOption><ChoiceOption value="WITHDRAWAL">Money withdrawn</ChoiceOption><ChoiceOption value="DIVIDEND">Dividend paid out to you</ChoiceOption><ChoiceOption value="FEE">Fee paid from outside portfolio</ChoiceOption></ChoiceField></div>
       <label>Date<input type="date" max={istToday()} value={date} onChange={event=>setDate(event.target.value)} required/></label>
       <label>Amount (₹)<input type="number" min="0.01" step="0.01" value={amount} onChange={event=>setAmount(event.target.value)} required/></label>
       <button type="submit" disabled={busy||!amount}>Save cash flow</button>
     </form>
     {message&&<p className="muted tiny" role="status">{message}</p>}
-    <p className="muted tiny">{performance.methodology||"XIRR and drawdown remain unavailable until enough dated, user-owned records exist."}</p></details>
+    <p className="muted tiny">{performance.methodology||"XIRR and drawdown remain unavailable until enough dated, user-owned records exist."}</p></ReportDialog>
   </section>;
 }

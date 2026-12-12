@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from .config import settings
 from .multi_provider_quotes import ProviderFailure, _request, _timestamp
@@ -35,6 +36,33 @@ def _unavailable(reason: str) -> dict:
         "items": [],
         "notice": "No index values are shown unless an authorized provider returns them.",
     }
+
+
+def _daily_close(item, observed):
+    """The provider OHLC session is separate from last traded price.
+    The caller must still verify the exchange calendar and completion.
+    Never infer a close from an undated quote or a prior-close default.
+    """
+    ohlc = item.get("ohlc")
+    if not isinstance(ohlc, dict):
+        return None
+    try:
+        stamp = _timestamp(ohlc.get("ts"))
+        ist = ZoneInfo("Asia/Kolkata")
+        day = stamp.astimezone(ist).date()
+        if stamp > observed or day != observed.astimezone(ist).date():
+            return None
+        close = _number(ohlc.get("close"), positive=True)
+        previous = _number(item.get("prev_close_price"), positive=True)
+        low = _number(ohlc.get("low"), positive=True)
+        high = _number(ohlc.get("high"), positive=True)
+        if not low <= close <= high:
+            return None
+        return {"date": day.isoformat(), "price": float(close),
+                "change": float(close - previous),
+                "change_percent": float((close - previous) / previous * 100)}
+    except ProviderFailure:
+        return None
 
 
 def snapshots() -> dict:
@@ -71,12 +99,12 @@ def snapshots() -> dict:
             continue
         try:
             price = _number(item.get("last_price"), positive=True)
-            change = _number(item.get("net_change", 0))
             previous_value = item.get("prev_close_price")
-            previous = (_number(previous_value, positive=True)
-                        if previous_value is not None else price - change)
+            previous = (_number(previous_value, positive=True) if previous_value is not None
+                        else price - _number(item.get("net_change")))
             if previous <= 0:
                 raise ProviderFailure("PROVIDER_SCHEMA_INVALID")
+            change = price - previous
             observed = _timestamp(item.get("last_trade_time"))
         except ProviderFailure:
             continue
@@ -94,6 +122,7 @@ def snapshots() -> dict:
             "as_of": observed.isoformat(),
             "freshness": "LIVE" if age <= 300 else "DELAYED",
             "age_seconds": age,
+            "daily_close": _daily_close(item, observed),
         })
 
     if not items:

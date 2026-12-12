@@ -1,3 +1,4 @@
+import {ReportDialog,ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useState} from "react";
 import {buildMix,redirectSip,type MixInput,type Slice} from "./portfolioMix";
 
@@ -41,7 +42,7 @@ export default function PortfolioMixMap({diversification}:{diversification:MixIn
     <p>{sentence}</p>
     <p className="muted tiny">No target mix has been recorded, so this shows today's mix only. It does not say you hold too much or too little of anything.</p>
     {mix.categoryCoverage!=null&&mix.categoryCoverage<100&&<p role="status">We could place {pct(mix.categoryCoverage)} of your fund money into a type. The rest stays "Not classified".</p>}
-    <details><summary>Industries behind your money, and the numbers</summary>
+    <ReportDialog title="Industries behind your money, and the numbers" retainContent>
       {mix.sectors.length>0?<>
         <MixBar title="Industries as a share of your whole portfolio" slices={mix.sectors}/>
         <p className="muted tiny">Based on fund holdings reported on {mix.sectorDate??"an unknown date"}. {mix.sectorCoverage!=null?`${pct(mix.sectorCoverage)} of your portfolio could be placed in an industry; the rest is not shown.`:""}</p>
@@ -49,16 +50,16 @@ export default function PortfolioMixMap({diversification}:{diversification:MixIn
       <div className="tablewrap"><table><thead><tr><th>Type of fund</th><th>Share of fund money</th></tr></thead><tbody>
         {mix.categories.map(c=><tr key={c.label}><td>{c.label}</td><td>{pct(c.percent)}</td></tr>)}
       </tbody></table></div>
-    </details>
-    <details><summary>What if I send future SIP money somewhere else?</summary>
+    </ReportDialog>
+    <ReportDialog title="What if I send future SIP money somewhere else?" retainContent>
       {mix.fundValue==null||known.length<2
         ?<p>We need at least two known fund types and a recorded fund value to show this.</p>
         :<>
           <div className="compact-data-form">
             <label>Monthly SIP amount (₹)<input type="number" min="1" step="1" value={monthly} onChange={e=>setMonthly(e.target.value)}/></label>
-            <label>For how many months<select value={months} onChange={e=>setMonths(e.target.value)}>{["6","12","24","36"].map(m=><option key={m} value={m}>{m}</option>)}</select></label>
-            <label>Now going to<select value={fromValue} onChange={e=>setFrom(e.target.value)}>{known.map(k=><option key={k}>{k}</option>)}</select></label>
-            <label>Move it to<select value={toValue} onChange={e=>setTo(e.target.value)}>{known.filter(k=>k!==fromValue).map(k=><option key={k}>{k}</option>)}</select></label>
+            <div className="atlas-choice-wrapper"><ChoiceField label="For how many months" value={months} onChange={choice=>setMonths(choice)}>{["6","12","24","36"].map(m=><ChoiceOption key={m} value={m}>{m}</ChoiceOption>)}</ChoiceField></div>
+            <div className="atlas-choice-wrapper"><ChoiceField label="Now going to" value={fromValue} onChange={choice=>setFrom(choice)}>{known.map(k=><ChoiceOption key={k}>{k}</ChoiceOption>)}</ChoiceField></div>
+            <div className="atlas-choice-wrapper"><ChoiceField label="Move it to" value={toValue} onChange={choice=>setTo(choice)}>{known.filter(k=>k!==fromValue).map(k=><ChoiceOption key={k}>{k}</ChoiceOption>)}</ChoiceField></div>
           </div>
           {result?<>
             <p>Over {result.months} months you would add {inr(result.added)}.</p>
@@ -67,6 +68,6 @@ export default function PortfolioMixMap({diversification}:{diversification:MixIn
             <p className="muted tiny">Only your new money is moved. Nothing is sold, and no growth is assumed. This is a research illustration, not advice.</p>
           </>:<p className="muted tiny">Enter a monthly amount to compare.</p>}
         </>}
-    </details>
+    </ReportDialog>
   </section>;
 }

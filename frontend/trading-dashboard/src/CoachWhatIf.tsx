@@ -1,4 +1,5 @@
-import {useState} from "react";
+import {ReportDialog} from "./WorkspaceUI";
+import {useEffect,useRef,useState} from "react";
 import CoachTerms from "./CoachTerms";
 import {CoachLadder} from "./FundCoachCard";
 import {MixBar} from "./PortfolioMixMap";
@@ -38,21 +39,35 @@ async function readMandate():Promise<Mandate|null>{
 export default function CoachWhatIf({summary,diversification,onCapped}:Props){
  const [form,setForm]=useState<Form>(EMPTY);
  const [answer,setAnswer]=useState<SessionAnswer|null>(null);
+ const [formOpen,setFormOpen]=useState(false);
  const [error,setError]=useState("");const [busy,setBusy]=useState(false);
+ const request=useRef<AbortController|null>(null);
+ useEffect(()=>()=>request.current?.abort(),[]);
  const categories=diversification.fund_category_exposure.filter(c=>c.label!=="Unknown"&&c.weight_percent>0);
  const set=(k:keyof Omit<Form,"mix">)=>(e:{target:{value:string}})=>setForm(f=>({...f,[k]:e.target.value}));
  async function submit(){
+  if(request.current)return;
+  const active=new AbortController();
+  request.current=active;
   setError("");setBusy(true);
   try{
    const mandate=await readMandate();
+   if(active.signal.aborted)return;
    const built=buildRequest(form,summary,categories,mandate);
    if("error" in built){setError(built.error);return;}
-   const r=await fetch(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(built.body),cache:"no-store"});
+   const r=await fetch(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(built.body),cache:"no-store",signal:active.signal});
    if(!r.ok)throw Error("bad");
    const a:SessionAnswer=await r.json();
-   setAnswer(a);onCapped?.(a.suppressed_existing,a.cap_note);
-  }catch{setAnswer(null);setError(TEXT.failed);}
-  finally{setBusy(false);}
+   if(active.signal.aborted)return;
+   setAnswer(a);setForm(EMPTY);setFormOpen(false);onCapped?.(a.suppressed_existing,a.cap_note);
+  }catch{if(!active.signal.aborted){setAnswer(null);setError(TEXT.failed);}}
+  finally{if(request.current===active){request.current=null;setBusy(false);}}
+ }
+ function toggleForm(open:boolean){
+  if(!open){
+   request.current?.abort();request.current=null;setBusy(false);setForm(EMPTY);setError("");
+  }
+  setFormOpen(open);
  }
  const field=(k:keyof Omit<Form,"mix">,type:"text"|"date"="text")=><label key={k}>{TEXT.fields[k]}
   <input type={type} inputMode={type==="text"?"decimal":undefined} autoComplete="off" value={form[k]} onChange={set(k)}/></label>;
@@ -66,7 +81,7 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
  return <section className="doctor-item coach-whatif" aria-label={TEXT.title}>
   <h3>{TEXT.title}</h3>
   <p className="muted tiny">{TEXT.privacyShort}</p>
-  <details><summary>{TEXT.open}</summary>
+  <ReportDialog title={TEXT.open} open={formOpen} onOpenChange={toggleForm}>
    <p className="muted tiny">{TEXT.privacy}</p><p className="muted tiny">{TEXT.intro}</p>
   <div className="compact-data-form">
    {field("investable")}{field("expenses")}{field("emergency")}{field("goalAmount")}{field("goalDate","date")}{field("setAside")}{field("returnPct")}
@@ -77,8 +92,8 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
      onChange={e=>setForm(f=>({...f,mix:{...f.mix,[c.label]:e.target.value}}))}/></label>)}
   </fieldset>}
   <button type="button" className="secondary" disabled={busy} onClick={submit}>{busy?TEXT.working:TEXT.button}</button>
-  </details>
   {error&&<p role="alert">{error}</p>}
+  </ReportDialog>
   {answer&&<div role="status" aria-live="polite">
    <p className="muted tiny">{TEXT.ladderHead}</p>
    <CoachLadder rungs={answer.ladder} current={answer.ladder.find(r=>r.state==="CURRENT")?.rung??1}/>
@@ -86,23 +101,23 @@ export default function CoachWhatIf({summary,diversification,onCapped}:Props){
    {answer.moves.map((m,i)=>{
     const body=<article key={m.rung+m.scheme_code+m.cell} className="coach-move">
      <p><strong>{m.headline}</strong></p><small>{TEXT.nextCheck} {m.review_on}</small>
-     <details><summary>{TEXT.fold}</summary>
+     <ReportDialog title={TEXT.fold} retainContent>
       <p><b>{TEXT.costs}:</b></p><ul>{m.costs.map(c=><li key={c}>{c}</li>)}</ul>
       <p><b>{TEXT.doNothing}:</b> {m.do_nothing}</p>
       <p><b>{TEXT.wouldChange}:</b></p><ul>{m.what_would_change_our_view.map(c=><li key={c}>{c}</li>)}</ul>
       <ul>{m.numbers.map(c=><li key={c}>{c}</li>)}</ul>
       {picture(m)}
       <p><b>{TEXT.sources}:</b></p><ul>{m.sources.map(s=><li key={s.name}>{s.name}, dated {s.date}</li>)}</ul>
-     </details>
+     </ReportDialog>
     </article>;
-    return i===0?body:<details key={m.rung+m.scheme_code+m.cell}><summary>{TEXT.otherStep}</summary>{body}</details>;
+    return i===0?body:<ReportDialog title={TEXT.otherStep} key={m.rung+m.scheme_code+m.cell} retainContent>{body}</ReportDialog>;
    })}
    {answer.also_noticed.length>0&&<p className="muted tiny">{answer.cap_note}</p>}
    <CoachTerms strings={[TEXT.ladderHead,TEXT.none,...answer.moves.slice(0,1).map(m=>m.headline),...answer.ladder.filter(r=>r.state==="CURRENT").map(r=>r.label),answer.cap_note??"",answer.notice]}/>
-   <details><summary>{TEXT.cells}</summary>
+   <ReportDialog title={TEXT.cells} retainContent>
     <ul className="muted tiny">{answer.cells.map(c=><li key={c.cell}>Step {c.rung} ({c.cell}): {c.text}</li>)}</ul>
     <ul className="muted tiny">{answer.ladder.filter(r=>r.reason).map(r=><li key={r.rung}>Step {r.rung}, {r.label}: {r.reason}</li>)}</ul>
-   </details>
+   </ReportDialog>
    <p className="muted tiny">{answer.notice}</p>
   </div>}
  </section>;

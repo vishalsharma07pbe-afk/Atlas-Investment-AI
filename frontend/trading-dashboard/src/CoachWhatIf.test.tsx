@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import CoachWhatIf from "./CoachWhatIf";
@@ -36,13 +37,14 @@ function mockFetch(a:SessionAnswer|"fail"){
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 const type=(label:RegExp,v:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value:v}});
-const numbersFold=(c:HTMLElement)=>[...c.querySelectorAll("details")].find(d=>d.querySelector("summary")!.textContent==="See the numbers")!;
+const numbersFold=()=>{openReport("See the numbers");return screen.getByRole("dialog");};
 const post=()=>calls.find(c=>c.init?.method==="POST");
 
 describe("What if panel",()=>{
  it("is clearly labelled, says the numbers are not saved, and starts empty",()=>{
   mockFetch(answer());render(<CoachWhatIf summary={summary} diversification={diversification}/>);
   expect(screen.getByRole("heading",{name:/What if/})).toBeTruthy();
+  openReport("Type your numbers");
   expect(screen.getByText(/not saved anywhere/)).toBeTruthy();
   for(const box of screen.getAllByRole("textbox"))expect((box as HTMLInputElement).value).toBe("");
  });
@@ -51,6 +53,7 @@ describe("What if panel",()=>{
   const set=vi.spyOn(Storage.prototype,"setItem");const log=vi.spyOn(console,"log"),warn=vi.spyOn(console,"warn"),err=vi.spyOn(console,"error"),info=vi.spyOn(console,"info"),dbg=vi.spyOn(console,"debug");
   const cookie=document.cookie;
   const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   type(/Money you can put into investments/,"20000");type(/living costs/,"20000");type(/Emergency savings/,"150000");type(/Goal amount/,"1000000");type(/already set aside/,"55555");type(/Yearly return/,"10");
   fireEvent.change(screen.getByLabelText(/Goal date/),{target:{value:"2031-12-11"}});
   fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));
@@ -64,8 +67,8 @@ describe("What if panel",()=>{
   expect(set).not.toHaveBeenCalled();expect(localStorage.length).toBe(0);expect(sessionStorage.length).toBe(0);expect(document.cookie).toBe(cookie);
   for(const spy of [log,warn,err,info,dbg])expect(spy).not.toHaveBeenCalled();
   // first view: one sentence; the details sit behind the fold
-  const fold=numbersFold(container);
-  const clone=container.cloneNode(true) as HTMLElement;clone.querySelectorAll("details").forEach(d=>d.remove());
+  const fold=numbersFold();
+  const clone=container.cloneNode(true) as HTMLElement;clone.querySelectorAll("dialog").forEach(d=>d.remove());
   const first=clone.textContent!;
   expect(first).toContain(raise.headline);expect(first).not.toContain("Stamp duty");expect(first).not.toContain("228282");
   expect(raise.headline).toMatch(/^[^.!?]+\.$/);
@@ -74,6 +77,7 @@ describe("What if panel",()=>{
  });
  it("shows the same ladder picture, highlights the steps in play, and explains disabled steps in words",async()=>{
   mockFetch(answer());const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));await screen.findByText(raise.headline);
   expect(container.querySelectorAll("ol.coach-ladder li").length).toBe(7);
   expect(container.querySelector("ol.coach-ladder li.on b")!.textContent).toBe("2");
@@ -84,34 +88,41 @@ describe("What if panel",()=>{
  it("tells the cards which fund moves were crowded out",async()=>{
   mockFetch(answer());const seen:{codes:string[];note:string}[]=[];
   render(<CoachWhatIf summary={summary} diversification={diversification} onCapped={(codes,note)=>seen.push({codes,note})}/>);
+  openReport("Type your numbers");
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));await screen.findByText(raise.headline);
   expect(seen).toEqual([{codes:["100003"],note:"Also noticed. We will look at this again at your next review."}]);
  });
  it("shows before and after mix pictures for a mix step, inside the fold",async()=>{
   mockFetch(answer([mixMove]));const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));await screen.findByText(mixMove.headline);
-  const fold=numbersFold(container);
+  const fold=numbersFold();
   expect(fold.querySelectorAll("[role='img']").length).toBe(2);
   expect(fold.textContent).toContain("Nothing is redeemed and no growth is assumed");
-  const clone=container.cloneNode(true) as HTMLElement;clone.querySelectorAll("details").forEach(d=>d.remove());
+  const clone=container.cloneNode(true) as HTMLElement;clone.querySelectorAll("dialog").forEach(d=>d.remove());
   expect(clone.textContent).not.toContain("Nothing is redeemed");
  });
  it("sends nothing when a box holds something that is not a plain number",async()=>{
   mockFetch(answer());render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   type(/Money you can put into investments/,"20,000 rupees");
+  openReport("Type your numbers");
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));
   expect((await screen.findByRole("alert")).textContent).toContain("plain numbers");
   expect(post()).toBeUndefined();
  });
  it("says nothing was saved when the answer cannot be worked out",async()=>{
   mockFetch("fail");render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   fireEvent.click(screen.getByRole("button",{name:/Show me/}));
   expect((await screen.findByRole("alert")).textContent).toContain("Nothing was saved");
  });
  it("forgets everything when the panel is closed",async()=>{
-  mockFetch(answer());const first=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
-  type(/Money you can put into investments/,"20000");first.unmount();
-  render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  mockFetch(answer());render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
+  type(/Money you can put into investments/,"20000");
+  fireEvent.click(screen.getByRole("button",{name:"Close report"}));
+  openReport("Type your numbers");
   expect((screen.getByLabelText(/Money you can put into investments/) as HTMLInputElement).value).toBe("");
  });
 });

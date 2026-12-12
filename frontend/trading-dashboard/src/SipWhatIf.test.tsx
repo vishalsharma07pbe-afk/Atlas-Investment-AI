@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen} from "@testing-library/react";
 import SipWhatIf,{WhatIfView,type WhatIfResult} from "./SipWhatIf";
@@ -21,11 +22,11 @@ describe("SIP what-if",()=>{
   expect(screen.getByText(/Raising by 2500.00 a month/)).toBeTruthy();
   expect(screen.getByText(/not forecasts/)).toBeTruthy();
  });
- it("keeps the three return cases inside a collapsed details element",()=>{
-  const {container}=render(<WhatIfView result={result}/>);
-  const details=container.querySelector("details")!;
-  expect(details.open).toBe(false);
-  expect(details.textContent).toContain("Careful (6% a year)");
+ it("keeps the three return cases behind a report button",()=>{
+  render(<WhatIfView result={result}/>);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  openReport("See all three cases");
+  expect(screen.getByRole("dialog").textContent).toContain("Careful (6% a year)");
  });
  it("posts the entered numbers and renders the answer",async()=>{
   const fetchMock=vi.fn(async()=>({ok:true,json:async()=>result}));vi.stubGlobal("fetch",fetchMock);

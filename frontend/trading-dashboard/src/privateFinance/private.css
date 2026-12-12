@@ -87,6 +87,7 @@
 /* Assistant-first surface. Supporting accounting screens remain available on demand. */
 .pf-agent{width:min(100%,760px);margin:12px auto 22px;display:grid;gap:16px;min-width:0}
 .pf-agent-intro{display:flex;align-items:center;gap:14px;padding:12px 0 4px}
+.private-finance .pf-agent-intro>div{display:grid;gap:6px;min-width:0}
 .pf-agent-orb,.pf-agent-response-icon{flex:none;display:grid;place-items:center;color:#d4fff2;background:linear-gradient(140deg,#173b58,#267d76);border-radius:50%;box-shadow:0 4px 14px #183e5a24}
 .pf-agent-orb{width:52px;height:52px;font-size:1.7rem}
 .pf-agent-intro h2{margin:4px 0;font-size:clamp(1.2rem,3vw,1.8rem);letter-spacing:-.03em}

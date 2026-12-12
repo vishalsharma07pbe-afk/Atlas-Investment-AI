@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen} from "@testing-library/react";
 import FundCoachCard from "./FundCoachCard";
@@ -30,15 +31,18 @@ describe("CO-20: fund card first view",()=>{
  });
  it("the numbers, tables and the ladder are behind the fold",()=>{
   const {container}=render(<FundCoachCard card={card("WATCH",{move:true,events:true})}/>);
-  expect(container.querySelector("details table")).not.toBeNull();
-  expect(container.querySelector("details ol.coach-ladder")).not.toBeNull();
-  expect(container.querySelector("details")!.textContent).toContain("%");
+  expect(container.querySelector("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
+  expect(screen.getByRole("dialog").querySelector("table")).not.toBeNull();
+  expect(screen.getByRole("dialog").querySelector("ol.coach-ladder")).not.toBeNull();
+  expect(screen.getByRole("dialog").textContent).toContain("%");
   expect(withoutDetails(container).textContent).not.toMatch(/[%₹]/);
  });
  it("is sensitive: a card that lets the table out of the fold is caught",()=>{
   const {container}=render(<FundCoachCard card={card("WATCH")}/>);
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
   const loose=container.cloneNode(true) as HTMLElement;
-  const d=loose.querySelector("details")!;d.replaceWith(...Array.from(d.childNodes));        // remove the <details>
+  const d=loose.querySelector(".atlas-report-entry")!;d.replaceWith(...Array.from(d.querySelector(".atlas-report-body")!.childNodes));
   expect(overLimit(measure(loose)).length).toBeGreaterThan(0);
  });
 });
@@ -48,12 +52,13 @@ describe("CO-20: What if panel first view",()=>{
   vi.stubGlobal("fetch",vi.fn());
   const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
   const m=measure(container);expect(overLimit(m),JSON.stringify(m)).toEqual([]);
-  expect(container.querySelector("details")!.hasAttribute("open")).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
  });
  for(const [name,answer] of Object.entries(ANSWERS)){
   it(`after an answer with ${name}`,async()=>{
    vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/v1/portfolio/capital-plan")?{ok:true,json:async()=>({active:false})}:{ok:true,json:async()=>answer}));
    const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+   openReport("Type your numbers");
    fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));
    if(answer.moves.length)await screen.findByText(answer.moves[0].headline);else await screen.findByText("Nothing to change with these numbers.");
    const m=measure(container);expect(overLimit(m),name+" "+JSON.stringify(m)).toEqual([]);
@@ -64,6 +69,7 @@ describe("CO-20: What if panel first view",()=>{
  it("shows an error as one line inside the limits",async()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>{throw Error("down");}));
   const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));await screen.findByRole("alert");
   expect(overLimit(measure(container))).toEqual([]);
  });

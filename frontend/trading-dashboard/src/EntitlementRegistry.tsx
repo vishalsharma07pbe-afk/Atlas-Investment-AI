@@ -1,3 +1,4 @@
+import {ChoiceField,ChoiceOption} from "./WorkspaceUI";
 import {useEffect,useState} from "react";
 type Entry={source_id:string;dataset:string;mode:string;purpose:string;valid_until:string;reviewed_at:string;expired:boolean;independently_verified:boolean};
 type Summary={status:string;manifest_error:string|null;sources:Entry[];automatic_collection_enabled:boolean;notice:string};
@@ -24,8 +25,8 @@ export default function EntitlementRegistry(){
  {error&&<p role="alert">Entitlement review unavailable: {error}</p>}
  <p role="status"><strong>Automated collection: blocked</strong> · {data?.manifest_error??"Declaration review only"}</p>
  <div style={{display:"flex",gap:"12px",flexWrap:"wrap"}}>
- <label>Dataset <select aria-label="Dataset scope" value={dataset} onChange={e=>setDataset(e.target.value)}>{DATASETS.map(d=><option key={d}>{d}</option>)}</select></label>
- <label>Mode <select aria-label="Ingestion mode" value={mode} onChange={e=>setMode(e.target.value)}>{MODES.map(m=><option key={m}>{m}</option>)}</select></label></div>
+ <div className="atlas-choice-wrapper"><span className="atlas-choice-label">Dataset</span><ChoiceField label="Dataset scope" value={dataset} showLabel={false} onChange={choice=>setDataset(choice)}>{DATASETS.map(d=><ChoiceOption key={d}>{d}</ChoiceOption>)}</ChoiceField></div>
+ <div className="atlas-choice-wrapper"><span className="atlas-choice-label">Mode</span><ChoiceField label="Ingestion mode" value={mode} showLabel={false} onChange={choice=>setMode(choice)}>{MODES.map(m=><ChoiceOption key={m}>{m}</ChoiceOption>)}</ChoiceField></div></div>
  {preflight&&<p>Preflight: <strong>{preflight.status.replace(/_/g," ")}</strong> · {preflight.blockers.join(" · ").replace(/_/g," ")}. Matching declarations: {preflight.matching_declarations}.</p>}
  <div className="tablewrap"><table><thead><tr><th>Source</th><th>Dataset</th><th>Mode</th><th>Purpose</th><th>Expires</th><th>Verification</th></tr></thead>
  <tbody>{data?.sources.map(e=><tr key={e.source_id}><td>{e.source_id}</td><td>{e.dataset}</td><td>{e.mode}</td><td>{e.purpose}</td><td>{e.valid_until}</td><td>{e.expired?"Expired":"Unverified"}</td></tr>)}

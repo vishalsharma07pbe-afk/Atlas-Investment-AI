@@ -1,0 +1,106 @@
+/* Shared, theme-aware investment workspaces. Financial sign colors never use accent. */
+.atlas-workspace{display:grid;gap:20px;min-width:0}
+.atlas-workspace-filters{display:flex;flex-wrap:wrap;gap:6px;padding:5px;border:1px solid var(--row-line, #77839940);border-radius:12px;background:var(--field,transparent);align-items:center}
+.atlas-workspace-filters button,.atlas-report-trigger{font:inherit;font-size:13px;font-weight:600;line-height:1.35;min-height:42px;border:1px solid transparent;border-radius:10px;padding:10px 15px;color:var(--ink,inherit);background:transparent;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.atlas-workspace-filters button[aria-pressed=true]{background:color-mix(in srgb,var(--accent,#7489bf) 16%,transparent);border-color:var(--row-line,#77839966);box-shadow:0 1px 4px #00000014}
+.atlas-workspace-filters button:hover,.atlas-report-trigger:hover{background:color-mix(in srgb,var(--accent,#7489bf) 16%,transparent)}
+.atlas-workspace-filters button:focus-visible,.atlas-report-trigger:focus-visible,.atlas-report-close:focus-visible{outline:2px solid var(--accent,#7489bf);outline-offset:2px}
+.atlas-workspace-content{display:grid;gap:20px;min-width:0;align-content:start}
+.atlas-report-entry{min-width:0;max-width:100%}
+.atlas-report-trigger{border-color:var(--row-line,#77839955);text-align:left;width:auto;max-width:100%;display:inline-flex;align-items:center}
+.atlas-report-dialog{padding:0;border:1px solid var(--row-line,#77839966);border-radius:16px;width:min(1000px,calc(100vw - 40px));max-height:calc(100dvh - 48px);background:var(--overlay-surface,#202a3b);color:var(--ink,#e2e8f0);overflow:hidden;box-shadow:0 24px 80px #0008;z-index:1000}
+.atlas-report-dialog::backdrop{background:#0b1220b8;backdrop-filter:blur(4px)}
+.atlas-report-frame{display:flex;flex-direction:column;max-height:calc(100dvh - 50px);min-width:0}
+.atlas-report-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;border-bottom:1px solid var(--row-line,#77839955)}
+.atlas-report-header h2{font-size:20px;margin:0;overflow-wrap:anywhere}
+.atlas-report-close{border-radius:10px;width:40px;height:40px;flex:none;font-size:22px;background:transparent;color:inherit;border:1px solid var(--row-line,#77839955);cursor:pointer}
+.atlas-report-body{padding:24px;display:grid;gap:16px;overflow:auto;overscroll-behavior:contain;min-height:0;min-width:0}
+.atlas-discovery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:20px;align-items:stretch}
+.atlas-discovery-card{display:flex;flex-direction:column;gap:16px;min-width:0;padding:20px;border:1px solid var(--row-line,#77839955);border-radius:16px;background:var(--field,transparent)}
+.atlas-discovery-card h4{font-size:15px;line-height:1.45;margin:0;overflow-wrap:anywhere;min-height:3em}
+.atlas-discovery-card small{font-size:12px;line-height:1.45}
+.atlas-discovery-card .atlas-report-entry{margin-top:auto}
+.atlas-discovery-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.atlas-discovery-metrics>div{display:grid;gap:4px;min-width:0}
+.atlas-discovery-metrics strong{font-size:20px;line-height:1.3}
+:root{--atlas-gain:#16814d;--atlas-loss:#ba3445}
+[data-theme=dark]{--atlas-gain:#4ade80;--atlas-loss:#fb7185}
+.atlas-gain,.atlas-workspace .positive,.dashboard .positive{color:var(--atlas-gain)!important}
+.atlas-loss,.atlas-workspace .negative,.dashboard .negative{color:var(--atlas-loss)!important}
+.atlas-fund-list{display:grid;gap:10px}.atlas-fund-row{display:flex;align-items:center;gap:16px;padding:12px;border:1px solid var(--row-line,#77839955);border-radius:10px;min-width:0}.atlas-fund-row>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.atlas-workspace .tablewrap,.atlas-report-body .tablewrap{max-width:100%;overflow:auto}
+@media(max-width:640px){.atlas-report-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}.atlas-report-header,.atlas-report-body{padding:16px}.atlas-workspace-filters button{flex:1 1 auto;padding:8px 12px}.atlas-discovery-card{padding:16px}}
+
+.dashboard .terminal-attention-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:20px;align-items:stretch}
+.dashboard .terminal-attention-cards>article{padding:20px;border-radius:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.dashboard .terminal-attention-cards>article header strong{overflow-wrap:anywhere}
+.dashboard .terminal-attention-cards>article .atlas-report-entry:last-child{margin-top:auto}
+.dashboard .atlas-report-entry.overview-evidence-group{padding:0;border:0;background:transparent}
+.dashboard .atlas-report-entry.overview-evidence-group .atlas-report-trigger{width:100%}
+.atlas-catalog-search>.atlas-report-trigger{width:100%;display:grid;gap:3px}
+.atlas-catalog-search .atlas-report-dialog{width:min(640px,calc(100vw - 24px))}
+.atlas-catalog-search input[type=search]{min-width:0;width:100%;padding:10px 12px;border:1px solid var(--field-border);border-radius:10px;background:var(--field);color:var(--ink)}
+.atlas-catalog-results button{display:grid;gap:3px;white-space:normal;overflow-wrap:anywhere}
+.atlas-catalog-results small,.atlas-catalog-results span{font-weight:400;color:var(--ink-soft)}
+.dashboard .atlas-report-entry .overview-disclosure-label{display:none}
+.dashboard .atlas-report-body .research-action{overflow-wrap:anywhere}
+.dashboard .coach-home .atlas-fund-row button{white-space:normal;text-align:left;line-height:1.5}
+
+.dashboard .atlas-session-indicator{min-width:28px;max-width:32px;padding:8px;display:grid;place-items:center}
+.atlas-session-dot{display:block;width:10px;height:10px;border-radius:50%;flex:none}
+.atlas-session-open{background:#22c55e}.atlas-session-closed{background:#eab308}.atlas-session-holiday{background:#ef4444}.atlas-session-unknown{background:#94a3b8}
+
+.atlas-stress-summary{display:grid;gap:6px;padding:16px;border:1px solid var(--row-line,#77839955);border-radius:12px}.atlas-stress-summary strong{font-size:22px}.atlas-stress-summary small{color:var(--muted,inherit)}
+.atlas-workspace-filters button:disabled{opacity:.5;cursor:not-allowed}
+
+.atlas-choice-picker>.atlas-report-trigger{width:100%;justify-content:space-between;text-align:left}
+.atlas-choice-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px}
+.atlas-choice-list>button{font:inherit;font-size:14px;line-height:1.4;min-height:44px;text-align:left;padding:12px 16px;border-radius:10px;border:1px solid var(--row-line,#77839966);background:transparent;color:inherit;overflow-wrap:anywhere;cursor:pointer}
+.atlas-choice-list>button[aria-pressed=true]{background:color-mix(in srgb,var(--accent,#7489bf) 16%,transparent);border-color:var(--accent,#7489bf)}
+.atlas-choice-list>button:disabled{opacity:.5;cursor:not-allowed}.atlas-choice-list>button:focus-visible{outline:2px solid var(--accent,#7489bf);outline-offset:2px}
+
+.atlas-report-dialog:not([open]){display:none}
+.atlas-report-dialog{margin:auto;max-width:calc(100vw - 16px)}
+.atlas-report-inline{min-width:0}
+.atlas-report-inline>h3{margin:0 0 12px;font-size:1rem}
+.atlas-choice-field{position:relative;min-width:0;display:grid;gap:6px;align-content:start}
+.atlas-choice-label{font-size:.85rem;font-weight:600}
+.atlas-choice-validation{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;border:0!important;opacity:0;pointer-events:none}
+.atlas-choice-picker .atlas-report-dialog{width:min(640px,calc(100vw - 16px))}
+.atlas-choice-picker input[type=search]{width:100%;min-width:0}
+.private-finance .atlas-report-dialog{background:var(--pf-surface,var(--pf-bg,#202a3b));color:var(--pf-ink,var(--pf-text,inherit));border-color:var(--pf-border)}
+.private-finance .atlas-workspace-filters,.private-finance .atlas-report-trigger,.private-finance .atlas-choice-list>button{border-color:var(--pf-border)}
+.private-finance .atlas-workspace-filters button[aria-pressed=true],.private-finance .atlas-choice-list>button[aria-pressed=true]{border-color:var(--pf-link);background:color-mix(in srgb,var(--pf-link) 15%,transparent)}
+.atlas-price-date{display:block}
+.atlas-discovery-card :is(h3,h4){overflow-wrap:anywhere;word-break:normal}
+.atlas-workspace-content>*,.atlas-report-body>*{min-width:0}
+.atlas-choice-wrapper{min-width:0}
+.atlas-mobile-navigation{display:none}
+.dashboard[data-navigation="compact"] .layout{display:block;padding-left:0}
+.dashboard[data-navigation="compact"] .layout>.workspace-sidebar{position:sticky;inset:0 0 auto;width:100%;height:auto;overflow:visible;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.dashboard[data-navigation="compact"] #atlas-workspace-nav{display:none}
+.dashboard[data-navigation="compact"] .atlas-mobile-navigation{display:block}
+.dashboard[data-navigation="wide"] .layout{display:flex;padding-left:230px}
+.dashboard[data-navigation="wide"] .layout>.workspace-sidebar{position:fixed;inset:0 auto 0 0;width:230px;height:100dvh;display:flex;overflow:auto}
+.dashboard[data-navigation="wide"] #atlas-workspace-nav{display:block}
+.dashboard .atlas-mobile-navigation>.atlas-report-trigger{width:100%;justify-content:space-between;text-align:left;gap:8px}
+.dashboard .atlas-mobile-navigation .atlas-report-dialog{max-width:min(480px,calc(100vw - 16px))}
+.dashboard :is(.workspace-sidebar,.market-strip-empty,.appearance-panel){color:var(--ink)}
+
+/* Holdings are separated by category; dense lists scroll inside their own panel. */
+.holdings-category-summary,.mf-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
+.holdings-category-summary article{padding:10px 12px;border:1px solid var(--row-line);border-radius:10px;background:var(--terminal-surface,var(--panel-bg))}
+.holdings-category-summary span{display:block;color:var(--ink-muted);font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.holdings-category-summary strong{display:block;margin-top:4px;font-size:17px;overflow-wrap:anywhere}
+.dashboard .mf-stats article{padding:10px 12px}.dashboard .mf-stats strong{font-size:18px;margin:4px 0 2px}
+.mf-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mf-scroll{max-height:min(460px,55vh);overflow-y:auto;padding-right:4px}
+.dashboard .mf-hero{padding:14px 16px}
+.dashboard .holdings-panel .tablewrap{max-height:min(520px,60vh);overflow:auto}
+@media(max-width:700px){.holdings-category-summary,.mf-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.sip-setup{display:grid;gap:10px;margin:10px 0}
+.sip-setup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end}
+.sip-review{display:grid;gap:8px}.sip-review-table{max-height:min(380px,50vh);overflow:auto}
+.sip-review-table input{width:110px}.sip-review-table td:last-child{white-space:nowrap}.sip-review-table tr.paused td{opacity:.6}
+.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}

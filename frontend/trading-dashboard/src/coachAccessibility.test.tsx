@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import {openReport} from "./workspaceTestActions";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
 import FundCoachCard,{TAGS} from "./FundCoachCard";
@@ -98,6 +99,7 @@ describe("CO-24 symbol and word: state never depends on colour alone",()=>{
  });
  it("each ladder step carries a number, a symbol and the words for its state",()=>{
   const {container}=render(<FundCoachCard card={card("WATCH",{move:true,ladder:true})}/>);
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
   const steps=[...container.querySelectorAll("ol.coach-ladder li")];
   expect(steps.length).toBe(7);
   const seen=new Map<string,string>();
@@ -153,8 +155,12 @@ describe("CO-24 names and keyboard",()=>{
  it("the home summary, its items and its fold",()=>{
   const rows=TAG_ORDER.map((t,i)=>({id:i+1,asset_type:"MUTUAL_FUND",exact_scheme_code:i+1,weight_percent:5,coach_card:card(t,{move:true})}));
   const {container}=render(<CoachHome holdings={rows as never} onOpen={()=>{}}/>);
-  expect(container.querySelectorAll("button").length).toBeGreaterThan(5);
+  expect(container.querySelectorAll("button").length).toBe(4);
   expect(problems(container,"home")).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:"See all 5 funds"}));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(container.querySelectorAll("button").length).toBeGreaterThan(5);
+  expect(problems(container,"home dialog")).toEqual([]);
  });
  it("home items can be reached and pressed from the keyboard order and open the right card",()=>{
   const rows=[{id:7,asset_type:"MUTUAL_FUND",exact_scheme_code:7,weight_percent:5,coach_card:card("FADING")}];
@@ -165,6 +171,7 @@ describe("CO-24 names and keyboard",()=>{
  it("the What if panel: form fields, the button and the notes, before and after an answer",async()=>{
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.startsWith("/api/v1/portfolio/capital-plan")?{ok:true,json:async()=>({active:false})}:{ok:true,json:async()=>ANSWERS["two moves and a crowded-out one"]}));
   const {container}=render(<CoachWhatIf summary={summary} diversification={diversification}/>);
+  openReport("Type your numbers");
   expect(container.querySelectorAll("input").length).toBeGreaterThan(3);
   expect(problems(container,"panel before")).toEqual([]);
   fireEvent.click(screen.getByRole("button",{name:/Show me what this suggests/}));
@@ -173,7 +180,10 @@ describe("CO-24 names and keyboard",()=>{
  });
  it("the notes and the growth line need no mouse",()=>{
   const {container}=render(<><CoachTerms strings={["SIP in a category with similar funds, exit load, benchmark, Riskometer, no longer listed"]}/><GrowthLine line={{status:"NOT_ENOUGH_HISTORY",label:"Past results only",text:"Not enough history yet"}}/></>);
-  expect(container.querySelectorAll("summary").length).toBe(1);expect(container.querySelectorAll("dt").length).toBe(7);
+  const trigger=screen.getByRole("button",{name:"What these words mean"});
+  trigger.focus();expect(document.activeElement).toBe(trigger);
+  openReport("What these words mean");
+  expect(screen.getByRole("dialog").querySelectorAll("dt").length).toBe(7);
   expect(problems(container,"notes")).toEqual([]);
  });
  it("is sensitive: a button with no name, a removed-from-tab-order control and a clickable div are caught",()=>{

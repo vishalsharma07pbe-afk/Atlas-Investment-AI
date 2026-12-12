@@ -119,3 +119,4 @@ class PledgeFilingTests(unittest.TestCase):
                 self.assertEqual(calls,[ISIN,other])
                 diag=p.acquisition_diagnostics(connect,now+timedelta(minutes=15))
                 self.assertEqual(diag["lanes"]["shareholding"]["failure_counts"],{"DOCUMENT_SCOPE_OR_RECONCILIATION_INVALID":2})
+                self.assertEqual([diag["lanes"][k]["validity_days"] for k in ("shareholding","quarterly","annual")],[7,7,30])

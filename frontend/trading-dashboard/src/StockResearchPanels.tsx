@@ -1,3 +1,4 @@
+import {WorkspaceChoicePicker} from "./WorkspaceUI";
 import {useEffect,useState,type ReactNode} from "react";
 import {finite,fmt,ObservationChart} from "./ResearchVisuals";
 import {
@@ -304,11 +305,8 @@ export function StockRevisions({holding,revisions}:{holding:Holding;revisions:Re
  const view=snapshot?.revision===selected?snapshot:null;
  const historical=view?.plan;
  return <>
-  {revisions.length?<label className="stock-coach-picker">Saved decision
-   <select value={selected??""} onChange={e=>setSelected(e.target.value?Number(e.target.value):null)}>
-    <option value="">Choose a revision</option>
-    {revisions.map(r=><option key={r.revision} value={r.revision}>{dateLabel(r.generated_at)??"Date unavailable"} · revision {r.revision}</option>)}
-   </select></label>:<p>No saved revisions are available.</p>}
+  {revisions.length?<div className="stock-coach-picker">
+   <WorkspaceChoicePicker label="Saved decision" value={selected==null?"":String(selected)} placeholder="Choose a revision" options={revisions.map(r=>({id:String(r.revision),label:(dateLabel(r.generated_at)??"Date unavailable")+" · revision "+r.revision}))} onChange={v=>setSelected(Number(v))} forceDialog/></div>:<p>No saved revisions are available.</p>}
   {selected&&!view&&<p role="status">Loading saved decision…</p>}
   {view?.failed&&<p role="alert">This saved decision is unavailable.</p>}
   {view&&!view.failed&&!historical&&<p>This holding was outside that saved decision.</p>}

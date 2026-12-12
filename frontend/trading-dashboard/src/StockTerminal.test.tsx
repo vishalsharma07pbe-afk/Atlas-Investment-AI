@@ -26,6 +26,7 @@ describe("chart-first stock terminal",()=>{
   render(<StockExplorer/>);
   fireEvent.change(screen.getByRole("textbox",{name:"Instrument search"}),{target:{value:"TEST"}});
   fireEvent.click(await screen.findByRole("button",{name:/NSE:TEST/}));
+  fireEvent.click(screen.getByRole("button",{name:"Price & technicals"}));
   const chart=await screen.findByRole("region",{name:"Stock price and volume chart"});
   await waitFor(()=>expect(chartOptions).toHaveBeenCalledWith(expect.any(HTMLElement),expect.objectContaining({localization:expect.objectContaining({locale:"en-IN"})})));
   expect(screen.getByText(/10.00%.*previous recorded close/)).toBeTruthy();
@@ -34,13 +35,25 @@ describe("chart-first stock terminal",()=>{
   expect(screen.getByRole("button",{name:"Line"}).getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByRole("button",{name:"1M"}));
   expect(screen.getByRole("button",{name:"1M"}).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button",{name:"Price & technicals"}));
   fireEvent.click(screen.getByRole("button",{name:"Expand chart"}));
   expect(screen.getByRole("button",{name:"Reduce chart"})).toBeTruthy();
-  fireEvent.click(screen.getByRole("button",{name:"Open company research"}));
+  fireEvent.click(screen.getByRole("button",{name:"Financials"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Additional provider research"}));
   await waitFor(()=>expect(screen.getByText("Company lookup: TEST")).toBeTruthy());
  });
 });
 
+
+it("displays an exact exchange archive close independently of the older chart candle",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>url.startsWith("/api/v1/instruments?")?[item]:url.includes("/instrument-close/")?{
+  instrument_id:item.id,exchange:item.exchange,isin:item.isin,expected_session:"2026-11-26",status:"INDEPENDENT_CLOSE_MATCH",official_close:123.45,provider_close:123.45,source:"NSE_BHAVCOPY"
+ }:url.endsWith("/summary")?{research:null,notice:"test"}:url.includes("/resolve?")?{subscription_ready:false,blocker:"NOT_CONFIGURED"}:{instrument:item,status:"AVAILABLE",as_of:"2026-11-25",candles,indicators:{},patterns:[]}})));
+ render(<StockExplorer initialTarget={{id:item.id,isin:item.isin,symbol:item.symbol,exchange:item.exchange}}/>);
+ expect(await screen.findByText("Latest exchange close")).toBeTruthy();
+ expect(screen.getByText("₹123.45")).toBeTruthy();
+ expect(screen.getByText("Exchange and raw provider close match")).toBeTruthy();
+});
 it("opens only the exact registry identity from the Elite research card",async()=>{
  const fetchMock=vi.fn(async(url:string)=>({ok:true,json:async()=>url.startsWith("/api/v1/instruments?")?[{...item,id:99},item]:url.endsWith("/summary")?{research:null,notice:"test"}:url.includes("/resolve?")?{subscription_ready:false}:{instrument:item,status:"AVAILABLE",as_of:"2026-11-25",candles,indicators:{},patterns:[]}}));
  vi.stubGlobal("fetch",fetchMock);

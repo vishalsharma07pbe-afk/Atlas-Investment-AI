@@ -37,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
     LocalDate date=LocalDate.parse(p[dateIndex].trim(),DateTimeFormatter.ofPattern("dd-MMM-uuuu",Locale.ENGLISH).withResolverStyle(ResolverStyle.STRICT));
     if(date.isAfter(today))continue;
     String plan=p.length==8?explicitPlan(p[4]):null;
-    String option=p.length==8?explicitOption(p[5]):null;
+    String option=p.length==8?explicitOption(plan,p[5]):null;
     String isin1=isin(p[1]),isin2=isin(p[2]);
     int mapped=jdbc.update("""
       INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,isin_growth,isin_reinvestment,amc_name,category,amfi_plan,amfi_option,amfi_metadata_date)
@@ -67,8 +67,18 @@ import org.springframework.transaction.annotation.Transactional;
  private static String explicitPlan(String value){
   return switch(value.trim().toUpperCase(Locale.ROOT)){case "DIRECT","DIRECT PLAN"->"DIRECT";case "REGULAR","REGULAR PLAN"->"REGULAR";default->null;};
  }
- private static String explicitOption(String value){
-  return switch(value.trim().toUpperCase(Locale.ROOT)){case "GROWTH","GROWTH OPTION"->"GROWTH";case "IDCW","IDCW OPTION"->"IDCW";default->null;};
+ static String explicitOption(String plan,String value){
+  String option=value.trim().toUpperCase(Locale.ROOT);
+  if(option.startsWith("DIRECT ")||option.startsWith("REGULAR ")){
+   int separator=option.indexOf(' ');
+   if(!option.substring(0,separator).equals(plan))return null;
+   option=option.substring(separator+1).trim();
+  }
+  return switch(option){
+   case "GROWTH","GROWTH OPTION"->"GROWTH";
+   case "IDCW","IDCW OPTION","IDCW PAYOUT","IDCW REINVESTMENT"->"IDCW";
+   default->null;
+  };
  }
  public List<Map<String,Object>> search(String q){
   if(q==null||q.trim().length()<2||q.length()>100)throw new IllegalArgumentException("Search must be 2..100 characters");

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import {afterEach,describe,expect,it} from "vitest";
-import {cleanup,render} from "@testing-library/react";
+import {fireEvent,cleanup,render,screen} from "@testing-library/react";
 import FundCoachCard,{type CoachCard} from "./FundCoachCard";
 import GrowthLine,{GROWTH_TEXT,type GrowthLineData} from "./GrowthLine";
 import {overLimit,measure} from "./coachFirstView";
@@ -43,7 +43,9 @@ describe("CO-01 growth line",()=>{
  });
  it("lives inside 'See the numbers' only, so the first view keeps its single picture",()=>{
   const {container}=render(<FundCoachCard card={base(AVAILABLE)}/>);
-  const fold=[...container.querySelectorAll("details")].find(d=>d.querySelector("summary")!.textContent==="See the numbers")!;
+  expect(container.querySelector(".coach-growth")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"See the numbers"}));
+  const fold=screen.getByRole("dialog");
   expect(fold.querySelector(".coach-growth")).not.toBeNull();
   expect(container.querySelectorAll(".coach-growth").length).toBe(1);
   const m=measure(container);expect(overLimit(m),JSON.stringify(m)).toEqual([]);expect(m.pictures).toBe(1);

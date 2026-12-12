@@ -344,9 +344,9 @@ def acquisition_diagnostics(connect,instant):
         with closing(connect()) as db:
             tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for lane,label,allowed,age in ((FILING_TABLES[0],"shareholding",permitted(),7),
-                    (FILING_TABLES[1],"quarterly",nse_financial_filings.permitted(),1),
+                    (FILING_TABLES[1],"quarterly",nse_financial_filings.permitted(),7),
                     (FILING_TABLES[2],"annual",bool(annual_links) or nse_financial_filings.index_permitted(),30)):
-                d={"enabled":allowed,"fresh_receipts":0,"attempt_counts":{},"failure_counts":{}}
+                d={"enabled":allowed,"fresh_receipts":0,"refreshed_last_24h":0,"validity_days":age,"attempt_counts":{},"failure_counts":{}}
                 out["lanes"][label]=d
                 if not allowed or lane not in tables:continue
                 for r in db.execute(f"SELECT status,attempted_at FROM {lane}"):
@@ -354,6 +354,9 @@ def acquisition_diagnostics(connect,instant):
                         d["attempt_counts"][r["status"]]=d["attempt_counts"].get(r["status"],0)+1
                     if r["status"]=="AVAILABLE" and (instant-timedelta(days=age)).isoformat()<=r["attempted_at"]<=instant.isoformat():
                         d["fresh_receipts"]+=1
+                        # Recency of the daily refresh cycle is not evidence validity;
+                        # consumers accept a receipt for `validity_days`.
+                        if r["attempted_at"]>=(instant-timedelta(days=1)).isoformat():d["refreshed_last_24h"]+=1
                 if "nse_filing_diagnostics" in tables:
                     for r in db.execute(f"""SELECT d.reason FROM nse_filing_diagnostics d JOIN {lane} f
                         ON f.isin=d.isin AND f.attempted_at=d.attempted_at WHERE d.lane=? AND f.status='UNAVAILABLE'""",(lane,)):

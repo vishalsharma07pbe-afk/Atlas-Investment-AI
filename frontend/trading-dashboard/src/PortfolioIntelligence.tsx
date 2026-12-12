@@ -1,3 +1,4 @@
+import {financialTone} from "./WorkspaceUI";
 import {useMemo} from "react";
 
 type Holding={id:number;symbol:string;asset_type:string;quantity:number;average_cost:number;last_price:number|null;invested:number;market_value:number|null;unrealized_pnl:number|null;price_as_of:string|null;valuation_status?:string};
@@ -28,7 +29,7 @@ export default function PortfolioIntelligence({holdings,analysis}:{holdings:Hold
    <article><span>Invested capital</span><strong>{money(Number(analysis.invested))}</strong><small>Cost basis of all positions</small></article>
    <article><span>Valued portfolio</span><strong>{summary.priced.length?money(Number(analysis.pricedMarketValue)):"—"}</strong><small>Positions with a recorded price</small></article>
    <article><span>Price coverage</span><strong>{summary.priced.length}/{analysis.holdingCount}</strong><small>{analysis.valuationComplete?"All positions valued":`${analysis.unpricedHoldings} need a price`}</small></article>
-   <article><span>Recorded return</span><strong className={summary.returnPct===null?"":summary.returnPct>=0?"positive":"negative"}>{summary.returnPct===null?"Unavailable":percent(summary.returnPct)}</strong><small>{summary.priced.length?money(Number(analysis.pricedUnrealizedPnl))+" unrealised P&L":"No recorded valuation"}</small></article>
+   <article><span>Recorded return</span><strong className={financialTone(summary.returnPct)}>{summary.returnPct===null?"Unavailable":percent(summary.returnPct)}</strong><small>{summary.priced.length?money(Number(analysis.pricedUnrealizedPnl))+" unrealised P&L":"No recorded valuation"}</small></article>
    <article><span>Largest position</span><strong>{summary.largest?.symbol||"—"}</strong><small>{summary.largest?`${summary.largest.weight.toFixed(1)}% of priced value`:"No priced position"}</small></article>
    <article><span>Concentration</span><strong>{!summary.largest||!analysis.valuationComplete?"INCOMPLETE":summary.largest.weight>25?"HIGH":"WITHIN BASIC LIMIT"}</strong><small>Basic limit: 25% per position</small></article>
   </div>
@@ -38,7 +39,7 @@ export default function PortfolioIntelligence({holdings,analysis}:{holdings:Hold
    <div className="portfolio-allocation"><h3>Allocation &amp; performance</h3>{summary.rows.map(row=><div className="portfolio-position" key={row.id}>
     <div><strong>{row.symbol}</strong><span>{row.asset_type==="MUTUAL_FUND"?"Mutual fund":"Stock"} · {row.weight.toFixed(1)}%{row.valuation_status&&" · "+row.valuation_status.toLowerCase().replace(/_/g," ")}</span></div>
     <div className="allocation-track" aria-label={`${row.symbol} allocation ${row.weight.toFixed(1)} percent`}><i style={{width:`${Math.min(100,row.weight)}%`}}/></div>
-    <div><strong>{money(row.value)}</strong><span className={row.pnl>=0?"positive":"negative"}>{row.returnPct===null?"Return unavailable":percent(row.returnPct)} · {money(row.pnl)}</span></div>
+    <div><strong>{money(row.value)}</strong><span className={financialTone(row.pnl)}>{row.returnPct===null?"Return unavailable":percent(row.returnPct)} · {money(row.pnl)}</span></div>
    </div>)}{analysis.unpricedHoldings>0&&<p className="portfolio-data-gap">{analysis.unpricedHoldings} unpriced position(s) are excluded from allocation and return calculations.</p>}</div>
    <div className="portfolio-review"><h3>Needs your review</h3>{analysis.riskFlags.length?<ul className="flags compact-flags">{analysis.riskFlags.map((flag,index)=><li key={index}><span>!</span><div>{flag}<small>{flag.includes("exceeds 25%")?"Check whether this position size matches your own risk limit.":flag.includes("no recorded")?"Refresh or add a verified price to complete valuation.":"Review this portfolio condition before relying on the summary."}</small></div></li>)}</ul>:<div className="portfolio-clear"><strong>No basic risk flags</strong><p>No concentration or pricing issue was detected by the current rule set.</p></div>}</div>
   </div>

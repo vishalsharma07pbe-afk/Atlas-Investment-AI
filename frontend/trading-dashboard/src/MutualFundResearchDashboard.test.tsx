@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import MutualFundResearchDashboard from "./MutualFundResearchDashboard";
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
@@ -13,7 +13,7 @@ describe("Mutual fund research dashboard",()=>{
     await screen.findByText("Top Performers");
     expect(screen.getByText("Growth Outlook")).toBeTruthy();
     expect(screen.getAllByText("No fund currently qualifies")).toHaveLength(2);
-    fireEvent.change(screen.getByLabelText("Investment horizon"),{target:{value:"36"}});
+    fireEvent.click(screen.getByRole("button",{name:"3 years"}));
     await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("horizon_months=36"),expect.anything()));
   });
 });
@@ -115,7 +115,8 @@ it("opens an individual scheme report and preserves missing-evidence decisions",
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>url.includes("historical-watch")?{category:"LARGE_CAP",items:[],universe_count:12,sample_count:10,eligible_count:1,automatic_collection_enabled:true,notice:"Historical only"}:result})));
  render(<MutualFundResearchDashboard onExplore={()=>{}}/>);
  await screen.findByText("Individual fund research reports (1)");
- fireEvent.change(screen.getByLabelText("Research report"),{target:{value:"123456"}});
+ fireEvent.click(screen.getByRole("button",{name:"Choose fund"}));
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Example Integrated Fund"}));
  expect(screen.getByText(/100\/105 windows/)).toBeTruthy();
  expect(screen.getByText("Integrated fund assessment")).toBeTruthy();
  expect(screen.getByText("Historical return hurdle sensitivity")).toBeTruthy();
@@ -143,15 +144,23 @@ it("uses the exact per-report disclosure beyond the five-item display and preser
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>url.includes("historical-watch")?{category:"LARGE_CAP",items:[],universe_count:12,sample_count:10,eligible_count:6,automatic_collection_enabled:true,notice:"Historical only"}:result})));
  render(<MutualFundResearchDashboard onExplore={()=>{}}/>);
  await screen.findByText("Individual fund research reports (3)");
+ fireEvent.click(screen.getByRole("button",{name:"Reported fund disclosures (5)"}));
  expect(screen.getByText(/6 exact secondary matches in the evaluated sample/)).toBeTruthy();
- fireEvent.change(screen.getByLabelText("Research report"),{target:{value:"123455"}});
+ fireEvent.click(screen.getByRole("button",{name:"Close report"}));
+ fireEvent.click(screen.getByRole("button",{name:"Choose fund"}));
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Sixth Fund"}));
  expect(screen.getByText("Exact Sixth Fund Manager · 2026-10-01")).toBeTruthy();
  expect(screen.getByText("0.70% · 2026-11-24")).toBeTruthy();
  expect(screen.getByText("Top Performer: Withheld")).toBeTruthy();
  expect(screen.getAllByText("No fund currently qualifies")).toHaveLength(2);
- fireEvent.change(screen.getByLabelText("Research report"),{target:{value:"123450"}});
+ fireEvent.click(screen.getByRole("button",{name:"Sixth Fund"}));
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Legacy Fund"}));
+ expect(screen.getByText("Other Manager 0 · 2026-10-01",{selector:"dd"})).toBeTruthy();
+ fireEvent.click(screen.getByRole("button",{name:"Reported fund disclosures (5)"}));
  expect(screen.getAllByText("Other Manager 0 · 2026-10-01",{selector:"dd"})).toHaveLength(2);
- fireEvent.change(screen.getByLabelText("Research report"),{target:{value:"123451"}});
+ fireEvent.click(screen.getByRole("button",{name:"Close report"}));
+ fireEvent.click(screen.getByRole("button",{name:"Legacy Fund"}));
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Explicitly Missing Fund"}));
  expect(screen.getByText("No current matched secondary disclosure in this bounded snapshot.")).toBeTruthy();
 });
 
@@ -162,8 +171,11 @@ it("shows a full-sample composition without claiming detailed company enrichment
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>url.includes("historical-watch")?{category:"LARGE_CAP",items:[],universe_count:12,sample_count:10,eligible_count:1,automatic_collection_enabled:true,notice:"Historical only"}:result})));
  render(<MutualFundResearchDashboard onExplore={()=>{}}/>);
  await screen.findByText("Individual fund research reports (1)");
+ fireEvent.click(screen.getByRole("button",{name:"Reported fund portfolios (0)"}));
  expect(screen.getByText(/1 exact secondary composition matches/)).toBeTruthy();
- fireEvent.change(screen.getByLabelText("Research report"),{target:{value:"123456"}});
+ fireEvent.click(screen.getByRole("button",{name:"Close report"}));
+ fireEvent.click(screen.getByRole("button",{name:"Choose fund"}));
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"Composition-only Fund"}));
  expect(screen.getByText("Exact Holding · 60.00%")).toBeTruthy();
  expect(screen.getByText("Detailed underlying company enrichment not included in this bounded snapshot.")).toBeTruthy();
  expect(screen.getByText("Growth Outlook: Withheld")).toBeTruthy();

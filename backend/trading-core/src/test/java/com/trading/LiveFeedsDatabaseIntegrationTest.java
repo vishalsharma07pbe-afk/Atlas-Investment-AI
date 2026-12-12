@@ -1295,6 +1295,136 @@ class LiveFeedsDatabaseIntegrationTest {
 
  @Test
  @org.springframework.transaction.annotation.Transactional
+ void latePublisherTriggersBoundedNavCatchUpWithoutBlockingOthers()throws Exception{
+  long early=987650461L,late=987650462L;
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  db.update("UPDATE public_feed_schedule SET status='SUCCESS',attempts=0,claim_id=NULL,lease_until=NULL,next_attempt_at=now(),last_success_at=now()-interval '3 hours' WHERE provider='AMFI'");
+  for(long code:new long[]{early,late})
+   db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth,amfi_plan,amfi_option,amfi_metadata_date) VALUES (?,'Example Direct Plan Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)',?,'DIRECT','GROWTH',?)",code,"INF000A0"+code%10000,today);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,100,'AMFI'),(?,?,100,'AMFI'),(?,?,101,'AMFI')",early,today,late,today.minusDays(1),early,today.minusDays(1));
+  var scheduler=new FeedRefreshScheduler(db,mock(UpstoxFeedService.class),mock(AmfiFeedService.class),mock(MarketCalendarService.class),
+    new org.springframework.transaction.support.TransactionTemplate(
+      new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(scheduler,"navLaggardsNeedCatchUp")).isTrue();
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) VALUES (?,?,102,'AMFI')",late,today);
+  assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(scheduler,"navLaggardsNeedCatchUp")).isFalse();
+  db.update("DELETE FROM mutual_fund_nav WHERE scheme_code=? AND nav_date=?",late,today);
+  db.update("UPDATE public_feed_schedule SET last_success_at=now()-interval '10 minutes' WHERE provider='AMFI'");
+  assertThat((Boolean)org.springframework.test.util.ReflectionTestUtils.invokeMethod(scheduler,"navLaggardsNeedCatchUp")).isFalse();
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void dueSipInstallmentsUpdateHoldingsOnceAtOfficialNavAndCanBeReversed()throws Exception{
+  UUID owner=UUID.randomUUID();long code=987650471L;
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth) VALUES (?,'SIP Example Direct Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)','INF000A01077')",code);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) SELECT ?,d::date,50,'AMFI' FROM generate_series(current_date-60,current_date,interval '1 day') d",code);
+  db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost,updated_at,units_changed_at) VALUES (?,?,'MUTUAL_FUND',100,10,now(),now()-interval '60 days')",owner,Long.toString(code));
+  db.update("INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date,updated_at) VALUES (?,?,'SIP Example',5000,current_date-45,current_date-45,now()-interval '60 days')",owner,code);
+  var service=new SipInstallmentService(db,new org.springframework.transaction.support.TransactionTemplate(
+    new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  assertThat(service.applyDue()).isGreaterThanOrEqualTo(2);
+  assertThat(service.applyDue()).isZero();
+  var h=db.queryForMap("SELECT quantity,average_cost FROM personal_holdings WHERE user_id=? AND symbol=?",owner,Long.toString(code));
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=? AND status='APPLIED'",Integer.class,owner)).isEqualTo(2);
+  assertThat((BigDecimal)h.get("quantity")).isEqualByComparingTo("300");
+  assertThat((BigDecimal)h.get("average_cost")).isEqualByComparingTo("36.666667");
+  assertThat(db.queryForObject("SELECT next_installment_date>current_date FROM mutual_fund_sip_plans WHERE user_id=?",Boolean.class,owner)).isTrue();
+  UUID last=db.queryForObject("SELECT id FROM mutual_fund_sip_installments WHERE user_id=? ORDER BY due_date DESC LIMIT 1",UUID.class,owner);
+  assertThat(service.reverse(owner,last)).isTrue();
+  assertThat(service.reverse(owner,last)).isFalse();
+  h=db.queryForMap("SELECT quantity,average_cost FROM personal_holdings WHERE user_id=? AND symbol=?",owner,Long.toString(code));
+  assertThat((BigDecimal)h.get("quantity")).isEqualByComparingTo("200");
+  assertThat((BigDecimal)h.get("average_cost")).isEqualByComparingTo("30");
+  // A holding the owner edited after the due date already contains that installment.
+  db.update("UPDATE mutual_fund_sip_plans SET next_installment_date=current_date-3,updated_at=now()-interval '60 days' WHERE user_id=?",owner);
+  db.update("DELETE FROM mutual_fund_sip_installments WHERE user_id=?",owner);
+  db.update("UPDATE personal_holdings SET units_changed_at=now() WHERE user_id=?",owner);
+  service.applyDue();
+  assertThat(db.queryForObject("SELECT status FROM mutual_fund_sip_installments WHERE user_id=?",String.class,owner)).isEqualTo("SKIPPED_ALREADY_RECORDED");
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("200");
+  UUID skipped=db.queryForObject("SELECT id FROM mutual_fund_sip_installments WHERE user_id=?",UUID.class,owner);
+  var nextBefore=db.queryForObject("SELECT next_installment_date FROM mutual_fund_sip_plans WHERE user_id=?",java.sql.Date.class,owner);
+  assertThat(service.applySkipped(owner,skipped)).isTrue();
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("300");
+  assertThat(db.queryForObject("SELECT next_installment_date FROM mutual_fund_sip_plans WHERE user_id=?",java.sql.Date.class,owner)).isEqualTo(nextBefore);
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void sipStartDateBuildsHoldingFromHistoricalNavsAndKeepsExistingUnlessReplaced()throws Exception{
+  UUID owner=UUID.randomUUID();long code=987650481L;
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth) VALUES (?,'SIP History Direct Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)','INF000A01088')",code);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) SELECT ?,d::date,CASE WHEN d::date<current_date-35 THEN 50 ELSE 100 END,'AMFI' FROM generate_series(current_date-100,current_date,interval '1 day') d",code);
+  db.update("INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date) VALUES (?,?,'SIP History',5000,current_date-75,current_date-75)",owner,code);
+  UUID plan=db.queryForObject("SELECT id FROM mutual_fund_sip_plans WHERE user_id=?",UUID.class,owner);
+  var service=new SipInstallmentService(db,new org.springframework.transaction.support.TransactionTemplate(
+    new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost) VALUES (?,?,'MUTUAL_FUND',7,7)",owner,Long.toString(code));
+  var kept=service.backfill(owner,plan,false,null);
+  assertThat(kept).containsEntry("status","HOLDING_KEPT");
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("7");
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=?",Integer.class,owner)).isZero();
+  var built=service.backfill(owner,plan,true,null);
+  assertThat(built).containsEntry("status","BUILT");
+  int n=((Number)built.get("installments")).intValue();
+  assertThat(n).isBetween(3,4);
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=? AND status='APPLIED'",Integer.class,owner)).isEqualTo(n);
+  BigDecimal units=db.queryForObject("SELECT sum(units) FROM mutual_fund_sip_installments WHERE user_id=?",BigDecimal.class,owner);
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo(units);
+  BigDecimal invested=db.queryForObject("SELECT sum(amount) FROM mutual_fund_sip_installments WHERE user_id=?",BigDecimal.class,owner);
+  assertThat(db.queryForObject("SELECT average_cost*quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isBetween(invested.subtract(new BigDecimal("1")),invested.add(new BigDecimal("1")));
+  assertThat(db.queryForObject("SELECT next_installment_date>current_date FROM mutual_fund_sip_plans WHERE id=?",Boolean.class,plan)).isTrue();
+  assertThat(service.applyDue()).isZero();
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo(units);
+ }
+
+ @Test
+ void sipStartIsDerivedFromInstallmentCountAndDay(){
+  assertThat(SipInstallmentService.startFromCount(6,8,LocalDate.of(2026,12,12))).isEqualTo(LocalDate.of(2026,7,8));
+  assertThat(SipInstallmentService.startFromCount(1,8,LocalDate.of(2026,12,5))).isEqualTo(LocalDate.of(2026,11,8));
+  assertThat(SipInstallmentService.startFromCount(3,31,LocalDate.of(2026,3,31))).isEqualTo(LocalDate.of(2026,1,31));
+ }
+ @Test
+ @org.springframework.transaction.annotation.Transactional
+ void sipReviewHonoursSkipsStepUpsAndLaterEdits()throws Exception{
+  UUID owner=UUID.randomUUID();long code=987650491L;
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth) VALUES (?,'SIP Edit Direct Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)','INF000A01099')",code);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) SELECT ?,d::date,50,'AMFI' FROM generate_series(current_date-200,current_date,interval '1 day') d",code);
+  var service=new SipInstallmentService(db,new org.springframework.transaction.support.TransactionTemplate(
+    new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  LocalDate today=LocalDate.now(MarketCalendarService.IST);
+  LocalDate start=SipInstallmentService.startFromCount(5,8,today);
+  LocalDate second=start.plusMonths(1),third=start.plusMonths(2);
+  var preview=service.schedule(code,new BigDecimal("5000"),start,List.of(
+    new SipInstallmentService.Adjustment(second,null,true),new SipInstallmentService.Adjustment(third,new BigDecimal("7500"),false)),today);
+  assertThat(preview.rows()).hasSize(5);
+  assertThat(preview.rows().get(1).skipped()).isTrue();
+  assertThat(preview.units()).isEqualByComparingTo("550"); // 100 + skip + 150 + 150 + 150: the step-up carries forward
+  assertThat(preview.currentAmount()).isEqualByComparingTo("7500");
+  db.update("INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date) VALUES (?,?,'SIP Edit',5000,?,?)",owner,code,start,start);
+  UUID plan=db.queryForObject("SELECT id FROM mutual_fund_sip_plans WHERE user_id=?",UUID.class,owner);
+  var saved=service.backfill(owner,plan,true,List.of(new SipInstallmentService.Adjustment(second,null,true),new SipInstallmentService.Adjustment(third,new BigDecimal("7500"),false)));
+  assertThat(saved).containsEntry("status","BUILT").containsEntry("skipped",1L);
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("550");
+  assertThat(db.queryForObject("SELECT monthly_amount FROM mutual_fund_sip_plans WHERE id=?",BigDecimal.class,plan)).isEqualByComparingTo("7500");
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=? AND status='SKIPPED_BY_OWNER'",Integer.class,owner)).isEqualTo(1);
+  assertThat(service.applyDue()).isZero(); // the skipped month is never added later
+  UUID first=db.queryForObject("SELECT id FROM mutual_fund_sip_installments WHERE user_id=? AND status='APPLIED' ORDER BY due_date LIMIT 1",UUID.class,owner);
+  assertThat(service.editInstallment(owner,first,new BigDecimal("10000"))).isTrue(); // 200 units instead of 100
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("650");
+  assertThat(db.queryForObject("SELECT average_cost FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("50");
+  LocalDate next=db.queryForObject("SELECT next_installment_date FROM mutual_fund_sip_plans WHERE id=?",java.sql.Date.class,plan).toLocalDate();
+  assertThat(service.skipNext(owner,plan)).isTrue();
+  assertThat(db.queryForObject("SELECT next_installment_date FROM mutual_fund_sip_plans WHERE id=?",java.sql.Date.class,plan).toLocalDate()).isAfter(next);
+  assertThat(service.skipNext(owner,plan)).isTrue();
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
  void publicCatalogJobsDeduplicateRecoverAndIsolateProviders()throws Exception{
   db.update("UPDATE public_feed_schedule SET status='IDLE',attempts=0,claim_id=NULL,lease_until=NULL,next_attempt_at=now(),error_code=NULL");
   var stockMock=mock(UpstoxFeedService.class);

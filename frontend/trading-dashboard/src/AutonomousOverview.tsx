@@ -1,4 +1,5 @@
-import InvestmentAnalystPanel,{type InvestmentAnalysis} from "./InvestmentAnalystPanel";
+import {WorkspaceSections,WorkspaceFilters,ReportDialog} from "./WorkspaceUI";
+import InvestmentAnalystPanel,{FundDiscovery,type InvestmentAnalysis} from "./InvestmentAnalystPanel";
 import {MarketTiles,EvidenceBars} from "./TerminalCharts";
 import {CoverageMeter} from "./ResearchVisuals";
 import SteadyMomentumCard,{type SteadyScreen,type EliteTarget} from "./SteadyMomentumCard";
@@ -49,10 +50,10 @@ export function companyMomentum(rows:Candidate[]){
  }
  return [...byIdentity.values()].sort((a,b)=>b.momentum_20d_percent!-a.momentum_20d_percent!||a.symbol.localeCompare(b.symbol)||a.id-b.id);
 }
-export default function AutonomousOverview({children,onPortfolio,onFunds,onSettings,onHorizon,onOpenStock}:{children:ReactNode;onOpenStock?:(target:EliteTarget)=>void;onPortfolio:()=>void;onFunds:()=>void;onSettings:()=>void;onHorizon?:(horizon:Horizon,target?:WatchReportTarget)=>void}){
+export default function AutonomousOverview({children,portfolio,diagnostics=false,onPortfolio,onFunds,onSettings,onHorizon,onOpenStock}:{children?:ReactNode;portfolio?:ReactNode;diagnostics?:boolean;onOpenStock?:(target:EliteTarget)=>void;onPortfolio:()=>void;onFunds:()=>void;onSettings:()=>void;onHorizon?:(horizon:Horizon,target?:WatchReportTarget)=>void}){
  const [data,setData]=useState<Snapshot|null>(null);
  const [error,setError]=useState(false);
- const [manual,setManual]=useState(false);
+ 
  useEffect(()=>recoveringPolling(async signal=>{
   try{
    const response=await fetch("/intelligence/api/v1/intelligence/research/overview",{cache:"no-store",signal});
@@ -72,37 +73,36 @@ export default function AutonomousOverview({children,onPortfolio,onFunds,onSetti
  const unified=current?data?.unified_decision:undefined;
  const compact=!!briefing;
  const momentum=companyMomentum(readyMarkets.flatMap(row=>(row.result?.momentum_leaders??[]).slice(0,5)));
- const [allMomentum,setAllMomentum]=useState(false);
+
  const hasEquityEvidence=readyMarkets.some(row=>(row.result?.eligible_count??0)>0)||!!briefing&&briefing.market.eligible_histories>0;
  const activeFunds=funds.filter(row=>current&&row.status==="READY"&&((row.result?.growth_outlook?.length??0)>0||(row.result?.historical_coverage?.items?.length??0)>0||(row.result?.historical_research_shortlist?.items?.length??0)>0));
- const fundLimit=Math.max(1,market.length);
- const shownFunds=[...activeFunds].sort((a,b)=>Number((b.result?.growth_outlook?.length??0)>0)-Number((a.result?.growth_outlook?.length??0)>0)).slice(0,fundLimit);
- const [showSources,setShowSources]=useState(false);
+
+
  const hasEvents=!!(data?.economic_calendar||data?.global_releases);
  const hasGlobal=!!(data?.market_regime||data?.global_context||data?.global_fx||data?.global_macro||data?.global_markets);
+ const showGlobal=current&&hasGlobal&&(!compact||data?.market_regime?.status==="OBSERVED_BENCHMARK_REGIME"||(data?.global_context?.available_count??0)>0||data?.global_fx?.items.some(i=>typeof i.rate==="number"&&Number.isFinite(i.rate))||data?.global_macro?.sources.some(s=>s.items.some(i=>i.value!=null&&Number.isFinite(i.value)))||data?.global_markets?.items.some(i=>i.value!=null&&Number.isFinite(i.value)));
+ const showEvents=current&&hasEvents&&(!compact||!!data?.economic_calendar?.events.length||!!data?.global_releases?.events.length);
+ const showMarketNews=current&&((data?.institutional_activity&&(!compact||data.institutional_activity.status!=="DISABLED_OR_NOT_AUTHORIZED"))||!!data?.recent_company_news?.length);
  const horizonLinks:{id:Horizon;title:string}[]=[{id:"SWING",title:"Swing"},{id:"SHORT_TERM",title:"Short term"},{id:"LONG_TERM",title:"Long term"}];
- return <section className="autonomous-overview glass" aria-label="Automatic research overview">
-   <header className="autonomous-header"><div><small className="section-kicker">YOUR DAILY INTELLIGENCE</small><h2>Research overview</h2><p>Latest market, fund and company research.</p></div><span className="tag">{error?"SERVICE UNAVAILABLE":data?.enabled===false?"AUTOMATION OFF":data?"BACKGROUND RESEARCH":"LOADING"}</span></header>
-   {error&&<p role="alert" className="notice warning-notice">Research service unavailable. Previously displayed observations may be outdated. <button type="button" className="secondary" onClick={onSettings}>Check connections</button></p>}
-   {!data&&!error&&<p role="status">Loading the latest saved research…</p>}
-   {data?.enabled===false&&<p className="notice warning-notice">Background research is disabled. Check the local configuration in Settings.</p>}
-   {current&&stockSessions.length>0&&<section className="visual-research-panel" aria-label="Current and previous stock sessions">
+ const coverage=<>  {current&&stockSessions.length>0&&<section className="visual-research-panel" aria-label="Current and previous stock sessions">
     <h3>Stock session coverage</h3>
     <div className="autonomous-grid">{stockSessions.map(row=><article className="autonomous-result" key={row.section}>
       <header><strong>{row.section}</strong><span>{row.scan_status==="READY"?"Scan complete":row.scan_status.toLowerCase()}</span></header>
       {row.expected_session===null?<p>Awaiting a current-session scan.</p>:<p>Session {row.expected_session} · {row.matched} of {row.sampled} locally sampled histories matched · {row.eligible} eligible.
        {row.state==="PARTIAL_SESSION_COVERAGE"?" Coverage is partial.":row.state==="AWAITING_SESSION_HISTORY"?" Current history is still arriving.":""}</p>}
-      {row.previous?.qualification_eligible===false&&<details><summary>Previous session · {row.previous.session}</summary>
+      {row.previous?.qualification_eligible===false&&<ReportDialog title={<>Previous session · {row.previous.session}</>}>
        <p>Historical research saved {stamp(row.previous.generated_at)}.</p>
        <ul>{row.previous.observations.map(o=><li key={o.label}><div><strong>{o.label}</strong><small>Observed {o.observed_date}</small></div><b>{percent(o.value_percent)}</b></li>)}</ul>
-      </details>}
+      </ReportDialog>}
     </article>)}</div>
-   </section>}
-   {current&&data?.investment_analyst&&<InvestmentAnalystPanel report={data.investment_analyst} onOpenStock={onOpenStock} onFunds={onFunds} onPortfolio={onPortfolio}/>}
-   {current&&data?.steady_momentum&&<SteadyMomentumCard report={data.steady_momentum} onSettings={onSettings} onOpen={onOpenStock}/>}
-   {momentum.length>0&&<section className="visual-research-panel" aria-label="Momentum leaders"><div className="sectionhead"><div><h3>Momentum leaders</h3><small>20-session observed price change · limited coverage · not buy signals</small></div>{momentum.length>5&&<button type="button" className="secondary" aria-expanded={allMomentum} onClick={()=>setAllMomentum(!allMomentum)}>{allMomentum?"Show fewer":"View all "+momentum.length}</button>}</div><EvidenceBars title="Observed 20-session momentum" rows={momentum.slice(0,allMomentum?10:5).map(c=>({label:c.symbol,value:c.momentum_20d_percent}))}/><details><summary>Dates &amp; source observations</summary><MarketTiles hideExchange title="Momentum observations" items={momentum.map(c=>({key:c.exchange+":"+c.id,label:c.symbol,exchange:c.exchange,date:c.as_of,value:c.momentum_20d_percent}))} period="20-session price change"/></details></section>}
-   {current&&briefing&&!hasEquityEvidence&&!data?.steady_momentum&&<div className="research-status-line" aria-label="Equity research availability"><strong>Equity research is not ready</strong><button type="button" className="secondary" onClick={onSettings}>Data coverage</button></div>}
-   {current&&historical.length>0&&<section className="visual-research-panel" aria-label="Last valid historical observations">
+   </section>}   {current&&data?.forward_earnings_validation?.status==="PROSPECTIVE_EXPERIMENT"&&<EarningsValidationView report={data.forward_earnings_validation}/>}{current&&briefing&&<><ResearchCoverage market={market} funds={funds} data={data!} onSettings={onSettings}/><BriefingDiagnostics report={briefing}/></>}
+ {unified?.ai_reviewed_company_count!=null&&<p>AI-reviewed companies: {unified.ai_reviewed_company_count}. Checked observations, not confidence.</p>}
+ {current&&data?.investment_analyst&&<InvestmentAnalystPanel report={data.investment_analyst} view="diagnostics" onFunds={onFunds} onPortfolio={onPortfolio}/>}
+ </>;
+ const sections=[
+  ...(portfolio?[{id:"portfolio",label:"Portfolio",content:portfolio}]:[]),
+  {id:"today",label:"Daily intelligence",content:<>   {current&&briefing&&!hasEquityEvidence&&!data?.steady_momentum&&<div className="research-status-line" aria-label="Equity research availability"><strong>Equity research is not ready</strong><button type="button" className="secondary" onClick={onSettings}>Data coverage</button></div>}   {briefing&&<DailyBriefing report={briefing} onFunds={onFunds} onSettings={onSettings} onPortfolio={onPortfolio} onHorizon={onHorizon}/>}
+   {current&&!briefing&&<p>No daily briefing is available for the latest session.</p>}{unified?.status==="RESEARCH_CONTEXT_AVAILABLE"&&<UnifiedDecisionDesk report={unified} onFunds={onFunds} onPortfolio={onPortfolio}/>}   {onHorizon&&!briefing?.decision_context&&<div className="research-shortcuts" aria-label="Automatic equity research shortcuts">{horizonLinks.map(({id,title})=>{const groups=readyMarkets.flatMap(row=>row.result?.horizons?.[id]?[row.result.horizons[id]!]:[]);const count=groups.reduce((n,group)=>n+(group.status==="TECHNICAL_WATCH_ONLY"?group.candidates.length:0),0);return <button key={id} type="button" className="research-shortcut" onClick={()=>onHorizon(id)}><strong>{title}</strong><span>{groups.length?`${count} technical watches`:"Current research pending"}</span><small>Open research →</small></button>;})}</div>}</>},{id:"markets",label:"Market snapshot",content:<>   {momentum.length>0&&<section className="visual-research-panel" aria-label="Momentum leaders"><div className="sectionhead"><div><h3>Momentum leaders</h3><small>20-session observed price change · limited coverage · not buy signals</small></div>{momentum.length>3&&<ReportDialog title="All momentum observations" buttonLabel={"View all "+momentum.length}><MarketTiles hideExchange title="Momentum observations" items={momentum.map(c=>({key:c.exchange+":"+c.id,label:c.symbol,exchange:c.exchange,date:c.as_of,value:c.momentum_20d_percent}))} period="20-session price change"/></ReportDialog>}</div><EvidenceBars title="Observed 20-session momentum" rows={momentum.slice(0,3).map(c=>({label:c.symbol,value:c.momentum_20d_percent}))}/><ReportDialog title={<>Dates &amp; source observations</>}><MarketTiles hideExchange title="Momentum observations" items={momentum.map(c=>({key:c.exchange+":"+c.id,label:c.symbol,exchange:c.exchange,date:c.as_of,value:c.momentum_20d_percent}))} period="20-session price change"/></ReportDialog></section>}   {current&&historical.length>0&&<section className="visual-research-panel" aria-label="Last valid historical observations">
     <div className="sectionhead"><div><h3>Last valid observations</h3><small>Historical only · not current opportunities</small></div><span className="tag">READ ONLY</span></div>
     <p className="muted">The latest research has no usable observation for these sections. Previous observations remain visible without entering current rankings or qualification.</p>
     <div className="autonomous-grid">{historical.filter(row=>row.status==="HISTORICAL_DISPLAY_ONLY"&&row.qualification_eligible===false&&Array.isArray(row.observations)&&row.observations.length>0).map(row=><article className="autonomous-result" key={row.section}>
@@ -110,62 +110,80 @@ export default function AutonomousOverview({children,onPortfolio,onFunds,onSetti
       <EvidenceBars title={row.metric==="20_SESSION_PRICE_CHANGE"?"Past 20-session price change":"Past 3-year CAGR"} rows={row.observations.map(o=>({label:o.label,value:o.value_percent}))}/>
       <ul>{row.observations.map(o=><li key={o.label+":"+o.observed_date}><div><strong>{o.label}</strong><small>Observed {o.observed_date}</small></div><b>{percent(o.value_percent)}</b></li>)}</ul>
     </article>)}</div>
-   </section>}
-   {briefing&&<DailyBriefing report={briefing} onFunds={onFunds} onSettings={onSettings} onPortfolio={onPortfolio} onHorizon={onHorizon}/>}
-   {unified?.status==="RESEARCH_CONTEXT_AVAILABLE"&&<UnifiedDecisionDesk report={unified} onFunds={onFunds} onPortfolio={onPortfolio}/>}
-   {current&&data?.forward_earnings_validation?.status==="PROSPECTIVE_EXPERIMENT"&&<EarningsValidationView report={data.forward_earnings_validation}/>}
-   {onHorizon&&!briefing?.decision_context&&<div className="research-shortcuts" aria-label="Automatic equity research shortcuts">{horizonLinks.map(({id,title})=>{const groups=readyMarkets.flatMap(row=>row.result?.horizons?.[id]?[row.result.horizons[id]!]:[]);const count=groups.reduce((n,group)=>n+(group.status==="TECHNICAL_WATCH_ONLY"?group.candidates.length:0),0);return <button key={id} type="button" className="research-shortcut" onClick={()=>onHorizon(id)}><strong>{title}</strong><span>{groups.length?`${count} technical watches`:"Current research pending"}</span><small>Open research →</small></button>;})}</div>}
-   {current&&(market.length>0||funds.length>0||!briefing)&&<OverviewGroup compact={compact} title="Market and fund observation details" description="Momentum samples, all fund categories and their current evidence status">
-   <div className={"autonomous-grid"+(compact?" overview-balanced-preview":"")}>
-    <div className="autonomous-section"><h3>Market watch</h3><p className="muted">Daily-history observations, not trade signals.</p>
-      <article className="autonomous-result"><header><strong>Indian equities</strong><span>{momentum.length} observations</span></header>{momentum.length?<ul>{momentum.slice(0,3).map(item=><li key={item.isin??item.exchange+":"+item.id}><div><strong>{item.symbol}</strong><small>{item.as_of} · 20-day momentum</small></div><b>{percent(item.momentum_20d_percent)}</b></li>)}</ul>:<p>Awaiting supported market observations.</p>}</article>
-    </div>
-    <div className="autonomous-section"><h3>Mutual fund research</h3><p className="muted">Strict evidence-based qualification; no forced picks.</p>
-      {(compact?shownFunds:funds).map(row=>{const ready=row.status==="READY"&&!error&&data?.enabled===true;const picks=row.result?.growth_outlook||[];const history=row.result?.historical_coverage?.items||[];const shortlist=row.result?.historical_research_shortlist?.items||[];return <article key={row.section} className="autonomous-result"><header><strong>{labels[row.section]}</strong><span>{ready?picks.length+" growth picks":!current?"UNAVAILABLE":row.status}</span></header>{ready&&picks.length?<ul>{picks.slice(0,compact?1:5).map(item=><li key={item.fund.identifier}>{item.fund.name}</li>)}</ul>:<p>{ready?"No growth picks meet the verified evidence requirements.":row.status==="FAILED"?"Refresh failed; will retry.":"Research pending."}</p>}{ready&&shortlist.length>0&&(!compact||picks.length===0)&&<><p className="muted tiny">Matched historical research shortlist</p><ul>{shortlist.slice(0,compact?1:3).map(item=><li key={item.identifier}><div><strong>{item.name}</strong><small>{item.nav_date} · historical peer score {item.score.toFixed(1)}/100</small></div><b>{percent(item.weekly_cagr_percent)}</b></li>)}</ul></>}{ready&&shortlist.length===0&&history.length>0&&(!compact||picks.length===0)&&<><p className="muted tiny">Historical watch only</p><ul>{history.slice(0,compact?1:2).map(item=><li key={item.scheme_code}><div><strong>{item.scheme_name}</strong><small>{item.nav_date} · 3-year CAGR</small></div><b>{percent(item.cagr_3y_percent)}</b></li>)}</ul></>}</article>})}
-      {compact&&!shownFunds.length&&<small className="muted">Fund research pending.</small>}
-      <button type="button" className="secondary overview-full-list" onClick={onFunds}>{compact&&activeFunds.length>shownFunds.length?`View full fund list (${activeFunds.length} categories with observations)`:"View fund research"}</button>
-    </div>
-   </div>
-   </OverviewGroup>}
-   
-   {current&&hasEvents&&(!compact||!!data?.economic_calendar?.events.length||!!data?.global_releases?.events.length)&&<OverviewGroup compact={compact} title="Economic events and announcements" description="Scheduled releases and separately published source-linked announcements">
-    {data?.economic_calendar&&(!compact||data.economic_calendar.events.length>0)&&<EconomicCalendarPanel report={data.economic_calendar}/>}
-    {data?.global_releases&&(!compact||data.global_releases.events.length>0)&&<GlobalReleasePanel report={data.global_releases}/>}
-   </OverviewGroup>}
-   {current&&hasGlobal&&(!compact||data?.market_regime?.status==="OBSERVED_BENCHMARK_REGIME"||(data?.global_context?.available_count??0)>0||data?.global_fx?.items.some(i=>typeof i.rate==="number"&&Number.isFinite(i.rate))||data?.global_macro?.sources.some(s=>s.items.some(i=>i.value!=null&&Number.isFinite(i.value)))||data?.global_markets?.items.some(i=>i.value!=null&&Number.isFinite(i.value)))&&<OverviewGroup compact={compact} title="Detailed market regime and global evidence" description="Benchmark trend, sample breadth, currencies, oil, yields, indices and metals">
+   </section>}   {showGlobal&&<OverviewGroup compact={compact} title="Detailed market regime and global evidence" description="Benchmark trend, sample breadth, currencies, oil, yields, indices and metals">
     {data?.market_regime&&(!compact||data.market_regime.status==="OBSERVED_BENCHMARK_REGIME")&&<MarketRegimePanel report={data.market_regime}/>}
     {data?.global_context&&(!compact||data.global_context.available_count>0)&&<GlobalResearchSummary report={data.global_context}/>}
     {data?.global_fx&&(!compact||data.global_fx.items.some(i=>typeof i.rate==="number"&&Number.isFinite(i.rate)))&&<GlobalFxContext report={data.global_fx}/>}
     {data?.global_macro&&(!compact||data.global_macro.sources.some(s=>s.items.some(i=>i.value!=null&&Number.isFinite(i.value))))&&<GlobalMacroContext report={data.global_macro}/>}
     {data?.global_markets&&(!compact||data.global_markets.items.some(i=>i.value!=null&&Number.isFinite(i.value)))&&<GlobalMarketsContext report={data.global_markets}/>}
-   </OverviewGroup>}
-   {current&&((data?.institutional_activity&&(!compact||data.institutional_activity.status!=="DISABLED_OR_NOT_AUTHORIZED"))||!!data?.recent_company_news?.length)&&<details className="overview-market-context"><summary>Institutional activity &amp; company news</summary>{data?.institutional_activity&&<AutomaticInstitutionalActivity data={data.institutional_activity} compact={compact}/>}
-    {!!data?.recent_company_news?.length&&<RecentCompanyNews articles={data.recent_company_news}/>}</details>}
-   {current&&briefing&&<details className="overview-evidence-group overview-source-diagnostics" onToggle={e=>setShowSources(e.currentTarget.open)}><summary><span><strong>Research coverage &amp; missing data</strong><small>Data readiness · source details</small></span><span className="overview-disclosure-label" aria-hidden="true"/></summary>{showSources&&<div className="overview-evidence-body"><ResearchCoverage market={market} funds={funds} data={data!} onSettings={onSettings}/></div>}</details>}
-   <div className="autonomous-footer"><button type="button" className="primary" onClick={onPortfolio}>Review my portfolio</button><button type="button" className="secondary" onClick={onSettings}>Data and connections</button><button type="button" className="secondary" aria-expanded={manual} onClick={()=>setManual(!manual)}>{manual?"Hide research tools":"Open research tools"}</button></div>
-   {manual&&children}
+   </OverviewGroup>}{(!showGlobal&&!momentum.length&&!historical.length)&&<p>No observed market summary is available for the latest session.</p>}</>},{id:"opportunities",label:"Stock opportunities",content:<>
+   {current&&data?.steady_momentum&&<SteadyMomentumCard report={data.steady_momentum} onSettings={onSettings} onOpen={onOpenStock}/>}
+   {current&&data?.investment_analyst&&<InvestmentAnalystPanel report={data.investment_analyst} view="stocks" onOpenStock={onOpenStock} onFunds={onFunds} onPortfolio={onPortfolio}/>}
+   {(!current||!data?.steady_momentum&&!data?.investment_analyst)&&<p>No supported stock research in the current snapshot.</p>}
+  </>},{id:"funds",label:"Mutual fund opportunities",content:<>
+   {current&&data?.investment_analyst?.funds?.length?<FundDiscovery groups={data.investment_analyst.funds} onFunds={onFunds}/>:<HistoricalFundOverview funds={activeFunds} onFunds={onFunds}/>}
+  </>},{id:"events",label:"Events & alerts",content:<>
+   {showEvents&&<OverviewGroup compact={compact} title="Economic events and announcements" description="Scheduled releases and separately published source-linked announcements">
+    {data?.economic_calendar&&(!compact||data.economic_calendar.events.length>0)&&<EconomicCalendarPanel report={data.economic_calendar}/>}
+    {data?.global_releases&&(!compact||data.global_releases.events.length>0)&&<GlobalReleasePanel report={data.global_releases}/>}
+   </OverviewGroup>}   {showMarketNews&&<ReportDialog className="overview-market-context" title={<>Institutional activity &amp; company news</>}>{data?.institutional_activity&&<AutomaticInstitutionalActivity data={data.institutional_activity} compact={compact}/>}
+    {!!data?.recent_company_news?.length&&<RecentCompanyNews articles={data.recent_company_news}/>}</ReportDialog>}{(!showEvents&&!showMarketNews)&&<p>No source-linked events are available in the latest snapshot.</p>}</>}
+ ];
+ return <section className="autonomous-overview glass" aria-label={diagnostics?"Research diagnostics":"Automatic research overview"}>
+   {error&&<p role="alert" className="notice warning-notice">Research service unavailable. Previously displayed observations may be outdated. <button type="button" className="secondary" onClick={onSettings}>Check connections</button></p>}
+   {!data&&!error&&<p role="status">Loading the latest saved research…</p>}
+   {data?.enabled===false&&<p className="notice warning-notice">Background research is disabled. Check the local configuration in Settings.</p>}
+   {diagnostics?coverage:<WorkspaceSections label={portfolio?"Overview sections":"Daily intelligence sections"} sections={sections}/>}
+   {!diagnostics&&children&&<ReportDialog title="Research tools" buttonLabel="Open research tools">{children}</ReportDialog>}
+ </section>;
+}
+
+function HistoricalFundOverview({funds,onFunds}:{funds:Snapshot["sections"];onFunds:()=>void}){
+ const [category,setCategory]=useState("LARGE_CAP");
+ const categories=[...new Set(["LARGE_CAP","MID_CAP","SMALL_CAP",...funds.map(fund=>fund.section)])];
+ const result=funds.find(fund=>fund.section===category)?.result;
+ const picks=result?.growth_outlook??[];
+ const shortlist=result?.historical_research_shortlist?.items??[];
+ const history=result?.historical_coverage?.items??[];
+ const items=picks.length?picks.map(row=>({id:row.fund.identifier,name:row.fund.name,date:"",value:null}))
+   :shortlist.length?shortlist.map(row=>({id:row.identifier,name:row.name,date:row.nav_date,value:row.weekly_cagr_percent}))
+   :history.map(row=>({id:String(row.scheme_code),name:row.scheme_name,date:row.nav_date,value:row.cagr_3y_percent}));
+ const renderCard=(row:typeof items[number])=><article key={row.id} className="atlas-discovery-card">
+  <h3>{row.name}</h3>
+  {row.date&&<small>NAV as of {row.date}</small>}
+  {row.value!==null&&<div><small>{shortlist.length?"Historical annualized return":"3-year historical CAGR"}</small><div className={row.value>0?"positive":row.value<0?"negative":""}>{percent(row.value)}</div></div>}
+ </article>;
+ return <section className="atlas-workspace" aria-label="Mutual fund opportunities">
+  <WorkspaceFilters label="Fund category" options={categories.map(id=>({id,label:labels[id]??id}))} value={category} onChange={setCategory}/>
+  {items.length?<><p>{picks.length?"Evidence-qualified fund research":"Historical observations for comparison"}</p><div className="atlas-discovery-grid">{items.slice(0,3).map(renderCard)}</div></>:<p>No supported research is available for this category.</p>}
+  {items.length>3&&<ReportDialog title={labels[category]+" fund research"} buttonLabel="View all funds"><div className="atlas-discovery-grid">{items.map(renderCard)}</div></ReportDialog>}
+  <button type="button" className="secondary" onClick={onFunds}>Open fund research</button>
  </section>;
 }
 
 function OverviewGroup({compact,title,description,children}:{compact:boolean;title:string;description:string;children:ReactNode}){
- // Older snapshots without the briefing keep their existing expanded evidence.
- // Native disclosure state remains intact across ordinary polling updates.
  if(!compact)return <>{children}</>;
- return <details className="overview-evidence-group"><summary><span><strong>{title}</strong><small>{description}</small></span><span className="overview-disclosure-label" aria-hidden="true"/></summary><div className="overview-evidence-body">{children}</div></details>;
+ return <ReportDialog className="overview-evidence-group" title={<><span><strong>{title}</strong><small>{description}</small></span></>}><div className="overview-evidence-body">{children}</div></ReportDialog>;
+}
+
+function BriefingDiagnostics({report}:{report:Briefing}){
+ const words=(value:string)=>value.toLowerCase().replace(/_/g," ");
+ const watches=Object.values(report.horizons).reduce((n,h)=>n+(h?.displayed_watch_count??0),0);
+ const funds=report.funds.growth_pick_count??0;
+ const reviewed=Object.values(report.horizons).reduce((n,h)=>n+(h?.ai_reviewed_count??0),0);
+ const conflicts=Object.values(report.horizons).reduce((n,h)=>n+(h?.conflicting_evidence_count??0),0);
+ return <ReportDialog title={<>Research scope &amp; qualification</>}><p>{report.ready_sections}/{report.total_sections} snapshots refreshed; not full-market coverage. {report.market.eligible_histories}/{report.market.sampled_instruments} selected histories validated.</p>{watches>0&&<p>{watches} displayed horizon watches · {reviewed} with AI commentary · {conflicts} conflicting. Full investment qualification is not available yet.</p>}<p>{funds} qualified fund growth picks. {report.notice}</p>{report.leading_evidence_gaps.length>0&&<ul>{report.leading_evidence_gaps.map(g=><li key={g.code}>{words(g.code)} · {g.watch_count} watch observations</li>)}</ul>}</ReportDialog>;
 }
 
 function DailyBriefing({report,onFunds,onSettings,onPortfolio,onHorizon}:{report:Briefing;onFunds:()=>void;onSettings:()=>void;onPortfolio:()=>void;onHorizon?:(horizon:Horizon,target?:WatchReportTarget)=>void}){
  const watches=Object.values(report.horizons).reduce((n,h)=>n+(h?.displayed_watch_count??0),0);
  const hasDecisionWatches=Object.values(report.decision_context?.horizons??{}).some(h=>(h?.selected_watches.length??0)>0);
- const reviewed=Object.values(report.horizons).reduce((n,h)=>n+(h?.ai_reviewed_count??0),0);
- const conflicts=Object.values(report.horizons).reduce((n,h)=>n+(h?.conflicting_evidence_count??0),0);
  const words=(value:string)=>value.toLowerCase().replace(/_/g," ");
  const funds=report.funds.growth_pick_count??0;
  return <section className="autonomous-result visual-research-panel" aria-label="Daily research briefing">
   <header><strong>Daily research briefing</strong><button className="secondary" type="button" onClick={onSettings}>Data coverage</button></header>
-  {(report.market.eligible_histories>0||watches>0||funds>0)&&<div className="research-visual-grid" aria-label="Research coverage summary">
-    <CoverageMeter label="Validated stock histories" value={report.market.eligible_histories} total={report.market.sampled_instruments}/>
-    {watches>0&&<div className="research-kpi"><small>Technical watches</small><strong>{watches}</strong><small>{reviewed?reviewed+" AI reviewed":"AI review pending"}{conflicts?" · "+conflicts+" conflicts":""}</small></div>}
+  {(watches>0||funds>0)&&<div className="research-visual-grid" aria-label="Current research opportunities">
+    {watches>0&&<div className="research-kpi"><small>Technical watches</small><strong>{watches}</strong></div>}
     {funds>0&&<div className="research-kpi"><small>Qualified fund growth picks</small><strong>{funds}</strong></div>}
   </div>}
   <div className="research-visual-grid">
@@ -173,7 +191,6 @@ function DailyBriefing({report,onFunds,onSettings,onPortfolio,onHorizon}:{report
    {report.institutional.status==="RECENT_PAIRED_OBSERVATIONS"&&<><div className="research-kpi"><small>FII · 5 reported dates</small><strong className={report.institutional.fii_direction==="NET_BUYING"?"positive":report.institutional.fii_direction==="NET_SELLING"?"negative":""}>{words(report.institutional.fii_direction||"UNKNOWN")}</strong><small>{report.institutional.latest_date}</small></div><div className="research-kpi"><small>DII · 5 reported dates</small><strong className={report.institutional.dii_direction==="NET_BUYING"?"positive":report.institutional.dii_direction==="NET_SELLING"?"negative":""}>{words(report.institutional.dii_direction||"UNKNOWN")}</strong><small>{report.institutional.latest_date}</small></div></>}
   </div>
   {report.decision_context&&(hasDecisionWatches||report.decision_context.review_company_count>0||report.decision_context.regime.status==="OBSERVED_BENCHMARK_REGIME")&&<DecisionBriefing context={report.decision_context} newsCount={report.news_headline_count} onPortfolio={onPortfolio} onHorizon={onHorizon}/>}
-  <details><summary>Research scope &amp; qualification</summary><p>{report.ready_sections}/{report.total_sections} snapshots refreshed; not full-market coverage. {report.market.eligible_histories}/{report.market.sampled_instruments} selected histories validated.</p>{watches>0&&<p>{watches} displayed horizon watches · {reviewed} with AI commentary · {conflicts} conflicting. Full investment qualification is not available yet.</p>}<p>{funds} qualified fund growth picks. {report.notice}</p>{report.leading_evidence_gaps.length>0&&<ul>{report.leading_evidence_gaps.map(g=><li key={g.code}>{words(g.code)} · {g.watch_count} watch observations</li>)}</ul>}</details>
  </section>;
 }
 
@@ -181,16 +198,18 @@ function DecisionBriefing({context,newsCount,onPortfolio,onHorizon}:{context:Dec
  const words=(v:string)=>v.toLowerCase().replace(/_/g," ");
  const order:Horizon[]=["SWING","SHORT_TERM","LONG_TERM"];
  const active=order.filter(h=>!!context.horizons[h]?.selected_watches.length);
+ const [horizon,setHorizon]=useState<Horizon>("SWING");
  return <section aria-label="Today's evidence review">
   <h3>Today's evidence review</h3>
   <div className="research-visual-grid">{context.regime.status==="OBSERVED_BENCHMARK_REGIME"&&<div className="research-kpi"><small>Nifty 50 trend</small><strong>{words(context.regime.trend||"UNAVAILABLE")}</strong><small>{context.regime.as_of}</small></div>}
   {context.global_coverage&&context.global_coverage.available_count>0&&<CoverageMeter label="Dated global indicators" value={context.global_coverage.available_count} total={context.global_coverage.total_count}/>}
   {!!newsCount&&<div className="research-kpi"><small>Company headlines</small><strong>{newsCount}</strong></div>}</div>
   {context.regime.agreement==="OPPOSING_DAILY_BREADTH_REVIEW"&&<p className="muted tiny">Daily breadth opposes the longer trend.</p>}
-  {context.review_companies.length>0&&<><h4>Company evidence to review</h4>{context.review_companies.map(item=><details className="overview-company-review" key={item.isin}><summary>{item.symbol} · {item.findings.length} findings · {item.horizons.map(words).join(", ")}</summary><p>{item.observations.map(o=>o.exchange+" "+o.as_of).join(" · ")}</p><ul>{item.findings.map(f=><li key={f}>{words(f)}</li>)}</ul></details>)}</>}
-  {active.length>0&&<><h4>Technical watches by horizon</h4><div className="overview-horizon-grid">{active.map(h=>{const result=context.horizons[h]!;return <article className="overview-horizon-card" key={h}><strong className="overview-horizon-title">{words(h)}</strong><strong className="research-big-number">{result.selected_watches.length}</strong><small>Technical watches · {result.qualified_count===null?"qualification unavailable":result.qualified_count+" qualified in the reviewed sample"}</small><details><summary>View {result.selected_watches.length} selected observations</summary><ul>{result.selected_watches.map(w=><li key={w.isin}><div><strong>{w.symbol}</strong><small>{w.as_of} · {w.unresolved_requirement_count} unresolved requirements</small></div>{onHorizon&&<button type="button" className="secondary overview-report-link" aria-label={"Open "+w.symbol+" research report"} onClick={()=>onHorizon(h,{exchange:w.exchange,id:w.id,isin:w.isin,as_of:w.as_of})}>Open report</button>}</li>)}</ul></details>{onHorizon&&<button className="secondary" type="button" onClick={()=>onHorizon(h)}>Review {words(h)} research</button>}</article>;})}</div></>}
+  {context.review_companies.length>0&&<><h4>Company evidence to review</h4>{context.review_companies.slice(0,3).map(item=><ReportDialog className="overview-company-review" key={item.isin} title={<>{item.symbol} · {item.findings.length} findings · {item.horizons.map(words).join(", ")}</>}><p>{item.observations.map(o=>o.exchange+" "+o.as_of).join(" · ")}</p><div className="tablewrap"><table><thead><tr><th>Review finding</th></tr></thead><tbody>{item.findings.map(f=><tr key={f}><td>{words(f)}</td></tr>)}</tbody></table></div></ReportDialog>)}</>}
+  {context.review_companies.length>3&&<ReportDialog title="All companies to review" buttonLabel={"View all "+context.review_companies.length+" companies"}>{context.review_companies.map(item=><article key={item.isin}><h3>{item.symbol}</h3><p>{item.horizons.map(words).join(", ")}</p><div className="tablewrap"><table><thead><tr><th>Review finding</th></tr></thead><tbody>{item.findings.map(f=><tr key={f}><td>{words(f)}</td></tr>)}</tbody></table></div></article>)}</ReportDialog>}
+  {active.length>0&&<><h4>Technical watches by horizon</h4><WorkspaceFilters label="Technical horizon" options={active.map(id=>({id,label:words(id)}))} value={active.includes(horizon)?horizon:active[0]} onChange={id=>setHorizon(id as Horizon)}/><div className="overview-horizon-grid">{active.filter(h=>h===(active.includes(horizon)?horizon:active[0])).map(h=>{const result=context.horizons[h]!;return <article className="overview-horizon-card" key={h}><strong className="overview-horizon-title">{words(h)}</strong><strong className="research-big-number">{result.selected_watches.length}</strong><small>Technical watches · {result.qualified_count===null?"qualification unavailable":result.qualified_count+" qualified in the reviewed sample"}</small><ReportDialog title={<>View {result.selected_watches.length} selected observations</>}><ul>{result.selected_watches.map(w=><li key={w.isin}><div><strong>{w.symbol}</strong><small>{w.as_of} · {w.unresolved_requirement_count} unresolved requirements</small></div>{onHorizon&&<button type="button" className="secondary overview-report-link" aria-label={"Open "+w.symbol+" research report"} onClick={()=>onHorizon(h,{exchange:w.exchange,id:w.id,isin:w.isin,as_of:w.as_of})}>Open report</button>}</li>)}</ul></ReportDialog>{onHorizon&&<button className="secondary" type="button" onClick={()=>onHorizon(h)}>Review {words(h)} research</button>}</article>;})}</div></>}
   <div className="overview-private-review"><button className="secondary" type="button" onClick={onPortfolio}>Open private portfolio review</button>{onHorizon&&order.filter(h=>!active.includes(h)).map(h=><button className="secondary" key={h} type="button" onClick={()=>onHorizon(h)}>Review {words(h)} research</button>)}</div>
-  <details><summary>Evidence limitations</summary><p>{context.global_coverage?context.global_coverage.available_count+"/"+context.global_coverage.total_count+" dated global indicators":"Global indicator coverage unavailable"}. {context.notice}</p></details>
+  <ReportDialog title={<>Evidence limitations</>}><p>{context.global_coverage?context.global_coverage.available_count+"/"+context.global_coverage.total_count+" dated global indicators":"Global indicator coverage unavailable"}. {context.notice}</p></ReportDialog>
  </section>;
 }
 
@@ -215,14 +234,14 @@ function GlobalMarketsContext({report}:{report:GlobalMarketContext}){
 
 function GlobalResearchSummary({report}:{report:GlobalContext}){
  return <section className="autonomous-result" aria-label="Integrated global research"><header><strong>Integrated global research</strong><span>{report.available_count}/{report.total_count} dated indicators</span></header>
- {report.groups.map(g=><details key={g.group}><summary>{g.group.replace(/_/g," ").toLowerCase()} · {g.available_count}/{g.total_count} available</summary>{g.items.length?<ul>{g.items.map(item=><li key={item.key}><div><strong>{item.label}</strong><small>{item.source} · {item.as_of}</small></div><b>{item.change?(item.change.value>0?"+":"")+item.change.value.toFixed(2)+(item.change.unit==="BASIS_POINTS"?" bp":"%")+" over 5 observed dates":"Change unavailable"}</b></li>)}</ul>:<p>Current evidence unavailable.</p>}</details>)}
+ {report.groups.map(g=><ReportDialog key={g.group} title={<>{g.group.replace(/_/g," ").toLowerCase()} · {g.available_count}/{g.total_count} available</>}>{g.items.length?<ul>{g.items.map(item=><li key={item.key}><div><strong>{item.label}</strong><small>{item.source} · {item.as_of}</small></div><b>{item.change?(item.change.value>0?"+":"")+item.change.value.toFixed(2)+(item.change.unit==="BASIS_POINTS"?" bp":"%")+" over 5 observed dates":"Change unavailable"}</b></li>)}</ul>:<p>Current evidence unavailable.</p>}</ReportDialog>)}
  <p className="muted tiny">{report.notice}</p></section>;
 }
 
 function GlobalReleasePanel({report}:{report:GlobalReleaseContext}){
  return <section className="autonomous-result" aria-label="Official global economic announcements"><header><strong>Official global economic announcements</strong><span>{report.status.toLowerCase().replace(/_/g," ")}</span></header>
  {report.events.length?<ul>{report.events.map(e=><li key={e.id}><div><a href={e.source_url} target="_blank" rel="noopener noreferrer">{e.headline}</a><small>{e.source_name} · {stamp(e.published_at)} · {e.geography}</small><small>{e.topics.map(t=>t.toLowerCase().replace(/_/g," ")).join(" · ")||"General announcement"}</small></div></li>)}</ul>:<p>No recent usable published announcement in the enabled feeds.</p>}
- <details><summary>Official feed coverage</summary>{report.sources.map(s=><p key={s.source}>{s.label} · {s.status.toLowerCase().replace(/_/g," ")}{s.retrieved_at?" · "+stamp(s.retrieved_at):""}</p>)}</details><p className="muted tiny">{report.notice}</p></section>;
+ <ReportDialog title={<>Official feed coverage</>}>{report.sources.map(s=><p key={s.source}>{s.label} · {s.status.toLowerCase().replace(/_/g," ")}{s.retrieved_at?" · "+stamp(s.retrieved_at):""}</p>)}</ReportDialog><p className="muted tiny">{report.notice}</p></section>;
 }
 
 function EconomicCalendarPanel({report}:{report:EconomicCalendar}){
@@ -261,8 +280,8 @@ function ResearchCoverage({market,funds,data,onSettings}:{market:Snapshot["secti
  const globalSources=[{name:"Benchmark history",status:data.market_regime?.status},{name:"Currency reference rates",status:data.global_fx?.status},{name:"Oil and yields",status:data.global_macro?.status},{name:"International indices and metals",status:data.global_markets?.status},{name:"Economic calendar",status:data.economic_calendar?.status},{name:"Official announcements",status:data.global_releases?.status}];
  return <section className="overview-coverage" aria-label="Research source coverage">
  <h3>Stock history eligibility</h3>{market.map(row=><article key={row.section}><strong>{row.section}</strong><small>{row.status==="READY"?"Snapshot refreshed":pretty(row.status)} · {stamp(row.generated_at)}</small>{row.status==="READY"&&row.result?<><p>{row.result.eligible_count??"Unknown"} of {row.result.universe_size??"unknown"} histories eligible.</p>{row.result.discovery_coverage&&<p>Calendar: {row.result.discovery_coverage.expected_session??"Expected session unverified"}</p>}<ul>{Object.entries(row.result.skipped??{}).filter(([,n])=>Number.isFinite(n)&&n>0).map(([key,n])=><li key={key}><span>{reason[key]??pretty(key)}</span><strong>{n}</strong></li>)}</ul></>:<p>{row.error_code==="UNDERLYING_OBSERVATION_STALE"?"Stored observations are no longer current for the expected session.":row.error_code==="RESEARCH_REFRESH_FAILED"?"The research refresh failed; automatic retry is pending.":"Waiting for a current successful research snapshot."}</p>}</article>)}
- <div className="research-visual-grid"><div className="research-kpi"><small>Fund evidence requirements missing</small><strong>{gates.size}</strong><small>Distinct gate types, not scheme count</small></div><div className="research-kpi"><small>Global indicators</small><strong>{data.global_context?data.global_context.available_count+" / "+data.global_context.total_count:"—"}</strong><small>Dated observations</small></div></div><details><summary>Fund qualification blockers</summary>{gates.size?<ul>{[...gates].sort((a,b)=>b[1]-a[1]).map(([key,n])=><li key={key}><span>{pretty(key)}</span><strong>{n} scheme checks</strong></li>)}</ul>:<p>Detailed qualification counts not yet available.</p>}</details>
- <details><summary>Global source status</summary><ul>{globalSources.map(s=><li key={s.name}><span>{s.name}</span><strong>{s.status?pretty(s.status):"Not yet collected"}</strong></li>)}</ul></details>
+ <div className="research-visual-grid"><div className="research-kpi"><small>Fund evidence requirements missing</small><strong>{gates.size}</strong><small>Distinct gate types, not scheme count</small></div><div className="research-kpi"><small>Global indicators</small><strong>{data.global_context?data.global_context.available_count+" / "+data.global_context.total_count:"—"}</strong><small>Dated observations</small></div></div><ReportDialog title={<>Fund qualification blockers</>}>{gates.size?<ul>{[...gates].sort((a,b)=>b[1]-a[1]).map(([key,n])=><li key={key}><span>{pretty(key)}</span><strong>{n} scheme checks</strong></li>)}</ul>:<p>Detailed qualification counts not yet available.</p>}</ReportDialog>
+ <ReportDialog title={<>Global source status</>}><ul>{globalSources.map(s=><li key={s.name}><span>{s.name}</span><strong>{s.status?pretty(s.status):"Not yet collected"}</strong></li>)}</ul></ReportDialog>
  <button type="button" className="secondary" onClick={onSettings}>Open data connections</button>
  </section>;
 }
@@ -270,14 +289,13 @@ function ResearchCoverage({market,funds,data,onSettings}:{market:Snapshot["secti
 function UnifiedDecisionDesk({report,onFunds,onPortfolio}:{report:UnifiedDecision;onFunds:()=>void;onPortfolio:()=>void}){
  const label=(value:string)=>value.replace(/_/g," ").toLowerCase();
  return <section className="autonomous-result visual-research-panel" aria-label="Unified research decisions">
-  <header><strong>Unified research decisions</strong><span>Evidence first</span></header>
+  <header><strong>Unified research decisions</strong></header>
   <div className="research-visual-grid">
    <div className="research-kpi"><small>Companies reviewed</small><strong>{report.equity_company_count??"—"}</strong><small>Distinct company identities</small></div>
    <div className="research-kpi"><small>Need further review</small><strong>{report.equity_review_count??"—"}</strong></div>
-   <div className="research-kpi"><small>AI-reviewed companies</small><strong>{report.ai_reviewed_company_count??"—"}</strong><small>Checked observations, not confidence</small></div>
   </div>
-  {!!report.equity_companies.length&&<details><summary>Company decision evidence ({report.equity_companies.length})</summary>{report.equity_companies.slice(0,15).map(c=><article className="autonomous-result" key={c.isin}><header><strong>{c.symbol}</strong><span>{label(c.state)}</span></header><ul>{c.observations.map((o,i)=><li key={i}><div><strong>{o.exchange} · {label(o.horizon)}</strong><small>{o.as_of} · {o.blockers.length} mandatory gaps · {label(o.ai.status)}</small>{!!o.review_findings.length&&<small>{o.review_findings.map(label).join("; ")}</small>}</div></li>)}</ul></article>)}</details>}
-  {!!report.fund_categories.length&&<details><summary>Fund research decisions ({report.fund_categories.length} categories)</summary><ul>{report.fund_categories.map(f=><li key={f.category}><div><strong>{label(f.category)}</strong><small>{f.reviewed_count??"Unknown"} assessed · {f.growth_withheld_count??"Unknown"} growth decisions withheld · {f.historical_watches.length} historical watches</small>{!!f.driver_reviews?.length&&<small>{f.driver_reviews.length} earnings driver reviews · {f.driver_reviews.filter(d=>d.ai_status!=="UNAVAILABLE").length} AI claim reviews available</small>}</div></li>)}</ul><button type="button" className="secondary" onClick={onFunds}>Open fund research</button></details>}
+  {!!report.equity_companies.length&&<ReportDialog title={<>Company decision evidence ({report.equity_companies.length})</>}>{report.equity_companies.slice(0,15).map(c=><article className="autonomous-result" key={c.isin}><header><strong>{c.symbol}</strong><span>{label(c.state)}</span></header><ul>{c.observations.map((o,i)=><li key={i}><div><strong>{o.exchange} · {label(o.horizon)}</strong><small>{o.as_of} · {o.blockers.length} mandatory gaps · {label(o.ai.status)}</small>{!!o.review_findings.length&&<small>{o.review_findings.map(label).join("; ")}</small>}</div></li>)}</ul></article>)}</ReportDialog>}
+  {!!report.fund_categories.length&&<ReportDialog title={<>Fund research decisions ({report.fund_categories.length} categories)</>}><ul>{report.fund_categories.map(f=><li key={f.category}><div><strong>{label(f.category)}</strong><small>{f.reviewed_count??"Unknown"} assessed · {f.growth_withheld_count??"Unknown"} growth decisions withheld · {f.historical_watches.length} historical watches</small>{!!f.driver_reviews?.length&&<small>{f.driver_reviews.length} earnings driver reviews · {f.driver_reviews.filter(d=>d.ai_status!=="UNAVAILABLE").length} AI claim reviews available</small>}</div></li>)}</ul><button type="button" className="secondary" onClick={onFunds}>Open fund research</button></ReportDialog>}
   <button type="button" className="secondary" onClick={onPortfolio}>Open private portfolio decisions</button>
   <p className="muted tiny">{report.notice}</p>
  </section>;
@@ -285,5 +303,5 @@ function UnifiedDecisionDesk({report,onFunds,onPortfolio}:{report:UnifiedDecisio
 
 function EarningsValidationView({report:r}:{report:EarningsValidation}){
  const fmt=(n:number|null)=>n==null?"—":n.toFixed(2)+" pp";
- return <details className="autonomous-result"><summary>Prospective quarterly earnings baseline validation</summary><p>{r.pending_count??"—"} pending observations. Not analyst forecasts.</p>{r.quarter_cohorts.map(q=><section key={q.target_quarter}><h4>{q.target_quarter} · {q.observed_count}/{q.published_count} outcomes</h4><p>{q.coverage_percent}% coverage · {q.revised_count} revised bases · {q.status.replace(/_/g," ").toLowerCase()}</p><div className="tablewrap"><table><thead><tr><th>Metric</th><th>Growth persistence mean error</th><th>Unchanged seasonal baseline mean error</th><th>Lower error count</th></tr></thead><tbody>{q.metrics.map(m=><tr key={m.metric}><td>{m.metric.replace(/_/g," ")}</td><td>{fmt(m.persistence_mean_error_pp)}</td><td>{fmt(m.unchanged_mean_error_pp)}</td><td>{m.lower_error_count}</td></tr>)}</tbody></table></div></section>)}<p className="muted tiny">{r.notice}</p></details>;
+ return <ReportDialog className="autonomous-result" title={<>Prospective quarterly earnings baseline validation</>}><p>{r.pending_count??"—"} pending observations. Not analyst forecasts.</p>{r.quarter_cohorts.map(q=><section key={q.target_quarter}><h4>{q.target_quarter} · {q.observed_count}/{q.published_count} outcomes</h4><p>{q.coverage_percent}% coverage · {q.revised_count} revised bases · {q.status.replace(/_/g," ").toLowerCase()}</p><div className="tablewrap"><table><thead><tr><th>Metric</th><th>Growth persistence mean error</th><th>Unchanged seasonal baseline mean error</th><th>Lower error count</th></tr></thead><tbody>{q.metrics.map(m=><tr key={m.metric}><td>{m.metric.replace(/_/g," ")}</td><td>{fmt(m.persistence_mean_error_pp)}</td><td>{fmt(m.unchanged_mean_error_pp)}</td><td>{m.lower_error_count}</td></tr>)}</tbody></table></div></section>)}<p className="muted tiny">{r.notice}</p></ReportDialog>;
 }

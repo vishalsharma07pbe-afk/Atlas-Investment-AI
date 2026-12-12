@@ -14,8 +14,9 @@ import org.springframework.web.bind.annotation.*;
 public class ExchangeArchiveHealthController {
  private final JdbcTemplate jdbc;
  private final ExchangeArchiveHistoryScheduler scheduler;
- public ExchangeArchiveHealthController(JdbcTemplate jdbc,ExchangeArchiveHistoryScheduler scheduler){
-  this.jdbc=jdbc;this.scheduler=scheduler;
+ private final ExchangeCloseEvidence evidence;
+ public ExchangeArchiveHealthController(JdbcTemplate jdbc,ExchangeArchiveHistoryScheduler scheduler,ExchangeCloseEvidence evidence){
+  this.jdbc=jdbc;this.scheduler=scheduler;this.evidence=evidence;
  }
  @GetMapping("/exchange-archive")
  public ResponseEntity<Map<String,Object>> status(){
@@ -49,4 +50,12 @@ public class ExchangeArchiveHealthController {
   return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("generated_at",now.toString(),
     "scope","RAW_DAILY_RESEARCH_ONLY","live_market_data_connected",false,"exchanges",venues));
  }
+ @GetMapping("/instrument-close/{id}")
+ public ResponseEntity<Map<String,Object>> instrumentClose(@PathVariable long id){
+  return closeResponse(evidence.inspect(id,Instant.now()));
+ }
+ private static ResponseEntity<Map<String,Object>> closeResponse(Map<String,Object> result){
+  return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+ }
+
 }

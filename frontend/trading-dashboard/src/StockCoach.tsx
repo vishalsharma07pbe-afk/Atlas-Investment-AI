@@ -1,3 +1,4 @@
+import {WorkspaceFilters,ReportDialog} from "./WorkspaceUI";
 import {useEffect,useId,useRef,useState} from "react";
 import {OPEN_STOCK_EVENT,takePendingStock} from "./stockLink";
 import {CoverageMeter,finite,fmt} from "./ResearchVisuals";
@@ -45,11 +46,9 @@ function EquityMetrics({report}:{report:Research}){
 }
 
 function StockCapital({current,mandate}:{current?:Data;mandate:Load<MandateSummary>}){
- const [editor,setEditor]=useState(false);
  const eligible=mandate?.active===true&&mandate.availability!=="MANDATE_INVALID_OR_EXPIRED";
  const missing=current?.cash_status==="OWNER_MANDATE_REQUIRED"||mandate?.active===false||mandate?.availability==="MANDATE_INVALID_OR_EXPIRED";
- return <details className="stock-coach-capital">
-  <summary><span>Cash and risk limits</span><small>{missing?"Mandate needed":finite(current?.spendable_cash_inr)?"Review available capital":"Funding status unavailable"}</small></summary>
+ return <ReportDialog className="stock-coach-capital" title={<><span>Cash and risk limits</span><small>{missing?"Mandate needed":finite(current?.spendable_cash_inr)?"Review available capital":"Funding status unavailable"}</small></>}>
   <dl className="stock-coach-facts">
    {([
     ["Recorded cash",eligible?mandate?.mandate?.cash:undefined],["Cash reserve",eligible?mandate?.mandate?.reserve:undefined],
@@ -60,11 +59,8 @@ function StockCapital({current,mandate}:{current?:Data;mandate:Load<MandateSumma
   </dl>
   {missing&&<p>A cash and risk mandate is optional. Set one to make portfolio-wide allocation checks possible.</p>}
   {!missing&&text(current?.cash_status)&&<p>{words(current?.cash_status)}</p>}
-  <button type="button" className="stock-coach-secondary" aria-expanded={editor} onClick={()=>setEditor(!editor)}>
-   {editor?"Close mandate settings":missing?"Configure capital mandate":"Open capital mandate"}
-  </button>
-  {editor&&<OwnerCapitalPlan/>}
- </details>;
+  <ReportDialog title="Funding settings" buttonLabel={missing?"Configure capital mandate":"Open capital mandate"}><OwnerCapitalPlan/></ReportDialog>
+ </ReportDialog>;
 }
 
 function StockOverview({report,plans,priorities,select,decisions,mandate}:{report:Research;plans:Map<number,Plan>;priorities:Holding[];select:(id:number)=>void;decisions:Load<Decisions>;mandate:Load<MandateSummary>}){
@@ -271,9 +267,7 @@ export default function StockCoach({revision}:{revision:number}){
      <h3>Your holdings</h3>
      <div className="stock-coach-search">
       <input type="search" ref={listSearch} aria-label="Search stock holdings" placeholder="Search stocks" value={search} onChange={e=>setSearch(e.target.value)}/>
-      <select aria-label="Sort stock holdings" value={sort} onChange={e=>setSort(e.target.value)}>
-       <option value="name">Name</option><option value="attention">Attention</option><option value="weight">Weight</option><option value="return">Return</option>
-      </select>
+      <WorkspaceFilters label="Sort stock holdings" options={[{id:"name",label:"Name"},{id:"attention",label:"Attention"},{id:"weight",label:"Weight"},{id:"return",label:"Return"}]} value={sort} onChange={setSort}/>
      </div>
      {ordered.length===0&&<p>No stocks match your search.</p>}
      <ul className="stock-coach-holdings">
