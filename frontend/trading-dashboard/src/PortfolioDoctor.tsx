@@ -1,3 +1,4 @@
+import {WorkspaceFilters,ReportDialog} from "./WorkspaceUI";
 import {HoldingDecision,OwnerInvestmentPlan,type HoldingInvestmentAnalysis,type OwnerInvestmentAnalysis} from "./InvestmentPlan";
 import {EvidenceBars} from "./TerminalCharts";
 import {CoverageMeter,ObservationChart,finite} from "./ResearchVisuals";
@@ -54,7 +55,7 @@ const statuses={REVIEW_REQUIRED:"Needs review",MONITOR:"Monitor",EVIDENCE_GAP:"D
 
 function SipComparisons({report}:{report:SipComparison}){
  const money=(value:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(value);
- return <details className="doctor-item"><summary>Compare recorded SIP installments</summary>
+ return <ReportDialog className="doctor-item" title={<>Compare recorded SIP installments</>}>
   {report.status==="SIP_LIMIT_EXCEEDED"&&<p>The recorded SIP list exceeds the comparison limit.</p>}
   {report.items.map(item=><div key={item.scheme_code}>
    <h4>{item.scheme_name}</h4>
@@ -68,7 +69,7 @@ function SipComparisons({report}:{report:SipComparison}){
    </>}
   </div>)}
   <p className="muted tiny">NAVs reflect ongoing scheme costs. The replay assumes equal cash flows and zero cash interest. A switch or redemption requires separate lot, tax and exit-load evidence.</p>
- </details>;
+ </ReportDialog>;
 }
 
 function ExposureList({title,rows}:{title:string;rows:Exposure[]}){
@@ -77,7 +78,7 @@ function ExposureList({title,rows}:{title:string;rows:Exposure[]}){
 function CostSensitivityDigest({report}:{report:CostSensitivity}){
  const money=(v:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",minimumFractionDigits:0,maximumFractionDigits:2}).format(v);
  const [rate,setRate]=useState(50);
- return <details className="thesis-digest"><summary>One-time transaction cost sensitivity</summary>
+ return <ReportDialog className="thesis-digest" title={<>One-time transaction cost sensitivity</>}>
   {report.status==="ILLUSTRATIVE_COST_SENSITIVITY"?<>
    <label>Assumed charge per purchase and sale <select aria-label="Assumed transaction cost rate" value={rate} onChange={e=>setRate(Number(e.target.value))}>
     {report.basis_points_per_side.map(bps=><option key={bps} value={bps}>{bps} bps ({(bps/100).toFixed(2)}%) per side</option>)}
@@ -88,7 +89,7 @@ function CostSensitivityDigest({report}:{report:CostSensitivity}){
    <p>Additional cash includes hypothetical costs on top of the pre-cost contribution or redistribution, rather than silently reducing the target amounts.</p>
   </>:<p>Turnover evidence is insufficient for cost estimates.</p>}
   <p className="muted tiny">{report.notice}</p>
- </details>;
+ </ReportDialog>;
 }
 function MonthlyContributionsDigest({report}:{report:MonthlyContributions}){
  const [months,setMonths]=useState(12);
@@ -103,7 +104,7 @@ function MonthlyContributionsDigest({report}:{report:MonthlyContributions}){
    <div className="tablewrap"><table><thead><tr><th>Hypothetical path</th><th>Monthly investment</th><th>Monthly cash incl. illustrative 0.5% charge</th><th>Total invested</th><th>Midpoint largest / top three</th><th>Final largest / top three</th></tr></thead><tbody>
     {plans.map(p=><tr key={p.kind+":"+p.hypotheticalNewIdentities}><td>{label(p)}</td><td>{money(p.monthlyContribution)}</td><td>{money(p.monthlyCashAt50Bps)}</td><td>{money(p.totalContribution)}</td><td>{p.midpointLargestPercent.toFixed(4)}% / {p.midpointTopThreePercent.toFixed(4)}%</td><td>{p.finalLargestPercent.toFixed(4)}% / {p.finalTopThreePercent.toFixed(4)}% · {p.meetsIllustrativeLimits?"Within illustrative limits":"Outside illustrative limits"}</td></tr>)}
    </tbody></table></div>
-   {plans.map(p=><details key={p.kind+":"+p.hypotheticalNewIdentities}><summary>{label(p)} · monthly breakdown</summary><ul>{p.allocations.map(a=><li key={a.identity}>{a.label}: {money(a.monthlyAmount)}</li>)}</ul><p>Illustrative monthly charge: {money(p.monthlyChargeAt50Bps)}.</p></details>)}
+   {plans.map(p=><ReportDialog key={p.kind+":"+p.hypotheticalNewIdentities} title={<>{label(p)} · monthly breakdown</>}><ul>{p.allocations.map(a=><li key={a.identity}>{a.label}: {money(a.monthlyAmount)}</li>)}</ul><p>Illustrative monthly charge: {money(p.monthlyChargeAt50Bps)}.</p></ReportDialog>)}
   </>:<p>{report.status==="WITHIN_ILLUSTRATIVE_LIMITS"?"No additional contribution needed to meet these illustrative identity concentration limits; suitability is not established.":"Monthly illustrations require complete recent exact valuation and allocation evidence."}</p>}
   <p className="muted tiny">{report.notice}</p>
  </section>;
@@ -147,22 +148,22 @@ function LookThroughDigest({report}:{report:LookThrough}){
    <p>Fund disclosure date: {report.portfolio_date} · {report.matched_scheme_count} matched schemes covering {report.matched_fund_value_percent?.toFixed(2)}% of recorded fund value.</p>
    {!!report.risk_observation_count&&<p><strong>{report.risk_observation_count} hidden concentration or high overlap review observations.</strong> See portfolio-level risk monitoring for the dated flags.</p>}
    <p>Mapped listed-equity estimate: <strong>{report.mapped_portfolio_percent?.toFixed(2)}%</strong> of recorded portfolio value · unmodeled capital {money(report.unmodeled_value??0)}.</p>
-   <details open><summary>Largest combined equity exposures ({report.mapped_equity_count} mapped, up to 20 shown)</summary>
+   <ReportDialog title={<>Largest combined equity exposures ({report.mapped_equity_count} mapped, up to 20 shown)</>}>
    {report.exposures.length?<div className="tablewrap"><table><thead><tr><th>Equity ISIN</th><th>Direct</th><th>Via funds</th><th>Combined estimate</th><th>Portfolio weight</th><th>Contributing schemes</th></tr></thead><tbody>
     {report.exposures.map(e=><tr key={e.isin}><td>{e.isin}</td><td>{money(e.directValue)}</td><td>{money(e.indirectValue)}</td><td>{money(e.estimatedValue)}</td><td>{e.portfolioPercent.toFixed(2)}%</td><td>{e.contributingSchemes}</td></tr>)}
-   </tbody></table></div>:<p>No exact listed-equity exposures mapped.</p>}</details>
-   {report.sector_status&&<details open><summary>Combined sector exposure ({report.sector_count??0} classified sectors)</summary>
+   </tbody></table></div>:<p>No exact listed-equity exposures mapped.</p>}</ReportDialog>
+   {report.sector_status&&<ReportDialog title={<>Combined sector exposure ({report.sector_count??0} classified sectors)</>}>
     <p>Classified share of full portfolio: {report.sector_classified_portfolio_percent?.toFixed(2)}% · mapped equity without sector classification: {money(report.sector_unclassified_mapped_value??0)}.</p>
     {!!report.sector_review_count&&<p><strong>{report.sector_review_count} sectors exceed the illustrative 40% portfolio review threshold.</strong></p>}
     {report.sector_exposures?.length?<div className="tablewrap"><table><thead><tr><th>Sector</th><th>Direct</th><th>Via funds</th><th>Combined estimate</th><th>Full portfolio weight</th></tr></thead><tbody>
     {report.sector_exposures.map(s=><tr key={s.sector}><td>{s.sector}{s.reviewConcentration?" · Review":""}</td><td>{money(s.directValue)}</td><td>{money(s.indirectValue)}</td><td>{money(s.estimatedValue)}</td><td>{s.portfolioPercent.toFixed(2)}%</td></tr>)}
     </tbody></table></div>:<p>No current exact sector classifications available.</p>}
     <p className="muted tiny">{report.sector_notice}</p>
-   </details>}
-   <details><summary>Same-date fund overlap ({report.overlap_pair_count} comparable pairs)</summary>
+   </ReportDialog>}
+   <ReportDialog title={<>Same-date fund overlap ({report.overlap_pair_count} comparable pairs)</>}>
     {report.overlap_pairs.length?<div className="tablewrap"><table><thead><tr><th>Scheme codes</th><th>Shared equity weight</th><th>Exact coverage A / B</th><th>Common equities</th></tr></thead><tbody>
     {report.overlap_pairs.map(p=><tr key={p.schemeA+":"+p.schemeB}><td>{p.schemeA} / {p.schemeB}{p.sameUnderlyingFund?" · same underlying fund":""}</td><td>{p.sharedWeightPercent.toFixed(2)}%</td><td>{p.coverageA.toFixed(2)}% / {p.coverageB.toFixed(2)}%</td><td>{p.commonEquities}</td></tr>)}
-    </tbody></table></div>:<p>Insufficient comparable fund composition. This does not establish zero overlap.</p>}</details>
+    </tbody></table></div>:<p>Insufficient comparable fund composition. This does not establish zero overlap.</p>}</ReportDialog>
   </>:<p>{report.status==="NO_MATCHED_FUND_COMPOSITION"?"Current exact-scheme fund composition unavailable.":"Look-through estimates require complete recent recorded values for supported holdings."}</p>}
   <p className="muted tiny">{report.notice}</p>
  </section>;
@@ -181,7 +182,7 @@ function HistoricalAllocationDigest({report,mixed=false}:{report:HistoricalAlloc
     {report.alternatives.map(a=><tr key={a.kind}><td>{label(a.kind)}</td><td>{a.sampleMeanPercent.toFixed(2)}%</td><td>{a.sampleVolatilityPercent.toFixed(2)}%</td><td>{a.largestWeightPercent.toFixed(2)}%</td><td>{a.oneWayTurnoverPercent.toFixed(2)}%</td></tr>)}
    </tbody></table></div>
    {report.cost_sensitivity&&<CostSensitivityDigest report={report.cost_sensitivity}/>}
-   {report.chronological_validation&&<details open><summary>Chronological allocation validation</summary>
+   {report.chronological_validation&&<ReportDialog title={<>Chronological allocation validation</>}>
     {report.chronological_validation.status==="CONDITIONAL_HOLDOUT_AVAILABLE"?<>
       <p>Earlier selection: {report.chronological_validation.selection_count} intervals ({report.chronological_validation.selection_from} to {report.chronological_validation.selection_through}). Later holdout: {report.chronological_validation.holdout_count} intervals ({report.chronological_validation.holdout_from} to {report.chronological_validation.holdout_through}).</p>
       <p>Earlier-period selection: <strong>{label(report.chronological_validation.selected_kind??"")}</strong> · {report.chronological_validation.comparison?.replace(/_/g," ").toLowerCase()}.</p>
@@ -191,10 +192,10 @@ function HistoricalAllocationDigest({report,mixed=false}:{report:HistoricalAlloc
       <p>Selected allocation minus current weights: {report.chronological_validation.holdout_volatility_difference_pp?.toFixed(2)} percentage points of later volatility per interval.</p>
     </>:<p>Separate validation requires at least 30 earlier and 15 later matched intervals, with valid statistics.</p>}
     <p className="muted tiny">{report.chronological_validation.notice}</p>
-   </details>}
-   <details><summary>{mixed?"Hypothetical weights across recorded stocks and funds":"Hypothetical weights within the direct-equity sleeve"}</summary>
+   </ReportDialog>}
+   <ReportDialog title={<>{mixed?"Hypothetical weights across recorded stocks and funds":"Hypothetical weights within the direct-equity sleeve"}</>}>
     {report.alternatives.map(a=><div key={a.kind}><h5>{label(a.kind)}</h5><ul>{a.weights.map(w=><li key={w.identity??w.isin}>{w.symbol} · {w.weightPercent.toFixed(2)}%</li>)}</ul></div>)}
-   </details>
+   </ReportDialog>
    {mixed&&report.nav_sources&&<p className="muted tiny">NAV history sources: {Object.entries(report.nav_sources).map(([id,source])=>id+" · "+source).join("; ")}.</p>}
   </>:<p>{mixed?"Mixed-asset comparisons require complete recent valuations, exact Growth schemes and comparable single-source NAV and adjusted equity history across 2–12 investment identities.":report.status==="INSUFFICIENT_RECENT_EXACT_DIRECT_EQUITY_COVERAGE"?"Requires complete recent exact valuations for 2–12 direct-equity identities.":"Comparable adjusted return history is insufficient for a full direct-equity comparison."}</p>}
   <p className="muted tiny">{report.notice}</p>
@@ -210,19 +211,19 @@ function SaleResearchDigest({report}:{report:SaleResearch}){
   <div className="tablewrap"><table><thead><tr><th>Allocation scenario</th><th>Gross proceeds</th><th>Provisional acquisition cost</th><th>Gross gain / loss</th></tr></thead><tbody>
     {report.scenarios.map(s=><tr key={s.scope+":"+s.kind}><td>{label(s.scope)} · {label(s.kind)}{s.status==="NO_HYPOTHETICAL_SALE"?" · No sale":""}</td><td>{money(s.grossProceeds)}</td><td>{money(s.provisionalOpenCost)}</td><td>{money(s.grossGainOrLoss)}</td></tr>)}
   </tbody></table></div>
-  {report.scenarios.filter(s=>s.sales.length>0||s.withheld.length>0).map(s=><details key={s.scope+":"+s.kind}><summary>{label(s.scope)} · {label(s.kind)} evidence</summary>
+  {report.scenarios.filter(s=>s.sales.length>0||s.withheld.length>0).map(s=><ReportDialog key={s.scope+":"+s.kind} title={<>{label(s.scope)} · {label(s.kind)} evidence</>}>
    {s.withheld.length>0?<ul>{s.withheld.map((reason,i)=><li key={i}>{reason}</li>)}</ul>:<div className="tablewrap"><table><thead><tr><th>Investment</th><th>Hypothetical units</th><th>Proceeds</th><th>Cost</th><th>Gain / loss</th><th>Calendar days held (range)</th></tr></thead><tbody>
     {s.sales.map(v=><tr key={v.identity}><td>{v.symbol}</td><td>{v.hypotheticalQuantity.toLocaleString("en-IN",{maximumFractionDigits:6})}</td><td>{money(v.grossProceeds)}</td><td>{money(v.provisionalOpenCost)}</td><td>{money(v.grossGainOrLoss)}</td><td>{v.youngestCalendarDays}–{v.oldestCalendarDays}</td></tr>)}
    </tbody></table></div>}
-  </details>)}
-  {report.scenarios.some(s=>s.taxReference)&&<details open><summary>Conditional listed-equity tax reference</summary>
+  </ReportDialog>)}
+  {report.scenarios.some(s=>s.taxReference)&&<ReportDialog title={<>Conditional listed-equity tax reference</>}>
    <p>Tax year 2026–27 only. Assumes qualifying Indian listed equity capital assets, applicable STT conditions and ordinary purchase basis. Illustrative base tax on positive gains before loss offsets, basic exemption, surcharge, cess and other adjustments. Not your tax liability.</p>
    <div className="tablewrap"><table><thead><tr><th>Scenario</th><th>Short-term positive gains / gross losses</th><th>Long-term positive gains / gross losses</th><th>Base tax if full ₹1.25 lakh annual threshold unused</th><th>Base tax if threshold already used</th></tr></thead><tbody>
    {report.scenarios.filter(s=>s.taxReference?.status==="CONDITIONAL_REFERENCE_ONLY").map(s=>{const t=s.taxReference!;return <tr key={s.scope+":"+s.kind}><td>{label(s.scope)} · {label(s.kind)}</td><td>{money(t.shortPositiveGains)} / {money(t.shortGrossLosses)}</td><td>{money(t.longPositiveGains)} / {money(t.longGrossLosses)}</td><td>{money(t.baseTaxIfFullThresholdUnused)}</td><td>{money(t.baseTaxIfThresholdAlreadyUsed)}</td></tr>})}
    </tbody></table></div>
    {report.scenarios.filter(s=>s.taxReference&&s.taxReference.status!=="CONDITIONAL_REFERENCE_ONLY").map(s=><p key={s.scope+":"+s.kind}>{label(s.scope)} · {label(s.kind)}: {s.taxReference!.status==="NO_HYPOTHETICAL_SALE"?"No hypothetical sale.":s.taxReference!.withheld.join("; ")||"Tax reference withheld."}</p>)}
    <p className="muted tiny">Reference: Income-tax Act, 2025 sections 2(101), 196 and 198, as amended by Finance Act 2026. <a href="https://wm.incometaxindia.gov.in/w/determination-of-tax-in-certain-special-cases" target="_blank" rel="noreferrer">Income Tax Department rate reference</a>. Actual STT, tax residency, capital-asset treatment, full-year gains/losses and verified cost basis are not established.</p>
-  </details>}
+  </ReportDialog>}
   <p className="muted tiny">{report.notice}</p>
  </section>;
 }
@@ -251,11 +252,11 @@ function FundExitLoadDigest({report}:{report:FundExitLoad}){
  return <section className="doctor-item" aria-label="Conditional fund exit-load research">
   <h3>Conditional fund exit-load research</h3>
   <p>Illustration from current secondary disclosures only, not confirmed acquisition-date terms or actual redemption charges.</p>
-  {report.scenarios.map(s=><details key={s.scope+":"+s.kind}><summary>{s.scope.replace(/_/g," ").toLowerCase()} · {s.kind.replace(/_/g," ").toLowerCase()} · {money(s.hypotheticalFundExitLoad)}</summary>
+  {report.scenarios.map(s=><ReportDialog key={s.scope+":"+s.kind} title={<>{s.scope.replace(/_/g," ").toLowerCase()} · {s.kind.replace(/_/g," ").toLowerCase()} · {money(s.hypotheticalFundExitLoad)}</>}>
     <div className="tablewrap"><table><thead><tr><th>AMFI scheme</th><th>Dated reported terms</th><th>Hypothetical exit load</th><th>Proceeds after load only</th></tr></thead><tbody>
      {s.funds.map(f=><tr key={f.schemeCode}><td>{f.schemeCode}</td><td>{f.disclosureDate??"No eligible date"} · {f.disclosureText??"Unavailable"}{f.reason&&<p>{f.reason}</p>}</td><td>{money(f.hypotheticalLoad)}</td><td>{money(f.proceedsAfterLoad)}</td></tr>)}
     </tbody></table></div>
-  </details>)}
+  </ReportDialog>)}
   <p className="muted tiny">{report.notice}</p>
  </section>;
 }
@@ -268,7 +269,7 @@ function JournalLotsDigest({report}:{report:JournalLots}){
   {report.holdings.length?<div className="tablewrap"><table><thead><tr><th>Investment</th><th>Journal status</th><th>Recorded / reconstructed quantity</th><th>Recorded / reconstructed open cost</th></tr></thead><tbody>
    {report.holdings.map((h,i)=><tr key={h.assetType+":"+h.symbol+":"+i}><td>{h.symbol}</td><td>{labels[h.status]??h.status.replace(/_/g," ").toLowerCase()}</td><td>{h.recordedQuantity??"—"} / {h.journalQuantity??"—"}</td><td>{money(h.recordedCost)} / {money(h.journalOpenCost)}</td></tr>)}
   </tbody></table></div>:<p>{report.status==="JOURNAL_LIMIT_EXCEEDED"?"Recorded journal exceeds the supported reconstruction limit.":"No recorded acquisition analysis available."}</p>}
-  {report.holdings.filter(h=>h.openLots.length>0).map((h,i)=><details key={h.assetType+":"+h.symbol+":"+i}><summary>{h.symbol} · {h.openLots.length} provisional open lots</summary><div className="tablewrap"><table><thead><tr><th>Recorded acquisition date</th><th>Remaining quantity</th><th>Recorded unit price</th><th>Calendar days held</th></tr></thead><tbody>{h.openLots.map((l,j)=><tr key={l.acquired+":"+j}><td>{l.acquired}</td><td>{l.quantity}</td><td>{money(l.unitPrice)}</td><td>{l.calendarDaysHeld}</td></tr>)}</tbody></table></div></details>)}
+  {report.holdings.filter(h=>h.openLots.length>0).map((h,i)=><ReportDialog key={h.assetType+":"+h.symbol+":"+i} title={<>{h.symbol} · {h.openLots.length} provisional open lots</>}><div className="tablewrap"><table><thead><tr><th>Recorded acquisition date</th><th>Remaining quantity</th><th>Recorded unit price</th><th>Calendar days held</th></tr></thead><tbody>{h.openLots.map((l,j)=><tr key={l.acquired+":"+j}><td>{l.acquired}</td><td>{l.quantity}</td><td>{money(l.unitPrice)}</td><td>{l.calendarDaysHeld}</td></tr>)}</tbody></table></div></ReportDialog>)}
   <p className="muted tiny">{report.notice}</p>
  </section>;
 }
@@ -284,21 +285,21 @@ function DiversificationDigest({report,correlation}:{report:Diversification;corr
   {report.look_through&&<LookThroughDigest report={report.look_through}/>}
   {report.fund_category_exposure.length>0&&<PortfolioMixMap diversification={report}/>}
   {report.review_prompts.length>0&&<><h4>Portfolio-level review prompts</h4><ul>{report.review_prompts.map(p=><li key={p}>{p}</li>)}</ul></>}
-  <details><summary>Asset, sector and fund category exposures</summary>
+  <ReportDialog title={<>Asset, sector and fund category exposures</>}>
    <ExposureList title="Asset allocation · priced portfolio" rows={report.asset_exposure}/>
    <p>Direct equity sector classification coverage: {weight(report.sector_coverage_percent)}</p>
    <ExposureList title="Sector exposure · direct equities only" rows={report.direct_equity_sector_exposure}/>
    <p>Fund category classification coverage: {weight(report.fund_category_coverage_percent)}</p>
    <ExposureList title="Fund categories · mutual funds only" rows={report.fund_category_exposure}/>
    <p>Unresolved priced identities: {report.unresolved_identity_count}</p>
-  </details>
+  </ReportDialog>
   {correlation?.historical_allocation&&<HistoricalAllocationDigest report={correlation.historical_allocation}/>}
   {correlation?.cross_asset_allocation&&<HistoricalAllocationDigest report={correlation.cross_asset_allocation} mixed/>}
-  {correlation&&<details><summary>Historical equity correlation</summary>
+  {correlation&&<ReportDialog title={<>Historical equity correlation</>}>
    <p>{correlation.comparable_pairs??0}/{correlation.attempted_pairs??0} pairs comparable · {correlation.high_positive_pair_count??0} highly positively correlated</p>
    {correlation.pairs?.length?<div className="tablewrap"><table><thead><tr><th>Equity pair</th><th>Correlation</th><th>Matched intervals</th></tr></thead><tbody>{correlation.pairs.map(p=><tr key={p.first_isin+":"+p.second_isin}><td>{p.first_symbol} / {p.second_symbol}{p.high_positive_correlation?" · Review":""}</td><td>{p.correlation.toFixed(2)}</td><td>{p.observations} · {p.first_date} to {p.last_date}</td></tr>)}</tbody></table></div>:<p>Comparable adjusted return history unavailable.</p>}
    <p className="muted tiny">{correlation.notice}</p>
-  </details>}
+  </ReportDialog>}
   <p className="muted tiny">{report.notice}</p>
  </section>;
 }
@@ -315,7 +316,7 @@ function OpportunityDigest({report}:{report:OpportunityContext}){
   {report.equities.length>0&&<><h4>Equity technical watches</h4><ul>{report.equities.slice(0,expanded?undefined:5).map(item=><li key={item.isin}><strong>{item.symbol} · {item.exchange}</strong> — {label(item.horizon)} · {item.as_of}. {item.sector||"Sector unknown"} · {label(item.context)}{item.sector_weight_percent!==null?` (${item.sector_weight_percent.toFixed(2)}% of priced direct equities)`:""}. {item.identity_status==="UNRESOLVED_HOLDINGS_EXIST"?"Some held identities are unresolved. ":""}{item.adjustment_status==="RAW_UNADJUSTED"?"Raw prices may be distorted by corporate actions. ":""}<small className="muted">Unverified: {item.blockers.map(label).join(", ")||"full investment thesis"}.</small></li>)}</ul></>}
   {report.funds.length>0&&<><h4>Mutual fund historical watches</h4><ul>{report.funds.slice(0,expanded?undefined:5).map(item=><li key={item.scheme_code}><strong>{item.name}</strong> · {label(item.category)} · {item.as_of}. 3-year CAGR {pct(item.cagr_3y_percent)} · historical drawdown {pct(item.drawdown_3y_percent)}. {label(item.context)}. {item.identity_status==="UNRESOLVED_HOLDINGS_EXIST"?"Some held identities are unresolved.":""}</li>)}</ul></>}
   {(report.equities.length>5||report.funds.length>5)&&<button type="button" className="secondary" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Show fewer watches":"Show all watches"}</button>}
-  {!!report.matched_comparisons?.length&&<details><summary>Matched historical alternative comparisons ({report.matched_comparisons.length})</summary><p className="muted tiny">Higher observed return is not a better investment or a switching recommendation. Costs, valuation, future risk and suitability remain unverified.</p><ul>{report.matched_comparisons.map((c,i)=><li key={i}>{c.holding} → {c.alternative}: {pct(c.holding_return_percent)} vs {pct(c.alternative_return_percent)} · {c.first_date} to {c.last_date} · {label(c.basis)}</li>)}</ul></details>}
+  {!!report.matched_comparisons?.length&&<ReportDialog title={<>Matched historical alternative comparisons ({report.matched_comparisons.length})</>}><p className="muted tiny">Higher observed return is not a better investment or a switching recommendation. Costs, valuation, future risk and suitability remain unverified.</p><ul>{report.matched_comparisons.map((c,i)=><li key={i}>{c.holding} → {c.alternative}: {pct(c.holding_return_percent)} vs {pct(c.alternative_return_percent)} · {c.first_date} to {c.last_date} · {label(c.basis)}</li>)}</ul></ReportDialog>}
   <p className="muted tiny">{report.notice}</p>
  </section>;
 }
@@ -346,7 +347,7 @@ function ThesisDigest({summary}:{summary:ThesisSummary}){
   {summary.risks.length>0&&<><strong>Recorded risks</strong><ul>{summary.risks.map((f,i)=><li key={i}>{f.statement} <small className="muted">({f.source})</small></li>)}</ul></>}
   {summary.review_prompts.length>0&&<><strong>What to investigate</strong><ul>{summary.review_prompts.map((f,i)=><li key={i}>{f.statement} <small className="muted">({f.source})</small></li>)}</ul></>}
   {summary.observations.length>0&&<><strong>Other measured observations</strong><ul>{summary.observations.map((f,i)=><li key={i}>{f.statement} <small className="muted">({f.source})</small></li>)}</ul></>}
-  <details><summary>Unverified or missing evidence ({summary.gaps.length})</summary><ul>{summary.gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul></details>
+  <ReportDialog title={<>Unverified or missing evidence ({summary.gaps.length})</>}><ul>{summary.gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul></ReportDialog>
   <p className="muted tiny">{summary.notice}</p>
  </div>;
 }
@@ -373,6 +374,7 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
  const [expanded,setExpanded]=useState(false);
  const [capped,setCapped]=useState<{codes:string[];note:string}>({codes:[],note:""});
  const [focus,setFocus]=useState<number|null>(null);
+ const [holdingId,setHoldingId]=useState<number|null>(null);
  useEffect(()=>{if(focus!=null){const el=document.getElementById("fund-card-"+focus);el?.scrollIntoView?.({block:"start"});el?.focus?.();}},[focus,expanded]);
  useEffect(()=>visiblePolling(async signal=>{
   try{
@@ -383,44 +385,45 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
   }catch{if(!signal.aborted){setReview(null);setError(true);}}
  },60000),[revision]);
  const ordered=[...(review?.holdings||[])].sort((a,b)=>priority(b)-priority(a)||a.symbol.localeCompare(b.symbol));
+ const selectedHolding=ordered.find(item=>item.id===(holdingId??focus))??ordered[0];
  const attention=ordered.filter(item=>priority(item)>=2).sort((a,b)=>businessPriority(b)-businessPriority(a)||((b.weight_percent??0)-(a.weight_percent??0))||a.symbol.localeCompare(b.symbol));
  const business=ordered.filter(item=>businessPriority(item)>0);
  const evidenceCount=ordered.filter(item=>!!item.thesis_evidence?.company_evidence||!!item.fund_thesis_evidence||!!item.fund_history_evidence).length;
  if(compact)return <section className="panel glass portfolio-doctor doctor-compact" aria-label="Portfolio attention summary">
   <div className="sectionhead"><div><small className="section-kicker">YOUR PORTFOLIO</small><h2>Portfolio attention</h2></div>{onOpenPortfolio&&<button type="button" className="secondary" onClick={onOpenPortfolio}>Open full review</button>}</div>
   {error?<p role="alert">Portfolio review unavailable. <button type="button" className="secondary" onClick={onSettings}>Check connections</button></p>:!review?<p role="status">Loading portfolio review…</p>:!review.holding_count?<p>No holdings recorded yet. Add investments in My Portfolio.</p>:<>
-   <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);}}/>
-   <OwnerInvestmentPlan analysis={review.investment_analysis}/>
+   <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);setHoldingId(id);}}/>
+   <ReportDialog title="Portfolio planning"><ReportDialog title="Portfolio planning"><OwnerInvestmentPlan analysis={review.investment_analysis}/></ReportDialog></ReportDialog>
    <div className="research-visual-grid"><CoverageMeter label="Business / fund evidence" value={evidenceCount} total={review.holding_count}/><div className="research-kpi"><small>Business review priorities</small><strong>{business.length}</strong><small>Financial, ownership or fund changes</small></div>{finite(review.diversification?.top_three_resolved_weight_percent)&&<div className="research-kpi"><small>Top three recorded weights</small><strong>{pct(review.diversification!.top_three_resolved_weight_percent)}</strong></div>}</div>
    {review.diversification?.exposure_stress?.scenarios?.length?<div className="terminal-portfolio-stress"><h3>Portfolio downside scenarios</h3><EvidenceBars title="Illustrative impact on recorded portfolio value" rows={review.diversification.exposure_stress.scenarios.slice(0,4).map(s=>({label:s.title,value:s.changePercent}))}/></div>:null}
    {review.equity_correlation?.pairs?.some(p=>p.high_positive_correlation)&&<EvidenceBars title="Highly correlated equity pairs · historical correlation" unit="" rows={review.equity_correlation.pairs.filter(p=>p.high_positive_correlation).slice(0,4).map(p=>({label:p.first_symbol+" / "+p.second_symbol,value:p.correlation}))}/>}
    {attention.length?<><h3>What to investigate first</h3><div className="terminal-attention-cards">{attention.slice(0,3).map(item=><article key={item.id}><header><strong>{item.symbol}</strong><span className="doctor-warning">{businessPriority(item)>0?"Business evidence review":"Risk flag only"}</span></header><p>{firstFinding(item)}</p>
-    <HoldingDecision analysis={item.investment_analysis}/>
+    <ReportDialog title={item.symbol+" · holding decision"} buttonLabel="Review holding"><HoldingDecision analysis={item.investment_analysis}/></ReportDialog>
     {item.thesis_summary?.review_prompts?.slice(0,2).map((f,i)=><div className="terminal-thesis-finding" key={i}><small>{f.source}</small>{f.statement!==firstFinding(item)&&<p>{f.statement}</p>}</div>)}
     {item.thesis_changes?.slice(0,1).map(change=><p key={change.metric}><strong>{change.metric.replace(/_/g," ")}</strong> · {change.previous_period} → {change.current_period}: {change.current_direction.toLowerCase()}</p>)}
     {item.ownership_changes?.filter(change=>change.attention==="REVIEW").slice(0,1).map(change=><ObservationChart key={change.category} title={change.category.replace(/_/g," ")+" ownership · reported"} points={[{date:change.previousDate,value:change.previousPercent},{date:change.currentDate,value:change.currentPercent}]} unit="%" neutral/>)}
     {item.thesis_evidence?.company_evidence?.financial_trends?.items?.some(m=>!m.latest_period_may_be_stale&&finite(m.change_percent))&&<EvidenceBars title="Reported annual business changes" rows={item.thesis_evidence.company_evidence.financial_trends.items.filter(m=>!m.latest_period_may_be_stale&&finite(m.change_percent)&&["REVENUE","NET_PROFIT","OPERATING_PROFIT","OPERATING_CASH_FLOW"].includes(m.metric)).map(m=>({label:m.metric.replace(/_/g," ").toLowerCase(),value:m.change_percent}))}/>}
     {item.thesis_evidence?.company_evidence?.fundamental_quality?.multi_year_quality?.metrics?.filter(m=>m.metric==="NET_PROFIT"||m.metric==="OPERATING_CASH_FLOW").slice(0,1).map(m=><ObservationChart key={m.metric} title={m.metric.replace(/_/g," ").toLowerCase()+" · "+m.unit} points={m.observations.map(p=>({date:p.period,value:p.value}))} neutral/>)}
     <div className="research-action"><strong>Next research step</strong><p>{nextResearchStep(item)}</p></div>
-    <details><summary>Supporting evidence &amp; missing inputs</summary><dl><div><dt>Recorded weight</dt><dd>{pct(item.weight_percent)}</dd></div><div><dt>20-observation change</dt><dd>{pct(item.change_20_observations_percent)}</dd></div></dl>{item.thesis_evidence?.ai_review?.findings?.slice(0,1).map((f,i)=><p key={i}>{f.statement} <small>[{f.evidence_ids.join(", ")}]</small></p>)}<ul>{[...new Set([...item.missing_evidence,...(item.thesis_summary?.gaps??[])])].map(m=><li key={m}>{m}</li>)}</ul></details>
+    <ReportDialog title={<>Supporting evidence &amp; missing inputs</>}><dl><div><dt>Recorded weight</dt><dd>{pct(item.weight_percent)}</dd></div><div><dt>20-observation change</dt><dd>{pct(item.change_20_observations_percent)}</dd></div></dl>{item.thesis_evidence?.ai_review?.findings?.slice(0,1).map((f,i)=><p key={i}>{f.statement} <small>[{f.evidence_ids.join(", ")}]</small></p>)}<ul>{[...new Set([...item.missing_evidence,...(item.thesis_summary?.gaps??[])])].map(m=><li key={m}>{m}</li>)}</ul></ReportDialog>
    </article>)}</div></>:<p>No supported review flags; business evidence coverage is shown above.</p>}
    {attention.length>3&&onOpenPortfolio&&<button className="secondary" type="button" onClick={onOpenPortfolio}>Review all {attention.length} priorities</button>}
-   {review.data_gap_count>0&&<details><summary>Research evidence still missing · {review.data_gap_count} holdings</summary><p>Missing evidence is not a clean bill of health.</p><button className="secondary" type="button" onClick={onSettings}>Data connections</button></details>}
+   {review.data_gap_count>0&&<ReportDialog title={<>Research evidence still missing · {review.data_gap_count} holdings</>}><p>Missing evidence is not a clean bill of health.</p><button className="secondary" type="button" onClick={onSettings}>Data connections</button></ReportDialog>}
    <p className="muted tiny">Reviewed {new Date(review.generated_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST · Research only.</p>
   </>}
  </section>;
  return <section className="panel glass portfolio-doctor" aria-label="Automatic portfolio review">
   <div className="sectionhead"><div><small className="section-kicker">AUTOMATIC PORTFOLIO REVIEW</small><h2>What needs your attention?</h2><p className="muted">ATLAS reviews your saved holdings and available historical evidence without a manual scan.</p></div><span className="tag">LOCAL RESEARCH</span></div>
   {error?<div role="alert" className="notice warning-notice">Portfolio review unavailable. <button type="button" className="secondary" onClick={onSettings}>Check data connections</button></div>:!review?<p role="status">Loading portfolio review…</p>:!review.holding_count?<p>No holdings yet. Add or synchronize your investments to begin automatic review.</p>:<>
-    <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);}}/>
-   <OwnerInvestmentPlan analysis={review.investment_analysis}/>
+    <CoachHome holdings={review.holdings} summary={review.fund_moves} onOpen={id=>{setExpanded(true);setFocus(id);setHoldingId(id);}}/>
+   <ReportDialog title="Portfolio planning"><OwnerInvestmentPlan analysis={review.investment_analysis}/></ReportDialog>
     <div className="doctor-stats"><div><span>Holdings reviewed</span><strong>{review.holding_count}</strong></div><div><span>Need attention</span><strong>{review.attention_count}</strong></div><div><span>Core data gaps</span><strong>{review.data_gap_count}</strong></div></div>
     {review.ownership_changed_count!=null&&<p className="muted">Held equities with recently observed ownership changes: <strong>{review.ownership_changed_count}</strong> · {review.ownership_attention_count??0} need review. {review.ownership_monitor_notice}</p>}
     {review.fund_thesis_changed_count!=null&&<p className="muted">Held funds with recent disclosure changes: <strong>{review.fund_thesis_changed_count}</strong> · {review.fund_thesis_attention_count??0} need review. {review.fund_monitor_notice}</p>}
     {review.thesis_changed_count!=null&&<p className="muted">Holdings with recent dated financial direction changes: <strong>{review.thesis_changed_count}</strong>. {review.thesis_monitor_notice}</p>}
     {review.thesis_review_count!=null&&<p className="muted">Holdings with research review prompts: <strong>{review.thesis_review_count}</strong> (includes recorded risk flags).</p>}
     {review.portfolio_reassessment&&<section className="thesis-digest" aria-label="Portfolio research synthesis"><h3>Portfolio research synthesis</h3><p>{review.portfolio_reassessment.reassess_count} to reassess · {review.portfolio_reassessment.evidence_needed_count} need evidence · {review.portfolio_reassessment.monitor_count} to monitor</p><p>Complete preliminary scores: {review.portfolio_reassessment.scored_count}/{review.portfolio_reassessment.holding_count}</p><small className="muted">{review.portfolio_reassessment.notice}</small></section>}
-    <div className="doctor-list">{ordered.slice(0,expanded?review.holdings.length:5).map(item=><article key={item.id} id={"fund-card-"+item.id} tabIndex={-1} className="doctor-item">
+    <WorkspaceFilters label="Select a holding" options={ordered.slice(0,5).map(item=>({id:String(item.id),label:item.symbol}))} value={String(selectedHolding?.id??"")} onChange={id=>setHoldingId(Number(id))}/>{ordered.length>5&&<ReportDialog title="All portfolio holdings" buttonLabel={"View all "+ordered.length+" holdings"}><div className="atlas-fund-list">{ordered.map(item=><button type="button" className="atlas-report-trigger" key={item.id} onClick={()=>setHoldingId(item.id)}>{item.symbol} · {reviewLabel(item)}</button>)}</div></ReportDialog>}<div className="doctor-list">{(selectedHolding?[selectedHolding]:[]).map(item=><article key={item.id} id={"fund-card-"+item.id} tabIndex={-1} className="doctor-item">
       <header><div><strong>{item.symbol}</strong><small>{item.asset_type==="MUTUAL_FUND"?"Mutual fund":item.exchange||"Equity"}</small></div><span className={priority(item)>=2?"doctor-warning":"doctor-neutral"}>{reviewLabel(item)}</span></header>
       {item.asset_type==="MUTUAL_FUND"&&item.coach_card&&<FundCoachCard card={item.coach_card} capped={capped.codes.includes(String(item.exact_scheme_code))?capped.note:undefined}/>}
       <HoldingDecision analysis={item.investment_analysis}/>
@@ -430,19 +433,19 @@ export default function PortfolioDoctor({revision,onSettings,compact=false,onOpe
       {item.fund_monitor_status==="NO_CURRENT_DATED_DISCLOSURES"&&<p className="muted tiny">No current comparable dated fund disclosures for change monitoring.</p>}
       {!!item.thesis_changes?.length&&<div className="thesis-digest"><h4>Recently observed financial direction changes</h4><ul>{item.thesis_changes.map(change=><li key={change.metric}>{change.metric.replace(/_/g," ")}: {change.previous_period} ({change.previous_direction.toLowerCase()}) → {change.current_period} ({change.current_direction.toLowerCase()}). <small className="muted">Observed {new Date(change.observed_at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"})} · reported evidence, not a forecast.</small></li>)}</ul></div>}
       {item.thesis_monitor_status==="NO_CURRENT_DATED_TRENDS"&&item.asset_type==="EQUITY"&&<p className="muted tiny">No current comparable annual trends for change monitoring.</p>}
-      {item.reassessment&&<details className="thesis-digest"><summary>Preliminary holding research score: {item.reassessment.score==null?"Withheld":item.reassessment.score.toFixed(1)+"/100"}</summary><p>{item.reassessment.review_state.replace(/_/g," ").toLowerCase()}</p><ul>{item.reassessment.components.map(c=><li key={c.factor}>{c.factor.replace(/_/g," ").toLowerCase()}: {c.points==null?"Evidence needed":c.points.toFixed(1)+"/"+c.weight}</li>)}</ul><small className="muted">{item.reassessment.notice}</small></details>}
-      {item.holding_sector_strength&&<details className="thesis-digest"><summary>Sector price-index comparison · {item.holding_sector_strength.benchmark_key.replace("NSE_INDEX|","")}</summary><ul>{Object.entries(item.holding_sector_strength.windows).map(([period,w])=><li key={period}>{period} sessions: {pct(w.stock_return_percent)} vs {pct(w.index_return_percent)} · {w.difference_pp.toFixed(2)} pp · {w.first_date} to {w.last_date}</li>)}</ul><small className="muted">{item.holding_sector_strength.notice}</small></details>}
-      {item.thesis_summary?<ThesisDigest summary={item.thesis_summary}/>:item.findings.length?<ul>{item.findings.map(f=><li key={f}>{f}</li>)}</ul>:<p>{item.status==="EVIDENCE_GAP"?"More reliable data is needed.":"No threshold breach in the available observations; not a complete investment assessment."}</p>}
-      <details><summary>Evidence and limitations</summary><dl><div><dt>Recorded weight</dt><dd>{pct(item.weight_percent)}</dd></div><div><dt>Recorded return</dt><dd>{pct(item.recorded_return_percent)}</dd></div><div><dt>20-observation change</dt><dd>{pct(item.change_20_observations_percent)}</dd></div><div><dt>Recent peak change</dt><dd>{pct(item.recent_peak_change_percent)}</dd></div></dl><p>History: {item.history_count} observations · {item.evidence_date||"No verified observation date"}</p><ul>{item.missing_evidence.map(m=><li key={m}>{m}</li>)}</ul></details>
-      {item.asset_type==="EQUITY"&&<details><summary>Company thesis &amp; local AI review</summary>
+      {item.reassessment&&<ReportDialog className="thesis-digest" title={<>Preliminary holding research score: {item.reassessment.score==null?"Withheld":item.reassessment.score.toFixed(1)+"/100"}</>}><p>{item.reassessment.review_state.replace(/_/g," ").toLowerCase()}</p><ul>{item.reassessment.components.map(c=><li key={c.factor}>{c.factor.replace(/_/g," ").toLowerCase()}: {c.points==null?"Evidence needed":c.points.toFixed(1)+"/"+c.weight}</li>)}</ul><small className="muted">{item.reassessment.notice}</small></ReportDialog>}
+      {item.holding_sector_strength&&<ReportDialog className="thesis-digest" title={<>Sector price-index comparison · {item.holding_sector_strength.benchmark_key.replace("NSE_INDEX|","")}</>}><ul>{Object.entries(item.holding_sector_strength.windows).map(([period,w])=><li key={period}>{period} sessions: {pct(w.stock_return_percent)} vs {pct(w.index_return_percent)} · {w.difference_pp.toFixed(2)} pp · {w.first_date} to {w.last_date}</li>)}</ul><small className="muted">{item.holding_sector_strength.notice}</small></ReportDialog>}
+      {item.thesis_summary?<ReportDialog title="Investment research summary"><ThesisDigest summary={item.thesis_summary}/></ReportDialog>:item.findings.length?<><p>{item.findings[0]}</p><ReportDialog title="All observations"><ul>{item.findings.map(f=><li key={f}>{f}</li>)}</ul></ReportDialog></>:<p>{item.status==="EVIDENCE_GAP"?"More reliable data is needed.":"No threshold breach in the available observations; not a complete investment assessment."}</p>}
+      <ReportDialog title={<>Evidence and limitations</>}><dl><div><dt>Recorded weight</dt><dd>{pct(item.weight_percent)}</dd></div><div><dt>Recorded return</dt><dd>{pct(item.recorded_return_percent)}</dd></div><div><dt>20-observation change</dt><dd>{pct(item.change_20_observations_percent)}</dd></div><div><dt>Recent peak change</dt><dd>{pct(item.recent_peak_change_percent)}</dd></div></dl><p>History: {item.history_count} observations · {item.evidence_date||"No verified observation date"}</p><ul>{item.missing_evidence.map(m=><li key={m}>{m}</li>)}</ul></ReportDialog>
+      {item.asset_type==="EQUITY"&&<ReportDialog title={<>Company thesis &amp; local AI review</>}>
        <CompanyEvidenceCard evidence={item.thesis_evidence?.company_evidence??undefined} status={item.thesis_evidence?"ENABLED":undefined}/>
        <AutomaticCompanyNews evidence={item.thesis_evidence?.news_evidence??undefined} status={item.thesis_evidence?"ENABLED":undefined}/>
        {item.thesis_evidence?.ai_review?<><h4>Local AI · {item.thesis_evidence.ai_review.provider}</h4><ul>{item.thesis_evidence.ai_review.findings.map((f,i)=><li key={i}>{f.statement} <small>[{f.evidence_ids.join(", ")}]</small></li>)}</ul><p className="muted tiny">{item.thesis_evidence.ai_review.notice}</p></>:<p className="muted tiny">Local AI evidence pending or local model not configured. No external fallback.</p>}
-      </details>}
-      {item.asset_type==="MUTUAL_FUND"&&<details><summary>Fund disclosures and portfolio quality</summary>{item.fund_thesis_evidence?<HeldFundEvidence evidence={item.fund_thesis_evidence}/>:<p>Current exact-scheme secondary disclosures unavailable.</p>}</details>}
-      {item.asset_type==="MUTUAL_FUND"&&<details><summary>Exact scheme historical evidence</summary>{item.fund_history_evidence?<><p>{item.fund_history_evidence.scheme_name} · NAV ₹{item.fund_history_evidence.nav.toFixed(2)} · {item.fund_history_evidence.nav_date}</p><dl><div><dt>3-year CAGR</dt><dd>{pct(item.fund_history_evidence.cagr_3y_percent)}</dd></div><div><dt>Observed drawdown</dt><dd>{pct(item.fund_history_evidence.drawdown_3y_percent)}</dd></div><div><dt>Weekly volatility proxy</dt><dd>{pct(item.fund_history_evidence.weekly_volatility_percent??null)}</dd></div></dl><p className="muted tiny">Sources: {item.fund_history_evidence.sources.join(" · ")}. {item.fund_history_evidence.notice}</p></>:<p>Exact-scheme history insufficient or unavailable.</p>}</details>}
+      </ReportDialog>}
+      {item.asset_type==="MUTUAL_FUND"&&<ReportDialog title={<>Fund disclosures and portfolio quality</>}>{item.fund_thesis_evidence?<HeldFundEvidence evidence={item.fund_thesis_evidence}/>:<p>Current exact-scheme secondary disclosures unavailable.</p>}</ReportDialog>}
+      {item.asset_type==="MUTUAL_FUND"&&<ReportDialog title={<>Exact scheme historical evidence</>}>{item.fund_history_evidence?<><p>{item.fund_history_evidence.scheme_name} · NAV ₹{item.fund_history_evidence.nav.toFixed(2)} · {item.fund_history_evidence.nav_date}</p><dl><div><dt>3-year CAGR</dt><dd>{pct(item.fund_history_evidence.cagr_3y_percent)}</dd></div><div><dt>Observed drawdown</dt><dd>{pct(item.fund_history_evidence.drawdown_3y_percent)}</dd></div><div><dt>Weekly volatility proxy</dt><dd>{pct(item.fund_history_evidence.weekly_volatility_percent??null)}</dd></div></dl><p className="muted tiny">Sources: {item.fund_history_evidence.sources.join(" · ")}. {item.fund_history_evidence.notice}</p></>:<p>Exact-scheme history insufficient or unavailable.</p>}</ReportDialog>}
     </article>)}</div>
-    {review.holdings.length>5&&<button type="button" className="secondary" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?"Show fewer holdings":"Show all holdings"}</button>}
+    
     {review.portfolio_level_risk&&<section className="doctor-item" aria-label="Automatic portfolio-level risk"><h3>Portfolio-level risk monitoring</h3>
      <p className="muted tiny">Benchmark: {review.portfolio_level_risk.benchmark_status.replace(/_/g," ").toLowerCase()} · Concentration: {review.portfolio_level_risk.concentration_status.replace(/_/g," ").toLowerCase()}.</p>
      {review.portfolio_level_risk.attention.length?<ul>{review.portfolio_level_risk.attention.map((a,i)=><li key={a.kind+":"+i}>{a.label}: <strong>{a.value.toFixed(2)} {a.unit==="PP"?"pp":"%"}</strong> · review threshold {a.threshold}{a.unit==="PP"?" pp":"%"} · {a.evidenceThrough}</li>)}</ul>:<p>No supported portfolio-level review observations. Missing evidence is not a clean bill of health.</p>}
