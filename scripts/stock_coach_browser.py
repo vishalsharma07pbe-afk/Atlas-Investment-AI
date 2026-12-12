@@ -194,6 +194,11 @@ def screenshots(browser, base, output):
             coach = open_holdings(page)
             assert_width(page, coach)
             check(coach.get_by_label("Equity portfolio totals").is_visible(), "PORTFOLIO_TOTALS")
+            for selector, channel in ((".stock-coach-metrics .positive", 1), (".stock-coach-holdings .negative", 0)):
+                check(coach.locator(selector).first.evaluate(r"""(element, channel) => {
+                    const rgb = getComputedStyle(element).color.match(/\d+/g).slice(0, 3).map(Number);
+                    return rgb.every((value, index) => index === channel || value < rgb[channel]);
+                }""", channel), "FINANCIAL_SIGN_COLOR")
             page.add_style_tag(content=".atlas-finance-launch,.skip-link{visibility:hidden!important}")
             if size == VIEWPORTS[0]:
                 coach.screenshot(path=output/"portfolio-desktop.png", animations="disabled")
