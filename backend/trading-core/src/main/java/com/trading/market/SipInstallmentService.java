@@ -17,7 +17,7 @@ public class SipInstallmentService {
   private final TransactionTemplate tx;
   public SipInstallmentService(JdbcTemplate jdbc,TransactionTemplate tx){this.jdbc=jdbc;this.tx=tx;}
 
-  @Scheduled(initialDelayString="${atlas.sip.initial-delay-ms:30000}",fixedDelayString="${atlas.sip.check-ms:1800000}")
+  @Scheduled(initialDelayString="${atlas.sip.initial-delay-ms:30000}",fixedDelayString="${atlas.sip.check-ms:600000}")
   public void scheduled(){try{applyDue();}catch(RuntimeException ignored){}}
 
   /** Applies every due installment that has an official NAV; returns the number recorded as applied. */

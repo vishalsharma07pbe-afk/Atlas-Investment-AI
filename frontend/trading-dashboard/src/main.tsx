@@ -221,6 +221,7 @@ export function App({identity={id:"preview",email:"Local preview",role:"USER"},o
     }
     return ready;
   },60_000),[]);
+  useEffect(()=>{const wake=()=>{if(document.visibilityState==='visible')void load(true);};document.addEventListener('visibilitychange',wake);return()=>document.removeEventListener('visibilitychange',wake);},[]);
   useEffect(()=>{if(!feedState?.transport_connected)return;void refreshLiveValuations();const timer=window.setInterval(()=>void refreshLiveValuations(),5000);return()=>window.clearInterval(timer);},[feedState?.transport_connected]);
   useEffect(()=>{const poll=()=>{if(document.visibilityState==="visible")void refreshFeedState();};poll();const timer=window.setInterval(poll,10000);document.addEventListener("visibilitychange",poll);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};},[]);
   useEffect(() => { if(tab === 6)return recoveringPolling(loadHealth,60_000); }, [tab]);

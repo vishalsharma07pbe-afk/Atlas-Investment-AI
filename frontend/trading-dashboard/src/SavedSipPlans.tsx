@@ -17,7 +17,13 @@ export default function SavedSipPlans(){
  async function loadInstallments(){try{const response=await fetch("/api/v1/research-workspace/sip-installments",{cache:"no-store"});if(response.ok){const rows=await response.json();if(Array.isArray(rows))setInstallments(rows);}}catch{/* ledger is supplementary */}}
  async function reverse(item:Installment){if(!confirm("Undo this installment? Units and average cost return to the values before it was recorded."))return;const response=await fetch(`/api/v1/research-workspace/sip-installments/${item.id}/reverse`,{method:"POST"});setNotice(response.ok?"Installment reversed. Your holding was restored.":"Installment could not be reversed.");await loadInstallments();}
  async function applyAnyway(item:Installment){if(!confirm("Add this installment to your holding? Only do this if your saved units do not already include it."))return;const response=await fetch(`/api/v1/research-workspace/sip-installments/${item.id}/apply`,{method:"POST"});setNotice(response.ok?"Installment added to your holding.":"Installment cannot be added yet.");await loadInstallments();}
- useEffect(()=>{void load().catch(e=>setNotice(e.message));void loadInstallments();},[]);
+ useEffect(()=>{
+  const refresh=()=>{if(document.visibilityState!=="visible")return;void load().catch(()=>undefined);void loadInstallments();};
+  void load().catch(e=>setNotice(e.message));void loadInstallments();
+  // Installments are recorded by the backend scheduler; keep the schedule and ledger current without a reload.
+  const timer=window.setInterval(refresh,60000);document.addEventListener("visibilitychange",refresh);
+  return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+ },[]);
  useEffect(()=>{
   const term=query.trim();if(term.length<2||selected?.scheme_name===query){setMatches([]);return;}
   const id=++searchId.current;const timer=window.setTimeout(async()=>{try{const response=await fetch("/api/v1/mutual-funds/search?q="+encodeURIComponent(term));if(!response.ok)throw Error();const rows=await response.json();if(id===searchId.current)setMatches(rows.slice(0,8));}catch{if(id===searchId.current)setMatches([]);}},180);
