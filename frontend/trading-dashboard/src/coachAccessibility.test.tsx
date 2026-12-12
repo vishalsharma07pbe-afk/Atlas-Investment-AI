@@ -153,8 +153,12 @@ describe("CO-24 names and keyboard",()=>{
  it("the home summary, its items and its fold",()=>{
   const rows=TAG_ORDER.map((t,i)=>({id:i+1,asset_type:"MUTUAL_FUND",exact_scheme_code:i+1,weight_percent:5,coach_card:card(t,{move:true})}));
   const {container}=render(<CoachHome holdings={rows as never} onOpen={()=>{}}/>);
-  expect(container.querySelectorAll("button").length).toBeGreaterThan(5);
+  expect(container.querySelectorAll("button").length).toBe(4);
   expect(problems(container,"home")).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:"See all 5 funds"}));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(container.querySelectorAll("button").length).toBeGreaterThan(5);
+  expect(problems(container,"home dialog")).toEqual([]);
  });
  it("home items can be reached and pressed from the keyboard order and open the right card",()=>{
   const rows=[{id:7,asset_type:"MUTUAL_FUND",exact_scheme_code:7,weight_percent:5,coach_card:card("FADING")}];
