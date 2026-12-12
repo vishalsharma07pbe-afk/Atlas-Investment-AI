@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {beforeEach,afterEach,describe,expect,it,vi} from "vitest";
-import MarketIndexStrip,{mergeIndexQuotes,quoteFreshness} from "./MarketIndexStrip";
+import MarketIndexStrip,{mergeIndexQuotes,quoteFreshness,displayedIndexQuote} from "./MarketIndexStrip";
 const session={phase:"MARKET_HOURS",session_date:"2026-11-19",latest_completed_date:"2026-11-18",latest_completed_close_at:"2026-11-18T10:00:00Z"};
 const calendar={NSE:session,BSE:session};
 function routeQuotes(handler:(...args:Parameters<typeof fetch>)=>Promise<Response>){return vi.spyOn(globalThis,"fetch").mockImplementation((...args)=>String(args[0]).includes("/session-status")?Promise.resolve({ok:true,json:async()=>calendar} as Response):handler(...args));}
@@ -116,3 +116,12 @@ it("recovers an unavailable initial snapshot without pressing refresh",async()=>
 
 it("rejects older pushed quotes independently per index",()=>{const base={status:"AVAILABLE" as const,source:"UPSTOX",notice:"",items:[{label:"NIFTY 50",price:100,change:0,change_percent:0,as_of:"2026-11-19T04:30:00Z",freshness:"LIVE" as const},{label:"SENSEX",price:200,change:0,change_percent:0,as_of:"2026-11-19T04:30:00Z",freshness:"LIVE" as const}]};const next={...base,items:[{...base.items[0],price:90,as_of:"2026-11-18T04:30:00Z"},{...base.items[1],price:210,as_of:"2026-11-19T04:30:05Z"}]};expect(mergeIndexQuotes(base,next).items.map(q=>q.price)).toEqual([100,210]);});
 it("distinguishes market holidays from stale quote observations",()=>{const quote={label:"NIFTY 50",price:100,change:0,change_percent:0,as_of:"2026-11-19T10:00:00Z",freshness:"DELAYED" as const};const holiday={...session,phase:"CLOSED",session_date:"2026-11-21",latest_completed_date:"2026-11-20"};expect(quoteFreshness(quote,holiday,false,false)).toBe("STALE · 2026-11-19");expect(quoteFreshness({...quote,as_of:"2026-11-20T10:00:00Z"},holiday,false,false)).toBe("SESSION OBSERVATION");});
+
+it("shows a dated completed-session OHLC close instead of a different last traded price",()=>{
+ const quote={label:"NIFTY 50",price:104,change:4,change_percent:4,as_of:"2026-11-19T10:05:00Z",freshness:"DELAYED" as const,daily_close:{date:"2026-11-19",price:102,change:2,change_percent:2}};
+ const closed={...session,phase:"CLOSED",session_date:"2026-11-21",latest_completed_date:"2026-11-19",latest_completed_close_at:"2026-11-19T10:00:00Z"};
+ expect(displayedIndexQuote(quote,closed,Date.parse("2026-11-21T05:00:00Z")).item.price).toBe(102);
+ expect(displayedIndexQuote(quote,closed,Date.parse("2026-11-19T10:15:00Z")).confirmed).toBe(false);
+ expect(displayedIndexQuote(quote,{...closed,latest_completed_date:"2026-11-20"},Date.parse("2026-11-21T05:00:00Z")).confirmed).toBe(false);
+ expect(displayedIndexQuote(quote,session,Date.parse("2026-11-19T05:00:00Z")).item.price).toBe(104);
+});
