@@ -20,7 +20,10 @@ public class ResearchWorkspaceController {
   public record AlertInput(String name,String alertType,String targetIdentifier,JsonNode condition,Boolean enabled){}
   public record SipPlanInput(Long schemeCode,String schemeName,BigDecimal monthlyAmount,
                              LocalDate startDate,LocalDate nextInstallmentDate,
-                             Boolean active,String notes,Boolean backfill,Boolean replaceExisting){}
+                             Boolean active,String notes,Boolean backfill,Boolean replaceExisting,
+                             List<com.trading.market.SipInstallmentService.Adjustment> adjustments){}
+  public record SipPreviewInput(Long schemeCode,BigDecimal monthlyAmount,LocalDate startDate,Integer installmentsPaid,
+                                Integer dayOfMonth,List<com.trading.market.SipInstallmentService.Adjustment> adjustments){}
 
   @GetMapping("/sip-plans")
   public List<Map<String,Object>> sipPlans(){
@@ -62,7 +65,7 @@ public class ResearchWorkspaceController {
       input.monthlyAmount(),start,next,active,notes);
     Map<String,Object> out=new LinkedHashMap<>(Map.of("saved",true,"id",id,"scheme_code",input.schemeCode()));
     if(Boolean.TRUE.equals(input.backfill())&&active&&!start.isAfter(LocalDate.now()))
-      out.put("history",installments.backfill(AuthSecurity.currentUser(),id,Boolean.TRUE.equals(input.replaceExisting())));
+      out.put("history",installments.backfill(AuthSecurity.currentUser(),id,Boolean.TRUE.equals(input.replaceExisting()),input.adjustments()));
     try{installments.applyDue();}catch(RuntimeException ignored){}
     return out;
   }
@@ -91,6 +94,53 @@ public class ResearchWorkspaceController {
     if(!installments.reverse(AuthSecurity.currentUser(),id))
       throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Applied installment not found");
     return Map.of("reversed",true);
+  }
+
+  /** Review step: calculates every installment at official NAVs without saving anything. */
+  @PostMapping("/sip-plans/preview")
+  public Map<String,Object> previewSip(@RequestBody SipPreviewInput input){
+    if(input==null||input.schemeCode()==null||input.schemeCode()<=0||input.monthlyAmount()==null||input.monthlyAmount().signum()<=0
+       ||input.monthlyAmount().compareTo(new BigDecimal("100000000"))>0)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a fund and a valid monthly amount");
+    LocalDate today=LocalDate.now(com.trading.market.MarketCalendarService.IST);
+    LocalDate start;
+    try{
+      if(input.startDate()!=null)start=input.startDate();
+      else if(input.installmentsPaid()!=null&&input.dayOfMonth()!=null)
+        start=com.trading.market.SipInstallmentService.startFromCount(input.installmentsPaid(),input.dayOfMonth(),today);
+      else throw new IllegalArgumentException("start");
+    }catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Enter the SIP start date, or the number of installments paid and the usual day of the month");}
+    if(start.isAfter(today)||start.isBefore(today.minusYears(30)))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid SIP start date");
+    var sc=installments.schedule(input.schemeCode(),input.monthlyAmount(),start,input.adjustments(),today);
+    Map<String,Object> out=new LinkedHashMap<>();
+    out.put("start_date",start);out.put("rows",sc.rows());out.put("units",sc.units());out.put("invested",sc.invested());
+    out.put("average_cost",sc.units().signum()>0?sc.invested().divide(sc.units(),6,java.math.RoundingMode.HALF_UP):null);
+    out.put("next_installment_date",sc.nextDue());out.put("awaiting_nav",sc.awaitingNav());
+    return out;
+  }
+
+  @PostMapping("/sip-plans/{id}/skip-next")
+  public Map<String,Boolean> skipNextInstallment(@PathVariable UUID id){
+    if(!installments.skipNext(AuthSecurity.currentUser(),id))
+      throw new ResponseStatusException(HttpStatus.CONFLICT,"The next installment cannot be skipped");
+    return Map.of("skipped",true);
+  }
+
+  @PatchMapping("/sip-plans/{id}/amount")
+  public Map<String,Boolean> setSipAmount(@PathVariable UUID id,@RequestBody Map<String,BigDecimal> body){
+    BigDecimal amount=body==null?null:body.get("monthlyAmount");
+    if(amount==null||amount.signum()<=0||amount.compareTo(new BigDecimal("100000000"))>0)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid monthly SIP amount");
+    requireDeleted(jdbc.update("UPDATE mutual_fund_sip_plans SET monthly_amount=? WHERE id=? AND user_id=?",amount,id,AuthSecurity.currentUser()));
+    return Map.of("saved",true);
+  }
+
+  @PatchMapping("/sip-installments/{id}")
+  public Map<String,Boolean> editSipInstallment(@PathVariable UUID id,@RequestBody Map<String,BigDecimal> body){
+    if(!installments.editInstallment(AuthSecurity.currentUser(),id,body==null?null:body.get("amount")))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Installment cannot be changed");
+    return Map.of("saved",true);
   }
 
   @PostMapping("/sip-installments/{id}/apply")

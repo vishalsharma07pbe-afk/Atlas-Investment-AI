@@ -1,4 +1,4 @@
-export type SipRequest={schemeCode:number;schemeName:string;monthlyAmount:number;startDate:string;nextInstallmentDate?:string};
+export type SipRequest={schemeCode:number;schemeName:string;monthlyAmount:number;startDate:string;nextInstallmentDate?:string;adjustments?:{dueDate:string;amount?:number;skip?:boolean}[]};
 type History={status:string;installments?:number;units?:number;average_cost?:number;invested?:number};
 const inr=(v:number)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(v);
 

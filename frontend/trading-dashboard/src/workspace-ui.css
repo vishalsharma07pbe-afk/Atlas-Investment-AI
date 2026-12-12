@@ -98,3 +98,9 @@
 .dashboard .mf-hero{padding:14px 16px}
 .dashboard .holdings-panel .tablewrap{max-height:min(520px,60vh);overflow:auto}
 @media(max-width:700px){.holdings-category-summary,.mf-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.sip-setup{display:grid;gap:10px;margin:10px 0}
+.sip-setup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end}
+.sip-review{display:grid;gap:8px}.sip-review-table{max-height:min(380px,50vh);overflow:auto}
+.sip-review-table input{width:110px}.sip-review-table td:last-child{white-space:nowrap}.sip-review-table tr.paused td{opacity:.6}
+.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
