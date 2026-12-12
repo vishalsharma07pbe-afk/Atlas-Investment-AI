@@ -11,11 +11,11 @@ from playwright.sync_api import sync_playwright, expect
 PAGES=("Overview","My Portfolio","Intraday","Swing Trading","Short-Term Equity",
        "Long-Term Investments","Mutual Funds","Market Intelligence","Stock Explorer","AI Research","Settings")
 
-def run(base):
+def run(base, engine="chromium"):
     email=f"browser-{uuid.uuid4().hex}@example.test"
     password="disposable-browser-password-123"
     with sync_playwright() as p:
-        browser=p.chromium.launch(headless=True)
+        browser=getattr(p,engine).launch(headless=True)
         context=browser.new_context(viewport={"width":1440,"height":900},reduced_motion="reduce")
         errors=[]
         page=context.new_page()
@@ -48,7 +48,7 @@ def run(base):
             for title in PAGES:
                 go(title)
                 expect(navigation.get_by_role("button",name=title,exact=True)).to_have_attribute("aria-current","page")
-                page.screenshot(path="browser-preview/desktop-"+title.lower().replace(" ","-")+".png",timeout=5000)
+                page.screenshot(path=f"browser-preview/{engine}-desktop-"+title.lower().replace(" ","-")+".png",timeout=5000)
             page.set_viewport_size({"width":375,"height":900})
             for title in PAGES:
                 go(title)
@@ -91,20 +91,32 @@ def run(base):
                 panel.locator("#panel-opacity").fill("72")
                 panel.locator("#panel-blur").fill("20")
                 page.keyboard.press("Escape")
-                page.screenshot(path=f"browser-preview/overview-{theme}.png",timeout=5000)
+                page.screenshot(path=f"browser-preview/{engine}-overview-{theme}.png",timeout=5000)
             # Verify navigation and overlay controls on narrow and desktop layouts.
             for width in (768,320,1440):
                 page.set_viewport_size({"width":width,"height":900})
                 go("My Portfolio")
+                filters=page.get_by_role("group",name="Portfolio sections")
+                filters.get_by_role("button",name="Stock coach",exact=True).click()
                 expect(page.get_by_role("region",name="Stock Coach")).to_be_visible()
-                management=page.locator(".advanced-tools").filter(has=page.get_by_text("Manage investments and Fund Coach",exact=True))
-                if not management.evaluate("(element)=>element.open"):
-                    management.locator(":scope > summary").click()
+                expect(page.get_by_role("region",name="Recorded portfolio charts")).to_have_count(0)
+                filters.get_by_role("button",name="Holdings",exact=True).click()
+                expect(page.get_by_role("region",name="Stock Coach")).to_have_count(0)
+                editor=page.get_by_role("button",name="Add or update an investment")
+                editor.click()
+                modal=page.get_by_role("dialog",name="Add or update an investment")
+                expect(modal).to_be_visible()
+                expect(modal.get_by_role("group",name="Asset type")).to_be_visible()
+                assert modal.evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1 && r.top>=-1 && r.bottom<=innerHeight+1}"),"holding dialog outside viewport"
+                page.keyboard.press("Escape")
+                expect(modal).to_have_count(0)
+                expect(editor).to_be_focused()
+                filters.get_by_role("button",name="Summary",exact=True).click()
                 expect(page.get_by_role("region",name="Recorded portfolio charts")).to_be_visible()
                 expect(page.get_by_role("region",name="Recorded valuation history")).to_be_visible()
                 assert page.locator(".terminal-portfolio-visuals").evaluate("(el)=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1}"),f"portfolio charts overflow viewport {width}"
                 if width in (320,1440):
-                    page.screenshot(path=f"browser-preview/portfolio-{width}.png",timeout=5000)
+                    page.screenshot(path=f"browser-preview/{engine}-portfolio-{width}.png",timeout=5000)
                 page.get_by_role("button",name="Open appearance settings").click()
                 panel=page.get_by_role("dialog",name="Appearance settings")
                 expect(panel).to_be_visible()
@@ -168,14 +180,15 @@ def run(base):
             raise
         context.close()
         browser.close()
-    print("PASS: Chromium sign-in, 11 preserved pages, responsive navigation, appearance overlay, persistence, logout")
+    print(f"PASS: {engine} sign-in, 11 preserved pages, responsive navigation, appearance overlay, persistence, logout")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disposable-ci-stack",action="store_true",required=True)
+    parser.add_argument("--engine",choices=("chromium","webkit"),default="chromium")
     parser.add_argument("--base",default="http://127.0.0.1:5173")
     args=parser.parse_args()
     local=urlsplit(args.base)
     if local.scheme!="http" or local.hostname not in ("127.0.0.1","localhost") or local.username or local.password:
         parser.error("--base must be a local HTTP address")
-    run(args.base)
+    run(args.base,args.engine)
