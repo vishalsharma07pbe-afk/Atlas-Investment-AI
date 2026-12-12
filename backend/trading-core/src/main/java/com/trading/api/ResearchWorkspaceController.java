@@ -13,7 +13,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/research-workspace")
 public class ResearchWorkspaceController {
   private final JdbcTemplate jdbc;
-  public ResearchWorkspaceController(JdbcTemplate jdbc){this.jdbc=jdbc;}
+  private final com.trading.market.SipInstallmentService installments;
+  public ResearchWorkspaceController(JdbcTemplate jdbc,com.trading.market.SipInstallmentService installments){this.jdbc=jdbc;this.installments=installments;}
 
   public record ScreenerInput(String name,JsonNode definition){}
   public record AlertInput(String name,String alertType,String targetIdentifier,JsonNode condition,Boolean enabled){}
@@ -59,6 +60,7 @@ public class ResearchWorkspaceController {
       RETURNING id
       """,UUID.class,AuthSecurity.currentUser(),input.schemeCode(),schemeName,
       input.monthlyAmount(),start,next,active,notes);
+    try{installments.applyDue();}catch(RuntimeException ignored){}
     return Map.of("saved",true,"id",id,"scheme_code",input.schemeCode());
   }
 
@@ -69,6 +71,30 @@ public class ResearchWorkspaceController {
     requireDeleted(jdbc.update("UPDATE mutual_fund_sip_plans SET active=?,updated_at=now() WHERE id=? AND user_id=?",
       body.get("active"),id,AuthSecurity.currentUser()));
     return Map.of("saved",true);
+  }
+
+  @GetMapping("/sip-installments")
+  public List<Map<String,Object>> sipInstallments(){
+    return jdbc.queryForList("""
+      SELECT i.id,i.scheme_code,COALESCE(p.scheme_name,s.scheme_name) scheme_name,i.due_date,i.nav_date,i.nav,i.amount,i.units,i.status
+      FROM mutual_fund_sip_installments i LEFT JOIN mutual_fund_sip_plans p ON p.id=i.plan_id
+      LEFT JOIN mutual_fund_schemes s ON s.scheme_code=i.scheme_code
+      WHERE i.user_id=? ORDER BY i.due_date DESC,i.applied_at DESC LIMIT 24
+      """,AuthSecurity.currentUser());
+  }
+
+  @PostMapping("/sip-installments/{id}/reverse")
+  public Map<String,Boolean> reverseSipInstallment(@PathVariable UUID id){
+    if(!installments.reverse(AuthSecurity.currentUser(),id))
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Applied installment not found");
+    return Map.of("reversed",true);
+  }
+
+  @PostMapping("/sip-installments/{id}/apply")
+  public Map<String,Boolean> applySkippedInstallment(@PathVariable UUID id){
+    if(!installments.applySkipped(AuthSecurity.currentUser(),id))
+      throw new ResponseStatusException(HttpStatus.CONFLICT,"Installment cannot be applied yet");
+    return Map.of("applied",true);
   }
 
   @DeleteMapping("/sip-plans/{id}")

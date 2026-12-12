@@ -1315,6 +1315,44 @@ class LiveFeedsDatabaseIntegrationTest {
 
  @Test
  @org.springframework.transaction.annotation.Transactional
+ void dueSipInstallmentsUpdateHoldingsOnceAtOfficialNavAndCanBeReversed()throws Exception{
+  UUID owner=UUID.randomUUID();long code=987650471L;
+  db.update("INSERT INTO atlas_users(id,email,password_hash) VALUES (?,?,'test')",owner,owner+"@example.test");
+  db.update("INSERT INTO mutual_fund_schemes(scheme_code,scheme_name,category,isin_growth) VALUES (?,'SIP Example Direct Growth','Open Ended Schemes(Equity Scheme - Large Cap Fund)','INF000A01077')",code);
+  db.update("INSERT INTO mutual_fund_nav(scheme_code,nav_date,nav,source_code) SELECT ?,d::date,50,'AMFI' FROM generate_series(current_date-60,current_date,interval '1 day') d",code);
+  db.update("INSERT INTO personal_holdings(user_id,symbol,asset_type,quantity,average_cost,updated_at,units_changed_at) VALUES (?,?,'MUTUAL_FUND',100,10,now(),now()-interval '60 days')",owner,Long.toString(code));
+  db.update("INSERT INTO mutual_fund_sip_plans(user_id,scheme_code,scheme_name,monthly_amount,start_date,next_installment_date,updated_at) VALUES (?,?,'SIP Example',5000,current_date-45,current_date-45,now()-interval '60 days')",owner,code);
+  var service=new SipInstallmentService(db,new org.springframework.transaction.support.TransactionTemplate(
+    new org.springframework.jdbc.datasource.DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource()))));
+  assertThat(service.applyDue()).isGreaterThanOrEqualTo(2);
+  assertThat(service.applyDue()).isZero();
+  var h=db.queryForMap("SELECT quantity,average_cost FROM personal_holdings WHERE user_id=? AND symbol=?",owner,Long.toString(code));
+  assertThat(db.queryForObject("SELECT count(*) FROM mutual_fund_sip_installments WHERE user_id=? AND status='APPLIED'",Integer.class,owner)).isEqualTo(2);
+  assertThat((BigDecimal)h.get("quantity")).isEqualByComparingTo("300");
+  assertThat((BigDecimal)h.get("average_cost")).isEqualByComparingTo("36.666667");
+  assertThat(db.queryForObject("SELECT next_installment_date>current_date FROM mutual_fund_sip_plans WHERE user_id=?",Boolean.class,owner)).isTrue();
+  UUID last=db.queryForObject("SELECT id FROM mutual_fund_sip_installments WHERE user_id=? ORDER BY due_date DESC LIMIT 1",UUID.class,owner);
+  assertThat(service.reverse(owner,last)).isTrue();
+  assertThat(service.reverse(owner,last)).isFalse();
+  h=db.queryForMap("SELECT quantity,average_cost FROM personal_holdings WHERE user_id=? AND symbol=?",owner,Long.toString(code));
+  assertThat((BigDecimal)h.get("quantity")).isEqualByComparingTo("200");
+  assertThat((BigDecimal)h.get("average_cost")).isEqualByComparingTo("30");
+  // A holding the owner edited after the due date already contains that installment.
+  db.update("UPDATE mutual_fund_sip_plans SET next_installment_date=current_date-3,updated_at=now()-interval '60 days' WHERE user_id=?",owner);
+  db.update("DELETE FROM mutual_fund_sip_installments WHERE user_id=?",owner);
+  db.update("UPDATE personal_holdings SET units_changed_at=now() WHERE user_id=?",owner);
+  service.applyDue();
+  assertThat(db.queryForObject("SELECT status FROM mutual_fund_sip_installments WHERE user_id=?",String.class,owner)).isEqualTo("SKIPPED_ALREADY_RECORDED");
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("200");
+  UUID skipped=db.queryForObject("SELECT id FROM mutual_fund_sip_installments WHERE user_id=?",UUID.class,owner);
+  var nextBefore=db.queryForObject("SELECT next_installment_date FROM mutual_fund_sip_plans WHERE user_id=?",java.sql.Date.class,owner);
+  assertThat(service.applySkipped(owner,skipped)).isTrue();
+  assertThat(db.queryForObject("SELECT quantity FROM personal_holdings WHERE user_id=?",BigDecimal.class,owner)).isEqualByComparingTo("300");
+  assertThat(db.queryForObject("SELECT next_installment_date FROM mutual_fund_sip_plans WHERE user_id=?",java.sql.Date.class,owner)).isEqualTo(nextBefore);
+ }
+
+ @Test
+ @org.springframework.transaction.annotation.Transactional
  void publicCatalogJobsDeduplicateRecoverAndIsolateProviders()throws Exception{
   db.update("UPDATE public_feed_schedule SET status='IDLE',attempts=0,claim_id=NULL,lease_until=NULL,next_attempt_at=now(),error_code=NULL");
   var stockMock=mock(UpstoxFeedService.class);

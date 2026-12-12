@@ -81,7 +81,7 @@ public class PortfolioController {
         ON CONFLICT(user_id,symbol,asset_type) DO UPDATE SET quantity=EXCLUDED.quantity,
           average_cost=EXCLUDED.average_cost,last_price=EXCLUDED.last_price,
           previous_close=EXCLUDED.previous_close,price_as_of=EXCLUDED.price_as_of,price_source=EXCLUDED.price_source,
-          notes=EXCLUDED.notes,updated_at=now()
+          notes=EXCLUDED.notes,updated_at=now(),units_changed_at=now()
         """,owner,canonical,input.quantity(),input.averageCost(),code);
       if(saved==1)return Map.of("saved",true,"symbol",canonical);
     }
@@ -92,7 +92,7 @@ public class PortfolioController {
       VALUES (?,?,?,?,?,?,CASE WHEN ? THEN now() ELSE NULL END,?)
       ON CONFLICT(user_id,symbol,asset_type) DO UPDATE SET quantity=EXCLUDED.quantity,
       average_cost=EXCLUDED.average_cost,last_price=EXCLUDED.last_price,
-      price_as_of=EXCLUDED.price_as_of,price_source=NULL,previous_close=NULL,notes=EXCLUDED.notes,updated_at=now()
+      price_as_of=EXCLUDED.price_as_of,price_source=NULL,previous_close=NULL,notes=EXCLUDED.notes,updated_at=now(),units_changed_at=now()
       """,owner,symbol,input.assetType(),input.quantity(),input.averageCost(),input.lastPrice(),input.lastPrice()!=null&&"EQUITY".equals(input.assetType()),input.notes());
     return Map.of("saved",true,"symbol",symbol);
   }
